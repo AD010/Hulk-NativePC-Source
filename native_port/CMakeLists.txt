@@ -14,6 +14,39 @@ set(HULK_VERSION 0.0.1)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Optional AVX2 is restricted to Diligent's native Vulkan implementation.
+# The game, translated guest code and NativePC host keep the portable CPU baseline.
+option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only (requires AVX2 CPU)" OFF)
+function(hulk_configure_diligent_cpu_isa)
+    if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-GraphicsEngineVk-static)
+        message(FATAL_ERROR "Diligent Vulkan CPU policy requires the pinned static Vulkan backend")
+    endif()
+    get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
+    if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
+        list(REMOVE_ITEM _hulk_diligent_options "-mavx2" "/arch:AVX2")
+        set_property(TARGET Diligent-BuildSettings PROPERTY INTERFACE_COMPILE_OPTIONS
+            "${_hulk_diligent_options}")
+    endif()
+    if(HULK_NATIVE_AVX2)
+        if(MSVC)
+            target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)
+            if(TARGET Diligent-Common)
+                target_compile_options(Diligent-Common PRIVATE /arch:AVX2)
+            endif()
+        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+            target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)
+            if(TARGET Diligent-Common)
+                target_compile_options(Diligent-Common PRIVATE -mavx2)
+            endif()
+        else()
+            message(FATAL_ERROR "HULK_NATIVE_AVX2 is unsupported by this compiler")
+        endif()
+        message(WARNING "Diligent Vulkan AVX2 enabled; only Diligent Vulkan/Common objects require AVX2")
+    else()
+        message(STATUS "Diligent Vulkan uses portable CPU baseline (AVX2 disabled)")
+    endif()
+endfunction()
+
 # Bootstrap only the pinned SDK/tool in the SAME binary tree used by the
 # final game. Its target names and object paths are identical to the
 # generated glue's add_subdirectory(REXSDK_DIR rexglue-sdk).
@@ -212,10 +245,10 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         set(_hulk_diligent_source "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core")
         set(_hulk_pinned_standalone TRUE)
     else()
-        set(HULK_NATIVE_X_SOURCE_DIR
-            "${CMAKE_CURRENT_SOURCE_DIR}/native_x_renderer" CACHE PATH
-            "Legacy location for already-checked-out DiligentCore")
-        set(_hulk_diligent_source "${HULK_NATIVE_X_SOURCE_DIR}/thirdparty/diligent-core")
+        message(FATAL_ERROR
+            "Standalone EoR Vulkan requires DiligentCore at "
+            "native_port/thirdparty/diligent-core or an explicit "
+            "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=...; NativeXRenderer is not an implicit dependency")
     endif()
     if(NOT EXISTS "${_hulk_diligent_source}/CMakeLists.txt")
         message(FATAL_ERROR
@@ -233,6 +266,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     endif()
     add_subdirectory("${_hulk_diligent_source}"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
+    hulk_configure_diligent_cpu_isa()
     hulk_add_eor_vulkan_host_target()
     if(_hulk_pinned_standalone)
         target_compile_definitions(hulk_eor_win32_vulkan_host PRIVATE HULK_DILIGENT_PRESENT_RESULT=1)
@@ -392,7 +426,9 @@ else()
 endif()
 
 target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
-target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x")
+if(NOT HULK_EOR_ONLY)
+    target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x")
+endif()
 # Optional, unvalidated Windows developer path: keep real guest sync,
 # but avoid loading the old rasterizer DLL into the process.
 option(HULK_EOR_EMBEDDED_GUEST_SYNC "Statically embed guest synchronization" OFF)
@@ -407,6 +443,10 @@ if(HULK_EOR_EMBEDDED_GUEST_SYNC)
     rexglue_setup_target(incredible_hulk)
     target_link_libraries(incredible_hulk PRIVATE rexgpu-xenos)
     target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_EMBEDDED_GUEST_SYNC=1)
+elseif(HULK_EOR_ONLY)
+    # ReX remains only as the transitional guest CPU executor. The independent
+    # Vulkan renderer owns all presentation; do not load the Xenos GPU plugin.
+    rexglue_setup_target(incredible_hulk)
 else()
     rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)
 endif()
@@ -491,12 +531,7 @@ if(HULK_WITH_NATIVE_X)
         endif()
         add_subdirectory("${_hulk_diligent_source}"
             "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
-        get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
-        if(_hulk_diligent_options)
-            list(TRANSFORM _hulk_diligent_options REPLACE "-mavx2" "")
-            list(TRANSFORM _hulk_diligent_options REPLACE "/arch:AVX2" "")
-            set_property(TARGET Diligent-BuildSettings PROPERTY INTERFACE_COMPILE_OPTIONS "${_hulk_diligent_options}")
-        endif()
+        hulk_configure_diligent_cpu_isa()
         target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1)
         target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)
         message(STATUS "Hulk Windows: independent EoR Vulkan; compatibility renderer not linked")

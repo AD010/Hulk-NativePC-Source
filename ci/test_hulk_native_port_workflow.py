@@ -187,6 +187,33 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 
+    def test_eor_vulkan_graphics_path_does_not_link_xenos_gpu_or_legacy_native_x(self):
+        cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        setup = cmake.split("if(HULK_EOR_EMBEDDED_GUEST_SYNC)", 1)[1].split(
+            "# Native Vulkan renderer integration", 1)[0]
+        self.assertIn("elseif(HULK_EOR_ONLY)\n    # ReX remains only", setup)
+        self.assertIn("rexglue_setup_target(incredible_hulk)", setup)
+        self.assertNotIn("rexglue_setup_target(incredible_hulk GPU_PLUGINS xenos)",
+                         setup.split("elseif(HULK_EOR_ONLY)", 1)[1])
+        self.assertIn('if(NOT HULK_EOR_ONLY)\n    target_include_directories(incredible_hulk PRIVATE', cmake)
+        standalone = cmake.split("if(HULK_NATIVE_EOR_VULKAN_ONLY)", 1)[1].split(
+            "if(HULK_NATIVE_CORE_ONLY)", 1)[0]
+        self.assertNotIn("native_x_renderer", standalone)
+        self.assertNotIn("rexglue_setup_target", standalone)
+        self.assertIn("hulk_configure_diligent_cpu_isa()", standalone)
+
+    def test_diligent_avx2_is_explicit_and_scoped(self):
+        cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        audit = (ROOT / "ci" / "audit_hulk_cpu_baseline.py").read_text(encoding="utf-8")
+        self.assertIn('option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only', cmake)
+        self.assertIn('target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)', cmake)
+        self.assertIn('target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)', cmake)
+        self.assertIn('[switch]$Avx2', build)
+        self.assertIn("-DHULK_NATIVE_AVX2=ON", build)
+        self.assertIn("--allow-diligent-avx2", build)
+        self.assertIn("allow_diligent_avx2", audit)
+
     def test_xenos_gamma_component_mask_reaches_every_production_pso_callsite(self):
         source_root = ROOT / "native_port" / "src"
         stale = ("original_xbox_cube_gamma_mask", "xbox_cube_gamma_mask")

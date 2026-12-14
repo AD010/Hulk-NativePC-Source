@@ -31,6 +31,23 @@ class Baseline(unittest.TestCase):
         ]:
             self.assertEqual(audit([{"file":root+"/src/a.cpp",
                 "command":"clang++ "+flag}],root),(1,[]),flag)
+    def test_avx2_opt_in_is_scoped_to_diligent_core(self):
+        root = "/hulk"
+        diligent = root + "/native_port/thirdparty/diligent-core/src/a.cpp"
+        game = root + "/native_port/src/game.cpp"
+        self.assertEqual(audit([{"file":diligent,"command":"clang++ -mavx2"}],
+                               root,allow_diligent_avx2=True),(1,[]))
+        self.assertEqual(audit([{"file":diligent,"command":"clang-cl /arch:AVX2"}],
+                               root,allow_diligent_avx2=True),(1,[]))
+        n,bad = audit([
+            {"file":game,"command":"clang++ -mavx2"},
+            {"file":diligent,"command":"clang++ -mavx512f"}],
+            root,allow_diligent_avx2=True)
+        self.assertEqual(n,2)
+        self.assertEqual(len(bad),2)
+        self.assertIn("-mavx2",bad)
+        self.assertIn("-mavx512f",bad)
+
     def test_vendored(self):
         entries = [{"file":"/hulk/thirdparty/ffmpeg/a.c","command":"clang -mavx2"},
                    {"file":"/hulk/thirdparty/diligent-core/a.cpp","command":"clang++ -mavx2"}]

@@ -5,6 +5,7 @@ param(
   [switch]$EorNative,
   [switch]$EmbeddedGuestSync,
   [switch]$NativeXLink,
+  [switch]$Avx2,
   [switch]$LegacyRendererQA,
   [switch]$Pm4Probe,
   [switch]$InputProbe,
@@ -17,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 # Backward-compatible spelling for existing local commands. The game target
 # is EoR-only regardless of which spelling invoked this build.
 $NativeXLink = $NativeXLink -or $EorNative
+if ($Avx2 -and -not $NativeXLink) {
+  throw '-Avx2 applies only to the independent EoR Vulkan build; pass -NativeXLink.'
+}
 if ($EmbeddedGuestSync -and (-not $NativeXLink -or $LegacyRendererQA -or $EuTu1Analysis)) {
   throw 'Embedded guest sync is an experimental USA EoR-only local build mode'
 }
@@ -739,12 +743,16 @@ try {
       "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$DiligentRoot", '-DREXGLUE_USE_VULKAN=ON',
       '-DREXGLUE_USE_D3D12=OFF', '-DSDL_RENDER=ON',
       '-DSDL_JOYSTICK=OFF', '-DSDL_GAMEPAD=OFF', '-DSDL_VULKAN=ON')
+    if ($Avx2) { $cmakeArgs += '-DHULK_NATIVE_AVX2=ON' }
+    else { $cmakeArgs += '-DHULK_NATIVE_AVX2=OFF' }
   } else {
     $cmakeArgs += @("-DCMAKE_PREFIX_PATH=$SdkInstall", '-DHULK_WITH_NATIVE_X=OFF', '-DHULK_EOR_ONLY=OFF', '-DHULK_EOR_EMBEDDED_GUEST_SYNC=OFF')
   }
   $cmakeArgs += $CompilerLauncherArgs
   Invoke-Checked 'cmake' $cmakeArgs $Source
-  Invoke-Checked 'python' @($CpuAudit, (Join-Path $BuildDir 'compile_commands.json'), $Source) $Source
+  $CpuAuditArgs = @($CpuAudit, (Join-Path $BuildDir 'compile_commands.json'), $Source)
+  if ($Avx2) { $CpuAuditArgs += '--allow-diligent-avx2' }
+  Invoke-Checked 'python' $CpuAuditArgs $Source
   # Compile the actual hand-written game integration first, with exactly
   # the final Ninja Release flags, generated PPC headers and SDK includes.
   # Successful objects are reused by the full build; no second build tree
