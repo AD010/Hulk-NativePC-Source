@@ -8,6 +8,9 @@
 #include <mutex>
 #include <string>
 #include <cstdint>
+#ifndef _WIN32
+#include <cerrno>
+#endif
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -164,6 +167,116 @@ inline bool CommitMetadata(const std::filesystem::path& target,
     return true;
   } catch (...) {
     // Preserve all pre-existing bytes and any staged recovery material.
+    return false;
+  }
+}
+
+// NativePC flat-slot commit: temporary and recovery artifacts are sibling
+// files, never transaction directories inside the user's PC save folder.
+// One latest backup is retained as <target>.bak.
+inline bool WriteExclusiveCommitFile(const std::filesystem::path& path,
+                                     const void* bytes,size_t size) {
+  if(!bytes || !size)return false;
+#ifdef _WIN32
+  HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return false;
+  const auto* data=static_cast<const uint8_t*>(bytes);
+  size_t offset=0;
+  bool written=true;
+  while(offset<size) {
+    const DWORD chunk=static_cast<DWORD>(
+        (size-offset)>static_cast<size_t>(MAXDWORD)?MAXDWORD:(size-offset));
+    DWORD count=0;
+    if(!WriteFile(file,data+offset,chunk,&count,nullptr)||count==0) {
+      written=false;break;
+    }
+    offset+=count;
+  }
+  const bool flushed=written && FlushFileBuffers(file)!=FALSE;
+  const bool closed=CloseHandle(file)!=FALSE;
+  return written && flushed && closed;
+#else
+  const int fd=::open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
+  if(fd<0)return false;
+  const auto* data=static_cast<const uint8_t*>(bytes);
+  size_t offset=0;
+  bool written=true;
+  while(offset<size) {
+    const auto count=::write(fd,data+offset,size-offset);
+    if(count<0 && errno==EINTR)continue;
+    if(count<=0) {written=false;break;}
+    offset+=static_cast<size_t>(count);
+  }
+  const bool flushed=written && ::fsync(fd)==0;
+  const bool closed=::close(fd)==0;
+  return written && flushed && closed;
+#endif
+}
+
+inline bool CommitFlatFile(const std::filesystem::path& target,
+                           const void* bytes,size_t size,
+                           bool replace_existing=true) {
+  if(!bytes || !size || target.empty() || target.filename().empty())return false;
+  static std::mutex mutex;
+  static std::atomic<uint64_t> counter{0};
+  std::lock_guard lock(mutex);
+  namespace fs=std::filesystem;
+  fs::path pending,backup_pending;
+  try {
+    std::error_code ec;
+    const auto parent=target.has_parent_path()?target.parent_path():fs::path(".");
+    fs::create_directories(parent,ec);
+    if(ec)return false;
+    const auto status=fs::symlink_status(target,ec);
+    if(ec && ec!=std::errc::no_such_file_or_directory)return false;
+    const bool existed=fs::exists(status);
+    if(existed && (!replace_existing || !fs::is_regular_file(status)))return false;
+    const auto token=std::to_string(
+        uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()))+
+        "-"+std::to_string(counter.fetch_add(1));
+    pending=target;
+    pending += ".pending-"+token;
+    if(!WriteExclusiveCommitFile(pending,bytes,size)) {
+      fs::remove(pending,ec);return false;
+    }
+    if(existed) {
+      auto backup=target;
+      backup += ".bak";
+      ec.clear();
+      const auto backup_status=fs::symlink_status(backup,ec);
+      if(ec && ec!=std::errc::no_such_file_or_directory) {
+        fs::remove(pending,ec);return false;
+      }
+      if(!ec && fs::exists(backup_status) && !fs::is_regular_file(backup_status)) {
+        fs::remove(pending,ec);return false;
+      }
+      backup_pending=backup;
+      backup_pending += ".pending-"+token;
+      ec.clear();
+      if(!fs::copy_file(target,backup_pending,fs::copy_options::none,ec)||ec) {
+        fs::remove(pending,ec);fs::remove(backup_pending,ec);return false;
+      }
+      FILE* previous=OpenCommitFile(backup_pending,false);
+      bool durable=false;
+      if(previous) {
+        durable=FlushCommitFile(previous);
+        if(std::fclose(previous)!=0)durable=false;
+      }
+      if(!durable || !ReplaceCommitFile(backup_pending,backup)) {
+        fs::remove(pending,ec);fs::remove(backup_pending,ec);return false;
+      }
+    }
+    if(!PublishPreparedCommitFile(pending,target,existed)) {
+      fs::remove(pending,ec);
+      if(!backup_pending.empty())fs::remove(backup_pending,ec);
+      return false;
+    }
+    return SyncCommitDirectory(parent);
+  } catch(...) {
+    std::error_code ec;
+    if(!pending.empty())fs::remove(pending,ec);
+    if(!backup_pending.empty())fs::remove(backup_pending,ec);
     return false;
   }
 }

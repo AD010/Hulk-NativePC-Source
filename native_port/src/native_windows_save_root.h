@@ -47,6 +47,15 @@ inline std::filesystem::path RootUnderDocuments(
          "SavedGames";
 }
 
+// Direct XEXRecomp NativePC stores its slot beside the official Windows PC
+// saves. The separate ReXGlue compatibility route retains the legacy root.
+inline std::filesystem::path FlatRootUnderDocuments(
+    const std::filesystem::path& documents, uint32_t title, uint32_t type) {
+  if (documents.empty() || title != kHulkTitle || type != kSavedGame)
+    return {};
+  return documents / "SEGA" / "The Incredible Hulk";
+}
+
 // Capacity is read from the actual chosen Documents volume, including
 // redirected folders. The ABI uses uint64_t, never a synthetic HDD size.
 // No fallback to a different disk if that volume becomes unavailable.
@@ -112,6 +121,10 @@ inline SessionSaveRoot& ActiveSessionSaveRoot() {
   static SessionSaveRoot root;
   return root;
 }
+inline SessionSaveRoot& ActiveFlatSessionSaveRoot() {
+  static SessionSaveRoot root;
+  return root;
+}
 inline bool PrepareWindowsRoot(bool enabled) noexcept {
   try {
     auto& session=ActiveSessionSaveRoot();
@@ -135,6 +148,30 @@ inline bool PrepareWindowsRoot(bool enabled) noexcept {
 #endif
   } catch (...) {return false;}
 }
+inline bool PrepareFlatWindowsRoot(bool enabled) noexcept {
+  try {
+    auto& session=ActiveFlatSessionSaveRoot();
+    if(session.Configured())return session.Enabled()==enabled;
+    if(!enabled)return session.Configure(false,{});
+#ifdef _WIN32
+    PWSTR documents=nullptr;
+    const HRESULT hr=SHGetKnownFolderPath(
+        FOLDERID_Documents,KF_FLAG_DONT_VERIFY,nullptr,&documents);
+    struct FreeDocuments {PWSTR ptr;~FreeDocuments(){if(ptr)CoTaskMemFree(ptr);}} free{documents};
+    if(FAILED(hr) || !documents)return false;
+    auto root=FlatRootUnderDocuments(std::filesystem::path(documents),kHulkTitle,kSavedGame);
+    if(root.empty() || !root.is_absolute() || !QuerySaveVolume(root))return false;
+    return session.Configure(true,std::move(root));
+#else
+    return false;
+#endif
+  } catch(...) {return false;}
+}
+
+inline std::filesystem::path FlatWindowsRoot(uint32_t title,uint32_t type) {
+  return ActiveFlatSessionSaveRoot().Resolve(title,type);
+}
+
 inline std::filesystem::path WindowsRoot(uint32_t title,uint32_t type,bool enabled) {
   // The third argument is retained for existing source-pinned SDK callsites.
   // The startup selection is authoritative for ALL package/header accesses.
