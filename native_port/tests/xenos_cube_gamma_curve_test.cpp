@@ -32,11 +32,12 @@ std::vector<uint32_t> MinimalGammaTextureShader() {
   EmitSpirv(words,71u,{13u,34u,0u});               // Sampler DescriptorSet 0.
   EmitSpirv(words,71u,{13u,33u,1u});               // Sampler Binding 1.
   // Exact scalar resource name consumed by LowerOriginalCubeGamma.
-  words.push_back((4u<<16u)|5u);words.push_back(12u);
+  words.push_back((7u<<16u)|5u);words.push_back(12u);
   words.push_back(0x6b6c7548u); // "Hulk".
-  words.push_back(0x65747875u); // "utex".
-  words.push_back(0x5f643265u); // "e2d_".
-  words.push_back(0x0030735fu); // "s0\0".
+  words.push_back(0x74786554u); // "Text".
+  words.push_back(0x32657275u); // "ure2".
+  words.push_back(0x30735f44u); // "D_s0".
+  words.push_back(0u);          // NUL terminator.
   EmitSpirv(words,19u,{1u});                        // void.
   EmitSpirv(words,22u,{2u,32u});                  // float.
   EmitSpirv(words,23u,{3u,2u,2u});                // float2.
