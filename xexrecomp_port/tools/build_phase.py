@@ -154,6 +154,11 @@ def diagnostics(log):
         # Do not expose symbols or messages from generated game-derived code.
         msvc_cpp = MSVC_CPP.search(line)
         if msvc_cpp:
+            # Warnings can be numerous in DiligentCore and must never exhaust
+            # the bounded diagnostic budget before the first actionable error.
+            if "error" not in msvc_cpp["kind"].lower():
+                index += 1
+                continue
             source_path = msvc_cpp["path"].replace("\\", "/")
             components = [part.lower() for part in source_path.split("/")]
             basename = source_path.rsplit("/", 1)[-1]

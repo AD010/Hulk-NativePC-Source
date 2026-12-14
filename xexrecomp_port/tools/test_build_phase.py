@@ -65,6 +65,16 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("D:\\\\a\\\\_temp", joined)
         self.assertNotIn("sub_826432F0", joined)
 
+    def test_msvc_warnings_do_not_hide_later_host_errors(self):
+        warnings = [
+            rf"D:\\a\\Hulk\\Hulk\\diligent-core\\src\\vk\\warning{i}.cpp({i+1},4): warning C4996: deprecated"
+            for i in range(35)
+        ]
+        error = r"D:\\a\\Hulk\\Hulk\\xexrecomp_port\\src\\common\\hulk_native_eor_host.cpp(39,5): error C2065: undeclared identifier"
+        records = list(diagnostics("\\n".join(warnings + [error])))
+        self.assertTrue(any("hulk_native_eor_host.cpp:39:5: error:" in x for x in records))
+        self.assertFalse(any("warning:" in x for x in records))
+
     def test_reports_compiler_driver_errors(self):
         log = "clang++: error: unsupported option '-funknown-flag'"
         self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])
