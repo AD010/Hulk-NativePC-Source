@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.25)
 project(HulkXexNative LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    message(FATAL_ERROR "Use the pinned upstream Windows Clang/Ninja build environment.")
+if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR
+   NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    message(FATAL_ERROR
+        "Use the Windows clang-cl frontend with the MSVC STL and Windows SDK; GNU-driver clang++ is not supported.")
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)
