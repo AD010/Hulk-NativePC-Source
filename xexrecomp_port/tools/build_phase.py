@@ -257,38 +257,39 @@ def diagnostics(log):
             emit(f"Python {kind}: {message}" if message else f"Python {kind}")
         index += 1
 
-    # Ninja sometimes emits only "subcommand failed" on stderr although
-    # the useful clang-cl/LINK line is present in the private combined log.
-    # Add a small sanitized failure tail so errors remain actionable even if
-    # a compiler changes its diagnostic prefix.
-    failure_lines = []
-    seen_failure_lines = set()
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("FAILED:"):
-            target = stripped[len("FAILED:"):].strip()
-            target = re.split(r"\s+", target)[-1].replace("\\", "/").rsplit("/", 1)[-1]
-            record = f"FAILED target: {sanitize(target)}"
-        elif NINJA_FAILURE_SIGNAL.search(stripped):
-            safe = sanitize(stripped)
-            safe = re.sub(r"(?i)(?:__imp__)?sub_[0-9a-f]{8}",
-                          "<generated PPC symbol withheld>", safe)
-            if "generated" in safe.lower() or "private-codegen-probe" in safe.lower():
-                safe = re.sub(
-                    r"(?i)(?:[A-Za-z0-9_.-]+[\\/])*[A-Za-z0-9_.-]+\.(?:cpp|cc|c|h|hpp|obj)",
-                    "<generated source withheld>", safe)
-            record = f"Failure context: {safe[:360]}"
-        else:
-            continue
-        if record not in seen_failure_lines:
-            seen_failure_lines.add(record)
-            failure_lines.append(record)
-        if len(failure_lines) >= 12:
-            break
-    for record in failure_lines:
-        emit(record)
+    if not any(not item.startswith("Build tool:") for item in records):
+            # Ninja sometimes emits only "subcommand failed" on stderr although
+        # the useful clang-cl/LINK line is present in the private combined log.
+        # Add a small sanitized failure tail so errors remain actionable even if
+        # a compiler changes its diagnostic prefix.
+        failure_lines = []
+        seen_failure_lines = set()
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("FAILED:"):
+                target = stripped[len("FAILED:"):].strip()
+                target = re.split(r"\s+", target)[-1].replace("\\", "/").rsplit("/", 1)[-1]
+                record = f"FAILED target: {sanitize(target)}"
+            elif NINJA_FAILURE_SIGNAL.search(stripped):
+                safe = sanitize(stripped)
+                safe = re.sub(r"(?i)(?:__imp__)?sub_[0-9a-f]{8}",
+                              "<generated PPC symbol withheld>", safe)
+                if "generated" in safe.lower() or "private-codegen-probe" in safe.lower():
+                    safe = re.sub(
+                        r"(?i)(?:[A-Za-z0-9_.-]+[\\/])*[A-Za-z0-9_.-]+\.(?:cpp|cc|c|h|hpp|obj)",
+                        "<generated source withheld>", safe)
+                record = f"Failure context: {safe[:360]}"
+            else:
+                continue
+            if record not in seen_failure_lines:
+                seen_failure_lines.add(record)
+                failure_lines.append(record)
+            if len(failure_lines) >= 12:
+                break
+        for record in failure_lines:
+            emit(record)
 
     yield from records
 
