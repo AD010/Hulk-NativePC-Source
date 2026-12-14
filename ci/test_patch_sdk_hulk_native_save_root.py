@@ -40,6 +40,9 @@ class TestHulkNativeSaveRoot(unittest.TestCase):
         self.assertEqual(patch_runtime(installed),(installed,False))
         self.assertIn(RUNTIME_NEW,installed)
         self.assertIn("if (!config.tool_mode && !hulk::native_save::PrepareWindowsRoot(true))", installed)
+        direct_patch=(pathlib.Path(__file__).resolve().parents[1]/"xexrecomp_port/tools/patch_sdk_6534_saves.py").read_text(encoding="utf-8")
+        self.assertIn("PrepareFlatWindowsRoot(true)", direct_patch)
+        self.assertIn("ActiveFlatSessionSaveRoot()", direct_patch)
         app=(pathlib.Path(__file__).resolve().parents[1]/"native_port/src/incredible_hulk_app.h").read_text(encoding="utf-8")
         self.assertNotIn("MigrateLegacyProgressOnce(",app)
         self.assertNotIn('#include "native_pc_save_migration.h"',app)
@@ -177,6 +180,9 @@ int main() {
   assert(saved ==
     documents/"SEGA"/"The Incredible Hulk"/"NativePC"/"SavedGames");
   assert(saved.filename() == "SavedGames");
+  const auto flat=FlatRootUnderDocuments(documents,0x534507F1,1);
+  assert(flat==documents/"SEGA"/"The Incredible Hulk");
+  assert(flat.filename()=="The Incredible Hulk");
   assert(saved.string().find("B13EBABEBABEBABE")==std::string::npos);
   assert(RootUnderDocuments(documents,0x534507F2,1).empty());
   assert(RootUnderDocuments(documents,0x534507F1,2).empty());
