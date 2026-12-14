@@ -182,28 +182,28 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("GlobalMemoryStatusEx(&memory)",bridge)
         self.assertIn("host->Device()->GetAdapterInfo()",bridge)
 
-    def test_asset_root_rejects_pal_xex(self):
+    def test_asset_root_uses_pinned_usa_index_without_runtime_xex(self):
         source = (ROOT / "native_port/src/assets_locator.cpp").read_text(encoding="utf-8")
-        self.assertIn("346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0", source)
-        self.assertIn("IsUsXex(xex)", source)
+        self.assertNotIn("default.xex", source)
+        self.assertNotIn("ContainsXex", source)
+        self.assertNotIn("IsUsXex", source)
         self.assertIn("BCRYPT_SHA256_ALGORITHM", source)
         archive = (ROOT / "native_port/src/eor_archive.h").read_text()
         self.assertIn("ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d", archive)
         self.assertIn("hulk::eor::kUsaGlobalIndexSha256", source)
         self.assertIn("46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820", source)
-        # Asset discovery now receives reporting/configuration callbacks.
-        # A configured or automatically found directory must still pass
-        # the exact USA XEX guard before audit and return.
+        # Both configured and automatically discovered roots must pass the
+        # SHA-pinned USA INDEX.IND gate before audit and return.
         import re
         candidates = re.findall(
-            r"if \(ContainsXex\(candidate\)\) \{(.*?)\n    \}", source, re.S)
+            r"if \(ContainsUsaIndex\(candidate\)\) \{(.*?)\n    \}", source, re.S)
         self.assertEqual(len(candidates), 2)
         for candidate in candidates:
             self.assertIn("AuditUsIndex(candidate,services);", candidate)
             self.assertLess(candidate.index("AuditUsIndex(candidate,services);"),
                             candidate.index("return candidate;"))
-        guard = source.split("bool ContainsXex(", 1)[1].split("\n}", 1)[0]
-        self.assertIn("return IsUsXex(xex);", guard)
+        guard = source.split("bool ContainsUsaIndex(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("MatchesSha256(index, kPinnedUsaIndexSha256)", guard)
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("comdlg32 bcrypt", cmake)
 
