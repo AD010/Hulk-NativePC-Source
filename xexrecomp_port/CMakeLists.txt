@@ -300,6 +300,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
+    # add_xex_image() is supplied by the pinned upstream SDK and does not
+    # assign a language standard to its host executable. Do not rely on the
+    # directory default: the Windows STL's <concepts> requires C++20 and
+    # clang-cl otherwise parses it as C++14 (missing *_v/common_*_t traits).
+    set_target_properties(HulkXexNative PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF)
     target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
     # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
     target_sources(HulkXexNative PRIVATE ../native_port/src/eor_guest_memory.cpp)
