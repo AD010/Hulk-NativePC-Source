@@ -651,7 +651,7 @@ jobs:
 
   build:
     name: Hulk XEXRecomp - isolated runtime research build (not native_port)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'))
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
     runs-on: windows-2022
     timeout-minutes: 240
     env:
