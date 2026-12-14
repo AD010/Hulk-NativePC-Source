@@ -1,7 +1,8 @@
 #pragma once
 #include "eor_spirv_literal_string.h"
 #include <initializer_list>
-// Post-filter original RGB piecewise gamma conversion, specialized by authenticated live image slots.
+// Post-filter Xenos piecewise gamma conversion for every sampled component
+// selected by the source fetch sign state, including W/alpha.
 // The original bank remains immutable. No texture re-encoding or sRGB approximation.
 #include <bit>
 #include <cmath>
@@ -111,7 +112,10 @@ inline std::vector<uint32_t> LowerOriginalCubeGamma(std::span<const uint32_t> sr
     const uint32_t raw=next++,type=w[1],original=w[2];
     auto start=out.size();out.insert(out.end(),w.begin(),w.end());out[start+2]=raw;
     uint32_t components[4]{};
-    for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});if(c==3){components[c]=val;continue;}
+    for(unsigned c=0;c<4;++c){const uint32_t val=next++;emit(81,{fp,val,raw,c});
+      // Xenos TFETCH TextureSign is per component. Xenia's source-verified
+      // translator applies PWL to every used component, including W/alpha;
+      // preserving encoded alpha here changes particle and decal coverage.
       uint32_t clamp=next++;emit(12,{fp,clamp,glsl,43,val,zero,one});
       const auto x=binary(133,fp,clamp,c255);
       // Xenos selects the higher segment at the exact 64/96/192 byte
