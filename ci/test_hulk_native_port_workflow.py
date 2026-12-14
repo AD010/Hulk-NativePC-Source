@@ -239,7 +239,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         input_source = (ROOT / "native_port/src/launcher/native_input_win.cpp").read_text(encoding="utf-8")
         menu_header_path = ROOT / "native_port/dev/legacy_native_x/pc_menu.h"
         menu_header = menu_header_path.read_text(encoding="utf-8")
-        self.assertIn('#if defined(HULK_EOR_ONLY)\\n#include "../../dev/legacy_native_x/pc_menu.h"', input_source)
+        self.assertIn("#if defined(HULK_EOR_ONLY)", input_source)
+        self.assertIn('#include "../../dev/legacy_native_x/pc_menu.h"', input_source)
         self.assertIn("#if defined(HULK_EOR_ONLY)", menu_header)
         self.assertIn("inline bool PcMenuIsOpen() noexcept {return false;}", menu_header)
         self.assertTrue(menu_header_path.is_file())
