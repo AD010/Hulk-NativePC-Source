@@ -4,7 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
+import package_runtime
 from package_runtime import package
 
 
@@ -14,6 +16,18 @@ class PackageTests(unittest.TestCase):
             root = Path(td)
             build, crt, project = (root / n for n in ('build', 'crt', 'project'))
             output = root / 'nativepc-runtime.zip'
+            eor_source = root / 'eor_source'
+            eor_source.mkdir()
+            source_payloads = {name: ('bank-' + name).encode() for name in (
+                'hulk_shader_bank.bin', 'HEORMAT2.bin', 'HEORREF1.bin',
+                'HEORSMP1.bin', 'HEORVRT1.bin', 'HEORCND1.bin', 'HEORPCU1.bin')}
+            for name, payload in source_payloads.items():
+                (eor_source / name).write_bytes(payload)
+            source_inventory = {name: (len(payload), hashlib.sha256(payload).hexdigest())
+                                for name, payload in source_payloads.items()}
+            patcher = patch.dict(package_runtime.EOR_SOURCE_FILES, source_inventory, clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
             def put(base, names):
                 for name in names.split():
@@ -46,10 +60,11 @@ class PackageTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertNotIn('HulkXexNative.dll', names)
                 self.assertNotIn('rexgpu-xenos.dll', names)
+                self.assertTrue(all(('eor_source/' + name) in names for name in source_payloads))
                 self.assertFalse(any(n.startswith(('generated/', 'compiler/', 'assets/default')) for n in names))
                 manifest = json.loads(archive.read('NATIVEPC-MANIFEST.json'))
                 self.assertEqual(manifest['revision'], 'a' * 40)
-                self.assertIn('single-executable USA 6534 static PPC runtime candidate', manifest['status'])
+                self.assertIn('linked EoR Vulkan host', manifest['status'])
                 for name, digest in manifest['sha256'].items():
                     self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
                 self.assertEqual(names, set(manifest['sha256']) | {'assets/', 'NATIVEPC-MANIFEST.json'})
