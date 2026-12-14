@@ -3816,9 +3816,13 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
               // to snapshot its real texture without inventing an archive
               // hash or relying on one of three unrelated geometry wrappers.
               const bool engine_indexed=HasVerifiedOriginalEngineIndexedGeometry(draw);
-              if((kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified ||
-                  engine_indexed || live_texture_header_verified) &&
-                 runtime_object && !witness.asset &&
+              // Keep the capture admission proof explicit. Every route below
+              // is independently authenticated; do not make the runtime-pixel
+              // failure report depend only on the ERTexture-header route.
+              const bool capture_authorized=
+                  kind==Kind::EndVertices || frontend_quad || raw_wrapper_verified ||
+                  engine_indexed || live_texture_header_verified;
+              if(capture_authorized && runtime_object && !witness.asset &&
                  !draw.original_pixel_texture_keys[slot] &&
                  !has_native_resolve && valid_fetch) {
                 static RuntimePixelFrameCache images;
@@ -3837,18 +3841,21 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                           },std::min<size_t>(16u<<20,reads.Remaining()),&decoded,&failure);
                       const bool decoded_image=bool(image);
                       auto admitted=images.Adopt(std::move(image));
-                      if(live_texture_header_verified && !admitted) {
+                      if(capture_authorized && !admitted) {
                         static thread_local uint64_t last_failure_key=0;
                         uint64_t key=0xcbf29ce484222325ull;
                         const auto mix=[&](uint32_t word) {
                           for(unsigned b=0;b<4;++b)
                             key=(key^uint8_t(word>>(b*8u)))*0x100000001b3ull;
                         };
-                        mix(object);for(const auto word:fetch)mix(word);
+                        mix(object);mix(draw.lr);mix(slot);
+                        for(const auto word:fetch)mix(word);
                         if(key!=last_failure_key) {
-                          REXLOG_WARN("[HULK/EOR-RUNTIME-TEXTURE] Draw={} LR=0x{:08X} slot={} object=0x{:08X} capture={} fetch={:08X}/{:08X}/{:08X}/{:08X}/{:08X}/{:08X}",
+                          REXLOG_WARN("[HULK/EOR-RUNTIME-TEXTURE] Draw={} LR=0x{:08X} slot={} object=0x{:08X} capture={} authorized={} header={} engine_indexed={} raw_wrapper={} frontend_quad={} immediate={} fetch={:08X}/{:08X}/{:08X}/{:08X}/{:08X}/{:08X}",
                               g_collector.NextDrawOrdinal(),draw.lr,slot,object,
                               decoded_image? "frame-cache-budget" : RuntimePixelCaptureFailureName(failure),
+                              capture_authorized,live_texture_header_verified,engine_indexed,
+                              raw_wrapper_verified,frontend_quad,kind==Kind::EndVertices,
                               fetch[0],fetch[1],fetch[2],fetch[3],fetch[4],fetch[5]);
                           last_failure_key=key;
                         }
