@@ -38,10 +38,10 @@ class PackageTests(unittest.TestCase):
             ):
                 put(build, sidecar)
                 with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
-                    package(build, crt, project, output, 'a' * 40)
+                    package(build, crt, project, output, 'a' * 40, eor_source)
                 (build / sidecar).unlink()
 
-            package(build, crt, project, output, 'a' * 40)
+            package(build, crt, project, output, 'a' * 40, eor_source)
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
                 self.assertNotIn('HulkXexNative.dll', names)
@@ -57,11 +57,11 @@ class PackageTests(unittest.TestCase):
             original = output.read_bytes()
             put(build, 'avcodec-99.dll')
             with self.assertRaisesRegex(ValueError, 'exactly one avcodec'):
-                package(build, crt, project, output, 'a' * 40)
+                package(build, crt, project, output, 'a' * 40, eor_source)
             (build / 'avcodec-99.dll').unlink()
             (crt / 'vcruntime140_1.dll').unlink()
             with self.assertRaises(ValueError):
-                package(build, crt, project, output, 'a' * 40)
+                package(build, crt, project, output, 'a' * 40, eor_source)
             self.assertEqual(original, output.read_bytes())
             with self.assertRaises(ValueError):
                 package(build, crt, project, output, 'main', eor_source)
