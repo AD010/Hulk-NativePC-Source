@@ -312,6 +312,15 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
+    # The pinned SDK's host tools and Win32 runtime use TOML++ parse_error
+    # and C++ try/catch. clang-cl defaults to exceptions disabled unless
+    # /EHsc is explicit. Keep this local to host/tool targets: generated PPC
+    # code remains built with the upstream guest flags.
+    if(MSVC)
+        target_compile_options(xex_symbols PRIVATE /EHsc)
+        target_compile_options(xex_recomp PRIVATE /EHsc)
+        target_compile_options(HulkXexNative PRIVATE /EHsc)
+    endif()
     # add_xex_image() is supplied by the pinned upstream SDK and does not
     # assign a language standard to its host executable. Do not rely on the
     # directory default: the Windows STL's <concepts> requires C++20 and
