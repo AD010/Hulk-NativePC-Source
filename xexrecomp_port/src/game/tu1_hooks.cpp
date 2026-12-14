@@ -338,6 +338,7 @@ void ObserveDirectEorShaderPass(PPCContext& ctx,uint8_t* base) noexcept {
     if(!context || !state)return;
 
     g_source_pass_history.Remember(base,context,state,ReadOriginalEorGuest);
+    g_last_source_pass={base,context,state};
     g_source_material_history.Invalidate(base,context);
     if(!g_source_shader_method_depth || g_source_shader_rejected_nesting)return;
     g_applied_item_material={};
