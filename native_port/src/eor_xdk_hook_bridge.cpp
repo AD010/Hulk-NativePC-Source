@@ -266,11 +266,6 @@ OriginalGuestBufferSnapshots g_original_glyph_buffers{8u<<20,CompareGuestBytes};
 // the SAME generated PPC thread. A fixed TLS stack retains the source
 // method scope without allocations, guest writes or global frame races.
 // The genuine engine shader vtable identity is verified before push.
-// Keep the actual last pass/descriptor setter arguments independently of
-// the optional virtual-method scope. AOT can call the inline font wrapper
-// outside that scope. Re-read all source records at the actual Draw.
-struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
-thread_local ObservedFontPass g_last_source_pass{};
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 OriginalRetainedTextureHistory g_retained_texture_bindings; // guarded by g_mutex
 }
