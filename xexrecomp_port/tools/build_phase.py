@@ -52,8 +52,9 @@ MSVC_CPP = re.compile(
     r"(?P<kind>fatal error|error|warning)(?:\s+[A-Z]+\d+)?\s*:\s*(?P<msg>.*)$"
 )
 DRIVER_ERROR = re.compile(
-    r"(?i)^\s*(?P<tool>clang(?:\+\+|-cl)?|lld-link|link|ninja|cmake)(?:\.exe)?"
-    r":\s*(?:fatal )?error:\s*(?P<message>.*)$"
+    r"(?i)^\s*(?P<tool>clang(?:\+\+|-cl)?|lld-link|ld\.lld|ld|link|lib|llvm-lib|llvm-ar|"
+    r"ninja|cmake)(?:\.exe)?\s*:\s*(?P<kind>fatal error|error)"
+    r"(?:\s+(?P<code>[A-Z]+\d+))?\s*:\s*(?P<message>.*)$"
 )
 BUILD_TOOL_FAILURE = re.compile(
     r"(?i)^\s*(?:ninja|cmake)(?:\.exe)?:\s*"
@@ -169,7 +170,16 @@ def diagnostics(log):
 
         driver = DRIVER_ERROR.match(line)
         if driver:
-            emit(f'{driver["tool"]}: error: {sanitize(driver["message"])}')
+            code = f' {driver["code"]}' if driver["code"] else ""
+            message = sanitize(driver["message"])
+            # Link diagnostics may contain generated PPC override identifiers;
+            # keep the actionable linker code but never publish guest symbols.
+            message = re.sub(
+                r"(?i)(?:__imp__)?sub_[0-9a-f]{8}",
+                "<generated PPC symbol withheld>",
+                message,
+            )
+            emit(f'{driver["tool"]}: {driver["kind"]}{code}: {message}')
             index += 1
             continue
 
