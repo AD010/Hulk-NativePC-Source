@@ -31,6 +31,10 @@ on:
       - 'native_port/incredible_hulk.toml'
       - 'ci/private_compiler_cache.py'
       - 'ci/private_codegen_cache.py'
+      - 'xexrecomp_port/CMakeLists.txt'
+      - 'xexrecomp_port/config/game.toml'
+      - 'xexrecomp_port/src/game/tu1_hooks.cpp'
+      - 'xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py'
 
   workflow_dispatch:
     inputs:
@@ -150,6 +154,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC menu regression failed.' }
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
+          python xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX USA EoR source-owner scope regression failed.' }
           $startupTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_startup_test.cpp'
           $startupHostSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_win32_startup.cpp'
           $startupTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-startup-test.exe'
@@ -632,7 +638,7 @@ jobs:
 
   build:
     name: Hulk XEXRecomp - isolated runtime research build (not native_port)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[xexrecomp]')))
     runs-on: windows-2022
     timeout-minutes: 240
     env:
@@ -665,6 +671,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private-log diagnostic redaction regression failed.' }
           python xexrecomp_port/tools/test_patch_sdk_static_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp static builtin dispatch patch regression failed.' }
+          python xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEX USA EoR source-owner scope regression failed.' }
       - name: Configure MSVC and clang-cl
         uses: ilammy/msvc-dev-cmd@v1
         with:
