@@ -9,7 +9,11 @@
 #include "native_pc_bindings.h"
 #include "native_pc_options_store.h"
 #include "native_camera_direct.h"
+#if defined(HULK_EOR_ONLY)
+#include "../../dev/legacy_native_x/pc_menu.h"
+#else
 #include "pc_menu.h"
+#endif
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <atomic>
