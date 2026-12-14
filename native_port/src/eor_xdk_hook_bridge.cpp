@@ -2366,6 +2366,18 @@ void ForgetOriginalEorTextureDestruction(uint32_t asset,uint8_t* base) noexcept 
   g_original_texture_owners.ForgetDestroyedAsset(asset,base);
 }
 
+void ObserveOriginalParticleTextureOwners(uint32_t particle_data,uint8_t* base) noexcept {
+  if(!CaptureEnabled() || !base || !particle_data)return;
+  // Particle2 does not use the ordinary item material row. Its original
+  // setter may publish or rebind ERTexture -> wrapper -> XDK during
+  // call-through, so the generated hook invokes this at both boundaries.
+  // The bounded owner cache deduplicates identical witnesses and every
+  // later Draw revalidates the active wrapper/hash against its live slot.
+  std::lock_guard lock(g_mutex);
+  RememberOriginalParticleTextureOwners(particle_data,g_original_texture_owners,
+                                        ReadGuest,base);
+}
+
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept {
@@ -2392,12 +2404,6 @@ void ObserveOriginalEorMaterialDescriptor(
     std::lock_guard lock(g_mutex);
     for(const auto asset:candidates->assets)
       if(asset)RememberOriginalTextureAsset(asset,g_original_texture_owners,ReadGuest,original_guest_base);
-    return;
-  }
-  if(original_method_guest==0x82640930u) {
-    std::lock_guard lock(g_mutex);
-    RememberOriginalParticleTextureOwners(original_ctx.r4.u32,
-        g_original_texture_owners,ReadGuest,original_guest_base);
     return;
   }
   if(original_method_guest!=0x825F8A50u)return;
