@@ -54,6 +54,22 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         log = "clang++: error: unsupported option '-funknown-flag'"
         self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])
 
+    def test_reports_clang_cl_windows_style_host_errors(self):
+        log = r"D:\a\Hulk\Hulk\xexrecomp_port\src\game\tu1_hooks.cpp(1771,28): error: no member named 'Remember' in 'OriginalObservedPassHistory'"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("tu1_hooks.cpp:1771:28: error:", records[0])
+        self.assertIn("no member named", records[0])
+        self.assertNotIn("D:\\a\\Hulk", records[0])
+
+    def test_hides_generated_windows_style_host_error_symbols(self):
+        log = r"D:\a\Hulk\Hulk\generated\game\ppc_recomp.9.cpp(401,7): error C2065: 'private_xex_symbol' undeclared identifier"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("Generated/private game-code compile failure: ppc_recomp.9.cpp:401:7", records[0])
+        self.assertNotIn("private_xex_symbol", records[0])
+
+
     def test_reports_safe_python_exception_summary(self):
         log = (
             "Traceback (most recent call last):\n"
