@@ -35,6 +35,7 @@
 #include "eor_original_fog.h"
 #include "eor_original_city_lod.h"
 #include "eor_usa_material_textures.h"
+#include "eor_xdk_source_scope_state.h"
 #include "eor_original_pixel_group_owners.h"
 #include "eor_material_sampled_archive_keys.h"
 #include "eor_live_pass_selector.h"
@@ -265,12 +266,6 @@ OriginalGuestBufferSnapshots g_original_glyph_buffers{8u<<20,CompareGuestBytes};
 // the SAME generated PPC thread. A fixed TLS stack retains the source
 // method scope without allocations, guest writes or global frame races.
 // The genuine engine shader vtable identity is verified before push.
-thread_local std::array<OriginalEorShaderMethodAtDraw,16>
-    g_source_shader_method_stack{};
-thread_local uint8_t g_source_shader_method_depth=0;
-thread_local uint32_t g_source_shader_rejected_nesting=0;
-// A nested shader or completed render item may change device bindings.
-thread_local UsaAppliedMaterial g_applied_item_material{};
 thread_local std::optional<native::EngineGeometryEntry> g_engine_geometry_entry;
 thread_local uint8_t* g_engine_geometry_base=nullptr;
 // Keep the actual last pass/descriptor setter arguments independently of
@@ -278,8 +273,6 @@ thread_local uint8_t* g_engine_geometry_base=nullptr;
 // outside that scope. Re-read all source records at the actual Draw.
 struct ObservedFontPass {uint8_t* base=nullptr;uint32_t context=0,state=0;};
 thread_local ObservedFontPass g_last_source_pass{};
-thread_local OriginalObservedPassHistory g_source_pass_history;
-thread_local OriginalObservedMaterialHistory g_source_material_history;
 OriginalTextureOwnerCache g_original_texture_owners; // guarded by g_mutex
 OriginalRetainedTextureHistory g_retained_texture_bindings; // guarded by g_mutex
 }
