@@ -51,6 +51,8 @@ namespace dispatch {
 #ifdef _WIN32
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
+    HMODULE m = LoadLibraryW(dll.c_str());
+    if (!m) return false;
     g_mappings = reinterpret_cast<const PPCFuncMapping*>(GetProcAddress(m, "PPCFuncMappings"));
     g_import_list = reinterpret_cast<const PPCImport*>(GetProcAddress(m, "PPCImports"));
     auto* lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeBase"));
