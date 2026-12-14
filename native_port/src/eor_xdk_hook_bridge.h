@@ -113,6 +113,10 @@ void ForgetOriginalEorTextureDestruction(uint32_t asset,uint8_t* base) noexcept;
 void ObserveOriginalEorMaterialDescriptor(
     uint32_t original_method_guest,const PPCContext& original_ctx,
     uint8_t* original_guest_base) noexcept;
+// Particle2's original setter can publish/rebind its ERTexture during call-through.
+// Observe the same source-owned EParticleShaderData2 before and after the call;
+// the Draw still has to revalidate the exact live XDK object and archive hash.
+void ObserveOriginalParticleTextureOwners(uint32_t particle_data,uint8_t* base) noexcept;
 // RAII, read-only source EoR engine shader-method parent capture. The
 // ORIGINAL USA method is always called through unchanged; this observes
 // only r3/vtable and r4..r7 at entry so inner XDK Draws can retain their
