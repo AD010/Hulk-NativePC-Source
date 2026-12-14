@@ -202,6 +202,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", text)
         # Other release candidates must remain manual-only.
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", text)
+        xex_job = text.split("  xbox_nativepc:", 1)[1].split("\n  pc2008_asi:", 1)[0]
+        self.assertNotIn("github.event_name == 'push'", xex_job)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
 
