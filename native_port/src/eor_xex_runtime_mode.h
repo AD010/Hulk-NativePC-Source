@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <mutex>
 
+#include "xex_guest_runtime_api.h"
+
 namespace hulk::eor::xdk::xex_runtime {
 
 // The presence of the XEX host-service table is the explicit ownership
@@ -48,13 +50,27 @@ inline void DeactivateDirectEor() noexcept {
 // capture. Unsupported or failed calls must not silently take ownership of
 // the whole renderer; restore the exact prior mode, not just an active bit.
 template<class Capture>
-auto RunDirectEorSourceCapture(Capture&& capture) {
-    std::lock_guard<std::recursive_mutex> lock(g_mode_mutex);
-    const uint32_t previous=GetMode();
-    ActivateDirectEor();
-    const auto result=capture();
-    if(result!=0)SetMode(previous);
-    return result;
+int32_t RunDirectEorSourceCapture(Capture&& capture) noexcept {
+    try {
+        // Keep the lock held while rolling back an exception. Releasing it
+        // before restoring the prior mode would let a concurrent guest call
+        // observe a failed capture's temporary renderer ownership.
+        std::lock_guard<std::recursive_mutex> lock(g_mode_mutex);
+        const uint32_t previous=GetMode();
+        ActivateDirectEor();
+        try {
+            const int32_t result=capture();
+            if(result!=HULK_XEX_BRIDGE_OK)SetMode(previous);
+            return result;
+        } catch(...) {
+            SetMode(previous);
+            return HULK_XEX_BRIDGE_EXCEPTION;
+        }
+    } catch(...) {
+        // Failure to acquire the host ownership lock cannot have changed
+        // the active renderer mode.
+        return HULK_XEX_BRIDGE_EXCEPTION;
+    }
 }
 
 } // namespace hulk::eor::xdk::xex_runtime
