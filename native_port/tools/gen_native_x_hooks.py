@@ -218,13 +218,13 @@ SOURCE_EOR_HAVOK_STEP_METHODS = {"82508F60", "82509C18"}
 SOURCE_EOR_HAVOK_CATCHUP_METHODS = SOURCE_EOR_HAVOK_FLOOR
 # 0x825F8A50 is original Decal item-material setter, independently verified
 # from PPC bl 0x82642CB0 and its native shader context ABI.
-SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"} | SOURCE_EOR_PARTICLE_TEXTURE_METHODS | SOURCE_EOR_PIXEL_GROUP_METHODS
+SOURCE_EOR_MATERIAL_METHODS = {"825F8A50"} | SOURCE_EOR_PIXEL_GROUP_METHODS
 # True original 92-byte per-pass EoR dual-stage source resolver.
 SOURCE_EOR_PASS_METHODS = {"825F84C0"}
 if len(sys.argv) >= 5 and (set(mandatory) &
                             (SOURCE_INLINE_END | SOURCE_EOR_FONT_WRAPPER | SOURCE_EOR_SHADER_METHODS | SOURCE_EOR_PC_MENU_EVENTS |
                              SOURCE_EOR_VM_METHODS | SOURCE_EOR_VM_DISPATCH | SOURCE_EOR_CAMERA_SPEED | SOURCE_EOR_CAMERA_OPTION_METHODS | SOURCE_EOR_CAMERA_GETTERS | SOURCE_EOR_SUBTITLE_GETTER | SOURCE_EOR_AUDIO_MENU_METHODS |
-                             SOURCE_EOR_HAVOK_STEP_METHODS | SOURCE_EOR_HAVOK_CATCHUP_METHODS | SOURCE_EOR_MATERIAL_METHODS |
+                             SOURCE_EOR_HAVOK_STEP_METHODS | SOURCE_EOR_HAVOK_CATCHUP_METHODS | SOURCE_EOR_MATERIAL_METHODS | SOURCE_EOR_PARTICLE_TEXTURE_METHODS |
                              SOURCE_EOR_PASS_METHODS |
                              SOURCE_EOR_RENDER_ITEM_METHODS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS | SOURCE_EOR_FMOD_UPDATE | SOURCE_EOR_FOG_RENDER | SOURCE_EOR_CITY_LOD_FALLBACK | SOURCE_EOR_SAVE_CRC | SOURCE_EOR_TEXTURE_LIFECYCLE | SOURCE_EOR_TEXTURE_RELOCATION | SOURCE_EOR_TEXTURE_DESTRUCTION)):
     raise SystemExit("Original EoR shader/VM method incorrectly declared an XDK profile entry")
@@ -407,6 +407,19 @@ h += r"""
     REX_HOOK_RAW(sub_##addr) { \
         ::hulk::eor::xdk::ApplyOriginalHavokCatchup(ctx,base); \
         __imp__sub_##addr(ctx,base); \
+    }
+"""
+# Original Particle2 parameter preparation publishes no material-row witness.
+# Preserve r4, observe the exact EParticleShaderData2 before and after the
+# authentic body, and never alter its PPC context or duplicate the call.
+h += r"""
+#define HULK_EOR_PARTICLE_TEXTURE_HOOK(addr) \
+    REX_EXTERN(__imp__sub_##addr); \
+    REX_HOOK_RAW(sub_##addr) { \
+        const auto particle_data=ctx.r4.u32; \
+        ::hulk::eor::xdk::ObserveOriginalParticleTextureOwners(particle_data,base); \
+        __imp__sub_##addr(ctx,base); \
+        ::hulk::eor::xdk::ObserveOriginalParticleTextureOwners(particle_data,base); \
     }
 """
 # Original item-material descriptor setter: observe this source PPC method
@@ -623,6 +636,8 @@ generated = h + '\n'.join(
           if addr in (SOURCE_EOR_RENDER_ITEM_METHODS | SOURCE_EOR_ACTUAL_ITEM_DRAW_METHODS)
           else ('HULK_EOR_SHADER_PASS_TRACE_HOOK('+addr+')'
                 if addr in SOURCE_EOR_PASS_METHODS
+          else ('HULK_EOR_PARTICLE_TEXTURE_HOOK('+addr+')'
+                if addr in SOURCE_EOR_PARTICLE_TEXTURE_METHODS
           else ('HULK_EOR_MATERIAL_TRACE_HOOK('+addr+')'
                 if addr in SOURCE_EOR_MATERIAL_METHODS
                 else ('HULK_EOR_SHADER_TRACE_HOOK('+addr+')'
