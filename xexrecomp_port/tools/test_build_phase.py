@@ -71,7 +71,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
             for i in range(35)
         ]
         error = r"D:\\a\\Hulk\\Hulk\\xexrecomp_port\\src\\common\\hulk_native_eor_host.cpp(39,5): error C2065: undeclared identifier"
-        records = list(diagnostics("\\n".join(warnings + [error])))
+        records = list(diagnostics("\n".join(warnings + [error])))
         self.assertTrue(any("hulk_native_eor_host.cpp:39:5: error:" in x for x in records))
         self.assertFalse(any("warning:" in x for x in records))
 
