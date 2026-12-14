@@ -9,15 +9,19 @@ MIT copyright notices in the repository root and this directory.
 ## Canonical build and delivery
 
 - **Single GitHub Actions workflow:** `.github/workflows/hulk-free-windows.yml`
-  (relative to the repository root). **Manual dispatch only**; source
-  pushes, pull requests and schedules cannot trigger a build. There is no
-  temporary one-shot push exception. Windows x64 Release only.
-- **Build on Windows:** `BUILD_WINDOWS.cmd -GameRoot "X:\path\to\owned\game" -NativeXLink`
+  (relative to the repository root). It runs on filtered pushes to `main`
+  affecting NativePC build/renderer/packaging paths and also supports manual
+  dispatch. Unrelated XEXRecomp and PC 2008 ASI changes do not trigger the
+  NativePC job. Windows x64 Release only.
+- **Build on Windows:** `BUILD_WINDOWS.cmd -GameRoot "X:\path\to\owned\game" -EorNative -Avx2`
   from this directory. Visual Studio C++/LLVM, CMake/CTest (3.25+), Ninja,
-  Git, Python 3.11+ and the exact SHA-pinned USA XEX are required. The
-  Vulkan test build still uses transitional runtime libraries; it does
-  not prove independent GPU output. Local PPC entry seeding now runs
-  before SDK compilation, just as in CI.
+  Git and Python 3.11+ are required. The authenticated USA XEX is a temporary
+  PPC code-generation input; it is removed from the staged game data before
+  packaging. The final game tree is identified by the pinned USA global
+  `INDEX.IND`, and rejects XEX/XBE/ISO/XISO payloads. EoR-only Vulkan does
+  not link or ship `rexgpu-xenos.dll`; `rexruntime.dll` remains temporarily
+  for translated guest CPU execution, not graphics. A successful build or
+  ZIP audit does not prove correct live game pixels.
 - **Private outputs:** CI consumes owner-only inputs from `AD010/hulk-cloud`.
   Tested-for-packaging, versioned ZIP assets are delivered back to its
   private release; this public repository contains no game executable.
@@ -26,10 +30,14 @@ MIT copyright notices in the repository root and this directory.
 ## Current status and engineering references
 
 Use [Actions](https://github.com/AD010/Hulk-NativePC-Source/actions) for the
-actual current Windows build result. Do not infer gameplay from a successful
-compile or packaging test. The independent renderer, original menu, PC input,
-display, physics, audio, saves and final runtime independence must pass their
-own integration and gameplay gates.
+actual current Windows build result. The EoR-only application path owns
+presentation through the native Win32/Vulkan host and excludes the Xenos GPU
+plugin from its link and release inventory. The guest CPU side still uses the
+transitional ReX runtime; the complete ReX-free XEXRecomp migration is not yet
+certified. Original game pixels, the full render-target/depth/stencil/resolve
+path, menu, PC input, display/DPI, physics, audio and saves still require live
+integration and gameplay verification. Do not infer those results from a
+successful compile or package audit.
 
 Start with these documents:
 
@@ -163,17 +171,11 @@ from these source changes. No Actions release was launched in this step.
   *not* 90 individual game builds. Do not merge unrelated GPU state hooks into
   one massive file or delete a module until all imports, the dispatcher,
   regression checks and pinned-source compatibility have been migrated.
-- The last repeated Windows CI attempts **failed**. Build #44065859493
-  passed the original TexStreams regression and stopped with a model archive
-  linker error: missing implementations for original surface materials and
-  native indexed meshes. Its test link command now includes those real source
-  files, but has **not** been rerun. No new ZIP or visual improvement is
-  claimed.
-- Before any next Release: run source-only Python checks, test *all* relevant
-  EoR C++ modules with `/W4 /WX` and their complete link dependencies,
-  verify pinned USA XEX/private input constraints, and only then run one
-  manually approved Windows Release. Successful compilation alone does not
-  demonstrate correct game pixels; live gameplay/RenderDoc remains mandatory.
+- Historical build failures and linker diagnostics retained below this heading
+  are regression evidence, not a statement about the current HEAD. Check the
+  exact commit and conclusion in Actions before describing a build as passed.
+  A successful Windows compile/package still does not establish correct game
+  pixels; live gameplay and RenderDoc validation remain required.
 
 ### Optional native FMOD Ex host playback check
 
@@ -181,4 +183,4 @@ The optional `hulk_fmod_ex_probe` target uses a locally supplied matching legacy
 
 ### Native host archive layout
 
-The native graphics, streamed model and audio loaders share a portable archive location resolver. A self-contained original-source archive set under `Data` (or `Assets`) is now considered before legacy `DATA/XENON` layouts. Localized index/project subdirectories can share their own parent archives; detached root indices retain legacy discovery. The existing pinned USA index and archive readers remain in force. The native FMOD loader requires both the project and wave archive before adopting a source. This does not rename or convert any game assets, alter the guest VFS or remove the XEX. The existing native save root remains under Documents/SEGA/The Incredible Hulk/NativePC/SavedGames, with retail HULK.sav separate. Portable layout tests passed on GCC and Clang; Windows integration is not compiled or exercised.
+The native graphics, streamed model and audio loaders share a portable archive location resolver. A self-contained original-source archive set under `Data` (or `Assets`) is now considered before legacy `DATA/XENON` layouts. Localized index/project subdirectories can share their own parent archives; detached root indices retain legacy discovery. The existing pinned USA index and archive readers remain in force. The native FMOD loader requires both the project and wave archive before adopting a source. Runtime discovery uses the pinned USA `INDEX.IND`; the final `game/` payload excludes `default.xex`, other XEX/XBE files and Xbox disc images. The USA XEX is used only as a checked build-time PPC code-generation input and is removed before packaging. This does not yet remove the transitional guest CPU runtime (`rexruntime.dll`) or complete the XEXRecomp migration. The existing native save root remains under Documents/SEGA/The Incredible Hulk/NativePC/SavedGames, with retail HULK.sav separate. Portable layout tests passed on GCC and Clang; Windows integration is not compiled or exercised.
