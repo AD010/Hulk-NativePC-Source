@@ -407,7 +407,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
   auto* vertex=shaders.GetOrCreate(bank,pass.original_vertex_shader_sha256,aot::Stage::Vertex,0,false,false,
       implicit_sample?*mode:Depth20e4Mode::None);
   auto* pixel=shaders.GetOrCreate(bank,pass.original_pixel_shader_sha256,aot::Stage::Pixel,
-      pass.original_xbox_cube_gamma_mask,pass.original_rect_list,
+      pass.original_xenos_gamma_component_mask,pass.original_rect_list,
       pass.original_rect_perspective_disabled,*mode,pass.original_render_target_gamma_mask);
   if(!vertex || !pixel)
     throw std::logic_error("Original EoR Vulkan shader module missing");

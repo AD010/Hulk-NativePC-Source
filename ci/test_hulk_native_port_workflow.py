@@ -187,6 +187,30 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 
+    def test_xenos_gamma_component_mask_reaches_every_production_pso_callsite(self):
+        source_root = ROOT / "native_port" / "src"
+        stale = ("original_xbox_cube_gamma_mask", "xbox_cube_gamma_mask")
+        offenders = []
+        for path in source_root.rglob("*"):
+            if path.suffix not in (".h", ".hpp", ".cpp", ".cc"):
+                continue
+            content = path.read_text(encoding="utf-8")
+            if any(symbol in content for symbol in stale):
+                offenders.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(offenders, [], "stale 16-bit gamma mask identifiers remain: " + ", ".join(offenders))
+
+        pipeline = (source_root / "eor_diligent_original_pipeline.cpp").read_text(encoding="utf-8")
+        pass_header = (source_root / "eor_diligent_original_pipeline.h").read_text(encoding="utf-8")
+        shader_header = (source_root / "eor_diligent_spirv_shaders.h").read_text(encoding="utf-8")
+        shader_impl = (source_root / "eor_diligent_spirv_shaders.cpp").read_text(encoding="utf-8")
+        lowerer = (source_root / "eor_spirv_cube_gamma.h").read_text(encoding="utf-8")
+        self.assertIn("pass.original_xenos_gamma_component_mask,pass.original_rect_list", pipeline)
+        self.assertIn("uint64_t original_xenos_gamma_component_mask=0", pass_header)
+        self.assertIn("uint64_t xenos_gamma_component_mask=0", shader_header)
+        self.assertIn("std::tuple<aot::Digest,aot::Stage,uint64_t", shader_impl)
+        self.assertIn("uint64_t gamma_components_per_slot", lowerer)
+        self.assertIn("handled!=gamma_components_per_slot", lowerer)
+
     def test_renderer_changes_get_a_bounded_native_port_push_gate(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
