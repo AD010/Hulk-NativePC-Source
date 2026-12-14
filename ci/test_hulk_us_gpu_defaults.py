@@ -119,7 +119,8 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("HULK/SCENE-RESOLVE-CALLER-6534", source)
         self.assertIn("v!=0x8263BF50u", source)
         self.assertEqual(config["hulk_city_lod_multiplier"], 5.0)
-        self.assertEqual(config["hulk_original_fog_distance_multiplier"], 2)
+        self.assertEqual(config["hulk_original_fog_distance_multiplier"], 1)
+        self.assertIs(config["hulk_original_havok_catchup"], False)
         self.assertNotIn("hulk_world_stream_trace", config)
         # Source verification and trace are developer-only: they execute
         # extra per-frame GPU/CPU observer work in the user's retail build.
