@@ -22,7 +22,7 @@ vulkan_allow_present_mode_fifo_relaxed = false
 vsync = false
 vblank_follows_display = false
 hulk_guest_swap_fps_cap = 0
-hulk_original_havok_catchup = true
+hulk_original_havok_catchup = false
 ignore_thread_affinities = true
 ignore_thread_priorities = true
 user_country = 103
@@ -42,8 +42,9 @@ hulk_eor_spatial_aa = false
 hulk_city_far_plane = 10000.0
 hulk_city_zone_buffer = 750.0
 hulk_city_lod_multiplier = 5.0
-# Original atmosphere FogNear/FogFar copies only; this does not load geometry.
-hulk_original_fog_distance_multiplier = 2
+# Preserve the original USA atmosphere and the original 60 Hz Havok scheduler.
+# Experimental temporary fog scaling/catch-up stay disabled in the retail baseline.
+hulk_original_fog_distance_multiplier = 1
 hulk_native_pc_saves = true
 hulk_bind_back = "F"
 hulk_bind_secondary = "MouseRight"
