@@ -1,18 +1,17 @@
 import unittest
-from hulk_release_inventory import runtime_files, check_inventory, LEGACY_GPU
+from hulk_release_inventory import runtime_files, check_inventory, LEGACY_GPU, BASE_FILES
 
 
 class InventoryTests(unittest.TestCase):
     def test_explicit_runtime_modes(self):
         ordinary = runtime_files()
         embedded = runtime_files(True)
-        self.assertEqual(ordinary - embedded, {LEGACY_GPU})
+        self.assertEqual(ordinary, set(BASE_FILES))
+        self.assertEqual(embedded, ordinary)
         self.assertEqual(check_inventory(ordinary, ordinary), ordinary)
         self.assertEqual(check_inventory(embedded, embedded), embedded)
-        with self.assertRaises(ValueError):
-            check_inventory(ordinary, embedded)
-        with self.assertRaises(ValueError):
-            check_inventory(embedded, ordinary)
+        with self.assertRaisesRegex(ValueError, LEGACY_GPU):
+            check_inventory(ordinary | {LEGACY_GPU}, ordinary)
 
     def test_no_wildcard_runtime_dlls(self):
         for embedded in (False, True):

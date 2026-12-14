@@ -202,6 +202,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("rexglue_setup_target", standalone)
         self.assertIn("hulk_configure_diligent_cpu_isa()", standalone)
 
+    def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
+        inventory = (ROOT / "ci" / "hulk_release_inventory.py").read_text(encoding="utf-8")
+        verify = (ROOT / "ci" / "verify_hulk_release.py").read_text(encoding="utf-8")
+        build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertIn("return set(BASE_FILES)", inventory)
+        self.assertIn("Independent NativePC still imports an SDK GPU plugin", verify)
+        self.assertIn("if (-not $NativeXLink) { $RuntimeDlls += 'rexgpu-xenos.dll' }", build)
+        self.assertNotIn("if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }", build)
+
     def test_diligent_avx2_is_explicit_and_scoped(self):
         cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
         build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")

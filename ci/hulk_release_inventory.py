@@ -1,10 +1,12 @@
-"""Explicit runtime inventory for the two Windows EoR build modes."""
+"""Explicit runtime inventory for the independent NativePC Vulkan release."""
 BASE_FILES = frozenset({'incredible_hulk.exe', 'incredible_hulk.toml', 'rexruntime.dll'})
 LEGACY_GPU = 'rexgpu-xenos.dll'
 
 
 def runtime_files(embedded_guest_sync=False):
-    return set(BASE_FILES) if embedded_guest_sync else set(BASE_FILES | {LEGACY_GPU})
+    # Both EoR-only release modes use the native Vulkan host. The optional
+    # guest-sync implementation must not reintroduce a loadable Xenos GPU DLL.
+    return set(BASE_FILES)
 
 
 def check_inventory(names, required, optional=()):

@@ -71,11 +71,27 @@ class NativeReleaseTests(unittest.TestCase):
         for key in ("video_mode_height", "resolution_scale", "native_x_renderer",
                     "native_x_renderer_resolution_scale", "anisotropic_override"):
             self.check(CONFIG + key + " = 1\n", valid=False)
-        for dll in ("amd_fidelityfx_vk.dll", "nvngx_dlss.dll", "native_x_renderer.dll"):
+        for dll in ("amd_fidelityfx_vk.dll", "nvngx_dlss.dll", "native_x_renderer.dll", "rexgpu-xenos.dll"):
             self.check(extra=dll, valid=False)
         self.check(CONFIG.replace("window_height = 0", "window_height = 720"), valid=False)
         self.check(CONFIG.replace("hulk_eor_vulkan_replay = true",
                                   "hulk_eor_vulkan_replay = false"), valid=False)
+
+    def test_independent_vulkan_release_rejects_xenos_gpu_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "release.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name in sorted(CORE):
+                    archive.writestr(name, CONFIG if name.endswith(".toml") else b"test")
+            report = {
+                "binaries": {"incredible_hulk.exe": {"rexruntime.dll": "app_local"},
+                             "rexruntime.dll": {"rexgpu-xenos.dll": "app_local"}},
+                "unresolved_external": [], "requires_system_vc_redist": [],
+            }
+            with patch("verify_hulk_release.shutil.which", return_value="dumpbin"):
+                with patch("verify_hulk_release.audit_directory", return_value=report):
+                    with self.assertRaisesRegex(ValueError, "SDK GPU plugin"):
+                        report_runtime_imports_in_zip(path)
 
     def test_developer_only_settings_rejected(self):
         for key in ("hulk_mouse_diagnostics", "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe"):

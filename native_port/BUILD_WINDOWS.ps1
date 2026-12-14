@@ -868,7 +868,9 @@ try {
     throw 'The staged game/default.xex does not match the authenticated USA source.'
   }
   $RuntimeDlls = @('rexruntime.dll')
-  if (-not $EmbeddedGuestSync) { $RuntimeDlls += 'rexgpu-xenos.dll' }
+  # The EoR-only Vulkan target deliberately has no Xenos GPU plugin.
+  # Keep the old plugin DLL only for the explicit legacy-renderer build.
+  if (-not $NativeXLink) { $RuntimeDlls += 'rexgpu-xenos.dll' }
   foreach ($dll in $RuntimeDlls) {
     $candidates = @((Join-Path $BuildDir $dll), (Join-Path $SdkRuntimeDir $dll))
     $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
