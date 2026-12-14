@@ -340,8 +340,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         ../native_port/src/eor_xex_host_bridge.cpp
         ../native_port/src/eor_xdk_fmod_bridge.cpp
         ../native_port/src/eor_win32_startup.cpp
-        ../native_port/src/eor_xdk_guest_memory.cpp
-        src/common/hulk_native_eor_host.cpp)
+        ../native_port/src/eor_xdk_guest_memory.cpp)
     set_target_properties(hulk_xex_eor_bridge PROPERTIES
         CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON
