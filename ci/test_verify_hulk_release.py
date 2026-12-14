@@ -18,7 +18,8 @@ window_height = 0
 hulk_world_anisotropy = 16
 hulk_native_mnk = true
 hulk_native_mnk_force = true
-hulk_original_havok_catchup = true
+hulk_original_havok_catchup = false
+hulk_original_fog_distance_multiplier = 1
 hulk_native_pc_saves = true
 hulk_xaudio2_output = true
 fullscreen = true
@@ -99,11 +100,17 @@ class NativeReleaseTests(unittest.TestCase):
                             verify(path)
 
     def test_required_native_defaults(self):
-        for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
+        for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
             self.check(CONFIG.replace(key + " = true\n", key + " = false\n"), valid=False)
             self.check(CONFIG.replace(key + " = true\n", ""), valid=False)
         for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive"):
             self.check(CONFIG.replace(key + " = false\n", key + " = true\n"), valid=False)
+        self.check(CONFIG.replace("hulk_original_havok_catchup = false\n",
+                                  "hulk_original_havok_catchup = true\n"), valid=False)
+        self.check(CONFIG.replace("hulk_original_havok_catchup = false\n", ""), valid=False)
+        self.check(CONFIG.replace("hulk_original_fog_distance_multiplier = 1\n",
+                                  "hulk_original_fog_distance_multiplier = 2\n"), valid=False)
+        self.check(CONFIG.replace("hulk_original_fog_distance_multiplier = 1\n", ""), valid=False)
         self.check(CONFIG.replace('hulk_bind_forward = "W"\n', ""), valid=False)
         self.check(CONFIG.replace("hulk_guest_swap_fps_cap = 0", "hulk_guest_swap_fps_cap = 30"), valid=False)
 

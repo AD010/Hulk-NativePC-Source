@@ -32,12 +32,17 @@ def verify_native_config(raw: bytes):
     developer = sorted(DEVELOPER_ONLY_KEYS.intersection(config))
     if developer:
         raise ValueError(f"Developer-only settings in ZIP: {developer}")
-    for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_original_havok_catchup", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
+    for key in ("hulk_eor_exclusive_vulkan", "hulk_eor_vulkan_replay", "hulk_eor_xdk_capture", "hulk_native_mnk", "hulk_native_mnk_force", "hulk_native_pc_saves", "hulk_xaudio2_output", "fullscreen"):
         if config.get(key) is not True:
             raise ValueError(f"Required NativePC release setting disabled or missing: {key}")
     for key in ("mnk_mode", "audio_mute", "vsync", "fullscreen_exclusive"):
         if config.get(key) is not False:
             raise ValueError(f"Required disabled release setting enabled or missing: {key}")
+    if config.get("hulk_original_havok_catchup") is not False:
+        raise ValueError("Release must preserve the original 60 Hz Havok scheduler")
+    if (type(config.get("hulk_original_fog_distance_multiplier")) is not int or
+            config["hulk_original_fog_distance_multiplier"] != 1):
+        raise ValueError("Release must preserve original USA fog distances")
     for key in ("hulk_bind_forward", "hulk_bind_backward", "hulk_bind_left", "hulk_bind_right", "hulk_bind_confirm", "hulk_bind_primary", "hulk_bind_lb", "hulk_bind_rb", "hulk_bind_lt", "hulk_bind_rt", "hulk_bind_start", "hulk_bind_select", "hulk_bind_rstick_click", "hulk_bind_walk", "hulk_bind_menu_up", "hulk_bind_menu_down", "hulk_bind_menu_left", "hulk_bind_menu_right", "hulk_bind_back", "hulk_bind_secondary", "hulk_bind_alt_back"):
         if not isinstance(config.get(key), str) or not config[key].strip():
             raise ValueError(f"Missing default PC input binding: {key}")
