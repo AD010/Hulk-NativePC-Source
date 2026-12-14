@@ -54,6 +54,24 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         log = "clang++: error: unsupported option '-funknown-flag'"
         self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])
 
+    def test_reports_msvc_linker_errors_and_redacts_generated_symbols(self):
+        log = (
+            "LINK : fatal error LNK2001: unresolved external symbol "
+            "__imp__sub_826432F0"
+        )
+        self.assertEqual(
+            list(diagnostics(log)),
+            ["LINK: fatal error LNK2001: unresolved external symbol <generated PPC symbol withheld>"],
+        )
+
+    def test_reports_msvc_missing_library_without_runner_paths(self):
+        log = r"LINK : fatal error LNK1104: cannot open file 'D:\a\_temp\private.lib'"
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 1)
+        self.assertIn("LINK: fatal error LNK1104:", records[0])
+        self.assertNotIn("D:\\a\\_temp", records[0])
+
+
     def test_reports_clang_cl_windows_style_host_errors(self):
         log = r"D:\a\Hulk\Hulk\xexrecomp_port\src\game\tu1_hooks.cpp(1771,28): error: no member named 'Remember' in 'OriginalObservedPassHistory'"
         records = list(diagnostics(log))
