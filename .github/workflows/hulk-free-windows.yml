@@ -30,6 +30,9 @@ on:
       - 'ci/eor_xex_runtime_mode_test.cpp'
       - 'native_port/src/eor_usa_material_textures.*'
       - 'ci/test_hulk_native_port_workflow.py'
+      - 'ci/eor_original_texture_owner_test.cpp'
+      - 'ci/test_gen_native_x_hooks_probe.py'
+      - 'native_port/tools/gen_native_x_hooks.py'
       - 'ci/test_hulk_us_gpu_defaults.py'
       - 'native_port/incredible_hulk.toml'
       - 'ci/private_compiler_cache.py'
@@ -158,6 +161,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC USA GPU defaults regression failed.' }
           python ci/test_hulk_pc_menu.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC menu regression failed.' }
+          python ci/test_gen_native_x_hooks_probe.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original NativePC EoR hook generation regression failed.' }
+          $particleOwnerTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_original_texture_owner_test.cpp'
+          $particleOwnerTestExe = Join-Path $env:RUNNER_TEMP 'eor-original-texture-owner-test.exe'
+          $nativePortTestInclude = Join-Path $env:GITHUB_WORKSPACE 'native_port/src'
+          clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortTestInclude $particleOwnerTestSource -o $particleOwnerTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original ERTexture owner/Particle2 post-call regression did not compile.' }
+          & $particleOwnerTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original ERTexture owner/Particle2 post-call regression failed.' }
+          Write-Host '[HULK/ER-TEXTURE-OWNER] Particle2 wrapper publication before/after original call and live XDK owner revalidation passed.'
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
           $xexModeTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_xex_runtime_mode_test.cpp'
