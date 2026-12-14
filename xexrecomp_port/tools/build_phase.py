@@ -257,7 +257,7 @@ def diagnostics(log):
             emit(f"Python {kind}: {message}" if message else f"Python {kind}")
         index += 1
 
-    if not any(not item.startswith("Build tool:") for item in records):
+    if any(item.startswith("Build tool:") for item in records):
         # Ninja sometimes emits only "subcommand failed" on stderr although
         # the useful clang-cl/LINK line is present in the private combined log.
         # Add a small sanitized failure tail when structured diagnostics miss it.
