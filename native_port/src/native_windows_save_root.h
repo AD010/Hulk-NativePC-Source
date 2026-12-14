@@ -57,9 +57,26 @@ inline std::optional<NativeSaveVolume> QuerySaveVolume(
     const std::filesystem::path& root) noexcept {
   try {
     namespace fs=std::filesystem;
+    if(root.empty() || !root.is_absolute())return {};
+    // Save-root selection is performed at startup, but the directory itself
+    // is created only when the game actually opens a save for writing. Query
+    // capacity from the nearest existing directory on the same Documents
+    // volume; never manufacture NativePC/SavedGames just to report free space.
+    fs::path volume_root=root;
+    for(;;) {
+      std::error_code ec;
+      const auto status=fs::status(volume_root,ec);
+      if(!ec && fs::exists(status)) {
+        if(!fs::is_directory(status))return {};
+        break;
+      }
+      if(ec && ec!=std::errc::no_such_file_or_directory)return {};
+      const auto parent=volume_root.parent_path();
+      if(parent.empty() || parent==volume_root)return {};
+      volume_root=parent;
+    }
     std::error_code ec;
-    if(root.empty() || !root.is_absolute() || !fs::is_directory(root,ec) || ec)return {};
-    const auto space=fs::space(root,ec);
+    const auto space=fs::space(volume_root,ec);
     if(ec || space.capacity==std::uintmax_t(-1) || space.available==std::uintmax_t(-1) ||
        space.available>space.capacity)return {};
     return NativeSaveVolume{static_cast<uint64_t>(space.capacity),
@@ -108,9 +125,10 @@ inline bool PrepareWindowsRoot(bool enabled) noexcept {
     if(FAILED(hr) || !documents)return false;
     auto root=RootUnderDocuments(std::filesystem::path(documents),kHulkTitle,kSavedGame);
     if(root.empty() || !root.is_absolute())return false;
-    std::error_code ec;
-    std::filesystem::create_directories(root,ec);
-    if(ec || !std::filesystem::is_directory(root,ec) || ec)return false;
+    // Do not create the save tree at launch. QuerySaveVolume validates
+    // that the Documents volume is reachable; the first real save operation
+    // creates the title-specific directories through its staging transaction.
+    if(!QuerySaveVolume(root))return false;
     return session.Configure(true,std::move(root));
 #else
     return false;

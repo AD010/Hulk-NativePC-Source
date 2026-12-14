@@ -109,12 +109,14 @@ template<class F> X_RESULT xeXamDispatchHeadless(F call,uint32_t address) {
  namespace fs=std::filesystem;
  const auto root=fs::absolute(argv[1]);
  assert(!QuerySaveVolume({}) && !QuerySaveVolume("relative"));
- assert(!QuerySaveVolume(root));
- fs::create_directories(root);
+ assert(!fs::exists(root));
  assert(ActiveSessionSaveRoot().Configure(true,root));
+ // The not-yet-created save root resolves capacity through its existing
+ // Documents parent without creating the title-specific directory tree.
  const auto observed=QuerySaveVolume(root);
- const auto actual=fs::space(root);
+ const auto actual=fs::space(root.parent_path());
  assert(observed && observed->capacity==actual.capacity && observed->available<=observed->capacity);
+ assert(!fs::exists(root));
  const auto device=HulkCurrentDeviceInfo(1);
  assert(device && device->name==u"Windows Documents" && device->total_bytes==actual.capacity);
  assert(device->free_bytes<=device->total_bytes);
@@ -129,10 +131,12 @@ template<class F> X_RESULT xeXamDispatchHeadless(F call,uint32_t address) {
  assert(HulkCurrentDeviceInfo(1)->name==u"Dummy HDD");
  assert(Select(1,UINT64_MAX,&result)==0);
  kernel.title=kHulkTitle;
- fs::remove(root);
- assert(!HulkCurrentDeviceInfo(1));
+ fs::remove_all(root);
+ // Enumeration and free-space checks continue to work without creating the
+ // selected save directory. A file blocking the root is still rejected.
+ assert(HulkCurrentDeviceInfo(1));
  result=1234;
- assert(Select(1,0,&result)==1167 && result==1234);
+ assert(Select(1,0,&result)==0 && result==1);
  std::ofstream(root).put('X');
  assert(!QuerySaveVolume(root));
  fs::remove(root);

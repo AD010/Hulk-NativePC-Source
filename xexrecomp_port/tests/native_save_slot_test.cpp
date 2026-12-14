@@ -21,14 +21,19 @@ static void Write(const fs::path& p,const Bytes& b) {
 int main() {
     auto documents = fs::temp_directory_path() / ("hulk-save-qa-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     auto root = hulk::native_save::RootUnderDocuments(documents,hulk::native_save::kHulkTitle,1);
-    fs::create_directories(root);
     auto retail = documents / "SEGA" / "The Incredible Hulk" / "HULK.sav";
+    fs::create_directories(retail.parent_path());
     const Bytes original{1,2,3,4}; Write(retail,original);
     const auto a=Save(4), b=Save(19), c=Save(73);
+    // Startup and enumeration leave no empty NativePC/SavedGames tree.
+    assert(!fs::exists(root));
     assert(Layout(root) && !Inspect(root).progress && MountName(root));
+    assert(!fs::exists(root));
     assert(hulk::native_save::RootUnderDocuments(documents,0,1).empty());
     assert(hulk::native_save::RootUnderDocuments(documents,hulk::native_save::kHulkTitle,2).empty());
-    auto snapshot=Inspect(root); auto stage=MakeStage(root); Write(stage/"HULK.SAV",a);
+    auto snapshot=Inspect(root); auto stage=MakeStage(root);
+    assert(fs::is_directory(root) && fs::is_directory(root/"Headers"));
+    Write(stage/"HULK.SAV",a);
     assert(Publish(root,stage,snapshot,u"Mission 1"));
     assert(!fs::exists(stage)); assert(Inspect(root).progress==a && Inspect(root).display==u"Mission 1");
     snapshot=Inspect(root); stage=MakeStage(root); Write(stage/"HULK.SAV",b);

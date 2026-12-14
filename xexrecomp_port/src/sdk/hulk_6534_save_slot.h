@@ -33,8 +33,14 @@ inline bool DirectoryOrMissing(const fs::path& path) {
     return !fs::exists(s) || fs::is_directory(s);
 }
 inline bool Layout(const fs::path& root) {
-    return !root.empty() && root.is_absolute() &&
-        fs::is_directory(Status(root)) &&
+    if (root.empty() || !root.is_absolute()) return false;
+    const auto root_status = Status(root);
+    // A not-yet-created title root is a valid empty slot namespace. Do not
+    // create it during startup or enumeration; MakeStage is the first writer.
+    if (!fs::exists(root_status))
+        return DirectoryOrMissing(root / "HULK.SAV") &&
+               DirectoryOrMissing(root / "Headers");
+    return fs::is_directory(root_status) &&
         DirectoryOrMissing(root / "HULK.SAV") &&
         DirectoryOrMissing(root / "Headers");
 }
