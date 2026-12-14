@@ -320,11 +320,12 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # and C++ try/catch. clang-cl defaults to exceptions disabled unless
     # /EHsc is explicit. Keep this local to host/tool targets: generated PPC
     # code remains built with the upstream guest flags.
-    if(MSVC)
-        target_compile_options(xex_symbols PRIVATE /EHsc)
-        target_compile_options(xex_recomp PRIVATE /EHsc)
-        target_compile_options(HulkXexNative PRIVATE /EHsc)
-    endif()
+    # The project is guarded above to Windows clang-cl exclusively. Use
+    # the explicit MSVC frontend option on all host/tool targets regardless
+    # of CMake's separate MSVC boolean classification.
+    target_compile_options(xex_symbols PRIVATE /EHsc)
+    target_compile_options(xex_recomp PRIVATE /EHsc)
+    target_compile_options(HulkXexNative PRIVATE /EHsc)
     # add_xex_image() is supplied by the pinned upstream SDK and does not
     # assign a language standard to its host executable. Do not rely on the
     # directory default: the Windows STL's <concepts> requires C++20 and
@@ -400,9 +401,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         "${SDK}/runtime")
     target_compile_definitions(hulk_xex_eor_bridge PRIVATE
         HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1 NOMINMAX WIN32_LEAN_AND_MEAN)
-    if(MSVC)
-        target_compile_options(hulk_xex_eor_bridge PRIVATE /EHsc)
-    endif()
+    target_compile_options(hulk_xex_eor_bridge PRIVATE /EHsc)
+    # These host-only files contain the rollback try/catch in the inline
+    # XEX mode guard. Pin the option on the translation units themselves so
+    # no transitive target flag can leave them with exceptions disabled.
+    set_source_files_properties(
+        ../native_port/src/eor_xdk_hook_bridge.cpp
+        ../native_port/src/eor_xex_host_bridge.cpp
+        PROPERTIES COMPILE_OPTIONS "/EHsc")
     target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)
     target_include_directories(HulkXexNative BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"

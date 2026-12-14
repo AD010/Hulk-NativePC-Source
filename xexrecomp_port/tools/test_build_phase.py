@@ -241,6 +241,18 @@ class DiligentClangClPolicyTests(unittest.TestCase):
             cmake[native_subdir:bridge_target],
         )
 
+    def test_clang_cl_host_exception_options_cover_xex_mode_guard(self):
+        root = Path(__file__).resolve().parents[2]
+        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        for target in ("xex_symbols", "xex_recomp", "HulkXexNative", "hulk_xex_eor_bridge"):
+            self.assertIn(f"target_compile_options({target} PRIVATE /EHsc)", cmake)
+        source_policy = cmake[cmake.index("set_source_files_properties(",
+                                            cmake.index("add_library(hulk_xex_eor_bridge STATIC")):]
+        for source in ("eor_xdk_hook_bridge.cpp", "eor_xex_host_bridge.cpp"):
+            self.assertIn(source, source_policy)
+        self.assertIn('PROPERTIES COMPILE_OPTIONS "/EHsc")', source_policy)
+        self.assertNotIn("target_compile_options(${target}_code PRIVATE /EHsc)", cmake)
+
 
 if __name__ == "__main__":
     unittest.main()
