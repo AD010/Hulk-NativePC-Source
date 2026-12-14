@@ -20,6 +20,7 @@ on:
       - 'ci/report_hulk_compiler_failure.py'
       - 'ci/test_report_hulk_compiler_failure.py'
       - 'native_port/BUILD_WINDOWS.ps1'
+      - 'native_port/CMakeLists.txt'
       - 'native_port/native_hook_addresses.txt'
       - 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
       - 'native_port/src/eor_diligent_*'
