@@ -35,6 +35,7 @@ on:
       - 'xexrecomp_port/config/game.toml'
       - 'xexrecomp_port/src/game/tu1_hooks.cpp'
       - 'xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py'
+      - 'xexrecomp_port/tools/test_patch_sdk_static_dispatch.py'
 
   workflow_dispatch:
     inputs:
