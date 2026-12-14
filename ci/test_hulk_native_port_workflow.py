@@ -59,6 +59,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("#ifdef __cpuid", source)
         self.assertIn("ReadPhysical null_reader=nullptr", source)
 
+    def test_particle2_texture_owner_publication_regression_runs_before_build(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        self.assertIn("ci/test_gen_native_x_hooks_probe.py", job)
+        self.assertIn("ci/eor_original_texture_owner_test.cpp", job)
+        self.assertIn("Original ERTexture owner/Particle2 post-call regression failed", job)
+        self.assertIn("ci/eor_original_texture_owner_test.cpp", text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+        self.assertIn("'native_port/tools/gen_native_x_hooks.py'", text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+
     def test_draw_srb_cache_key_regression_is_in_source_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("ci/eor_draw_srb_cache_key_test.cpp", text)
