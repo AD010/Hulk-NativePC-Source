@@ -418,11 +418,22 @@ jobs:
           $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
           $exe = Join-Path $deliver 'incredible_hulk.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'native_port did not produce incredible_hulk.exe.' }
-          $stagedXex = Join-Path $deliver 'game/default.xex'
-          if (-not (Test-Path -LiteralPath $stagedXex -PathType Leaf)) { throw 'NativePC output is missing game/default.xex.' }
-          $stagedHash = (Get-FileHash -LiteralPath $stagedXex -Algorithm SHA256).Hash.ToUpperInvariant()
-          if ($stagedHash -ne $env:HULK_PINNED_XEX_SHA256) { throw 'NativePC output contains a different default.xex.' }
-          $requiredFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
+          $gameRoot = Join-Path $deliver 'game'
+          # Discover the pinned global index, including game/DATA/INDEX.IND and XENON variants.
+          $expectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
+          $indexCandidates = @(Get-ChildItem -LiteralPath $gameRoot -Filter 'INDEX.IND' -File -Recurse -Force)
+          $indexVerified = $false
+          foreach ($index in $indexCandidates) {
+            $hash = (Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($hash -eq $expectedIndex) { $indexVerified = $true; break }
+          }
+          if (-not $indexVerified) { throw 'NativePC output has no authenticated USA INDEX.IND.' }
+          $forbiddenExtensions = @('.xex','.xbe','.iso','.xiso')
+          $forbiddenFiles = @(Get-ChildItem -LiteralPath $gameRoot -File -Recurse -Force | Where-Object {
+            $forbiddenExtensions -contains $_.Extension.ToLowerInvariant()
+          })
+          if ($forbiddenFiles.Count -ne 0) { throw 'NativePC game data still contains Xbox executables or disc images.' }
+          $requiredFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll')
           $actualFiles = @(Get-ChildItem -LiteralPath $deliver -File | ForEach-Object { $_.Name })
           if ($actualFiles.Count -ne $requiredFiles.Count -or @(Compare-Object $requiredFiles $actualFiles).Count -ne 0) {
             throw 'NativePC output root differs from the established EoR folder inventory.'
@@ -526,22 +537,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Hand-written NativePC source or configuration changed during build' }
 
           $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
-          $runtimeNames = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll','rexgpu-xenos.dll')
+          $runtimeNames = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll')
           foreach ($name in $runtimeNames) {
             if (-not (Test-Path -LiteralPath (Join-Path $deliver $name) -PathType Leaf)) {
               throw "NativePC runtime ZIP is missing $name"
             }
           }
           $gameRoot = Join-Path $deliver 'game'
-          $stagedXex = Join-Path $gameRoot 'default.xex'
-          if (-not (Test-Path -LiteralPath $stagedXex -PathType Leaf)) {
-            throw 'Portable NativePC output is missing game/default.xex'
+          # Keep the same USA INDEX.IND proof in the source-free runtime package gate.
+          $expectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
+          $indexCandidates = @(Get-ChildItem -LiteralPath $gameRoot -Filter 'INDEX.IND' -File -Recurse -Force)
+          $indexVerified = $false
+          foreach ($index in $indexCandidates) {
+            $hash = (Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -eq $expectedIndex.ToLowerInvariant()) { $indexVerified = $true; break }
           }
-          $stagedHash = (Get-FileHash -LiteralPath $stagedXex -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expectedXexHash = ([string]$env:HULK_PINNED_XEX_SHA256).ToLowerInvariant()
-          if ($stagedHash -ne $expectedXexHash) {
-            throw 'Portable game/default.xex differs from the authenticated USA source'
-          }
+          if (-not $indexVerified) { throw 'Portable NativePC output has no authenticated USA INDEX.IND.' }
+          $forbiddenExtensions = @('.xex','.xbe','.iso','.xiso')
+          $forbiddenFiles = @(Get-ChildItem -LiteralPath $gameRoot -File -Recurse -Force | Where-Object {
+            $forbiddenExtensions -contains $_.Extension.ToLowerInvariant()
+          })
+          if ($forbiddenFiles.Count -ne 0) { throw 'Portable NativePC game data contains Xbox executable or disc-image files.' }
 
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
           $runtimeZip = Join-Path $env:GITHUB_WORKSPACE 'artifacts/Hulk-NativePC-Vulkan.zip'
@@ -581,10 +597,10 @@ jobs:
           python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi --game-root $deliverGame
           if ($LASTEXITCODE -ne 0) { throw 'Private EoR bank merge, portable game staging or provenance manifest creation failed' }
           python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
-          if ($LASTEXITCODE -ne 0) { throw 'Final private NativePC ZIP inventory, XEX fingerprint or file manifest verification failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Final private NativePC ZIP inventory, USA INDEX.IND fingerprint or file manifest verification failed' }
           Write-Host '[HULK/NATIVE_PORT] build_manifest.json verified against every runtime, bank, PC UI and game/ file.'
           Write-Host "[HULK/NATIVE_PORT] Final portable game archive verified: $([IO.Path]::GetFileName($versioned))"
-          Write-Host '[HULK/NATIVE_PORT] Final archive contains the app root, game/ tree, six authenticated USA EoR banks, original PC UI bank and source/file-hash manifest.'
+          Write-Host '[HULK/NATIVE_PORT] Final archive contains the app root, XEX-free game/ tree, authenticated USA EoR banks, original PC UI bank and source/file-hash manifest.'
 
       - name: Deliver verified NativePC ZIP to the owner-private release
         if: success() && steps.package_private_release.outcome == 'success'
