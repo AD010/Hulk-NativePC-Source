@@ -2598,12 +2598,23 @@ static void VerifyFullOriginalShaderBank(IRenderDevice* device,const char* bank_
     if(!pipeline.pipeline)throw std::runtime_error("Original Vulkan pair rejected");
     ++pipelines;
     // Test every nonempty subset, including a mixture of linear/gamma slots.
+    // This fixture requests PWL on all four sampled components of each
+    // selected cube slot; production uses the exact per-fetch TextureSign.
+    uint64_t all_components_mask=0;
+    for(uint32_t slot=0;slot<16u;++slot)
+      if(cube_mask&(1u<<slot))
+        all_components_mask|=uint64_t{0x0f}<<(slot*4u);
     for(uint16_t mask=cube_mask;mask;mask=static_cast<uint16_t>((mask-1)&cube_mask)) {
-      pass.original_xbox_cube_gamma_mask=mask;
+      uint64_t component_mask=0;
+      for(uint32_t slot=0;slot<16u;++slot)
+        if(mask&(1u<<slot))
+          component_mask|=uint64_t{0x0f}<<(slot*4u);
+      pass.original_xenos_gamma_component_mask=component_mask;
       auto variant=gpu::CreateOriginalVulkanPipeline(device,modules,bank,effects,pass);
       if(!variant.pipeline)throw std::runtime_error("Original cube gamma variant rejected");
       ++cube_variants;
     }
+    pass.original_xenos_gamma_component_mask=all_components_mask;
     clip_programs+=aot::ScalarPreservesClipXYW(vertex->spirv)?1:0;
   });
   std::cout<<"Original Vulkan pairs: "<<pipelines<<"; cube gamma variants: "<<cube_variants
