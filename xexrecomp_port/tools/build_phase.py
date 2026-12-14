@@ -46,6 +46,11 @@ ANY_CPP = re.compile(
     r"(?i)(?:^|[\\/])(?P<path>[A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp)):"
     r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
 )
+MSVC_CPP = re.compile(
+    r"(?i)(?:^|[\\/])(?P<path>[A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp))"
+    r"\((?P<line>\d+)(?:,(?P<col>\d+))?\):\s*"
+    r"(?P<kind>fatal error|error|warning)(?:\s+[A-Z]+\d+)?\s*:\s*(?P<msg>.*)$"
+)
 DRIVER_ERROR = re.compile(
     r"(?i)^\s*(?P<tool>clang(?:\+\+|-cl)?|lld-link|link|ninja|cmake)(?:\.exe)?"
     r":\s*(?:fatal )?error:\s*(?P<message>.*)$"
@@ -135,6 +140,29 @@ def diagnostics(log):
                 emit(
                     f'{basename}:{any_cpp["line"]}:{any_cpp["col"]}: '
                     f'{any_cpp["kind"]}: {sanitize(any_cpp["msg"])}'
+                )
+            index += 1
+            continue
+
+        # clang-cl's Windows renderer uses file(line,column): error Cxxxx: ...
+        # Do not expose symbols or messages from generated game-derived code.
+        msvc_cpp = MSVC_CPP.search(line)
+        if msvc_cpp:
+            source_path = msvc_cpp["path"].replace("\\", "/")
+            components = [part.lower() for part in source_path.split("/")]
+            basename = source_path.rsplit("/", 1)[-1]
+            column = msvc_cpp["col"] or "?"
+            if "assets" in components:
+                pass
+            elif any(part in {"generated", "private-codegen-probe", ".."} for part in components):
+                emit(
+                    f"Generated/private game-code compile failure: "
+                    f'{basename}:{msvc_cpp["line"]}:{column} (source details withheld)'
+                )
+            else:
+                emit(
+                    f'{basename}:{msvc_cpp["line"]}:{column}: '
+                    f'{msvc_cpp["kind"]}: {sanitize(msvc_cpp["msg"])}'
                 )
             index += 1
             continue
