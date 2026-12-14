@@ -223,8 +223,15 @@ assert destruction.index("const auto asset=ctx.r3.u32") < destruction.index("For
 assert "native_x_renderer::detail::Enter" not in destruction
 assert "HULK_EOR_MATERIAL_TRACE_HOOK(825F9D48)" in cpp
 assert "HULK_NATIVE_X_HOOK(825F9D48," not in cpp
-assert "HULK_EOR_MATERIAL_TRACE_HOOK(82640930)" in cpp
+assert "HULK_EOR_PARTICLE_TEXTURE_HOOK(82640930)" in cpp
+assert "HULK_EOR_MATERIAL_TRACE_HOOK(82640930)" not in cpp
 assert "HULK_NATIVE_X_HOOK(82640930," not in cpp
+particle = cpp[cpp.index("#define HULK_EOR_PARTICLE_TEXTURE_HOOK"):cpp.index("#define HULK_EOR_MATERIAL_TRACE_HOOK")]
+assert particle.index("const auto particle_data=ctx.r4.u32") < (
+    particle.index("ObserveOriginalParticleTextureOwners(particle_data,base)") <
+    particle.index("__imp__sub_##addr(ctx,base)") <
+    particle.rindex("ObserveOriginalParticleTextureOwners(particle_data,base)"))
+assert "native_x_renderer::detail::Enter" not in particle
 assert "HULK_EOR_CITY_LOD_FALLBACK_HOOK(825B9FE8)" in cpp
 assert "HULK_NATIVE_X_HOOK(825B9FE8," not in cpp
 assert "HULK_EOR_FOG_RENDER_HOOK(825E7668)" in cpp
