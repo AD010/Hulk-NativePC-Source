@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression tests for safe public diagnostics from private build logs."""
 import unittest
+from pathlib import Path
 from build_phase import diagnostics
 
 
@@ -167,6 +168,28 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
             list(diagnostics(generated)),
             ["Generated/private game-code compile failure: private.cpp:2:1 (source details withheld)"],
         )
+
+
+class DiligentClangClPolicyTests(unittest.TestCase):
+    def test_clang_cl_disables_global_msvc_and_clang_isa_flags(self):
+        root = Path(__file__).resolve().parents[2]
+        cmake = (root / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        helper_start = cmake.index("function(hulk_prepare_diligent_clangcl_release_flags)")
+        helper_end = cmake.index("endfunction()", helper_start)
+        helper = cmake[helper_start:helper_end]
+        self.assertIn('if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")', helper)
+        self.assertIn('set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "" CACHE STRING', helper)
+        self.assertIn('set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "" CACHE STRING', helper)
+        self.assertEqual(cmake.count("hulk_prepare_diligent_clangcl_release_flags()"), 2)
+        for marker in (
+            'add_subdirectory("${_hulk_diligent_source}"',
+        ):
+            self.assertGreaterEqual(cmake.count(marker), 2)
+        self.assertIn('if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")', cmake)
+        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)", cmake)
+        self.assertIn("target_compile_options(Diligent-Common PRIVATE -mavx2)", cmake)
+        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)", cmake)
+        self.assertIn("target_compile_options(Diligent-Common PRIVATE /arch:AVX2)", cmake)
 
 
 if __name__ == "__main__":
