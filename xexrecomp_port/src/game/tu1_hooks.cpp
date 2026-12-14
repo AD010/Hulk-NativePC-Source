@@ -4,6 +4,7 @@
 #include "gpu/backend.h"
 #include "sdk/hulk_eor_guest_bridge.h"
 #include "eor_guest_memory.h"
+#include "eor_original_item_draw_owner.h"
 #include "eor_xdk_source_scope_state.h"
 #include <array>
 #include <cstddef>
