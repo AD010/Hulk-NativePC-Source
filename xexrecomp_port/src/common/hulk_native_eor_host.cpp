@@ -1,0 +1,281 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#include <objbase.h>
+
+#include "app/app.h"
+#include "core/log.h"
+#include "eor_native_startup.h"
+#include "xex_guest_runtime_api.h"
+#include "launcher/native_input_map.h"
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <stdexcept>
+#include <utility>
+
+namespace hulk {
+void GameWindowRegisterNativeWindow(void* handle) noexcept;
+void GameWindowUnregisterNativeWindow(void* handle) noexcept;
+}
+
+namespace hulk::xexrecomp {
+namespace {
+constexpr UINT kEorDispatchMessage = WM_APP + 0x357u;
+std::atomic<HWND> g_window{nullptr};
+std::mutex g_dispatch_mutex;
+std::deque<std::function<void()>> g_dispatch_queue;
+std::atomic<bool> g_started{false};
+std::atomic<bool> g_stopping{false};
+
+[[noreturn]] void FailStartup(HWND hwnd,const wchar_t* reason) noexcept {
+    OutputDebugStringW(reason);
+    OutputDebugStringW(L"\n");
+    if(hwnd)MessageBoxW(hwnd,reason,L"The Incredible Hulk — Native Renderer",MB_OK|MB_ICONERROR);
+    (void)HulkXexRuntimeDisableHostServicesV1();
+    (void)HulkNativeDisableXexHostServicesV1();
+    ExitProcess(0xE0u);
+}
+
+std::filesystem::path CacheDirectory() {
+    PWSTR raw=nullptr;
+    const HRESULT hr=SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_CREATE,nullptr,&raw);
+    if(FAILED(hr)||!raw) {
+        if(raw)CoTaskMemFree(raw);
+        throw std::runtime_error("Windows LocalAppData path unavailable for NativePC Vulkan cache");
+    }
+    std::filesystem::path root(raw);
+    CoTaskMemFree(raw);
+    root/=L"SEGA";
+    root/=L"The Incredible Hulk";
+    root/=L"NativePC";
+    root/=L"Cache";
+    std::error_code ec;
+    std::filesystem::create_directories(root,ec);
+    if(ec||!std::filesystem::is_directory(root,ec)||ec)
+        throw std::runtime_error("NativePC Vulkan cache directory could not be created");
+    return root;
+}
+
+bool PostToWindow(std::function<void()> task) noexcept {
+    const HWND hwnd=g_window.load(std::memory_order_acquire);
+    if(!hwnd||!task||!IsWindow(hwnd))return false;
+    try {
+        {
+            std::lock_guard<std::mutex> lock(g_dispatch_mutex);
+            g_dispatch_queue.push_back(std::move(task));
+        }
+        if(PostMessageW(hwnd,kEorDispatchMessage,0,0))return true;
+        std::lock_guard<std::mutex> lock(g_dispatch_mutex);
+        g_dispatch_queue.clear();
+    } catch(...) { return false; }
+    return false;
+}
+
+void DrainWindowTasks() noexcept {
+    std::deque<std::function<void()>> pending;
+    {
+        std::lock_guard<std::mutex> lock(g_dispatch_mutex);
+        pending.swap(g_dispatch_queue);
+    }
+    for(auto& task:pending) {
+        try { if(task)task(); }
+        catch(...) { LOGE("Hulk EoR window task threw; task discarded"); }
+    }
+}
+
+void DisableBridge() noexcept {
+    if(g_stopping.exchange(true,std::memory_order_acq_rel))return;
+    // Stop accepting new guest calls first; HostServicesState waits for any
+    // callback already inside the EoR capture bridge before the renderer dies.
+    (void)HulkXexRuntimeDisableHostServicesV1();
+    (void)HulkNativeDisableXexHostServicesV1();
+    hulk::eor::xdk::StopExclusiveEorFrames();
+    g_started.store(false,std::memory_order_release);
+}
+
+std::string CurrentResolution() {
+    const auto& settings=app::Get();
+    if(!settings.width||!settings.height)return "Desktop";
+    return std::to_string(settings.width)+"x"+std::to_string(settings.height);
+}
+bool ParseResolution(std::string_view value,uint32_t& width,uint32_t& height) noexcept {
+    if(value=="Desktop"){width=height=0;return true;}
+    const auto x=value.find_first_of("xX");
+    if(x==std::string_view::npos)return false;
+    uint32_t w=0,h=0;
+    const auto a=std::from_chars(value.data(),value.data()+x,w);
+    const auto b=std::from_chars(value.data()+x+1,value.data()+value.size(),h);
+    if(a.ec!=std::errc{}||a.ptr!=value.data()+x||
+       b.ec!=std::errc{}||b.ptr!=value.data()+value.size()||
+       w<320u||w>16384u||h<200u||h>16384u)return false;
+    width=w;height=h;return true;
+}
+} // namespace
+
+void OnNativeWindow(void* native_window) {
+    const HWND hwnd=static_cast<HWND>(native_window);
+    if(!hwnd||!IsWindow(hwnd))FailStartup(hwnd,L"XEXRecomp did not provide a valid Win32 game window.");
+    if(g_started.load(std::memory_order_acquire))return;
+    g_window.store(hwnd,std::memory_order_release);
+    g_stopping.store(false,std::memory_order_release);
+
+    HulkXexHostServicesV1 host_services{};
+    if(HulkNativeBuildXexHostServicesV1(&host_services)!=HULK_XEX_BRIDGE_OK)
+        FailStartup(hwnd,L"Unable to create the versioned XEX-to-EoR host service table.");
+    if(HulkXexRuntimeInstallHostServicesV1(&host_services)!=HULK_XEX_BRIDGE_OK)
+        FailStartup(hwnd,L"Unable to install the XEX-to-EoR host service table.");
+
+    try {
+        NativeEorStartupServices services{
+            [] {
+                if(HulkNativeEnableXexHostServicesV1()!=HULK_XEX_BRIDGE_OK)
+                    throw std::runtime_error("XEX direct EoR capture activation failed");
+            },
+            [hwnd] { return static_cast<void*>(hwnd); },
+            // GameInfo::window is called before kernel::Boot. The XEX
+            // D3D HLE cannot have created its presentation backend yet;
+            // all later source Draw/Present calls are intercepted by the
+            // installed host-services table and the EoR swapchain is sole.
+            [] { return true; },
+            &PostToWindow,
+            [](void* window) { hulk::GameWindowRegisterNativeWindow(window); },
+            [](void* window) { hulk::GameWindowUnregisterNativeWindow(window); },
+            [](bool error,const char* message) {
+                if(!message)return;
+                if(error)LOGE("[HULK/EOR-XEX] %s",message);
+                else LOGR("[HULK/EOR-XEX] %s",message);
+            },
+            [] {
+                (void)HulkXexRuntimeDisableHostServicesV1();
+                (void)HulkNativeDisableXexHostServicesV1();
+            }
+        };
+        const auto cache=CacheDirectory();
+        const auto source=app::ExeDir()/L"eor_source";
+        if(!hulk::StartNativeEorHost(std::move(services),cache,source))
+            FailStartup(hwnd,L"Original EoR Vulkan renderer startup failed. The game will not fall back to the XEX GPU backend.");
+        g_started.store(true,std::memory_order_release);
+        LOGR("[HULK/EOR-XEX] standalone EoR Vulkan host owns the Win32 window before USA guest boot");
+    } catch(const std::exception& e) {
+        OutputDebugStringA(e.what());
+        FailStartup(hwnd,L"Native EoR Vulkan host initialization failed. See the game log.");
+    } catch(...) {
+        FailStartup(hwnd,L"Native EoR Vulkan host initialization failed with an unknown exception.");
+    }
+}
+
+bool OnNativeMessage(void* native_window,uint32_t message,uintptr_t wparam,intptr_t lparam,intptr_t* result) {
+    (void)native_window;(void)wparam;(void)lparam;
+    if(message==kEorDispatchMessage) {
+        DrainWindowTasks();
+        if(result)*result=0;
+        return true;
+    }
+    if(message==WM_DESTROY)DisableBridge();
+    return false;
+}
+} // namespace hulk::xexrecomp
+
+namespace hulk::eor::xdk {
+OriginalSourceCall CompiledSourceCall(uint32_t guest) noexcept {
+    switch(guest) {
+      case HULK_XEX_D3DDEVICE_DRAW_VERTICES:return OriginalSourceCall::DrawVertices;
+      case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES:return OriginalSourceCall::DrawIndexedVertices;
+      case HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP:return OriginalSourceCall::DrawVerticesUP;
+      case HULK_XEX_D3DDEVICE_END_VERTICES:return OriginalSourceCall::EndVertices;
+      case HULK_XEX_D3DDEVICE_SET_RENDER_TARGET:return OriginalSourceCall::SetRenderTarget;
+      case HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE:return OriginalSourceCall::SetDepthStencilSurface;
+      case HULK_XEX_D3DDEVICE_CLEAR_F:return OriginalSourceCall::ClearF;
+      case HULK_XEX_D3DDEVICE_RESOLVE:return OriginalSourceCall::Resolve;
+      case HULK_XEX_D3DDEVICE_BEGIN_TILING:return OriginalSourceCall::BeginTiling;
+      case HULK_XEX_D3DDEVICE_END_TILING:return OriginalSourceCall::EndTiling;
+      case HULK_XEX_D3DDEVICE_SWAP:return OriginalSourceCall::Present;
+      default:return OriginalSourceCall::None;
+    }
+}
+} // namespace hulk::eor::xdk
+
+namespace hulk {
+namespace {
+std::atomic<HWND> g_hulk_window{nullptr};
+}
+void GameWindowRegisterNativeWindow(void* handle) noexcept { g_hulk_window.store(static_cast<HWND>(handle)); }
+void GameWindowUnregisterNativeWindow(void* handle) noexcept {
+    if(g_hulk_window.load()==static_cast<HWND>(handle))g_hulk_window.store(nullptr);
+}
+bool GameWindowRequestClose() {
+    const auto hwnd=g_hulk_window.load();
+    return hwnd&&PostMessageW(hwnd,WM_CLOSE,0,0)!=FALSE;
+}
+bool GameWindowNativeMenuPointer(float& x,float& y) {
+    const HWND hwnd=g_hulk_window.load();
+    if(!hwnd||GetForegroundWindow()!=hwnd||!IsWindowVisible(hwnd))return false;
+    POINT p{};if(!GetCursorPos(&p)||!ScreenToClient(hwnd,&p))return false;
+    x=static_cast<float>(p.x);y=static_cast<float>(p.y);return true;
+}
+void GameWindowPublishNativeViewport(uint32_t width,uint32_t height,uint32_t source_width,uint32_t source_height) noexcept {
+    (void)source_width;(void)source_height;
+    (void)width;(void)height;(void)source_width;(void)source_height;
+}
+void NativeInputSetMenuPointerActive(bool active) { (void)active; }
+uint32_t NativeInputPcMenuHeld() {
+    uint32_t keys=0;
+    if(GetAsyncKeyState(VK_UP)&0x8000)keys|=input::Up;
+    if(GetAsyncKeyState(VK_DOWN)&0x8000)keys|=input::Down;
+    if(GetAsyncKeyState(VK_LEFT)&0x8000)keys|=input::Left;
+    if(GetAsyncKeyState(VK_RIGHT)&0x8000)keys|=input::Right;
+    if(GetAsyncKeyState(VK_SPACE)&0x8000)keys|=input::Space;
+    if(GetAsyncKeyState(VK_RETURN)&0x8000)keys|=input::Enter;
+    if(GetAsyncKeyState(VK_ESCAPE)&0x8000)keys|=input::E;
+    return keys;
+}
+uint32_t NativeInputPcMenuMouseHeld() {
+    uint32_t keys=0;
+    if(GetAsyncKeyState(VK_LBUTTON)&0x8000)keys|=input::MouseLeft;
+    if(GetAsyncKeyState(VK_RBUTTON)&0x8000)keys|=input::MouseRight;
+    if(GetAsyncKeyState(VK_MBUTTON)&0x8000)keys|=input::MouseMiddle;
+    return keys;
+}
+std::string GameWindowNextResolution(std::string_view current,bool forward) {
+    static constexpr std::string_view modes[]={"Desktop","1280x720","1600x900","1920x1080","2560x1440","2560x1600","3840x2160"};
+    size_t index=0;
+    for(size_t i=0;i<std::size(modes);++i)if(modes[i]==current){index=i;break;}
+    index=forward?(index+1)%std::size(modes):(index+std::size(modes)-1)%std::size(modes);
+    return std::string(modes[index]);
+}
+bool GameWindowQueueResolution(std::string_view value) {
+    uint32_t width=0,height=0;
+    if(value!="Desktop") {
+        const auto x=value.find_first_of("xX");
+        if(x==std::string_view::npos)return false;
+        const auto a=std::from_chars(value.data(),value.data()+x,width);
+        const auto b=std::from_chars(value.data()+x+1,value.data()+value.size(),height);
+        if(a.ec!=std::errc{}||a.ptr!=value.data()+x||
+           b.ec!=std::errc{}||b.ptr!=value.data()+value.size()||
+           width<320u||width>16384u||height<200u||height>16384u)return false;
+    }
+    auto& settings=app::Get();
+    settings.width=width;settings.height=height;
+    app::Save();app::ApplyDisplay();return true;
+}
+bool GameWindowResolutionPending(std::string_view value) {
+    const auto& settings=app::Get();
+    const std::string current=(!settings.width||!settings.height)?"Desktop":
+        std::to_string(settings.width)+"x"+std::to_string(settings.height);
+    return current==value;
+}
+} // namespace hulk

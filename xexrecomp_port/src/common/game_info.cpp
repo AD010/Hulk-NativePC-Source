@@ -1,5 +1,10 @@
 #include "app/app.h"
 
+namespace hulk::xexrecomp {
+void OnNativeWindow(void* hwnd);
+bool OnNativeMessage(void* hwnd,uint32_t message,uintptr_t wparam,intptr_t lparam,intptr_t* result);
+}
+
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
     .title = L"The Incredible Hulk",               // window and splash
@@ -15,8 +20,8 @@ const app::GameInfo app::kGame = {
     .save = nullptr,                      // writes more into it
     .init = nullptr,                      // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
-    .window = nullptr,                    // the game window is up
-    .message = nullptr,                   // window messages first; true takes one
+    .window = &hulk::xexrecomp::OnNativeWindow, // install EoR Vulkan before kernel::Boot
+    .message = &hulk::xexrecomp::OnNativeMessage, // drain EoR tasks on the Win32 window thread
     .ui = nullptr,                        // ImGui drawing each frame
     .pad = nullptr,                       // changes a polled pad
     .rumble = nullptr,                    // changes a rumble before it is set

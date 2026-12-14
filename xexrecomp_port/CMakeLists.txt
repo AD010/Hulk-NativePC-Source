@@ -321,6 +321,46 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
     target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
+
+    # XEXRecomp owns the guest CPU/kernel; NativePort EoR Vulkan owns graphics.
+    # One linked executable, with no ReX/Xenos runtime in this direct path.
+    set(HULK_XEX_DILIGENT_SOURCE_DIR "" CACHE PATH
+        "Pinned standalone DiligentCore checkout for the unified NativePC renderer")
+    if(NOT HULK_XEX_DILIGENT_SOURCE_DIR OR
+       NOT EXISTS "${HULK_XEX_DILIGENT_SOURCE_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Unified NativePC requires the pinned standalone DiligentCore source tree.")
+    endif()
+    set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
+    set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"
+        "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
+    add_library(hulk_xex_eor_bridge STATIC
+        ../native_port/src/eor_xdk_hook_bridge.cpp
+        ../native_port/src/eor_xex_host_bridge.cpp
+        ../native_port/src/eor_xdk_fmod_bridge.cpp
+        ../native_port/src/eor_win32_startup.cpp
+        ../native_port/src/eor_xdk_guest_memory.cpp
+        src/common/hulk_native_eor_host.cpp)
+    set_target_properties(hulk_xex_eor_bridge PROPERTIES
+        CXX_STANDARD 23
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF)
+    target_include_directories(hulk_xex_eor_bridge BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/compat"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src"
+        "${SDK}/runtime")
+    target_compile_definitions(hulk_xex_eor_bridge PRIVATE
+        HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MSVC)
+        target_compile_options(hulk_xex_eor_bridge PRIVATE /EHsc)
+    endif()
+    target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)
+    target_include_directories(HulkXexNative BEFORE PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/compat"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+    target_compile_definitions(HulkXexNative PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
+    target_link_libraries(HulkXexNative PRIVATE hulk_xex_eor_bridge)
     # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
     target_sources(HulkXexNative PRIVATE ../native_port/src/eor_guest_memory.cpp)
     target_include_directories(HulkXexNative PRIVATE ../native_port/src)
