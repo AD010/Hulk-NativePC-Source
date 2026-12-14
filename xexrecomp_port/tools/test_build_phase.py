@@ -180,11 +180,18 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         self.assertIn('if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")', helper)
         self.assertIn('set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "" CACHE STRING', helper)
         self.assertIn('set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "" CACHE STRING', helper)
-        self.assertEqual(cmake.count("hulk_prepare_diligent_clangcl_release_flags()"), 2)
-        for marker in (
-            'add_subdirectory("${_hulk_diligent_source}"',
-        ):
-            self.assertGreaterEqual(cmake.count(marker), 2)
+        helper_calls = [
+            index for index in range(len(cmake))
+            if cmake.startswith("hulk_prepare_diligent_clangcl_release_flags()", index)
+        ]
+        self.assertEqual(len(helper_calls), 2)
+        subdirectory_calls = [
+            index for index in range(len(cmake))
+            if cmake.startswith('add_subdirectory("${_hulk_diligent_source}"', index)
+        ]
+        self.assertEqual(len(subdirectory_calls), 2)
+        for helper_index, subdirectory_index in zip(helper_calls, subdirectory_calls):
+            self.assertLess(helper_index, subdirectory_index)
         self.assertIn('if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")', cmake)
         self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)", cmake)
         self.assertIn("target_compile_options(Diligent-Common PRIVATE -mavx2)", cmake)
