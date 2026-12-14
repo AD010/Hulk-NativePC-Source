@@ -61,6 +61,29 @@ int main() {
     });
     assert(accepted==0 && GetMode()==kDirectEorMode);
 
+    // A thrown source capture must restore the exact pre-call mode without
+    // releasing the ownership mutex between activation and rollback.
+    SetMode(kCaptureSourceCalls);
+    const auto thrown_partial=RunDirectEorSourceCapture([]() -> int32_t {
+        assert(GetMode()==kDirectEorMode);
+        throw 7;
+    });
+    assert(thrown_partial==-3 && GetMode()==kCaptureSourceCalls);
+
+    DeactivateDirectEor();
+    const auto thrown_disabled=RunDirectEorSourceCapture([]() -> int32_t {
+        assert(GetMode()==kDirectEorMode);
+        throw 9;
+    });
+    assert(thrown_disabled==-3 && GetMode()==0);
+
+    ActivateDirectEor();
+    const auto thrown_installed=RunDirectEorSourceCapture([]() -> int32_t {
+        assert(GetMode()==kDirectEorMode);
+        throw 11;
+    });
+    assert(thrown_installed==-3 && GetMode()==kDirectEorMode);
+
     // Two guest callbacks may be concurrent on the PPC runtime. A failed
     // capture must not roll back a successful capture on another thread.
     DeactivateDirectEor();
