@@ -15,6 +15,7 @@
 #include <atomic>
 #include <array>
 #include <mutex>
+#include <optional>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
