@@ -17,6 +17,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Optional AVX2 is restricted to Diligent's native Vulkan implementation.
 # The game, translated guest code and NativePC host keep the portable CPU baseline.
 option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only (requires AVX2 CPU)" OFF)
+function(hulk_prepare_diligent_clangcl_release_flags)
+    # DiligentCore evaluates both its MSVC and Clang option branches under
+    # clang-cl. Its MSVC defaults inject /GL and /arch:AVX2 into every
+    # Diligent dependency (including SPIRV-Tools), while its Clang defaults
+    # inject -mavx2 globally. None belongs on the whole dependency graph:
+    # clang-cl rejects /GL on ordinary objects, and the guest runtime must
+    # not inherit an AVX2 requirement. Keep ISA opt-in scoped to the Vulkan
+    # engine and Common targets via hulk_configure_diligent_cpu_isa().
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "" CACHE STRING
+            "Disable Diligent MSVC-only release flags under clang-cl" FORCE)
+        set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "" CACHE STRING
+            "Keep Diligent clang-cl baseline portable; AVX2 is target-scoped" FORCE)
+        message(STATUS "Diligent clang-cl release defaults disabled; scoped Vulkan CPU policy remains active")
+    endif()
+endfunction()
+
 function(hulk_configure_diligent_cpu_isa)
     if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-GraphicsEngineVk-static)
         message(FATAL_ERROR "Diligent Vulkan CPU policy requires the pinned static Vulkan backend")
@@ -28,15 +45,18 @@ function(hulk_configure_diligent_cpu_isa)
             "${_hulk_diligent_options}")
     endif()
     if(HULK_NATIVE_AVX2)
-        if(MSVC)
-            target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)
-            if(TARGET Diligent-Common)
-                target_compile_options(Diligent-Common PRIVATE /arch:AVX2)
-            endif()
-        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        # clang-cl reports MSVC as its frontend but uses Clang's CPU feature
+        # switches. Prefer -mavx2 before the MSVC fallback, so /arch:AVX2
+        # never leaks into unrelated clang-cl translation units.
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
             target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)
             if(TARGET Diligent-Common)
                 target_compile_options(Diligent-Common PRIVATE -mavx2)
+            endif()
+        elseif(MSVC)
+            target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)
+            if(TARGET Diligent-Common)
+                target_compile_options(Diligent-Common PRIVATE /arch:AVX2)
             endif()
         else()
             message(FATAL_ERROR "HULK_NATIVE_AVX2 is unsupported by this compiler")
@@ -264,6 +284,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             message(FATAL_ERROR "Pinned standalone Diligent Vulkan preparation failed")
         endif()
     endif()
+    hulk_prepare_diligent_clangcl_release_flags()
     add_subdirectory("${_hulk_diligent_source}"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
     hulk_configure_diligent_cpu_isa()
@@ -529,6 +550,7 @@ if(HULK_WITH_NATIVE_X)
         if(NOT _hulk_diligent_patch_status EQUAL 0)
             message(FATAL_ERROR "Pinned independent Diligent Vulkan preparation failed")
         endif()
+        hulk_prepare_diligent_clangcl_release_flags()
         add_subdirectory("${_hulk_diligent_source}"
             "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
         hulk_configure_diligent_cpu_isa()
