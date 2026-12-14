@@ -74,6 +74,14 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT eor_dispatch_test_status EQUAL 0)
     message(FATAL_ERROR "USA 6534 EoR HLE dispatch normalization regression failed")
 endif()
+# Enforce literal PPC_FUNC source-owner overrides, their original call-through
+# bodies, exact USA vtable/mesh evidence, and the shared NativePC/XEX TLS state.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_hulk_eor_source_scope_hooks.py"
+    RESULT_VARIABLE eor_source_scope_test_status)
+if(NOT eor_source_scope_test_status EQUAL 0)
+    message(FATAL_ERROR "Direct XEX USA EoR shader/item source-scope regression failed")
+endif()
 # Exercise the real patched shader functions before the expensive host build.
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
