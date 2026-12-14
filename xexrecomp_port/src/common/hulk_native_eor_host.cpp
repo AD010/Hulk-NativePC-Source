@@ -11,6 +11,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "eor_native_startup.h"
+#include "eor_xdk_hook_bridge.h"
 #include "xex_guest_runtime_api.h"
 #include "launcher/native_input_map.h"
 
@@ -104,6 +105,7 @@ void DisableBridge() noexcept {
     (void)HulkXexRuntimeDisableHostServicesV1();
     (void)HulkNativeDisableXexHostServicesV1();
     hulk::eor::xdk::StopExclusiveEorFrames();
+    hulk::eor::xdk::ClearOriginalEorGameAssetRoot();
     g_started.store(false,std::memory_order_release);
 }
 
@@ -165,6 +167,8 @@ void OnNativeWindow(void* native_window) {
             }
         };
         const auto cache=CacheDirectory();
+        const auto assets=app::ExeDir()/L"assets";
+        hulk::eor::xdk::InstallOriginalEorGameAssetRoot(assets);
         const auto source=app::ExeDir()/L"eor_source";
         if(!hulk::StartNativeEorHost(std::move(services),cache,source))
             FailStartup(hwnd,L"Original EoR Vulkan renderer startup failed. The game will not fall back to the XEX GPU backend.");

@@ -61,11 +61,19 @@ on:
       - 'ci/private_compiler_cache.py'
       - 'ci/private_codegen_cache.py'
       - 'xexrecomp_port/CMakeLists.txt'
+      - 'xexrecomp_port/compat/**'
+      - 'xexrecomp_port/src/common/game_info.cpp'
+      - 'xexrecomp_port/src/common/hulk_native_eor_host.cpp'
+      - 'native_port/src/eor_native_startup.h'
+      - 'native_port/src/eor_xdk_hook_bridge.cpp'
+      - 'native_port/src/eor_xdk_fmod_bridge.cpp'
       - 'xexrecomp_port/config/game.toml'
       - 'xexrecomp_port/src/game/tu1_hooks.cpp'
       - 'xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py'
       - 'xexrecomp_port/tools/test_build_phase.py'
       - 'xexrecomp_port/tools/build_phase.py'
+      - 'xexrecomp_port/tools/package_runtime.py'
+      - 'xexrecomp_port/tools/test_package_runtime.py'
       - 'xexrecomp_port/tools/test_patch_sdk_static_dispatch.py'
 
   workflow_dispatch:
@@ -96,7 +104,7 @@ concurrency:
 jobs:
   native_port:
     name: Hulk NativePC - existing EoR Vulkan application
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'))
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && !contains(github.event.head_commit.message, '[HULK-EOR-XEX]')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'))
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -702,8 +710,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Warning 'NativePC diagnostic upload failed.' }
 
   build:
-    name: Hulk XEXRecomp - isolated runtime research build (not native_port)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'
+    name: Hulk NativePC - standalone XEXRecomp plus EoR Vulkan
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[HULK-EOR-XEX]')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'))
     runs-on: windows-2022
     timeout-minutes: 240
     env:
@@ -771,6 +779,49 @@ jobs:
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Copy-Item -LiteralPath $xex -Destination (Join-Path $target 'default.xex') -Force
           Write-Host '[HULK/XEXRECOMP] Original USA XEX passed SHA-256 authentication.'
+      - name: Stage authenticated EoR banks for the standalone renderer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Missing private EoR bank access token.' }
+          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-xex-eor-input'
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $pack = Join-Path $packDir 'Hulk-EoR-Offline-USA.zip'
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $packDir --clobber
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pack)) { throw 'Authenticated USA EoR bank pack download failed.' }
+          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+          if ($LASTEXITCODE -ne 0) { throw 'USA EoR shader/effect/reflection/sampler fingerprints failed.' }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'xexrecomp_port/eor_source'
+          if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force }
+          python ci/stage_hulk_private_eor_pack.py --extract-pack $pack --output-directory $source
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticated EoR source banks could not be staged beside NativePC.' }
+          $encoded = Join-Path $packDir 'HEORPCU1.xz.b64'
+          $ui = Join-Path $source 'HEORPCU1.bin'
+          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI artwork bank download failed.' }
+          [IO.File]::WriteAllBytes($encoded, [Convert]::FromBase64String(($uiResponse -join '')))
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encoded --output-pc-ui $ui
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI artwork bank authentication failed.' }
+          "HULK_XEX_EOR_SOURCE=$source" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          "HULK_XEX_EOR_PACK=$pack" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host '[HULK/XEXRECOMP] Seven pinned original EoR/PC UI banks staged for the native renderer.'
+      - name: Fetch pinned standalone DiligentCore
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = '074060cfd1db73064d7a18cf40df86af6531520c'
+          $dir = Join-Path $env:RUNNER_TEMP 'hulk-xex-eor-diligent'
+          git clone --no-checkout --depth 1 https://github.com/DiligentGraphics/DiligentCore.git $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned DiligentCore clone failed.' }
+          git -C $dir fetch --depth 1 origin $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned DiligentCore commit fetch failed.' }
+          git -C $dir checkout --detach $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned DiligentCore checkout failed.' }
+          git -C $dir submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0 -or (git -C $dir rev-parse HEAD).Trim() -ne $commit) { throw 'Pinned DiligentCore source identity mismatch.' }
+          "HULK_XEX_DILIGENT_SOURCE_DIR=$dir" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Configure the primary direct XEXRecomp runtime
         shell: pwsh
         run: |
@@ -779,7 +830,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private.log'
           "HULK_XEX_BUILD_DIR=$build" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           "HULK_XEX_PRIVATE_LOG=$log" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
+          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON "-DHULK_XEX_DILIGENT_SOURCE_DIR=$env:HULK_XEX_DILIGENT_SOURCE_DIR" '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed; private log retained.' }
       - name: Compile and run direct USA 6534 ABI regressions
         shell: pwsh
@@ -827,7 +878,7 @@ jobs:
             Select-Object -First 1 -ExpandProperty DirectoryName
           if (-not $crt) { throw 'Matching x64 MSVC runtime directory not found.' }
           $out = Join-Path $env:RUNNER_TEMP 'Hulk-NativePC-XEXRecomp-Runtime.zip'
-          python xexrecomp_port/tools/package_runtime.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA
+          python xexrecomp_port/tools/package_runtime.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA --eor-source $env:HULK_XEX_EOR_SOURCE
           if ($LASTEXITCODE -ne 0) { throw 'NativePC runtime packaging failed.' }
           "HULK_XEX_RUNTIME_ZIP=$out" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Audit the exact packaged runtime PE imports
@@ -836,45 +887,20 @@ jobs:
           python xexrecomp_port/tools/audit_static_runtime_package.py $env:HULK_XEX_RUNTIME_ZIP
           if ($LASTEXITCODE -ne 0) { throw 'Packaged static runtime PE import audit failed.' }
           Write-Host '[HULK/XEXRECOMP] Exact runtime ZIP dependency audit passed.'
-      - name: Compile and pixel-test the production EoR Vulkan renderer without Xbox runtime
+      - name: Build and pixel-test the same linked EoR Vulkan renderer
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN) { throw 'Missing private EoR shader-bank access token.' }
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private EoR input repository verification failed.' }
-          $diligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
-          $diligent = Join-Path $env:RUNNER_TEMP 'hulk-eor-diligent'
-          git clone --no-checkout --depth 1 https://github.com/DiligentGraphics/DiligentCore.git $diligent
-          if ($LASTEXITCODE -ne 0) { throw 'Standalone DiligentCore clone failed.' }
-          git -C $diligent fetch --depth 1 origin $diligentCommit
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned DiligentCore fetch failed.' }
-          git -C $diligent checkout --detach $diligentCommit
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned DiligentCore checkout failed.' }
-          git -C $diligent submodule update --init --recursive
-          if ($LASTEXITCODE -ne 0 -or (git -C $diligent rev-parse HEAD).Trim() -ne $diligentCommit) { throw 'DiligentCore source identity mismatch.' }
-          $build = Join-Path $env:RUNNER_TEMP 'hulk-eor-vulkan-only'
-          cmake -S native_port -B $build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS=-march=x86-64-v2 -mno-avx -mno-avx2' -DHULK_NATIVE_EOR_VULKAN_ONLY=ON "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent"
-          if ($LASTEXITCODE -ne 0) { throw 'Standalone production EoR Vulkan configure failed.' }
-          cmake --build $build --config Release --target hulk_cloud_vulkan_pixel_test --parallel 4
-          if ($LASTEXITCODE -ne 0) { throw 'Production EoR Vulkan library or pixel-test link failed.' }
-          $exe = Join-Path $build 'hulk_cloud_vulkan_pixel_test.exe'
-          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Production EoR Vulkan pixel-test executable missing.' }
+          python xexrecomp_port/tools/build_phase.py --phase eor-pixel --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target hulk_cloud_vulkan_pixel_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Unified NativePC EoR Vulkan libraries/pixel target failed to build.' }
+          $exe = Get-ChildItem -LiteralPath $env:HULK_XEX_BUILD_DIR -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw 'Unified EoR Vulkan pixel-test executable missing.' }
           python ci/test_hulk_rectlist_gpu_preflight.py
-          if ($LASTEXITCODE -ne 0) { throw 'Lavapipe preflight gate source regression failed.' }
-          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
-          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
-          $pack = Join-Path $packDir 'Hulk-EoR-Offline-USA.zip'
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $packDir --clobber
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pack -PathType Leaf)) { throw 'Authenticated private USA EoR shader pack download failed.' }
-          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
-          if ($LASTEXITCODE -ne 0) { throw 'Private EoR shader bank fingerprint verification failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Lavapipe source preflight regression failed.' }
           $log = Join-Path $env:RUNNER_TEMP 'hulk-rectlist-gpu-preflight.log'
-          python ci/run_hulk_rectlist_gpu_preflight.py --exe $exe --pack $pack --log $log
-          if ($LASTEXITCODE -ne 0) { throw 'Production EoR Vulkan Lavapipe pixel readback failed; full private log retained.' }
-          Write-Host '[HULK/EOR-VULKAN] Production GPU libraries built independently of XEX/ReXGlue/NativeX; authenticated shader readbacks passed.'
+          python ci/run_hulk_rectlist_gpu_preflight.py --exe $exe --pack $env:HULK_XEX_EOR_PACK --log $log
+          if ($LASTEXITCODE -ne 0) { throw 'Unified NativePC EoR Vulkan Lavapipe pixel readback failed; private diagnostics retained.' }
+          Write-Host '[HULK/EOR-VULKAN] The same Diligent/Vulkan targets linked into HulkXexNative passed authenticated shader readback.'
       - name: Retain EoR Vulkan diagnostics in private release only
         if: always()
         shell: pwsh

@@ -7,8 +7,19 @@ from pathlib import Path
 import re
 import zipfile
 
+# Exact private EoR bank bytes that the native Vulkan host resolves beside the EXE.
+EOR_SOURCE_FILES = {
+    'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
+    'HEORMAT2.bin': (187000, 'a0ca20fce21a1eb9a5159a40205e0d7f92c970fdf7506a0834432e2d4e20b03d'),
+    'HEORREF1.bin': (353208, '1e41834cbf8047fa69cac92a65db5bc1ba157956905d18041f85a473d0a896a1'),
+    'HEORSMP1.bin': (598192, '59e304eb096793fc26c2af77a1e8f59ea78b8217405e6f0fb533491690cb72c1'),
+    'HEORVRT1.bin': (373984, '82064e54dd6ca98796b08cc92b1f7063321d8e4ca4386bfe861e4569d54f22cd'),
+    'HEORCND1.bin': (501060, 'f58d3346f23816d67b40b68e1a770febc96ea85a55be14d35e78e7803bcee123'),
+    'HEORPCU1.bin': (143756, 'f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e'),
+}
 
-def package(build, crt, project, output, revision):
+
+def package(build, crt, project, output, revision, eor_source):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Expected exact source commit SHA')
     # A sidecar game DLL or ReX/Xenos runtime means the static single-EXE
@@ -38,6 +49,22 @@ def package(build, crt, project, output, revision):
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
 
+    source_root = Path(eor_source)
+    if source_root.is_symlink() or not source_root.is_dir():
+        raise ValueError('Authenticated EoR source bank directory is missing')
+    actual_names = {path.name for path in source_root.iterdir() if path.is_file() and not path.is_symlink()}
+    if actual_names != set(EOR_SOURCE_FILES) or any(path.is_dir() or path.is_symlink() for path in source_root.iterdir()):
+        raise ValueError('EoR source directory contains missing or unexpected bank files')
+    for name, (expected_size, expected_sha) in EOR_SOURCE_FILES.items():
+        path = source_root / name
+        if not path.is_file() or path.is_symlink() or path.stat().st_size != expected_size:
+            raise ValueError(f'Invalid EoR source bank size or type: {name}')
+        with path.open('rb') as stream:
+            actual_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if actual_sha != expected_sha:
+            raise ValueError(f'Authenticated EoR source bank fingerprint mismatch: {name}')
+        add('eor_source/' + name, path)
+
     # Never traverse compiler tools, generated sources, the original XEX or
     # private build roots. The translated PPC guest is already in the EXE.
     hashes = {}
@@ -46,7 +73,7 @@ def package(build, crt, project, output, revision):
             hashes[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
     manifest = {
         'revision': revision,
-        'status': 'single-executable USA 6534 static PPC runtime candidate; EoR renderer and gameplay parity not certified',
+        'status': 'single-executable USA 6534 static PPC runtime with linked EoR Vulkan host; gameplay parity not yet certified',
         'sha256': hashes,
     }
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -71,8 +98,9 @@ def main():
     for name in ('build', 'crt', 'project', 'output'):
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--revision', required=True)
+    p.add_argument('--eor-source', type=Path, required=True)
     a = p.parse_args()
-    package(a.build, a.crt, a.project, a.output, a.revision)
+    package(a.build, a.crt, a.project, a.output, a.revision, a.eor_source)
 
 
 if __name__ == '__main__':

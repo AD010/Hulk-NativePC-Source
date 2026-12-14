@@ -77,6 +77,32 @@ def verified_pack(path):
         return data
 
 
+def extract_verified_pack(path, output):
+    """Extract the exact six authenticated EoR banks into one runtime directory."""
+    data = verified_pack(path)
+    output = Path(output)
+    if output.exists():
+        if not output.is_dir() or any(output.iterdir()):
+            raise ValueError('Refusing to overwrite a non-empty EoR source directory')
+    else:
+        output.mkdir(parents=True)
+    names = {}
+    for archive_name, payload in data.items():
+        name = Path(archive_name).name
+        if name in names or not re.fullmatch(r'[A-Z0-9_]+\.bin|hulk_shader_bank\.bin', name):
+            raise ValueError('Unexpected or duplicate EoR source bank name')
+        names[name] = payload
+    expected = {'hulk_shader_bank.bin', 'HEORMAT2.bin', 'HEORREF1.bin',
+                'HEORSMP1.bin', 'HEORVRT1.bin', 'HEORCND1.bin'}
+    if set(names) != expected:
+        raise ValueError('Authenticated EoR source bank set is incomplete')
+    for name, payload in names.items():
+        target = output / name
+        temp = output / (name + '.tmp')
+        temp.write_bytes(payload)
+        os.replace(temp, target)
+    return sorted(names)
+
 def recover_private_pack(previous_release, output):
     """Recover only pinned bank bytes from a previous private game ZIP."""
     output = Path(output)
@@ -305,6 +331,8 @@ def main():
     parser.add_argument('release', type=Path, nargs='?')
     parser.add_argument('pack', type=Path, nargs='?')
     parser.add_argument('--check-pack', type=Path)
+    parser.add_argument('--extract-pack', type=Path)
+    parser.add_argument('--output-directory', type=Path)
     parser.add_argument('--recover-from-release', type=Path)
     parser.add_argument('--output-pack', type=Path)
     parser.add_argument('--source-sha')
@@ -339,6 +367,14 @@ def main():
         return
     if args.output_pack:
         parser.error('--output-pack requires --recover-from-release')
+    if args.extract_pack:
+        if not args.output_directory:
+            parser.error('--extract-pack requires --output-directory')
+        names = extract_verified_pack(args.extract_pack, args.output_directory)
+        print('[HULK/PRIVATE-PACK] Extracted authenticated EoR source banks: ' + ', '.join(names))
+        return
+    if args.output_directory:
+        parser.error('--output-directory requires --extract-pack')
     if args.check_pack:
         verified_pack(args.check_pack)
         print('[HULK/PRIVATE-PACK] All six required banks authenticated before compilation')

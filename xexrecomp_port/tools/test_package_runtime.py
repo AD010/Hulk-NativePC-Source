@@ -64,7 +64,7 @@ class PackageTests(unittest.TestCase):
                 package(build, crt, project, output, 'a' * 40)
             self.assertEqual(original, output.read_bytes())
             with self.assertRaises(ValueError):
-                package(build, crt, project, output, 'main')
+                package(build, crt, project, output, 'main', eor_source)
 
 
 if __name__ == '__main__':
