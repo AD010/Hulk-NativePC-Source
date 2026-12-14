@@ -88,6 +88,19 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("secret", out)
         self.assertNotIn("hulk_recomp", out)
 
+    def test_nested_native_source_error_locations(self):
+        raw = (
+            r"D:\private\native_port\src\launcher\native_input_win.cpp:321:9: fatal error: missing header" + "\n"
+            r"D:\private\native_port\src\launcher\native_input_win.cpp(322,4): error C1083: private text" + "\n"
+            r"D:\private\generated\launcher\private_recomp.cpp:19:2: error: secret" + "\n"
+        )
+        out = "\n".join(public_error_locations(raw))
+        self.assertIn("native_input_win.cpp:321", out)
+        self.assertIn("native_input_win.cpp:322", out)
+        self.assertNotIn("private", out)
+        self.assertNotIn("missing header", out)
+        self.assertNotIn("private_recomp.cpp", out)
+
     def test_safe_traceback_frame_for_assertion_errors(self):
         raw = (
             "Traceback (most recent call last):\n"
