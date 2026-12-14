@@ -716,7 +716,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private.log'
           "HULK_XEX_BUILD_DIR=$build" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           "HULK_XEX_PRIVATE_LOG=$log" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
+          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed; private log retained.' }
       - name: Compile and run direct USA 6534 ABI regressions
         shell: pwsh
