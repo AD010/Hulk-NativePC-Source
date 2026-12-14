@@ -47,6 +47,14 @@ std::filesystem::path ExecutableFolder() {
 #endif
 }
 
+constexpr auto kPinnedUsaIndexSha256 = hulk::eor::kUsaGlobalIndexSha256;
+std::array<std::filesystem::path, 5> UsaIndexCandidates(const std::filesystem::path& root) {
+  return {root / "Data" / "INDEX.IND", root / "Assets" / "INDEX.IND",
+          root / "DATA" / "XENON" / "INDEX.IND",
+          root / "DATA" / "XENON" / "USENGLISH" / "INDEX.IND",
+          root / "DATA" / "XENON" / "UKENGLISH" / "INDEX.IND"};
+}
+
 #if defined(_WIN32)
 // Never select PAL game data for this SHA-pinned USA recomp.
 bool MatchesSha256(const std::filesystem::path& file, std::string_view expected) {
@@ -89,22 +97,12 @@ bool MatchesSha256(const std::filesystem::path& file, std::string_view expected)
   BCryptCloseAlgorithmProvider(algorithm, 0);
   return good;
 }
-bool IsUsXex(const std::filesystem::path& file) {
-  return MatchesSha256(file,
-      "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0");
-}
-// The user's USA global index differs from the older Xbox index by
-// 4250 resource entries. Localized indexes may legitimately differ.
-constexpr auto kPinnedUsaIndexSha256 = hulk::eor::kUsaGlobalIndexSha256;
+// The USA global INDEX.IND is the runtime data-root identity. The XEX is
+// needed only by the build-time PPC code generator and is never a runtime marker.
 void AuditUsIndex(const std::filesystem::path& root,const AssetDiscoveryServices& services) {
   constexpr auto known_us = kPinnedUsaIndexSha256;
   constexpr std::string_view prior =
       "46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820";
-  const std::array<std::filesystem::path, 5> candidates = {
-      root / "Data" / "INDEX.IND", root / "Assets" / "INDEX.IND",
-      root / "DATA" / "XENON" / "INDEX.IND",
-      root / "DATA" / "XENON" / "USENGLISH" / "INDEX.IND",
-      root / "DATA" / "XENON" / "UKENGLISH" / "INDEX.IND"};
   // Derive this internal compatibility route from authenticated content
   // every launch, never trust a stale or manually set configuration flag.
   const auto flat=hulk::eor::source::VerifiedFlatDataDirectory(root,
@@ -123,7 +121,7 @@ void AuditUsIndex(const std::filesystem::path& root,const AssetDiscoveryServices
     else
       services.report(true,std::string("[HULK/ASSETS] original intro movie unavailable or ambiguous: ")+name);
   }
-  for (const auto& file : candidates) {
+  for (const auto& file : UsaIndexCandidates(root)) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) continue;
     if (MatchesSha256(file, known_us)) {
@@ -138,39 +136,52 @@ void AuditUsIndex(const std::filesystem::path& root,const AssetDiscoveryServices
 }
 #endif
 
-bool ContainsXex(const std::filesystem::path& folder) {
-  std::error_code ec;
-  const auto xex = folder / "default.xex";
-  if (folder.empty() || !std::filesystem::is_regular_file(xex, ec))
-    return false;
+bool ContainsUsaIndex(const std::filesystem::path& folder) {
+  if (folder.empty()) return false;
+  for (const auto& index : UsaIndexCandidates(folder)) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(index, ec) || ec) continue;
 #if defined(_WIN32)
-  return IsUsXex(xex);
+    if (MatchesSha256(index, kPinnedUsaIndexSha256)) return true;
 #else
-  return true;
+    return true; // non-Windows development builds lack the BCrypt verifier
 #endif
+  }
+  return false;
 }
 
 std::filesystem::path ToFolder(std::filesystem::path path) {
-  if (path.filename() == "default.xex") path = path.parent_path();
+#if defined(_WIN32)
+  const bool is_index = _wcsicmp(path.filename().c_str(), L"INDEX.IND") == 0;
+#else
+  const bool is_index = path.filename() == "INDEX.IND" || path.filename() == "index.ind";
+#endif
+  if (is_index) {
+    auto root = path.parent_path();
+    for (int depth = 0; depth < 5 && !root.empty(); ++depth) {
+      if (ContainsUsaIndex(root)) return root;
+      const auto parent = root.parent_path();
+      if (parent == root) break;
+      root = parent;
+    }
+  }
   return path;
 }
 
 // TOML basic string with forward slashes instead of Windows '\\' escapes.
 #if defined(_WIN32)
-std::optional<std::filesystem::path> SelectDefaultXex() {
+std::optional<std::filesystem::path> SelectUsaIndex() {
   std::array<wchar_t, 32768> result{};
   OPENFILENAMEW request{};
   request.lStructSize = sizeof(request);
   request.lpstrFilter =
-      L"Xbox 360 default.xex\0default.xex\0All files\0*.*\0\0";
+      L"USA INDEX.IND\0INDEX.IND\0All files\0*.*\0\0";
   request.lpstrFile = result.data();
   request.nMaxFile = static_cast<DWORD>(result.size());
-  request.lpstrTitle =
-      L"Select The Incredible Hulk USA Xbox 360 default.xex";
+  request.lpstrTitle = L"Select the original USA INDEX.IND";
   request.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
                   OFN_NOCHANGEDIR | OFN_EXPLORER;
   if (!GetOpenFileNameW(&request)) {
-    // Cancel is not an error: the user can reopen the game later.
     const auto code = CommDlgExtendedError();
     if (code != 0) {
       MessageBoxW(nullptr, L"Could not open the Windows file picker.",
@@ -179,14 +190,15 @@ std::optional<std::filesystem::path> SelectDefaultXex() {
     return std::nullopt;
   }
   const std::filesystem::path selected(result.data());
-  if (_wcsicmp(selected.filename().c_str(), L"default.xex") != 0 ||
-      !ContainsXex(selected.parent_path())) {
+  const auto folder = ToFolder(selected);
+  if (_wcsicmp(selected.filename().c_str(), L"INDEX.IND") != 0 ||
+      !ContainsUsaIndex(folder)) {
     MessageBoxW(nullptr,
-                L"Select the original USA default.xex; this recomp cannot use a PAL XEX.",
+                L"Select the pinned USA INDEX.IND from The Incredible Hulk data folder.",
                 L"Hulk NativePC", MB_OK | MB_ICONWARNING);
     return std::nullopt;
   }
-  return selected.parent_path();
+  return folder;
 }
 #endif
 }  // namespace
@@ -214,17 +226,17 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   // Honor the already loaded user configuration before portable discovery.
   if (!configured.empty()) {
     const auto candidate = ToFolder(configured);
-    if (ContainsXex(candidate)) {
+    if (ContainsUsaIndex(candidate)) {
 #if defined(_WIN32)
       AuditUsIndex(candidate,services);
 #endif
       return candidate;
     }
-    services.report(true,"[HULK/US] Data root absent or XEX does not match pinned USA SHA256: "+
+    services.report(true,"[HULK/US] Data root absent or USA INDEX.IND does not match the pinned SHA256: "+
                     Utf8Generic(candidate));
   }
   const auto preferred_dir = ToFolder(preferred);
-  if (ContainsXex(preferred_dir)) {
+  if (ContainsUsaIndex(preferred_dir)) {
 #if defined(_WIN32)
     AuditUsIndex(preferred_dir,services);
 #endif
@@ -235,7 +247,7 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   const std::array<std::filesystem::path, 4> candidates = {
       exe / "game", exe, exe.parent_path() / "game", exe.parent_path()};
   if(!exe.empty())for (const auto& candidate : candidates) {
-    if (ContainsXex(candidate)) {
+    if (ContainsUsaIndex(candidate)) {
 #if defined(_WIN32)
       AuditUsIndex(candidate,services);
 #endif
@@ -244,7 +256,7 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   }
 
 #if defined(_WIN32)
-  const auto selected = SelectDefaultXex();
+  const auto selected = SelectUsaIndex();
   if (!selected) return std::nullopt;
   const auto folder = std::filesystem::absolute(*selected);
   AuditUsIndex(folder,services);

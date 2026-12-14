@@ -865,8 +865,27 @@ try {
   }
   $StagedXexSha = (Get-FileHash -LiteralPath $StagedXex -Algorithm SHA256).Hash.ToUpperInvariant()
   if ($StagedXexSha -ne $ExpectedUsaXex) {
-    throw 'The staged game/default.xex does not match the authenticated USA source.'
+    throw 'The staged build-input default.xex does not match the authenticated USA source.'
   }
+  # INDEX.IND is the runtime USA data-root identity; the XEX is build input only.
+  $ExpectedUsaIndexSha256 = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
+  $IndexCandidates = @(Get-ChildItem -LiteralPath $DeliverGame -Filter 'INDEX.IND' -File -Recurse -Force)
+  $VerifiedUsaIndex = $false
+  foreach ($index in $IndexCandidates) {
+    $indexSha = (Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($indexSha -eq $ExpectedUsaIndexSha256) { $VerifiedUsaIndex = $true; break }
+  }
+  if (-not $VerifiedUsaIndex) { throw 'Portable game data has no authenticated USA INDEX.IND.' }
+  # Remove all Xbox executables and disc-image payloads after authenticating the USA source.
+  $ForbiddenGameExtensions = @('.xex', '.xbe', '.iso', '.xiso')
+  $XboxPayloadFiles = @(Get-ChildItem -LiteralPath $DeliverGame -File -Recurse -Force | Where-Object {
+    $ForbiddenGameExtensions -contains $_.Extension.ToLowerInvariant()
+  })
+  foreach ($payload in $XboxPayloadFiles) { Remove-Item -LiteralPath $payload.FullName -Force }
+  $RemainingXboxPayload = @(Get-ChildItem -LiteralPath $DeliverGame -File -Recurse -Force | Where-Object {
+    $ForbiddenGameExtensions -contains $_.Extension.ToLowerInvariant()
+  })
+  if ($RemainingXboxPayload.Count -ne 0) { throw 'Xbox executable or disc-image files remain in the NativePC data folder.' }
   $RuntimeDlls = @('rexruntime.dll')
   # The EoR-only Vulkan target deliberately has no Xenos GPU plugin.
   # Keep the old plugin DLL only for the explicit legacy-renderer build.
@@ -877,7 +896,7 @@ try {
     if (-not $found) { throw "Missing runtime DLL: $dll; check SDK installation" }
     Copy-Item $found $Deliver -Force
   }
-  # Copy only the two explicitly required transitional runtime modules above.
+  # Copy only the explicitly required transitional runtime module(s) above.
   # Never copy arbitrary DLLs from a reused build tree: tools, old upscalers,
   # debug layers and SDK plugins are not part of the shipped game.
   # Ship one Windows executable, its runtime libraries, and one user-editable

@@ -170,7 +170,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             "--pc-ui-bank $rawUi --game-root $deliverGame",
             "--verify-final",
             "build_manifest.json",
-            "game/default.xex",
+            "game/DATA/INDEX.IND",
             "ZIP SHA256:",
         ):
             self.assertIn(required, job)
@@ -201,6 +201,18 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("native_x_renderer", standalone)
         self.assertNotIn("rexglue_setup_target", standalone)
         self.assertIn("hulk_configure_diligent_cpu_isa()", standalone)
+
+    def test_nativepc_final_game_payload_has_no_xex_and_uses_pinned_usa_index(self):
+        locator = (ROOT / "native_port" / "src/assets_locator.cpp").read_text(encoding="utf-8")
+        staging = (ROOT / "ci" / "stage_hulk_private_eor_pack.py").read_text(encoding="utf-8")
+        build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertIn("ContainsUsaIndex", locator)
+        self.assertNotIn("default.xex", locator)
+        self.assertIn("USA_INDEX_SHA256", staging)
+        self.assertIn("FORBIDDEN_GAME_SUFFIXES", staging)
+        self.assertNotIn("game/default.xex", staging)
+        self.assertIn("$ForbiddenGameExtensions", build)
+        self.assertIn("$ExpectedUsaIndexSha256", build)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
         inventory = (ROOT / "ci" / "hulk_release_inventory.py").read_text(encoding="utf-8")

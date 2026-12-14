@@ -168,7 +168,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         bank_name = 'eor_offline/test.bin'
         bank = b'bank'
         ui = b'ui'
-        game_xex = b'xex'
+        game_index = b'usa index fixture'
         game_arc = b'original archive fixture'
         digest = lambda data: hashlib.sha256(data).hexdigest()
         files = {name: CONFIG.encode() if name.endswith('.toml') else b'test'
@@ -176,7 +176,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         files.update({
             bank_name: bank,
             private_pack.PC_UI_PATH: ui,
-            'game/default.xex': game_xex,
+            'game/DATA/INDEX.IND': game_index,
             'game/DATA/test.arc': game_arc,
         })
         manifest = {'schema': 1, 'source_commit': source_sha,
@@ -187,7 +187,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
                 private_pack, BANKS={bank_name: (len(bank), digest(bank))},
                 PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
-                USA_XEX_SHA256=digest(game_xex)):
+                USA_INDEX_SHA256=digest(game_index)):
             path = Path(tmp) / 'final.zip'
 
             def write(entries):
@@ -216,17 +216,18 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                             {**files, 'stale.dll': b'old'},
                             {**files, bank_name: b'fake'},
                             {n: d for n, d in files.items() if n != private_pack.PC_UI_PATH},
-                            {**files, 'game/../escape.arc': b'unsafe'}):
+                            {**files, 'game/../escape.arc': b'unsafe'},
+                            {**files, 'game/default.xex': b'xex'}):
                 write(altered)
                 with self.assertRaises(ValueError):
                     private_pack.verify_final_release(path, source_sha, source_tree)
-            # A self-consistent manifest still cannot authorize a different XEX.
-            changed_xex = {**files, 'game/default.xex': b'wrong-xex'}
+            # A self-consistent manifest still cannot authorize a different USA index.
+            changed_index = {**files, 'game/DATA/INDEX.IND': b'wrong-index'}
             bad_manifest = {**manifest, 'files_sha256': {
-                **manifest['files_sha256'], 'game/default.xex': digest(b'wrong-xex')}}
-            changed_xex['build_manifest.json'] = json.dumps(bad_manifest).encode()
-            write(changed_xex)
-            with self.assertRaisesRegex(ValueError, 'USA XEX fingerprint'):
+                **manifest['files_sha256'], 'game/DATA/INDEX.IND': digest(b'wrong-index')}}
+            changed_index['build_manifest.json'] = json.dumps(bad_manifest).encode()
+            write(changed_index)
+            with self.assertRaisesRegex(ValueError, 'USA INDEX.IND fingerprint'):
                 private_pack.verify_final_release(path, source_sha, source_tree)
             # Even a changed manifest cannot authorize unpinned bank bytes.
             changed = {**files, bank_name: b'fake'}
@@ -239,7 +240,8 @@ class FinalPrivateReleaseTests(unittest.TestCase):
 
     def test_append_pipeline_stages_game_folder_and_manifest_without_flattening(self):
         source_sha, source_tree = 'a' * 40, 'b' * 40
-        bank_name, bank, ui, game_xex = 'eor_offline/test.bin', b'bank', b'ui', b'xex'
+        bank_name, bank, ui = 'eor_offline/test.bin', b'bank', b'ui'
+        game_index = b'original USA index fixture'
         digest = lambda data: hashlib.sha256(data).hexdigest()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -249,7 +251,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             game_root = root / 'game'
             game_root.mkdir()
             (game_root / 'DATA').mkdir()
-            (game_root / 'default.xex').write_bytes(game_xex)
+            (game_root / 'DATA' / 'INDEX.IND').write_bytes(game_index)
             (game_root / 'DATA' / 'test.arc').write_bytes(b'original archive fixture')
             ui_file.write_bytes(ui)
             with zipfile.ZipFile(runtime_zip, 'w') as archive:
@@ -260,12 +262,13 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             with patch.multiple(
                     private_pack, BANKS={bank_name: (len(bank), digest(bank))},
                     PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
-                    USA_XEX_SHA256=digest(game_xex)):
+                    USA_INDEX_SHA256=digest(game_index)):
                 private_pack.append_private_pack(
                     runtime_zip, pack_zip, source_sha, source_tree, ui_file,
                     game_root=game_root)
                 names = set(private_pack.verify_final_release(runtime_zip, source_sha, source_tree))
-            self.assertIn('game/default.xex', names)
+            self.assertIn('game/DATA/INDEX.IND', names)
+            self.assertNotIn('game/default.xex', names)
             self.assertIn('game/DATA/test.arc', names)
             self.assertIn(private_pack.PC_UI_PATH, names)
             self.assertIn('build_manifest.json', names)

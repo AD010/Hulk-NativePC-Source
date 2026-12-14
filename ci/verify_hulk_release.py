@@ -66,10 +66,6 @@ RETAIL_FORBIDDEN_MARKERS = {
         "[HULK/CPU-XTHREAD]", "[HULK/CPU-AFFINITY]", "[HULK/STREAM]",
         "[HULK/FPS] VdSwap rate=",
     ),
-    "rexgpu-xenos.dll": (
-        "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe",
-        "[HULK/FPS] VdSwap rate=",
-    ),
 }
 
 

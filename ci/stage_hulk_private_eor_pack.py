@@ -34,7 +34,13 @@ PC_UI_PATH = 'eor_offline/HEORPCU1.bin'
 PC_UI_SIZE = 143756
 PC_UI_SHA = 'f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e'
 PC_UI_XZ_SHA = '3ea81bf2373b489c5a52a47491c263b9bef1c35646c397c7e7977488be4a456f'
-USA_XEX_SHA256 = '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0'
+USA_INDEX_SHA256 = 'ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
+USA_INDEX_ARCHIVE_PATHS = frozenset({
+    'game/data/index.ind', 'game/assets/index.ind',
+    'game/data/xenon/index.ind', 'game/data/xenon/usenglish/index.ind',
+    'game/data/xenon/ukenglish/index.ind',
+})
+FORBIDDEN_GAME_SUFFIXES = frozenset({'.xex', '.xbe', '.iso', '.xiso'})
 
 
 def verify_pc_ui_bank(data):
@@ -123,7 +129,8 @@ def valid_game_archive_name(name):
     for part in parts:
         if (not part or part in ('.', '..') or ':' in part or chr(92) in part
                 or any(ch in part for ch in '<>\"|?*')
-                or part.endswith((' ', '.')) or any(ord(ch) < 32 for ch in part)):
+                or part.endswith((' ', '.')) or any(ord(ch) < 32 for ch in part)
+                or Path(part).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES):
             return False
         stem = part.split('.', 1)[0].upper()
         if stem in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'COM[1-9]|LPT[1-9]', stem):
@@ -161,11 +168,10 @@ def collect_game_files(game_root):
             if source.stat().st_size <= 0:
                 raise ValueError('Empty portable game file: ' + archive_name)
             result[archive_name] = source
-    xex = result.get('game/default.xex')
-    if xex is None:
-        raise ValueError('Portable game directory is missing game/default.xex')
-    if sha256_file(xex) != USA_XEX_SHA256:
-        raise ValueError('Portable game/default.xex does not match the authenticated USA XEX')
+    index_files = [(name, source) for name, source in result.items()
+                   if name.casefold() in USA_INDEX_ARCHIVE_PATHS]
+    if not any(sha256_file(source) == USA_INDEX_SHA256 for _, source in index_files):
+        raise ValueError('Portable game directory is missing the authenticated USA INDEX.IND')
     return result
 
 
@@ -237,7 +243,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
                for value in (source_sha, source_tree)):
         raise ValueError('Invalid expected source commit/tree')
     required = runtime_files(embedded_guest_sync) | set(BANKS) | {
-        PC_UI_PATH, 'build_manifest.json', 'game/default.xex'
+        PC_UI_PATH, 'build_manifest.json'
     }
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
@@ -245,12 +251,12 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         if len(names) != len({name.casefold() for name in names}):
             raise ValueError('Duplicate final archive entries (case-insensitive)')
         game_names = {name for name in names if name.startswith('game/')}
-        if 'game/default.xex' not in game_names:
-            raise ValueError('Final portable ZIP is missing game/default.xex')
+        if not game_names:
+            raise ValueError('Final portable ZIP is missing the USA game data directory')
         if any(not valid_game_archive_name(name) for name in game_names):
-            raise ValueError('Unsafe path in final portable game directory')
+            raise ValueError('Unsafe path or Xbox executable/image in final portable game directory')
         fixed_names = [name for name in names if not name.startswith('game/')]
-        check_inventory(fixed_names, required - {'game/default.xex'}, OPTIONAL)
+        check_inventory(fixed_names, required, OPTIONAL)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')
         if z.getinfo('incredible_hulk.toml').file_size > 2 * 1024 * 1024:
@@ -274,6 +280,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         expected = set(names)
         if not isinstance(fingerprints, dict) or set(fingerprints) != expected - {'build_manifest.json'}:
             raise ValueError('Final manifest file inventory mismatch')
+        usa_index_verified = False
         for name in sorted(fingerprints):
             digest = hashlib.sha256()
             with z.open(name) as stream:
@@ -282,12 +289,14 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             actual = digest.hexdigest()
             if actual != fingerprints[name]:
                 raise ValueError('Final manifest fingerprint mismatch: ' + name)
-            if name == 'game/default.xex' and actual != USA_XEX_SHA256:
-                raise ValueError('Final USA XEX fingerprint mismatch')
+            if name.casefold() in USA_INDEX_ARCHIVE_PATHS and actual == USA_INDEX_SHA256:
+                usa_index_verified = True
             if name in BANKS and actual != BANKS[name][1]:
                 raise ValueError('Final authenticated bank fingerprint mismatch: ' + name)
             if name == PC_UI_PATH and actual != PC_UI_SHA:
                 raise ValueError('Final authenticated PC UI fingerprint mismatch')
+        if not usa_index_verified:
+            raise ValueError('Final USA INDEX.IND fingerprint missing or invalid')
     return sorted(expected)
 
 
