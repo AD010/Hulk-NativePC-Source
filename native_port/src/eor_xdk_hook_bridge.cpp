@@ -266,8 +266,6 @@ OriginalGuestBufferSnapshots g_original_glyph_buffers{8u<<20,CompareGuestBytes};
 // the SAME generated PPC thread. A fixed TLS stack retains the source
 // method scope without allocations, guest writes or global frame races.
 // The genuine engine shader vtable identity is verified before push.
-thread_local std::optional<native::EngineGeometryEntry> g_engine_geometry_entry;
-thread_local uint8_t* g_engine_geometry_base=nullptr;
 // Keep the actual last pass/descriptor setter arguments independently of
 // the optional virtual-method scope. AOT can call the inline font wrapper
 // outside that scope. Re-read all source records at the actual Draw.
