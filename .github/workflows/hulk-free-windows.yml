@@ -162,7 +162,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
           $xexModeTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_xex_runtime_mode_test.cpp'
           $xexModeTestExe = Join-Path $env:RUNNER_TEMP 'eor-xex-runtime-mode-test.exe'
-          clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortInclude $xexModeTestSource -o $xexModeTestExe
+          clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $xexModeTestSource -o $xexModeTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode regression did not compile.' }
           & $xexModeTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode exception rollback regression failed.' }
