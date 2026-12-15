@@ -53,6 +53,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("HULK_XEX_BUILD_RUNTIME=ON", direct)
         self.assertIn("HULK_XEX_DILIGENT_SOURCE_DIR", direct)
         self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
+        self.assertIn("--assets-source $env:HULK_ASSETS_SOURCE", direct)
+        self.assertIn("Restore fingerprint-verified USA game assets from the private release", direct)
+        self.assertIn("ci/test_extract_verified_hulk_game_data.py", direct)
         legacy = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
         self.assertNotIn("github.event_name == 'push'", legacy)
