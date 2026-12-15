@@ -60,8 +60,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         ])
         records = list(diagnostics(log))
         self.assertTrue(any("FAILED target: ppc_recomp.0.obj" in x for x in records))
-        self.assertTrue(any("<generated source withheld>" in x or
-                            "<generated PPC symbol withheld>" in x for x in records))
+        self.assertTrue(any("Generated/private game-code compile failure:" in x for x in records))
         joined = "\n".join(records)
         self.assertNotIn("D:\\\\a\\\\_temp", joined)
         self.assertNotIn("sub_826432F0", joined)

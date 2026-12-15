@@ -63,7 +63,7 @@ NINJA_FAILURE_SIGNAL = re.compile(
     r"(?:LINK|LNK)\s*:\s*fatal error\s+LNK\d{4}\b)"
 )
 NINJA_LINK_FAILURE = re.compile(
-    r"(?i)\b(?:unresolved external symbol|undefined reference to|LNK\d{4}|C\d{4})\b"
+    r"(?i)\b(?:unresolved external symbol|undefined reference to|LNK\d{4})\b"
 )
 
 DRIVER_ERROR = re.compile(
