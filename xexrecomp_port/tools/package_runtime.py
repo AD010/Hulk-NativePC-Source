@@ -27,8 +27,8 @@ def package(build, crt, project, output, revision, eor_source, assets_source=Non
         raise ValueError('Expected exact source commit SHA')
     # A sidecar game DLL or ReX/Xenos runtime means the static single-EXE
     # configuration was not used. Do not silently publish a mixed package.
-    forbidden = ('HulkXexNative.dll', 'HulkXexNative_code.dll',
-                 'HulkXexNative.lib', 'rexruntime.dll', 'rexgpu-xenos.dll')
+    forbidden = ('HulkXexNative.exe', 'HulkXexNative.dll', 'HulkXexNative_code.dll',
+                 'HulkXexNative.lib', 'incredible_hulk.dll', 'rexruntime.dll', 'rexgpu-xenos.dll')
     present = [name for name in forbidden if (build / name).exists()]
     if present:
         raise ValueError('Single-executable build contains forbidden sidecars: ' + ', '.join(present))
@@ -48,7 +48,7 @@ def package(build, crt, project, output, revision, eor_source, assets_source=Non
             raise ValueError(f'Missing, duplicate or invalid runtime member: {name}')
         files[name] = path
 
-    for name in ('HulkXexNative.exe', 'dxcompiler.dll', 'dxil.dll', 'FFmpeg-LICENSE.txt'):
+    for name in ('incredible_hulk.exe', 'dxcompiler.dll', 'dxil.dll', 'FFmpeg-LICENSE.txt'):
         add(name, build / name)
     for pattern in ('avcodec-*.dll', 'avutil-*.dll', 'swresample-*.dll'):
         matches = sorted(build.glob(pattern))
