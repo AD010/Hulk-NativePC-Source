@@ -48,12 +48,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("- xbox_nativepc", text)
         self.assertIn("inputs.target == 'xbox_nativepc'", text)
         self.assertIn("github.event_name == 'push'", text)
-        direct = text.split("  build:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        direct = text.split("  build:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", direct)
         self.assertIn("HULK_XEX_BUILD_RUNTIME=ON", direct)
         self.assertIn("HULK_XEX_DILIGENT_SOURCE_DIR", direct)
         self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
-        legacy = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        legacy = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
         self.assertNotIn("github.event_name == 'push'", legacy)
 
@@ -361,14 +361,14 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("  build:", text)
         self.assertIn("inputs.target == 'xbox_nativepc'", text)
         self.assertIn("name: Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", text)
-        direct = text.split("  build:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        direct = text.split("  build:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("github.event_name == 'push'", direct)
         self.assertIn("HulkXexNative.exe", direct)
         self.assertIn("hulk_cloud_vulkan_pixel_test", direct)
         self.assertIn("ci/run_hulk_rectlist_gpu_preflight.py", direct)
         self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
         self.assertIn("cancel-in-progress: false", text)
-        legacy = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        legacy = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertNotIn("github.event_name == 'push'", legacy)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
         self.assertNotIn("-Avx2", text)
