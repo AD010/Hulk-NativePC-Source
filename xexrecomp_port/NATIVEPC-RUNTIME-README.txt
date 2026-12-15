@@ -12,15 +12,15 @@ data (the original game archives and loose data files) into assets/.
 Do not place default.xex, an XEX loader, an ISO, or a European release there.
 
 The USA executable identity, loaded-image metadata and PPC translation are
-authenticated and built into HulkXexNative.exe. The retail runtime does not
+authenticated and built into incredible_hulk.exe. The retail runtime does not
 search for, open, parse, or require a separate default.xex.
 
 STARTUP
 -------
 1. Extract the complete ZIP into a writable folder.
 2. Confirm that assets/ contains DATA/INDEX.IND and the matching USA archives.
-3. Keep the supplied incredible_hulk.toml beside HulkXexNative.exe.
-4. Start HulkXexNative.exe.
+3. Keep the supplied incredible_hulk.toml beside incredible_hulk.exe.
+4. Start incredible_hulk.exe.
 5. Keep logs/ if startup fails; include the logs and NATIVEPC-MANIFEST.json
    when reporting the failure.
 
