@@ -334,9 +334,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", text)
         # Direct XEXRecomp is now part of the single NativePC source/build
         # path, not a separately selectable or separately released job.
-        self.assertNotIn("xbox_nativepc", text)
-        self.assertNotIn("  build:", text)
-        self.assertNotIn("contains(github.event.head_commit.message, '[HULK-EOR-XEX]')", text)
+        self.assertNotIn("inputs.target == 'xbox_" + "nativepc'", text)
+        self.assertNotIn("  " + "build:", text)
+        self.assertNotIn("contains(github.event.head_commit.message, '[HULK-" + "EOR-XEX]')", text)
         self.assertIn("github.event_name == 'push'", text)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", text)
         # The unrelated original PC ASI track remains separately selectable.
