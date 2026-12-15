@@ -37,11 +37,17 @@ class ValueBase {
       if(it!=values.end()&&it->second==this)values.erase(it);
     } catch(...) {}
   }
+  // Inline CVar objects live in unrelated translation units. Keep the
+  // registry and lock alive until process teardown so their destructors can
+  // never run before a CVar global destructor in another translation unit.
   static std::unordered_map<std::string,ValueBase*>& Registry() {
-    static std::unordered_map<std::string,ValueBase*> values;
-    return values;
+    static auto* values = new std::unordered_map<std::string,ValueBase*>();
+    return *values;
   }
-  static std::recursive_mutex& Lock() { static std::recursive_mutex lock; return lock; }
+  static std::recursive_mutex& Lock() {
+    static auto* lock = new std::recursive_mutex();
+    return *lock;
+  }
  private:
   std::string name_;
 };
@@ -94,8 +100,11 @@ class Value final : public ValueBase {
 };
 
 inline std::unordered_map<std::string,std::unique_ptr<ValueBase>>& DynamicValues() {
-  static std::unordered_map<std::string,std::unique_ptr<ValueBase>> values;
-  return values;
+  // Dynamic CVar ownership also spans the process lifetime. Avoid static
+  // destruction order between this owner and inline CVar globals.
+  static auto* values =
+      new std::unordered_map<std::string,std::unique_ptr<ValueBase>>();
+  return *values;
 }
 inline bool ValidName(std::string_view name) noexcept {
   if(name.empty()||name.size()>128u)return false;
