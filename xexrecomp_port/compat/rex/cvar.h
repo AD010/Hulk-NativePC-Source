@@ -206,8 +206,11 @@ inline bool SetFlagByName(std::string_view name,std::string_view value) {
   const auto it=ValueBase::Registry().find(std::string(name));
   return it!=ValueBase::Registry().end()&&it->second->FromString(value);
 }
+inline bool SetFlagByName(std::string_view name,const char* value) {
+  return value && SetFlagByName(name,std::string_view(value));
+}
 inline bool SetFlagByName(std::string_view name,bool value) {
-  return SetFlagByName(name,value?"true":"false");
+  return SetFlagByName(name,std::string_view(value?"true":"false"));
 }
 } // namespace rex::cvar
 
