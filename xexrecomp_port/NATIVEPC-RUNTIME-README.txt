@@ -18,7 +18,7 @@ search for, open, parse, or require a separate default.xex.
 STARTUP
 -------
 1. Extract the complete ZIP into a writable folder.
-2. Extract the matching USA game data into assets/.
+2. Confirm that assets/ contains DATA/INDEX.IND and the matching USA archives.
 3. Keep the supplied incredible_hulk.toml beside HulkXexNative.exe.
 4. Start HulkXexNative.exe.
 5. Keep logs/ if startup fails; include the logs and NATIVEPC-MANIFEST.json
@@ -27,10 +27,11 @@ STARTUP
 PACKAGE CONTENTS
 ----------------
 The ZIP contains the single host executable, its runtime dependencies,
-upstream license notices and this README. It excludes clang, lld, xex_recomp,
-generated source files, build/compiler trees, the copyrighted original XEX,
-and private game archives. The translated USA guest code is already in the
-executable; the original XEX and matching game data remain user supplied.
+upstream license notices, the authenticated USA game-data tree in assets/,
+the EoR source-bank payloads in eor_source/, and this README. It excludes
+clang, lld, xex_recomp, generated source files, build/compiler trees, and the
+copyrighted original XEX. The translated USA guest code is already in the
+executable; the original XEX is never a runtime dependency.
 
 SCOPE AND LIMITATIONS
 ---------------------
@@ -38,8 +39,8 @@ This package is a single-executable Windows x64 static recompilation.
 The PPC translation and a normalized, decoded USA guest memory image are
 built into the executable at build time. It contains no default.xex, XEX/XBE
 loader, first-launch compiler, generated-code DLL, Xenia, ReX runtime, ReXGlue,
-Xenos GPU runtime, or Xbox image file. The original game archives in assets/
-remain user-supplied data.
+Xenos GPU runtime, or Xbox image file. The USA INDEX.IND and every included
+game-data file are fingerprinted in NATIVEPC-MANIFEST.json.
 
 The host still implements the guest kernel/XAM/XDK contracts required by the
 recompiled title. This is a static recompilation compatibility boundary, not
