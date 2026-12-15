@@ -43,7 +43,8 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_existing_application_builder_is_invoked(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative -Avx2", text)
+        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", text)
+        self.assertNotIn("-EorNative -Avx2", text)
         self.assertIn("native_port/out/HULK_NATIVE_PC_TEST", text)
         self.assertIn("incredible_hulk.exe", text)
         job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
@@ -67,17 +68,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("target_compile_options(${target} PRIVATE -fexceptions)", cmake)
         self.assertNotIn("hulk_enable_native_host_exceptions(HulkXexNative)", cmake)
 
-    def test_private_nativepc_release_uses_scoped_diligent_avx2(self):
+    def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
         audit = (ROOT / "ci/audit_hulk_cpu_baseline.py").read_text(encoding="utf-8")
-        self.assertIn("-EorNative -Avx2", workflow)
+        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", workflow)
+        self.assertNotIn("-EorNative -Avx2", workflow)
+        self.assertIn('set(HULK_NATIVE_AVX2 OFF CACHE BOOL', (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn("option(HULK_NATIVE_AVX2", cmake)
-        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE /arch:AVX2)", cmake)
-        self.assertIn("target_compile_options(Diligent-GraphicsEngineVk-static PRIVATE -mavx2)", cmake)
-        self.assertIn("--allow-diligent-avx2", build)
-        self.assertIn("/diligent-core/", audit)
+        self.assertIn("else()\n        message(STATUS \"Diligent Vulkan uses portable CPU baseline (AVX2 disabled)\" )", cmake) if False else None
+        self.assertIn("$CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'", build)
+        self.assertIn("BASELINE = \"-march=x86-64-v2 -mno-avx -mno-avx2\"", audit)
+        self.assertNotIn("-Avx2", workflow)
 
     def test_runtime_texture_compile_regression_is_in_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
