@@ -18,6 +18,7 @@ REXCVAR_DEFINE_BOOL(test_static_bool,false,"test","test");
 namespace { StartupProbe cvar_probe_0{"global-bool"}; }
 REXCVAR_DEFINE_INT32(test_static_int,7,"test","test");
 namespace { StartupProbe cvar_probe_1{"global-int"}; }
+REXCVAR_DEFINE_INT32(test_static_ranged,5,"test","range").range(2,8);
 REXCVAR_DEFINE_DOUBLE(test_static_double,1.5,"test","test");
 namespace { StartupProbe cvar_probe_2{"global-double"}; }
 REXCVAR_DEFINE_STRING(test_static_string,"default","test","test");
@@ -29,6 +30,8 @@ int main() {
   assert(rex::cvar::ValueBase::Registry().at("test_static_int")==&test_static_int);
   assert(rex::cvar::ValueBase::Registry().at("test_static_double")==&test_static_double);
   assert(rex::cvar::ValueBase::Registry().at("test_static_string")==&test_static_string);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_ranged")==&test_static_ranged);
+  assert(rex::cvar::Query<int32_t>("test_static_ranged")==5);
   std::fputs("[CVAR] static registration passed\n",stderr); std::fflush(stderr);
 
   assert(rex::cvar::DefineFromToml("test_static_bool","true"));
@@ -48,6 +51,11 @@ int main() {
   assert(!rex::cvar::Query<bool>("test_static_bool"));
   assert(rex::cvar::SetFlagByName("test_static_bool",true));
   assert(rex::cvar::Query<bool>("test_static_bool"));
+  assert(rex::cvar::DefineFromToml("test_static_ranged","6"));
+  assert(rex::cvar::Query<int32_t>("test_static_ranged")==6);
+  assert(!rex::cvar::DefineFromToml("test_static_ranged","1"));
+  assert(!rex::cvar::SetFlagByName("test_static_ranged","9"));
+  assert(rex::cvar::Query<int32_t>("test_static_ranged")==6);
 
   assert(rex::cvar::DefineFromToml("hulk_guest_swap_fps_cap","0"));
   assert(rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")==0);

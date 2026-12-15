@@ -24,6 +24,7 @@ class ValueBase {
   virtual std::string ToString() const=0;
   virtual bool FromString(std::string_view)=0;
   virtual Kind Type() const noexcept=0;
+  virtual bool SetRange(double,double) noexcept { return false; }
   const std::string& Name() const noexcept { return name_; }
   void Register() {
     std::lock_guard<std::recursive_mutex> guard(Lock());
@@ -58,7 +59,19 @@ class Value final : public ValueBase {
   Value(const char* name,T value):ValueBase(name),value_(std::move(value)) { Register(); }
   Value(const Value&)=delete;
   Value& operator=(const Value&)=delete;
-  Value& range(double,double) noexcept { return *this; }
+  Value& range(double minimum,double maximum) noexcept {
+    (void)SetRange(minimum,maximum);
+    return *this;
+  }
+  bool SetRange(double minimum,double maximum) noexcept override {
+    if constexpr(std::is_arithmetic_v<T> && !std::is_same_v<T,bool>) {
+      if(!std::isfinite(minimum)||!std::isfinite(maximum)||minimum>maximum)return false;
+      std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
+      minimum_=minimum;maximum_=maximum;has_range_=true;
+      return true;
+    }
+    return false;
+  }
   T Get() const { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); return value_; }
   void Set(T value) { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); value_=std::move(value); }
   operator T() const { return Get(); }
@@ -93,10 +106,40 @@ class Value final : public ValueBase {
       const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value,10);
       if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())return false;
     }
+    if(!InRange(value))return false;
     Set(std::move(value));return true;
   }
  private:
+  bool InRange(const T& value) const noexcept {
+    if constexpr(std::is_arithmetic_v<T> && !std::is_same_v<T,bool>) {
+      std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
+      if(!has_range_)return true;
+      const long double number=static_cast<long double>(value);
+      return number>=minimum_&&number<=maximum_;
+    }
+    return true;
+  }
   T value_;
+  bool has_range_=false;
+  double minimum_=0.0,maximum_=0.0;
+};
+
+// The original ReX CVar API chains metadata methods from a registrar
+// expression after DEFINE. Keep the value object as the stable storage,
+// and apply chained metadata to that already-registered object.
+class FlagRegistrar final {
+ public:
+  explicit FlagRegistrar(ValueBase& value) noexcept : value_(&value) {}
+  FlagRegistrar(const FlagRegistrar&)=delete;
+  FlagRegistrar& operator=(const FlagRegistrar&)=delete;
+  FlagRegistrar(FlagRegistrar&& other) noexcept : value_(std::exchange(other.value_,nullptr)) {}
+  FlagRegistrar& operator=(FlagRegistrar&&)=delete;
+  FlagRegistrar&& range(double minimum,double maximum) && noexcept {
+    if(value_)(void)value_->SetRange(minimum,maximum);
+    return std::move(*this);
+  }
+ private:
+  ValueBase* value_;
 };
 
 inline std::unordered_map<std::string,std::unique_ptr<ValueBase>>& DynamicValues() {
@@ -215,12 +258,16 @@ inline bool SetFlagByName(std::string_view name,bool value) {
 } // namespace rex::cvar
 
 #define REXCVAR_DEFINE_BOOL(name,def,category,description) \
-  inline ::rex::cvar::Value<bool> name{#name,(def)}
+  inline ::rex::cvar::Value<bool> name{#name,(def)}; \
+  static auto _cvar_reg_##name = ::rex::cvar::FlagRegistrar{name}
 #define REXCVAR_DEFINE_INT32(name,def,category,description) \
-  inline ::rex::cvar::Value<int32_t> name{#name,(def)}
+  inline ::rex::cvar::Value<int32_t> name{#name,(def)}; \
+  static auto _cvar_reg_##name = ::rex::cvar::FlagRegistrar{name}
 #define REXCVAR_DEFINE_DOUBLE(name,def,category,description) \
-  inline ::rex::cvar::Value<double> name{#name,(def)}
+  inline ::rex::cvar::Value<double> name{#name,(def)}; \
+  static auto _cvar_reg_##name = ::rex::cvar::FlagRegistrar{name}
 #define REXCVAR_DEFINE_STRING(name,def,category,description) \
-  inline ::rex::cvar::Value<std::string> name{#name,(def)}
+  inline ::rex::cvar::Value<std::string> name{#name,(def)}; \
+  static auto _cvar_reg_##name = ::rex::cvar::FlagRegistrar{name}
 #define REXCVAR_GET(name) ((name).Get())
 #define REXCVAR_SET(name,value) ((name).Set((value)))
