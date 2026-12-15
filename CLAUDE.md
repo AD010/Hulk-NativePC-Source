@@ -205,3 +205,62 @@ banks with SHA-256, exact generation, source commit and private storage
 locator before ending a session. Keep original assets and generated
 resource bytes out of public source. Never inflate progress with restored,
 repeated or historical work. Do not claim tests that were not executed.
+
+## Owner's no-placeholder / recovered-logic law — 2026-12-15
+
+This is a mandatory engineering and release rule for every agent, session,
+workstream, code change and final NativePC artifact. It is an acceptance
+condition, not a style preference.
+
+- Implement real game behavior. No placeholder functions, no-op bodies,
+  empty-success returns, dummy data, fake shaders/materials/textures,
+  synthetic scene geometry, guessed addresses, disabled error paths or
+  code added only to make a build/test pass. A missing behavior remains
+  an explicit failing/unimplemented gate until its real implementation is
+  reconstructed and integrated.
+- Do not use hooks, trampolines, detours, callback interception or a
+  compatibility shim as a substitute for the original function's behavior.
+  An override at a verified original USA callsite is permitted only when
+  it is itself a complete, behaviorally faithful implementation of that
+  function, backed by the exact address, ABI, arguments, caller context,
+  state ownership and data-flow evidence. It must not return success while
+  omitting the original work. Every retained override must have focused
+  regression coverage and an explicit owner/purpose record. Unverified or
+  merely convenient hooks are prohibited.
+- A Windows/XDK boundary adapter is acceptable only when the original
+  service boundary is proven and the adapter invokes a real native Windows
+  implementation with equivalent semantics, lifetime, failure handling and
+  synchronization. It is not permission to fake the service or leave a
+  console dependency hidden behind a renamed interface. Transitional
+  adapters must be tracked and removed from the final retail path once the
+  native implementation is verified.
+- Renderer code must execute the recovered EoR material, shader, texture,
+  depth, blend, resolve and present behavior. Do not substitute a clear,
+  test triangle, fallback shader, constant color, guessed resource or
+  successful no-op for a missing original draw path. A focused GPU test
+  proves only that test; it is not proof of a complete game frame.
+- For every reconstructed function or subsystem, record the USA function
+  identity/address, disassembly or decompiler evidence, callers and
+  argument/register mapping, memory/state effects, host-side implementation,
+  failure cases, regression tests and integration evidence. Separate
+  confirmed facts from hypotheses. Do not promote a hypothesis to code
+  without a reproducer or additional evidence.
+- Do not delete or weaken failing tests, skip a failed test, suppress the
+  diagnostic, or alter a test's expected result to force green. Fix the
+  underlying defect and add a regression that fails on the old behavior.
+- A successful compile, static test, packaged EXE or ZIP is not completion.
+  Final acceptance still requires the real Windows runtime, authentic
+  original resources, first complete EoR in-game frame, visual parity,
+  menu/input/display integration, stable physics/Havok, audio, saves,
+  performance validation and inspection of all runtime dependencies.
+  No claim of "complete port" before those gates are actually demonstrated.
+- Use the Morrowind/TES III Complete Edition plus BTB's Game Improvements
+  work as a quality-process benchmark: detailed issue-by-issue correction,
+  faithful mechanics/data, explicit regression handling and sustained
+  polishing. It is not permission to copy another game's implementation
+  or to claim equivalent scope without evidence.
+
+If an existing source path violates this rule, inventory it and replace the
+placeholder or workaround with the real recovered implementation before
+calling that subsystem finished. Preserve verified working behavior while
+doing so; never rewrite or remove it blindly.
