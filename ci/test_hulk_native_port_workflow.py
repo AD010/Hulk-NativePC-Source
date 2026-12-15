@@ -55,9 +55,17 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("src/eor_xex_runtime_mode.cpp", scoped)
         self.assertIn("src/native_game_data_root_store.cpp", scoped)
         self.assertIn("src/assets_locator.cpp", scoped)
-        self.assertIn("src/eor_native_archive_source.cpp", scoped)
-        self.assertIn('COMPILE_OPTIONS "/EHsc"', scoped)
-        self.assertIn('COMPILE_OPTIONS "-fexceptions"', scoped)
+        self.assertIn("function(hulk_enable_native_host_exceptions target)", cmake)
+        for target in (
+            "hulk_native_core",
+            "hulk_eor_native_resources",
+            "hulk_eor_native_gpu",
+            "hulk_eor_win32_vulkan_host",
+        ):
+            self.assertIn(f"hulk_enable_native_host_exceptions({target})", cmake)
+        self.assertIn("target_compile_options(${target} PRIVATE /EHsc)", cmake)
+        self.assertIn("target_compile_options(${target} PRIVATE -fexceptions)", cmake)
+        self.assertNotIn("hulk_enable_native_host_exceptions(HulkXexNative)", cmake)
 
     def test_private_nativepc_release_uses_scoped_diligent_avx2(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

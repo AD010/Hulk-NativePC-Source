@@ -134,22 +134,17 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_format.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-# Keep exception handling out of the header consumed by generated PPC units.
-if(MSVC)
-    set_source_files_properties(
-        src/eor_xex_runtime_mode.cpp
-        src/native_game_data_root_store.cpp
-        src/assets_locator.cpp
-        src/eor_native_archive_source.cpp
-        PROPERTIES COMPILE_OPTIONS "/EHsc")
-else()
-    set_source_files_properties(
-        src/eor_xex_runtime_mode.cpp
-        src/native_game_data_root_store.cpp
-        src/assets_locator.cpp
-        src/eor_native_archive_source.cpp
-        PROPERTIES COMPILE_OPTIONS "-fexceptions")
-endif()
+# These libraries contain only native Win32/Vulkan host services and resource
+# parsers. Enable C++ exception handling on the host targets themselves; the
+# generated USA PPC target is a separate SDK target and keeps its guest flags.
+function(hulk_enable_native_host_exceptions target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /EHsc)
+    else()
+        target_compile_options(${target} PRIVATE -fexceptions)
+    endif()
+endfunction()
+hulk_enable_native_host_exceptions(hulk_native_core)
 if(WIN32)
     # An actual Windows x64 audio device backend, isolated from guest PPC.
     # Its PCM input must come from a verified decoded original sound bank.
@@ -163,6 +158,7 @@ endif()
 # ReXGlue runtime and NativeX. No substitute renderer or second game EXE.
 function(hulk_add_eor_vulkan_host_target)
     add_library(hulk_eor_win32_vulkan_host STATIC src/eor_win32_vulkan_host.cpp src/eor_vulkan_color_transfer.cpp)
+    hulk_enable_native_host_exceptions(hulk_eor_win32_vulkan_host)
     target_include_directories(hulk_eor_win32_vulkan_host PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_win32_vulkan_host PUBLIC
@@ -210,6 +206,7 @@ function(hulk_add_eor_native_resources_target)
     target_include_directories(hulk_eor_native_resources PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)
+    hulk_enable_native_host_exceptions(hulk_eor_native_resources)
     if(WIN32)
         target_compile_definitions(hulk_eor_native_resources PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
@@ -237,6 +234,7 @@ function(hulk_add_eor_native_gpu_target)
         hulk_eor_native_resources hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
+    hulk_enable_native_host_exceptions(hulk_eor_native_gpu)
     if(WIN32)
         target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
         target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
