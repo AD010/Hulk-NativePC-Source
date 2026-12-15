@@ -176,8 +176,8 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         files.update({
             bank_name: bank,
             private_pack.PC_UI_PATH: ui,
-            'game/DATA/INDEX.IND': game_index,
-            'game/DATA/test.arc': game_arc,
+            'Data/DATA/INDEX.IND': game_index,
+            'Data/DATA/test.arc': game_arc,
         })
         manifest = {'schema': 1, 'source_commit': source_sha,
                     'source_tree': source_tree,
@@ -199,17 +199,37 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                              set(files))
 
-            # Earlier owner-private packages used assets/ instead of game/.
+            # Old source archives may carry ReX, but the shipped NativePC
+            # package must never retain that transitional runtime.
+            legacy_source = {**files, 'rexruntime.dll': b'legacy source-only runtime'}
+            legacy_manifest = {
+                **manifest,
+                'files_sha256': {
+                    **manifest['files_sha256'],
+                    'rexruntime.dll': digest(b'legacy source-only runtime'),
+                },
+            }
+            legacy_source['build_manifest.json'] = json.dumps(legacy_manifest).encode()
+            write(legacy_source)
+            with self.assertRaisesRegex(ValueError, 'rexruntime.dll'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
+            self.assertEqual(
+                set(private_pack.verify_final_release(
+                    path, source_sha, source_tree, allow_legacy_runtime=True)),
+                set(legacy_source),
+            )
+
+            # Earlier owner-private packages used assets/ instead of Data/.
             # The root spelling changes, but USA INDEX, provenance and every
             # file fingerprint remain mandatory.
             assets_files = {
-                (name.replace('game/', 'assets/', 1) if name.startswith('game/') else name): data
+                (name.replace('Data/', 'assets/', 1) if name.startswith('Data/') else name): data
                 for name, data in files.items()
             }
             assets_manifest = {
                 **manifest,
                 'files_sha256': {
-                    (name.replace('game/', 'assets/', 1) if name.startswith('game/') else name): digest(data)
+                    (name.replace('Data/', 'assets/', 1) if name.startswith('Data/') else name): digest(data)
                     for name, data in files.items() if name != 'build_manifest.json'
                 },
             }
@@ -230,7 +250,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             }
             mixed_roots['build_manifest.json'] = json.dumps(mixed_manifest).encode()
             write(mixed_roots)
-            with self.assertRaisesRegex(ValueError, 'mixes game/ and assets/'):
+            with self.assertRaisesRegex(ValueError, 'mixes Windows Data/ and legacy data roots'):
                 private_pack.verify_final_release(path, source_sha, source_tree)
 
             # A reviewed native runtime DLL is permitted when explicitly
@@ -251,15 +271,15 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                             {**files, 'stale.dll': b'old'},
                             {**files, bank_name: b'fake'},
                             {n: d for n, d in files.items() if n != private_pack.PC_UI_PATH},
-                            {**files, 'game/../escape.arc': b'unsafe'},
-                            {**files, 'game/default.xex': b'xex'}):
+                            {**files, 'Data/../escape.arc': b'unsafe'},
+                            {**files, 'Data/default.xex': b'xex'}):
                 write(altered)
                 with self.assertRaises(ValueError):
                     private_pack.verify_final_release(path, source_sha, source_tree)
             # A self-consistent manifest still cannot authorize a different USA index.
-            changed_index = {**files, 'game/DATA/INDEX.IND': b'wrong-index'}
+            changed_index = {**files, 'Data/DATA/INDEX.IND': b'wrong-index'}
             bad_manifest = {**manifest, 'files_sha256': {
-                **manifest['files_sha256'], 'game/DATA/INDEX.IND': digest(b'wrong-index')}}
+                **manifest['files_sha256'], 'Data/DATA/INDEX.IND': digest(b'wrong-index')}}
             changed_index['build_manifest.json'] = json.dumps(bad_manifest).encode()
             write(changed_index)
             with self.assertRaisesRegex(ValueError, 'USA INDEX.IND fingerprint'):
@@ -302,9 +322,9 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                     runtime_zip, pack_zip, source_sha, source_tree, ui_file,
                     game_root=game_root)
                 names = set(private_pack.verify_final_release(runtime_zip, source_sha, source_tree))
-            self.assertIn('game/DATA/INDEX.IND', names)
-            self.assertNotIn('game/default.xex', names)
-            self.assertIn('game/DATA/test.arc', names)
+            self.assertIn('Data/DATA/INDEX.IND', names)
+            self.assertNotIn('Data/default.xex', names)
+            self.assertIn('Data/DATA/test.arc', names)
             self.assertIn(private_pack.PC_UI_PATH, names)
             self.assertIn('build_manifest.json', names)
 

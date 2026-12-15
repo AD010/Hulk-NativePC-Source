@@ -1,5 +1,5 @@
 """Explicit runtime inventory for the independent NativePC Vulkan release."""
-BASE_FILES = frozenset({'incredible_hulk.exe', 'incredible_hulk.toml', 'rexruntime.dll'})
+BASE_FILES = frozenset({'incredible_hulk.exe', 'incredible_hulk.toml'})
 LEGACY_GPU = 'rexgpu-xenos.dll'
 
 

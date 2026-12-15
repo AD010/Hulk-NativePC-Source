@@ -12,6 +12,8 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(check_inventory(embedded, embedded), embedded)
         with self.assertRaisesRegex(ValueError, LEGACY_GPU):
             check_inventory(ordinary | {LEGACY_GPU}, ordinary)
+        with self.assertRaisesRegex(ValueError, 'rexruntime.dll'):
+            check_inventory(ordinary | {'rexruntime.dll'}, ordinary)
 
     def test_no_wildcard_runtime_dlls(self):
         for embedded in (False, True):

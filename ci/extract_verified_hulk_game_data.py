@@ -42,7 +42,7 @@ def verify_source_package_without_runtime_xex(
         if not xex_entries:
             verify_final_release(
                 archive_path, source_sha, source_tree,
-                embedded_guest_sync=embedded_sync,
+                embedded_guest_sync=embedded_sync, allow_legacy_runtime=True,
             )
             return None
         if len(xex_entries) != 1 or PurePosixPath(xex_entries[0].filename).name.casefold() != "default.xex":
@@ -82,7 +82,7 @@ def verify_source_package_without_runtime_xex(
                         shutil.copyfileobj(src, dst, length=1024 * 1024)
             verify_final_release(
                 sanitized, source_sha, source_tree,
-                embedded_guest_sync=embedded_sync,
+                embedded_guest_sync=embedded_sync, allow_legacy_runtime=True,
             )
         return xex_info.filename
 

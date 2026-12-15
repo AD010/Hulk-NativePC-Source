@@ -61,11 +61,6 @@ RETAIL_FORBIDDEN_MARKERS = {
     "incredible_hulk.exe": (
         "Win32 RawInput: messages=", "hulk_native_x_verify_only",
     ),
-    "rexruntime.dll": (
-        "hulk_guest_thread_probe", "hulk_world_stream_trace", "hulk_frame_probe",
-        "[HULK/CPU-XTHREAD]", "[HULK/CPU-AFFINITY]", "[HULK/STREAM]",
-        "[HULK/FPS] VdSwap rate=",
-    ),
 }
 
 

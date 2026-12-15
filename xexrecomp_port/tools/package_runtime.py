@@ -77,8 +77,11 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):
             raise ValueError('Runtime package contains an Xbox executable or disc image')
-        assets = [n for n in names if n.startswith('assets/')]
-        if not assets or manifest.get('assets_files') != len(assets):
+        game_data = [n for n in names if n.casefold().startswith('data/')]
+        legacy_assets = [n for n in names if n.startswith('assets/')]
+        if (game_data and legacy_assets) or not (game_data or legacy_assets):
+            raise ValueError('Runtime package must contain one Windows Data/ game-data tree')
+        if manifest.get('assets_files') != len(game_data or legacy_assets):
             raise ValueError('Runtime package USA Data inventory is empty or inconsistent')
         eor = {n.removeprefix('eor_source/') for n in names if n.startswith('eor_source/')}
         if eor != set(EOR_SOURCE_FILES):
@@ -91,7 +94,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             digest = sha256_file_from_zip(archive, name)
             if digest != hashes[name]:
                 raise ValueError('Runtime package fingerprint mismatch: ' + name)
-            if name.startswith('assets/') and PurePosixPath(name).name.casefold() == 'index.ind':
+            if (name.casefold().startswith('data/') or name.startswith('assets/')) and PurePosixPath(name).name.casefold() == 'index.ind':
                 index_verified |= digest == USA_INDEX_SHA256
             if name.startswith('eor_source/'):
                 bank = PurePosixPath(name).name
@@ -151,7 +154,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
             raise ValueError('USA game-data tree contains a symlink, special or empty file')
         relative = PurePosixPath(path.relative_to(assets_root).as_posix())
         validate_archive_path(relative.as_posix())
-        name = 'assets/' + relative.as_posix()
+        name = 'Data/' + relative.as_posix()
         if name.casefold() in folded:
             raise ValueError('Case-insensitive duplicate game-data path: ' + name)
         folded.add(name.casefold())

@@ -152,7 +152,7 @@ def sha256_file(path):
 
 def valid_game_archive_name(name):
     """Accept only ordinary files strictly below the canonical Windows Data/ root."""
-    if not isinstance(name, str) or not name.startswith('game/'):
+    if not isinstance(name, str) or not name.casefold().startswith('data/'):
         return False
     parts = name.split('/')
     if len(parts) < 2:
@@ -173,10 +173,12 @@ def valid_portable_game_data_name(name):
     """Validate a game-data member under either historical portable root."""
     if not isinstance(name, str):
         return False
-    if name.startswith('game/'):
+    if name.casefold().startswith('data/'):
         canonical = name
+    elif name.startswith('game/'):
+        canonical = 'Data/' + name[len('game/'):]
     elif name.startswith('assets/'):
-        canonical = 'game/' + name[len('assets/'):]
+        canonical = 'Data/' + name[len('assets/'):]
     else:
         return False
     return valid_game_archive_name(canonical)
@@ -202,7 +204,7 @@ def collect_game_files(game_root):
             source = base / filename
             if source.is_symlink() or not source.is_file():
                 raise ValueError('Non-regular file in portable game directory')
-            archive_name = 'game/' + source.relative_to(root).as_posix()
+            archive_name = 'Data/' + source.relative_to(root).as_posix()
             if not valid_game_archive_name(archive_name):
                 raise ValueError('Unsafe portable game path: ' + archive_name)
             folded = archive_name.casefold()
@@ -281,8 +283,9 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
         tmp.unlink(missing_ok=True)
 
 
-def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=False):
-    """Verify the delivered portable ZIP, exact runtime inventory, game input and provenance."""
+def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=False,
+                         allow_legacy_runtime=False):
+    """Verify the delivered ZIP; legacy ReX is allowed only while recovering source data."""
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (source_sha, source_tree)):
         raise ValueError('Invalid expected source commit/tree')
@@ -294,19 +297,26 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         names = [entry.filename for entry in entries]
         if len(names) != len({name.casefold() for name in names}):
             raise ValueError('Duplicate final archive entries (case-insensitive)')
-        data_roots = {root for root in ('game/', 'assets/')
-                      if any(name.startswith(root) for name in names)}
+        data_roots = {
+            name.split('/', 1)[0].casefold()
+            for name in names
+            if '/' in name and name.split('/', 1)[0].casefold() in {'data', 'game', 'assets'}
+        }
         if not data_roots:
             raise ValueError('Final portable ZIP is missing the USA Data/ directory')
         if len(data_roots) != 1:
-            raise ValueError('Final portable ZIP mixes game/ and assets/ data roots')
+            raise ValueError('Final portable ZIP mixes Windows Data/ and legacy data roots')
         data_root = next(iter(data_roots))
-        data_names = {name for name in names if name.startswith(data_root)}
+        data_names = {
+            name for name in names
+            if '/' in name and name.split('/', 1)[0].casefold() == data_root
+        }
         if any(not valid_portable_game_data_name(name) for name in data_names):
             raise ValueError('Unsafe path or Xbox executable/image in final portable game directory')
         fixed_names = [name for name in names
-                       if not name.startswith(('game/', 'assets/'))]
-        check_inventory(fixed_names, required, OPTIONAL)
+                       if not ('/' in name and name.split('/', 1)[0].casefold() == data_root)]
+        legacy_optional = {'rexruntime.dll'} if allow_legacy_runtime else set()
+        check_inventory(fixed_names, required, set(OPTIONAL) | legacy_optional)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')
         if z.getinfo('incredible_hulk.toml').file_size > 2 * 1024 * 1024:
@@ -340,8 +350,8 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             if actual != fingerprints[name]:
                 raise ValueError('Final manifest fingerprint mismatch: ' + name)
             canonical_game_name = (
-                'game/' + name[len('assets/'):]
-                if name.startswith('assets/') else name
+                'game/' + name.split('/', 1)[1]
+                if name.split('/', 1)[0].casefold() in {'assets', 'data'} else name
             )
             if canonical_game_name.casefold() in USA_INDEX_ARCHIVE_PATHS and actual == USA_INDEX_SHA256:
                 usa_index_verified = True
