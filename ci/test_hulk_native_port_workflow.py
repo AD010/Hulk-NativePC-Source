@@ -77,7 +77,6 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("-EorNative -Avx2", workflow)
         self.assertIn('set(HULK_NATIVE_AVX2 OFF CACHE BOOL', (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn("option(HULK_NATIVE_AVX2", cmake)
-        self.assertIn("else()\n        message(STATUS \"Diligent Vulkan uses portable CPU baseline (AVX2 disabled)\" )", cmake) if False else None
         self.assertIn("$CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'", build)
         self.assertIn("BASELINE = \"-march=x86-64-v2 -mno-avx -mno-avx2\"", audit)
         self.assertNotIn("-Avx2", workflow)
