@@ -54,6 +54,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         scoped = cmake.split("if(MSVC)", 1)[1].split("if(WIN32)", 1)[0]
         self.assertIn("src/eor_xex_runtime_mode.cpp", scoped)
         self.assertIn("src/native_game_data_root_store.cpp", scoped)
+        self.assertIn("src/assets_locator.cpp", scoped)
+        self.assertIn("src/eor_native_archive_source.cpp", scoped)
         self.assertIn('COMPILE_OPTIONS "/EHsc"', scoped)
         self.assertIn('COMPILE_OPTIONS "-fexceptions"', scoped)
 

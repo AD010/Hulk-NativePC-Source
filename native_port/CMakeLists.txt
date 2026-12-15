@@ -139,11 +139,15 @@ if(MSVC)
     set_source_files_properties(
         src/eor_xex_runtime_mode.cpp
         src/native_game_data_root_store.cpp
+        src/assets_locator.cpp
+        src/eor_native_archive_source.cpp
         PROPERTIES COMPILE_OPTIONS "/EHsc")
 else()
     set_source_files_properties(
         src/eor_xex_runtime_mode.cpp
         src/native_game_data_root_store.cpp
+        src/assets_locator.cpp
+        src/eor_native_archive_source.cpp
         PROPERTIES COMPILE_OPTIONS "-fexceptions")
 endif()
 if(WIN32)
