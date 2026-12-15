@@ -10,32 +10,48 @@ import extract_verified_hulk_game_data as extractor
 
 
 class ExtractVerifiedGameDataTests(unittest.TestCase):
-    def test_extracts_only_the_verified_game_tree(self):
+    def test_extracts_only_verified_game_files_and_strips_pinned_source_xex(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             archive = root / "private-game.zip"
             output = root / "assets"
             index = b"pinned USA INDEX fixture"
+            xex = b"build-only USA XEX fixture"
+            xex_hash = hashlib.sha256(xex).hexdigest()
             manifest = {
                 "source_commit": "a" * 40,
                 "source_tree": "b" * 40,
                 "embedded_guest_sync": False,
+                "files_sha256": {"game/default.xex": xex_hash},
             }
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("build_manifest.json", json.dumps(manifest))
                 z.writestr("game/DATA/INDEX.IND", index)
                 z.writestr("game/DATA/MAIN.ARC", b"game archive")
+                z.writestr("game/default.xex", xex)
                 z.writestr("incredible_hulk.exe", b"old exe must not be extracted")
                 z.writestr("rexruntime.dll", b"old runtime must not be extracted")
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            with patch.object(extractor, "verify_final_release") as verify:
+            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync):
+                self.assertEqual(source_sha, "a" * 40)
+                self.assertEqual(source_tree, "b" * 40)
+                self.assertFalse(embedded_guest_sync)
+                with zipfile.ZipFile(path) as sanitized:
+                    names = sanitized.namelist()
+                    self.assertNotIn("game/default.xex", names)
+                    self.assertNotIn(
+                        "game/default.xex",
+                        json.loads(sanitized.read("build_manifest.json"))["files_sha256"],
+                    )
+            with patch.object(extractor, "USA_XEX_SHA256", xex_hash), patch.object(
+                extractor, "verify_final_release", side_effect=verify_sanitized
+            ) as verify:
                 count = extractor.extract_game_data(archive, output, digest)
-            verify.assert_called_once_with(
-                archive, "a" * 40, "b" * 40, embedded_guest_sync=False
-            )
+            verify.assert_called_once()
             self.assertEqual(count, 2)
             self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
             self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), b"game archive")
+            self.assertFalse((output / "default.xex").exists())
             self.assertFalse((output / "incredible_hulk.exe").exists())
             self.assertFalse((output / "rexruntime.dll").exists())
 
@@ -50,18 +66,26 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 extractor.extract_game_data(archive, output, "0" * 64)
             self.assertFalse(output.exists())
 
-    def test_rejects_xex_in_game_tree(self):
+    def test_rejects_unpinned_xex_in_source_archive(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             archive = root / "private-game.zip"
-            manifest = {"source_commit": "a" * 40, "source_tree": "b" * 40}
+            xex = b"not the authenticated USA executable"
+            xex_hash = hashlib.sha256(xex).hexdigest()
+            manifest = {
+                "source_commit": "a" * 40,
+                "source_tree": "b" * 40,
+                "files_sha256": {"game/default.xex": xex_hash},
+            }
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("build_manifest.json", json.dumps(manifest))
-                z.writestr("game/DATA/default.xex", b"forbidden")
+                z.writestr("game/default.xex", xex)
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            with patch.object(extractor, "verify_final_release"):
-                with self.assertRaisesRegex(ValueError, "Xbox executable"):
-                    extractor.extract_game_data(archive, root / "assets", digest)
+            output = root / "assets"
+            with patch.object(extractor, "USA_XEX_SHA256", "0" * 64):
+                with self.assertRaisesRegex(ValueError, "pinned USA build-only XEX"):
+                    extractor.extract_game_data(archive, output, digest)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":
