@@ -38,6 +38,7 @@ on:
       - 'native_port/src/eor_native_frame_executor.*'
       - 'native_port/src/eor_xdk_*'
       - 'native_port/src/eor_xex_runtime_mode.h'
+      - 'native_port/src/eor_xex_runtime_mode.cpp'
       - 'ci/eor_xex_runtime_mode_test.cpp'
       - 'native_port/src/eor_usa_material_textures.*'
       - 'ci/test_hulk_native_port_workflow.py'
@@ -217,8 +218,9 @@ jobs:
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
           $xexModeTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_xex_runtime_mode_test.cpp'
+          $xexModeRuntimeSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_xex_runtime_mode.cpp'
           $xexModeTestExe = Join-Path $env:RUNNER_TEMP 'eor-xex-runtime-mode-test.exe'
-          clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $xexModeTestSource -o $xexModeTestExe
+          clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $xexModeTestSource $xexModeRuntimeSource -o $xexModeTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode regression did not compile.' }
           & $xexModeTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode exception rollback regression failed.' }
