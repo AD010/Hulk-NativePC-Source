@@ -86,6 +86,8 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
         index_verified = False
         for name in names:
             validate_archive_path(name)
+            if name == 'NATIVEPC-MANIFEST.json':
+                continue
             digest = sha256_file_from_zip(archive, name)
             if digest != hashes[name]:
                 raise ValueError('Runtime package fingerprint mismatch: ' + name)

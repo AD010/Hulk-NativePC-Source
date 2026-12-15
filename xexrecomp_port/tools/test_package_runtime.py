@@ -104,6 +104,9 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(names, expected_names)
 
             verify_archive(output, 'a' * 40, 'b' * 40)
+            with zipfile.ZipFile(output) as archive:
+                manifest = json.loads(archive.read('NATIVEPC-MANIFEST.json'))
+                self.assertNotIn('NATIVEPC-MANIFEST.json', manifest['sha256'])
             with self.assertRaisesRegex(ValueError, 'provenance/status'):
                 verify_archive(output, 'c' * 40, 'b' * 40)
             original = output.read_bytes()
