@@ -66,7 +66,9 @@ class Value final : public ValueBase {
   bool SetRange(double minimum,double maximum) noexcept override {
     if constexpr(std::is_arithmetic_v<T> && !std::is_same_v<T,bool>) {
       if(!std::isfinite(minimum)||!std::isfinite(maximum)||minimum>maximum)return false;
-      std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
+      // Registrar metadata is applied during static initialization, before
+      // the CVar can be read or changed by runtime threads. Do not enter the
+      // process registry mutex from a global constructor on Windows.
       minimum_=minimum;maximum_=maximum;has_range_=true;
       return true;
     }
@@ -134,8 +136,10 @@ class FlagRegistrar final {
   FlagRegistrar& operator=(const FlagRegistrar&)=delete;
   FlagRegistrar(FlagRegistrar&& other) noexcept : value_(std::exchange(other.value_,nullptr)) {}
   FlagRegistrar& operator=(FlagRegistrar&&)=delete;
-  FlagRegistrar&& range(double minimum,double maximum) && noexcept {
+  FlagRegistrar range(double minimum,double maximum) && noexcept {
     if(value_)(void)value_->SetRange(minimum,maximum);
+    // Return by value: the macro stores a process-lifetime registrar. Never
+    // let that object initialize from a reference to the expired temporary.
     return std::move(*this);
   }
  private:
