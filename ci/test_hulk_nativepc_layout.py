@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protect the original portable NativePC exe + game/ directory layout."""
+"""Protect the single-executable NativePC package layout."""
 from pathlib import Path
 import unittest
 
@@ -7,29 +7,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NativePcFolderLayoutTests(unittest.TestCase):
-    def test_runtime_discovers_game_next_to_the_executable(self):
-        locator = (ROOT / "native_port/src/assets_locator.cpp").read_text()
-        self.assertIn('exe / "game"', locator)
-        self.assertIn('exe.parent_path() / "game"', locator)
-        self.assertIn("ContainsUsaIndex", locator)
-        self.assertIn("kPinnedUsaIndexSha256", locator)
-        self.assertIn("SelectUsaIndex", locator)
-        self.assertNotIn("ContainsXex", locator)
-        self.assertNotIn("default.xex", locator)
+    def test_direct_runtime_discovers_embedded_guest_and_assets_folders(self):
+        patch = (ROOT / "xexrecomp_port/tools/patch_sdk_static_dispatch.py").read_text(encoding="utf-8")
+        host = (ROOT / "xexrecomp_port/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
+        image = (ROOT / "xexrecomp_port/src/common/hulk_builtin_guest_image.cpp").read_text(encoding="utf-8")
+        self.assertIn('fs::path assets = FindFolder("assets");', patch)
+        self.assertIn('game = {assets, {}, {}, nullptr};', patch)
+        self.assertIn("incredible_hulk.exe", patch)
+        self.assertIn('const auto assets=app::ExeDir()/L"assets";', host)
+        self.assertIn('const auto source=app::ExeDir()/L"eor_source";', host)
+        self.assertIn("HULK_PC_GUEST_IMAGE", image)
+        self.assertIn("authenticated USA image resource", image)
+        self.assertNotIn("HulkXexNative.exe", patch)
 
-    def test_windows_stager_keeps_exe_at_root_and_game_as_data_folder(self):
-        script = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text()
-        self.assertIn("$DeliverGame = Join-Path $Deliver 'game'", script)
-        self.assertIn("Get-ChildItem -LiteralPath $GameRoot -Force", script)
-        self.assertIn("Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force", script)
-        self.assertIn("$StagedXex = Join-Path $DeliverGame 'default.xex'", script)
-        self.assertIn("$StagedXexSha -ne $ExpectedUsaXex", script)
-        self.assertIn("$ExpectedUsaIndexSha256", script)
-        self.assertIn("$ForbiddenGameExtensions = @('.xex', '.xbe', '.iso', '.xiso')", script)
-        self.assertIn("$RemainingXboxPayload.Count -ne 0", script)
-        self.assertIn("$ExpectedDirectories = @('game')", script)
-        self.assertIn("incredible_hulk.exe + game", script)
-        self.assertNotIn("HulkXexNative.exe", script)
+    def test_direct_package_contains_one_exe_and_no_runtime_xex(self):
+        package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
+        builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("'incredible_hulk.exe'", package)
+        self.assertIn("assets/", package)
+        self.assertIn("eor_source/", package)
+        self.assertIn("NATIVEPC-MANIFEST.json", package)
+        self.assertIn("--verify-archive", package)
+        self.assertIn("HulkXexNative.exe", package)
+        self.assertIn("default.xex", builder)
+        self.assertNotIn("default.xex", package)
+        self.assertIn("HulkXexNative.exe", builder)
 
 
 if __name__ == "__main__":

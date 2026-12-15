@@ -1,0 +1,242 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$GameXex,
+    [Parameter(Mandatory=$true)][string]$AssetsSource,
+    [Parameter(Mandatory=$true)][string]$EorPack,
+    [Parameter(Mandatory=$true)][string]$PcUiBank,
+    [Parameter(Mandatory=$true)][string]$OutputZip,
+    [Parameter(Mandatory=$true)][string]$SourceSha,
+    [Parameter(Mandatory=$true)][string]$SourceTree
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$ProgressPreference = 'SilentlyContinue'
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$XexProject = Join-Path $RepoRoot 'xexrecomp_port'
+$XexAssets = Join-Path $XexProject 'assets'
+$BuildDir = Join-Path $XexProject 'out/build/win-amd64-release'
+$EorSource = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-eor-source'
+$DiligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
+$DiligentRoot = Join-Path $RepoRoot 'native_port/out/direct-nativepc-deps/diligent-core'
+$ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
+$ExpectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
+$CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
+$StagedProjectAssets = $false
+
+function Invoke-Checked {
+    param(
+        [Parameter(Mandatory=$true)][string]$Executable,
+        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [string]$WorkingDirectory = $RepoRoot
+    )
+    Push-Location -LiteralPath $WorkingDirectory
+    try {
+        Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
+        & $Executable @Arguments
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            throw ("Command failed with exit code " + $code + ": " + $Executable)
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
+try {
+    foreach ($command in @('git','cmake','ctest','ninja','clang-cl','clang++','python','dumpbin')) {
+        if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
+            throw ("Required Windows build tool is missing: " + $command)
+        }
+    }
+
+    if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
+        throw 'Release source commit/tree provenance is invalid.'
+    }
+    if (-not (Test-Path -LiteralPath $GameXex -PathType Leaf)) {
+        throw 'Authenticated USA build-input XEX is missing.'
+    }
+    $xexSha = (Get-FileHash -LiteralPath $GameXex -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($xexSha -cne $ExpectedXex) {
+        throw 'Direct NativePC requires the pinned original USA XEX.'
+    }
+    if (-not (Test-Path -LiteralPath $AssetsSource -PathType Container)) {
+        throw 'Verified USA game-data directory is missing.'
+    }
+    if (-not (Test-Path -LiteralPath $EorPack -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $PcUiBank -PathType Leaf)) {
+        throw 'Authenticated EoR source pack or original PC UI bank is missing.'
+    }
+
+    # The guest image is a build-only input; assets are packaged separately.
+    $assetItems = @(Get-ChildItem -LiteralPath $AssetsSource -File -Recurse -Force)
+    if ($assetItems.Count -eq 0) {
+        throw 'Verified USA game-data directory is empty.'
+    }
+    $indexVerified = $false
+    foreach ($item in $assetItems) {
+        if ($item.Extension.ToLowerInvariant() -in @('.xex','.xbe','.iso','.xiso')) {
+            throw ("USA game data contains a forbidden Xbox payload: " + $item.Name)
+        }
+        if ($item.Name -ieq 'INDEX.IND') {
+            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($hash -ceq $ExpectedIndex) { $indexVerified = $true }
+        }
+    }
+    if (-not $indexVerified) {
+        throw 'USA game-data tree has no pinned INDEX.IND.'
+    }
+
+    # XEXRecomp's static path embeds a normalized USA guest image in the PE resource.
+    if (Test-Path -LiteralPath $XexAssets) {
+        if (@(Get-ChildItem -LiteralPath $XexAssets -Force).Count -ne 0) {
+            throw 'Refusing to overlay a non-empty XEXRecomp assets staging directory.'
+        }
+    } else {
+        New-Item -ItemType Directory -Path $XexAssets -Force | Out-Null
+    }
+    $StagedProjectAssets = $true
+    foreach ($item in Get-ChildItem -LiteralPath $AssetsSource -Force) {
+        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $XexAssets $item.Name) -Recurse -Force
+    }
+    Copy-Item -LiteralPath $GameXex -Destination (Join-Path $XexAssets 'default.xex') -Force
+
+    # The direct runtime and the existing NativePort EoR renderer use this
+    # same pinned standalone DiligentCore source tree, not NativeX submodules.
+    if (-not (Test-Path -LiteralPath (Join-Path $DiligentRoot '.git'))) {
+        if (Test-Path -LiteralPath $DiligentRoot) {
+            if (@(Get-ChildItem -LiteralPath $DiligentRoot -Force).Count -ne 0) {
+                throw 'DiligentCore staging path exists but is not the expected git checkout.'
+            }
+            Remove-Item -LiteralPath $DiligentRoot -Force
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DiligentRoot) | Out-Null
+        Invoke-Checked 'git' @('clone','--no-checkout','https://github.com/DiligentGraphics/DiligentCore.git',$DiligentRoot)
+    }
+    Invoke-Checked 'git' @('-C',$DiligentRoot,'fetch','--depth','1','origin',$DiligentCommit)
+    Invoke-Checked 'git' @('-C',$DiligentRoot,'checkout','--detach',$DiligentCommit)
+    Invoke-Checked 'git' @('-C',$DiligentRoot,'submodule','update','--init','--recursive')
+    $actualDiligent = (& git -C $DiligentRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualDiligent -cne $DiligentCommit) {
+        throw 'Standalone DiligentCore checkout does not match the reviewed Vulkan revision.'
+    }
+
+    # XEXRecomp requires the clang-cl MSVC frontend and the initialized Windows SDK.
+    $cmakeArgs = @(
+        '-S',$XexProject,'-B',$BuildDir,'-G','Ninja',
+        '-DCMAKE_C_COMPILER=clang-cl',
+        '-DCMAKE_CXX_COMPILER=clang-cl',
+        '-DCMAKE_BUILD_TYPE=Release',
+        "-DCMAKE_C_FLAGS=$CpuBaseline",
+        "-DCMAKE_CXX_FLAGS=$CpuBaseline",
+        '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+        '-DBUILD_TESTING=ON',
+        '-DHULK_XEX_BUILD_RUNTIME=ON',
+        '-DHULK_XEX_BUILD_CERTIFIED=OFF',
+        "-DHULK_XEX_DILIGENT_SOURCE_DIR=$DiligentRoot"
+    )
+    if ($env:HULK_SCCACHE_EXE) {
+        if (-not (Test-Path -LiteralPath $env:HULK_SCCACHE_EXE -PathType Leaf)) {
+            throw 'Configured private sccache executable is missing.'
+        }
+        $cmakeArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$($env:HULK_SCCACHE_EXE)"
+        $cmakeArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$($env:HULK_SCCACHE_EXE)"
+    }
+
+    # Never reuse a CMake generator/compiler cache from the previous ReX build.
+    if (Test-Path -LiteralPath $BuildDir) {
+        Remove-Item -LiteralPath $BuildDir -Recurse -Force
+    }
+    Invoke-Checked 'cmake' $cmakeArgs
+
+    $compileDb = Join-Path $BuildDir 'compile_commands.json'
+    if (-not (Test-Path -LiteralPath $compileDb -PathType Leaf)) {
+        throw 'Direct XEXRecomp configure did not emit compile_commands.json.'
+    }
+    Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
+    Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
+    Invoke-Checked 'python' @('xexrecomp_port/tools/test_patch_sdk_static_dispatch.py')
+    Invoke-Checked 'python' @('xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py')
+    Invoke-Checked 'python' @('xexrecomp_port/tools/test_package_runtime.py')
+    Invoke-Checked 'python' @('ci/test_extract_verified_hulk_game_data.py')
+
+    # Run the production EoR Vulkan readback test before compiling the full guest.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
+    $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
+    if ($pixelCandidates.Count -ne 1) {
+        throw ("Expected one linked production Vulkan pixel test, found " + $pixelCandidates.Count)
+    }
+    $rectLog = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-vulkan-readback.log'
+    Invoke-Checked 'python' @(
+        'ci/run_hulk_rectlist_gpu_preflight.py',
+        '--exe',$pixelCandidates[0].FullName,
+        '--pack',$EorPack,
+        '--log',$rectLog
+    )
+
+    # These XEX ABI fixtures run with assertions enabled in Release.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','4')
+    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
+
+    # The SDK-internal target name remains stable for generated symbols; its
+    # single product output is named incredible_hulk.exe.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','HulkXexNative','--parallel','4')
+    $exe = Join-Path $BuildDir 'incredible_hulk.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        throw 'Unified direct runtime did not link incredible_hulk.exe.'
+    }
+    if (Test-Path -LiteralPath (Join-Path $BuildDir 'HulkXexNative.exe')) {
+        throw 'A second HulkXexNative.exe product was generated.'
+    }
+
+    if (Test-Path -LiteralPath $EorSource) {
+        Remove-Item -LiteralPath $EorSource -Recurse -Force
+    }
+    Invoke-Checked 'python' @(
+        'ci/stage_hulk_private_eor_pack.py',
+        '--extract-pack',$EorPack,
+        '--output-directory',$EorSource
+    )
+    Copy-Item -LiteralPath $PcUiBank -Destination (Join-Path $EorSource 'HEORPCU1.bin') -Force
+
+    if (-not $env:VCToolsRedistDir) {
+        throw 'MSVC VCToolsRedistDir is unavailable for app-local CRT staging.'
+    }
+    $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
+    foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $crt $name) -PathType Leaf)) {
+            throw ("Required x64 VC143 CRT redistributable is missing: " + $name)
+        }
+    }
+
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputZip) | Out-Null
+    Invoke-Checked 'python' @(
+        'xexrecomp_port/tools/package_runtime.py',
+        '--build',$BuildDir,
+        '--crt',$crt,
+        '--project',$XexProject,
+        '--output',$OutputZip,
+        '--revision',$SourceSha,
+        '--source-tree',$SourceTree,
+        '--eor-source',$EorSource,
+        '--assets-source',$AssetsSource
+    )
+    Invoke-Checked 'python' @(
+        'xexrecomp_port/tools/package_runtime.py',
+        '--verify-archive',$OutputZip,
+        '--revision',$SourceSha,
+        '--source-tree',$SourceTree
+    )
+
+    $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-import-audit'
+    if (Test-Path -LiteralPath $auditRoot) {
+        Remove-Item -LiteralPath $auditRoot -Recurse -Force
+    }
+    Expand-Archive -LiteralPath $OutputZip -DestinationPath $auditRoot -Force
+    Invoke-Checked 'python' @('ci/audit_hulk_runtime_imports.py',$auditRoot,'--strict')
+    Write-Host '[HULK/NATIVEPC-DIRECT] Static USA guest, production EoR Vulkan, USA data, EoR banks, PE imports and manifest verified.'
+} finally {
+    if ($StagedProjectAssets -and (Test-Path -LiteralPath $XexAssets)) {
+        Remove-Item -LiteralPath $XexAssets -Recurse -Force
+    }
+}

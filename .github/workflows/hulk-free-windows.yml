@@ -99,6 +99,11 @@ on:
       - 'xexrecomp_port/src/common/hulk_guest_image_format.*'
       - 'xexrecomp_port/src/common/hulk_builtin_guest_image.*'
       - 'xexrecomp_port/tools/test_patch_sdk_static_dispatch.py'
+      - 'ci/build_hulk_nativepc_direct.ps1'
+      - 'ci/test_extract_verified_hulk_game_data.py'
+      - 'xexrecomp_port/CMakePresets.json'
+      - 'xexrecomp_port/tools/package_runtime.py'
+      - 'xexrecomp_port/tools/test_package_runtime.py'
 
   workflow_dispatch:
     inputs:
@@ -160,11 +165,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($tool in @('clang++','clang','cmake','ctest','ninja','git','python','gh')) {
+          foreach ($tool in @('clang-cl','clang++','clang','cmake','ctest','ninja','git','python','dumpbin','gh')) {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing native_port tool: $tool" }
           }
           cmake --version
           ninja --version
+          clang-cl --version
           clang++ --version
       - name: Validate NativePC source and build entrypoint
         shell: pwsh
@@ -175,6 +181,11 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $env:GITHUB_WORKSPACE 'native_port/BUILD_WINDOWS.ps1'), [ref]$tokens, [ref]$parseErrors)
           if ($parseErrors.Count) { throw 'native_port/BUILD_WINDOWS.ps1 syntax validation failed.' }
+          $directTokens = $null
+          $directErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'ci/build_hulk_nativepc_direct.ps1'), [ref]$directTokens, [ref]$directErrors)
+          if ($directErrors.Count) { throw 'Direct NativePC builder syntax validation failed.' }
           $gammaTestSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
           $gammaTestExe = Join-Path $env:RUNNER_TEMP 'xenos-cube-gamma-curve-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG $gammaTestSource -o $gammaTestExe
@@ -260,6 +271,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
           python xexrecomp_port/tools/test_package_runtime.py
           if ($LASTEXITCODE -ne 0) { throw 'Retained PPC migration-source package utility regression failed.' }
+          python xexrecomp_port/tools/test_patch_sdk_static_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp static executable regression failed.' }
+          python ci/test_extract_verified_hulk_game_data.py
+          if ($LASTEXITCODE -ne 0) { throw 'Direct NativePC USA asset recovery regression failed.' }
           python ci/test_verify_hulk_release.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC private ZIP and provenance regressions failed.' }
           python ci/test_hulk_rectlist_gpu_preflight.py
@@ -345,6 +360,42 @@ jobs:
           $actual = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
           if ($actual -ne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
           Write-Host '[HULK/NATIVE_PORT] Authenticated exact USA XEX input.'
+      - name: Download and verify prior private USA game data
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          if (-not $env:GH_TOKEN) { throw 'Missing private release token for USA game-data recovery.' }
+          $releaseId = (gh api repos/AD010/hulk-cloud/releases/tags/hulk-ci-input-on-publish --jq '.id').Trim()
+          if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'Private USA source-release lookup failed.' }
+          $rows = @(gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | [.id,.name,.size,.created_at,(.digest // "")] | @tsv')
+          if ($LASTEXITCODE -ne 0) { throw 'Private verified NativePC asset inventory failed.' }
+          $assets = foreach ($row in $rows) {
+            $fields = ([string]$row).Split([char]9, 5)
+            if ($fields.Count -eq 5) {
+              [pscustomobject]@{ Id=[long]$fields[0]; Name=$fields[1]; Size=[long]$fields[2]; CreatedAt=$fields[3]; Digest=$fields[4] }
+            }
+          }
+          $candidate = $assets | Where-Object {
+            $_.Name -match '^Hulk-NativePC-Vulkan-PresentFix-[0-9a-f]{12}\.zip$' -and
+            $_.Digest -match '^sha256:[0-9a-f]{64}$' -and $_.Size -gt 0 -and $_.Size -lt 1000000000
+          } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+          if (-not $candidate) { throw 'No SHA-256 authenticated private NativePC ZIP is available as the USA assets source.' }
+          $archive = Join-Path $env:RUNNER_TEMP 'hulk-verified-usa-source.zip'
+          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'; 'X-GitHub-Api-Version'='2022-11-28' }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.Id)" -Headers $headers -OutFile $archive -ErrorAction Stop
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $length = (Get-Item -LiteralPath $archive).Length
+          if ($actual -cne $candidate.Digest.Substring(7) -or $length -ne $candidate.Size) {
+            throw 'Downloaded private USA source ZIP failed the release API SHA-256/size check.'
+          }
+          $assetsRoot = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-verified-usa-assets'
+          if (Test-Path -LiteralPath $assetsRoot) { Remove-Item -LiteralPath $assetsRoot -Recurse -Force }
+          python ci/extract_verified_hulk_game_data.py --archive $archive --output $assetsRoot --expected-sha256 $actual
+          if ($LASTEXITCODE -ne 0) { throw 'Private USA assets could not be authenticated and extracted.' }
+          Write-Host "[HULK/PRIVATE-ASSETS] Recovered and verified $((Get-ChildItem -LiteralPath $assetsRoot -File -Recurse).Count) USA game-data files."
       - name: Restore authenticated private NativePC incremental caches
         id: restore_private_cache
         continue-on-error: true
@@ -431,50 +482,34 @@ jobs:
         run: |
           Write-Host '[HULK/CACHE] Authenticated cache restore failed; continuing with a clean compiler build. Cache persistence is skipped for this run.'
 
-      - name: Build the existing native_port EoR Windows application
+      - name: Build direct XEXRecomp guest and existing EoR Vulkan host as one NativePC executable
         id: build_application
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $log = Join-Path $env:RUNNER_TEMP 'hulk-native-port-private.log'
-          $gameRoot = Join-Path $env:GITHUB_WORKSPACE 'native_port/game'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative *> $log
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to record exact direct NativePC source tree.' }
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-direct-private.log'
+          $archive = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          $gameXex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
+          $assets = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-verified-usa-assets'
+          $eorPack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
+          $pcUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
+          $builder = (Resolve-Path 'ci/build_hulk_nativepc_direct.ps1').Path
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $builder -GameXex $gameXex -AssetsSource $assets -EorPack $eorPack -PcUiBank $pcUi -OutputZip $archive -SourceSha $env:GITHUB_SHA -SourceTree $tree *> $log
           $rc = $LASTEXITCODE
-          New-Item -ItemType Directory -Force -Path native_port/out | Out-Null
+          New-Item -ItemType Directory -Force -Path 'native_port/out' | Out-Null
           if (Test-Path -LiteralPath $log -PathType Leaf) {
-            Copy-Item -LiteralPath $log -Destination 'native_port/out/hulk-native-port-private.log' -Force
+            Copy-Item -LiteralPath $log -Destination 'native_port/out/hulk-nativepc-direct-private.log' -Force
           }
           if ($rc -ne 0) {
             if (Test-Path -LiteralPath $log -PathType Leaf) { python ci/report_hulk_compiler_failure.py $log }
-            throw "native_port/BUILD_WINDOWS.ps1 failed with exit code $rc; raw diagnostics remain private."
+            throw "ci/build_hulk_nativepc_direct.ps1 failed with exit code $rc; diagnostics remain private."
           }
-          $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
-          $exe = Join-Path $deliver 'incredible_hulk.exe'
-          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'native_port did not produce incredible_hulk.exe.' }
-          $gameRoot = Join-Path $deliver 'game'
-          # Discover the pinned global index, including game/DATA/INDEX.IND and XENON variants.
-          $expectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
-          $indexCandidates = @(Get-ChildItem -LiteralPath $gameRoot -Filter 'INDEX.IND' -File -Recurse -Force)
-          $indexVerified = $false
-          foreach ($index in $indexCandidates) {
-            $hash = (Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($hash -eq $expectedIndex) { $indexVerified = $true; break }
-          }
-          if (-not $indexVerified) { throw 'NativePC output has no authenticated USA INDEX.IND.' }
-          $forbiddenExtensions = @('.xex','.xbe','.iso','.xiso')
-          $forbiddenFiles = @(Get-ChildItem -LiteralPath $gameRoot -File -Recurse -Force | Where-Object {
-            $forbiddenExtensions -contains $_.Extension.ToLowerInvariant()
-          })
-          if ($forbiddenFiles.Count -ne 0) { throw 'NativePC game data still contains Xbox executables or disc images.' }
-          $requiredFiles = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll')
-          $actualFiles = @(Get-ChildItem -LiteralPath $deliver -File | ForEach-Object { $_.Name })
-          if ($actualFiles.Count -ne $requiredFiles.Count -or @(Compare-Object $requiredFiles $actualFiles).Count -ne 0) {
-            throw 'NativePC output root differs from the established EoR folder inventory.'
-          }
-          $dirs = @(Get-ChildItem -LiteralPath $deliver -Directory | ForEach-Object { $_.Name })
-          if ($dirs.Count -ne 1 -or $dirs[0] -cne 'game') { throw 'NativePC output contains unexpected root folders.' }
-          Write-Host '[HULK/NATIVE_PORT] Existing incredible_hulk.exe target and EoR Vulkan pixel-readback gate completed.'
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Direct NativePC build completed without its verified ZIP.' }
+          Write-Host "[HULK/NATIVEPC-DIRECT] Candidate archive: $([IO.Path]::GetFileName($archive))"
       - name: Persist changed private NativePC incremental caches
         if: success() && steps.build_application.outcome == 'success' && steps.restore_private_cache.outcome == 'success' && steps.restore_private_cache.outputs.restored == 'true'
         continue-on-error: true
@@ -558,84 +593,46 @@ jobs:
             Write-Warning "[HULK/CACHE] Cache persistence failed; existing verified cache assets remain unchanged: $($_.Exception.Message)"
           }
 
-      - name: Verify source-free NativePC runtime ZIP
+      - name: Verify source-free direct NativePC runtime ZIP
         id: verify_runtime_zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $actual = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Source revision changed during NativePC build' }
-          # Codegen may update generated metadata, but must not alter authored
-          # engine/render/menu/audio sources or the release configuration.
-          git diff --quiet HEAD -- native_port/src native_port/CMakeLists.txt native_port/incredible_hulk.toml
-          if ($LASTEXITCODE -ne 0) { throw 'Hand-written NativePC source or configuration changed during build' }
-
-          $deliver = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST'
-          $runtimeNames = @('incredible_hulk.exe','incredible_hulk.toml','rexruntime.dll')
-          foreach ($name in $runtimeNames) {
-            if (-not (Test-Path -LiteralPath (Join-Path $deliver $name) -PathType Leaf)) {
-              throw "NativePC runtime ZIP is missing $name"
-            }
-          }
-          $gameRoot = Join-Path $deliver 'game'
-          # Keep the same USA INDEX.IND proof in the source-free runtime package gate.
-          $expectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
-          $indexCandidates = @(Get-ChildItem -LiteralPath $gameRoot -Filter 'INDEX.IND' -File -Recurse -Force)
-          $indexVerified = $false
-          foreach ($index in $indexCandidates) {
-            $hash = (Get-FileHash -LiteralPath $index.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($hash -eq $expectedIndex.ToLowerInvariant()) { $indexVerified = $true; break }
-          }
-          if (-not $indexVerified) { throw 'Portable NativePC output has no authenticated USA INDEX.IND.' }
-          $forbiddenExtensions = @('.xex','.xbe','.iso','.xiso')
-          $forbiddenFiles = @(Get-ChildItem -LiteralPath $gameRoot -File -Recurse -Force | Where-Object {
-            $forbiddenExtensions -contains $_.Extension.ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Source revision changed during direct NativePC build.' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Direct NativePC source tree SHA is invalid.' }
+          git diff --quiet HEAD -- xexrecomp_port/CMakeLists.txt xexrecomp_port/src xexrecomp_port/tools xexrecomp_port/CMakePresets.json native_port/src native_port/CMakeLists.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Authored NativePC/XEXRecomp source changed during build.' }
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $archive = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Direct NativePC ZIP is missing.' }
+          python xexrecomp_port/tools/package_runtime.py --verify-archive $archive --revision $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Direct package provenance, USA assets or EoR bank verification failed.' }
+          $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-final-audit'
+          if (Test-Path -LiteralPath $auditRoot) { Remove-Item -LiteralPath $auditRoot -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $auditRoot -Force
+          $xboxFiles = @(Get-ChildItem -LiteralPath $auditRoot -File -Recurse -Force | Where-Object {
+            $_.Extension.ToLowerInvariant() -in @('.xex','.xbe','.iso','.xiso')
           })
-          if ($forbiddenFiles.Count -ne 0) { throw 'Portable NativePC game data contains Xbox executable or disc-image files.' }
-
-          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          $runtimeZip = Join-Path $env:GITHUB_WORKSPACE 'artifacts/Hulk-NativePC-Vulkan.zip'
-          Push-Location -LiteralPath $deliver
-          try {
-            Compress-Archive -Path $runtimeNames -DestinationPath $runtimeZip -Force
-          } finally {
-            Pop-Location
-          }
-          python ci/test_verify_hulk_release.py
-          if ($LASTEXITCODE -ne 0) { throw 'NativePC runtime ZIP and final-package regressions failed' }
-          python ci/verify_hulk_release.py $runtimeZip
-          if ($LASTEXITCODE -ne 0) { throw 'Source-free NativePC runtime ZIP verification failed' }
-          Write-Host '[HULK/NATIVE_PORT] Flat runtime ZIP passed exact inventory, TOML, retired-import and PE dependency audit.'
-
-      - name: Assemble versioned private NativePC game ZIP
+          if ($xboxFiles.Count -ne 0) { throw 'Direct NativePC archive contains an Xbox executable or disc image.' }
+          python ci/audit_hulk_runtime_imports.py $auditRoot --strict
+          if ($LASTEXITCODE -ne 0) { throw 'Direct NativePC PE imports contain unbundled or forbidden dependencies.' }
+          Write-Host '[HULK/NATIVEPC-DIRECT] One EXE, app-local dependencies, USA data, EoR banks and imports verified.'
+      - name: Verify final private NativePC package provenance
         id: package_private_release
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $shortSha = $env:GITHUB_SHA.Substring(0, 12)
-          $runtimeZip = Join-Path $env:GITHUB_WORKSPACE 'artifacts/Hulk-NativePC-Vulkan.zip'
-          $versioned = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
-          if (-not (Test-Path -LiteralPath $runtimeZip -PathType Leaf)) { throw 'Verified runtime ZIP is missing' }
-          Copy-Item -LiteralPath $runtimeZip -Destination $versioned
-
-          $pack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
-          $rawUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
-          $deliverGame = Join-Path $env:GITHUB_WORKSPACE 'native_port/out/HULK_NATIVE_PC_TEST/game'
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
-          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to record the exact NativePC source tree' }
-          if (-not (Test-Path -LiteralPath $pack -PathType Leaf) -or
-              -not (Test-Path -LiteralPath $rawUi -PathType Leaf) -or
-              -not (Test-Path -LiteralPath $deliverGame -PathType Container)) {
-            throw 'Authenticated USA EoR banks, PC UI bank or staged portable game folder is missing'
-          }
-          python ci/stage_hulk_private_eor_pack.py $versioned $pack --source-sha $env:GITHUB_SHA --source-tree $tree --pc-ui-bank $rawUi --game-root $deliverGame
-          if ($LASTEXITCODE -ne 0) { throw 'Private EoR bank merge, portable game staging or provenance manifest creation failed' }
-          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
-          if ($LASTEXITCODE -ne 0) { throw 'Final private NativePC ZIP inventory, USA INDEX.IND fingerprint or file manifest verification failed' }
-          Write-Host '[HULK/NATIVE_PORT] build_manifest.json verified against every runtime, bank, PC UI and game/ file.'
-          Write-Host "[HULK/NATIVE_PORT] Final portable game archive verified: $([IO.Path]::GetFileName($versioned))"
-          Write-Host '[HULK/NATIVE_PORT] Final archive contains the app root, XEX-free game/ tree, authenticated USA EoR banks, original PC UI bank and source/file-hash manifest.'
-
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to verify direct NativePC source tree.' }
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $versioned = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          python xexrecomp_port/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final direct NativePC ZIP changed after verification.' }
+          $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
+          "NATIVEPC_FINAL_SHA256=$digest" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host "[HULK/NATIVEPC-DIRECT] Final private archive SHA-256: $digest"
       - name: Deliver verified NativePC ZIP to the owner-private release
         if: success() && steps.package_private_release.outcome == 'success'
         shell: pwsh
@@ -649,8 +646,8 @@ jobs:
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to verify final NativePC source tree' }
           if (-not (Test-Path -LiteralPath $versioned -PathType Leaf)) { throw 'Verified versioned NativePC ZIP is missing' }
-          python ci/stage_hulk_private_eor_pack.py --verify-final $versioned --source-sha $env:GITHUB_SHA --source-tree $tree
-          if ($LASTEXITCODE -ne 0) { throw 'Final NativePC ZIP changed after verification' }
+          python xexrecomp_port/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
+          if ($LASTEXITCODE -ne 0) { throw 'Final direct NativePC ZIP changed after verification' }
 
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
           if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload NativePC ZIP outside the verified private repository' }
@@ -713,9 +710,9 @@ jobs:
           }
           if (-not $uploadVerified) { throw $lastUploadError }
           $digest = $localDigest
-          Write-Host "[HULK/NATIVE_PORT] Private release asset: $versionedName"
-          Write-Host "[HULK/NATIVE_PORT] ZIP SHA256: $digest"
-          Write-Host '[HULK/NATIVE_PORT] Downloaded private asset matched the locally verified ZIP byte-for-byte; no public game release or Actions artifact was created.'
+          Write-Host "[HULK/NATIVEPC-DIRECT] Private release asset: $versionedName"
+          Write-Host "[HULK/NATIVEPC-DIRECT] ZIP SHA256: $digest"
+          Write-Host '[HULK/NATIVEPC-DIRECT] Downloaded private asset matched the locally verified ZIP byte-for-byte; no public game release or Actions artifact was created.'
       - name: Save NativePC diagnostics privately on failure
         if: failure()
         continue-on-error: true
@@ -724,7 +721,7 @@ jobs:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           if (-not $env:GH_TOKEN) { exit 0 }
-          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log') |
+          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log','native_port/out/hulk-nativepc-direct-private.log') |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
           if ($files.Count -eq 0) { Write-Host '[HULK/NATIVE_PORT] No private build log was produced.'; exit 0 }
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
