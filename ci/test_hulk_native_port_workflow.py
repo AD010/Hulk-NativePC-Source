@@ -339,9 +339,9 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_renderer_changes_get_a_bounded_native_port_push_gate(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("\\n  push:", text)
-        self.assertNotIn("\\n  pull_request:", text)
-        push = text.split("\\n  push:", 1)[1].split("\\n  workflow_dispatch:", 1)[0]
+        self.assertIn("\n  push:", text)
+        self.assertNotIn("\n  pull_request:", text)
+        push = text.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         for required in (
             ".github/workflows/hulk-free-windows.yml",
             "ci/eor_native_prefix_queue_test.cpp",
