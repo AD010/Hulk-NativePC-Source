@@ -136,10 +136,14 @@ add_library(hulk_native_core STATIC
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Keep exception handling out of the header consumed by generated PPC units.
 if(MSVC)
-    set_source_files_properties(src/eor_xex_runtime_mode.cpp
+    set_source_files_properties(
+        src/eor_xex_runtime_mode.cpp
+        src/native_game_data_root_store.cpp
         PROPERTIES COMPILE_OPTIONS "/EHsc")
 else()
-    set_source_files_properties(src/eor_xex_runtime_mode.cpp
+    set_source_files_properties(
+        src/eor_xex_runtime_mode.cpp
+        src/native_game_data_root_store.cpp
         PROPERTIES COMPILE_OPTIONS "-fexceptions")
 endif()
 if(WIN32)

@@ -49,6 +49,14 @@ class NativePortWorkflowTests(unittest.TestCase):
         job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
         self.assertNotIn("HulkXexNative.exe", job)
 
+    def test_native_host_exception_handling_is_limited_to_required_translation_units(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        scoped = cmake.split("if(MSVC)", 1)[1].split("if(WIN32)", 1)[0]
+        self.assertIn("src/eor_xex_runtime_mode.cpp", scoped)
+        self.assertIn("src/native_game_data_root_store.cpp", scoped)
+        self.assertIn('COMPILE_OPTIONS "/EHsc"', scoped)
+        self.assertIn('COMPILE_OPTIONS "-fexceptions"', scoped)
+
     def test_private_nativepc_release_uses_scoped_diligent_avx2(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
