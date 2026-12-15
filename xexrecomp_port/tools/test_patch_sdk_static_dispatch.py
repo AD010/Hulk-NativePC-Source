@@ -284,6 +284,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         source = patch_game_files(GAME_FILES)
         static_path = source.split("#else", 1)[0]
         self.assertIn("USA guest image is embedded in this executable", static_path)
+        self.assertIn("incredible_hulk.exe", static_path)
+        self.assertNotIn("HulkXexNative.exe", static_path)
         self.assertIn('fs::path assets = FindFolder("assets");', static_path)
         self.assertIn("game = {assets, {}, {}, nullptr};", static_path)
         self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
