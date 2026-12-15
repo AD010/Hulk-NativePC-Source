@@ -319,6 +319,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
+    # Keep the SDK's internal target name for generated symbols, but expose
+    # the one product executable under the established NativePC filename.
+    # No second executable or post-build rename is created.
+    set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)
+    get_target_property(_hulk_nativepc_exe_name HulkXexNative OUTPUT_NAME)
+    if(NOT _hulk_nativepc_exe_name STREQUAL "incredible_hulk")
+        message(FATAL_ERROR "Direct XEX NativePC product must be incredible_hulk.exe")
+    endif()
     # Normalize the authenticated USA guest image once at build time. The
     # retail executable receives its loaded address-space image and typed
     # loader metadata as a PE resource; it never opens default.xex at launch.
