@@ -75,6 +75,20 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertTrue(any("hulk_native_eor_host.cpp:39:5: error:" in x for x in records))
         self.assertFalse(any("warning:" in x for x in records))
 
+    def test_ctest_failure_is_reported_without_private_paths(self):
+        log = "\n".join([
+            "3/9 Test #3: hulk_xex_cvar_compat_test ..........***Failed 0.01 sec",
+            "FAIL: CVar float conversion mismatch at line 27",
+            "D:\\a\\_temp\\private\\runner.log",
+            "The following tests FAILED:",
+            "  3 - hulk_xex_cvar_compat_test (Failed)",
+        ])
+        records = list(diagnostics(log))
+        self.assertIn("CTest failed: hulk_xex_cvar_compat_test", records)
+        self.assertIn("Test assertion: CVar float conversion mismatch at line 27", records)
+        self.assertNotIn("D:\\a\\_temp", "\n".join(records))
+        self.assertEqual(records.count("CTest failed: hulk_xex_cvar_compat_test"), 1)
+
     def test_source_context_words_do_not_consume_failure_diagnostic_budget(self):
         log = "\n".join([
             "789 | auto Type = TokenType::Undefined;",

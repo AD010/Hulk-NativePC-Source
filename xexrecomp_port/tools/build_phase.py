@@ -75,6 +75,18 @@ BUILD_TOOL_FAILURE = re.compile(
     r"(?i)^\s*(?:ninja|cmake)(?:\.exe)?:\s*"
     r"(?P<message>build stopped:.*|subcommand failed.*)$"
 )
+CTEST_FAILED = re.compile(
+    r"^\s*\d+/\d+\s+Test\s+#\d+:\s+(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+\*{3}Failed\b",
+    re.IGNORECASE,
+)
+CTEST_FAILED_SUMMARY = re.compile(
+    r"^\s*\d+\s*-\s*(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+\(Failed\)\s*$",
+    re.IGNORECASE,
+)
+TEST_CHECK_FAILURE = re.compile(
+    r"^\s*FAIL:\s*(?P<message>.*?)\s+at line\s+(?P<line>\d+)\s*$",
+    re.IGNORECASE,
+)
 
 PYTHON_FRAME = re.compile(
     r"(?i)File [\"'].*?[\\/]xexrecomp_port[\\/]tools[\\/](?P<file>[A-Za-z0-9_.-]+\.py)"
@@ -206,6 +218,23 @@ def diagnostics(log):
         stopped = BUILD_TOOL_FAILURE.match(line)
         if stopped:
             emit(f"Build tool: {sanitize(stopped['message'])}")
+            index += 1
+            continue
+
+        failed_test = CTEST_FAILED.match(line) or CTEST_FAILED_SUMMARY.match(line)
+        if failed_test:
+            emit(f'CTest failed: {failed_test["name"]}')
+            index += 1
+            continue
+
+        check_failure = TEST_CHECK_FAILURE.match(line)
+        if check_failure:
+            emit(f'Test assertion: {sanitize(check_failure["message"])} at line {check_failure["line"]}')
+            index += 1
+            continue
+
+        if "No tests were found" in line:
+            emit("CTest error: no registered tests were found")
             index += 1
             continue
 
