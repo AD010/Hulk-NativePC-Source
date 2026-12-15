@@ -363,7 +363,7 @@ jobs:
       - name: Download and verify prior private USA game data
         shell: pwsh
         env:
-          GH_TOKEN: \${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
