@@ -88,7 +88,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         records = list(diagnostics(log))
         self.assertEqual(len(records), 3)
         self.assertIn("FAILED target: ppc_recomp.19.obj", records)
-        self.assertIn("Generated/private game-code compile failure: ppc_recomp.19.cpp:184:7", records)
+        self.assertIn("Generated/private game-code compile failure: ppc_recomp.19.cpp:184:7 (source details withheld)", records)
         self.assertIn("Build tool: build stopped: subcommand failed.", records)
         rendered = "\n".join(records)
         self.assertNotIn("TokenType::Undefined", rendered)
