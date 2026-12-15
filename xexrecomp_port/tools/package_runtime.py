@@ -22,7 +22,7 @@ EOR_SOURCE_FILES = {
 }
 
 
-def package(build, crt, project, output, revision, eor_source, assets_source):
+def package(build, crt, project, output, revision, eor_source, assets_source=None, allow_unbundled_assets=False):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Expected exact source commit SHA')
     # A sidecar game DLL or ReX/Xenos runtime means the static single-EXE
@@ -61,40 +61,42 @@ def package(build, crt, project, output, revision, eor_source, assets_source):
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
     add('incredible_hulk.toml', project.parent / 'native_port' / 'incredible_hulk.toml')
 
-    # Carry forward only the already fingerprint-verified USA game-data
-    # tree from the owner's prior private release. The extraction helper
-    # authenticates the old archive manifest and the GitHub asset SHA-256.
-    assets_root = Path(assets_source)
-    if assets_root.is_symlink() or not assets_root.is_dir():
-        raise ValueError('Authenticated USA game-data directory is missing')
-    assets_files = sorted(path for path in assets_root.rglob('*') if path.is_file() or path.is_symlink())
-    if not assets_files:
-        raise ValueError('Authenticated USA game-data directory is empty')
-    usa_index_verified = False
-    folded_asset_names = set()
-    for path in assets_files:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-            raise ValueError('Game-data tree contains a symlink, special or empty file')
-        relative = PurePosixPath(path.relative_to(assets_root).as_posix())
-        if relative.is_absolute() or any(part in ('', '.', '..') for part in relative.parts):
-            raise ValueError('Unsafe relative game-data path')
-        if ':' in relative.as_posix() or chr(92) in relative.as_posix():
-            raise ValueError('Unsafe Windows game-data path')
-        if relative.suffix.casefold() in {'.xex', '.xbe', '.iso', '.xiso'}:
-            raise ValueError('Game-data tree contains an Xbox executable or disc image: ' + relative.as_posix())
-        archive_name = 'assets/' + relative.as_posix()
-        folded = archive_name.casefold()
-        if folded in folded_asset_names:
-            raise ValueError('Case-insensitive duplicate game-data path: ' + archive_name)
-        folded_asset_names.add(folded)
-        if relative.name.casefold() == 'index.ind':
-            with path.open('rb') as stream:
-                actual_index = hashlib.file_digest(stream, 'sha256').hexdigest()
-            if actual_index == USA_INDEX_SHA256:
-                usa_index_verified = True
-        add(archive_name, path)
-    if not usa_index_verified:
-        raise ValueError('Bundled game-data tree has no pinned USA INDEX.IND')
+    assets_files = []
+    if assets_source is None:
+        if not allow_unbundled_assets:
+            raise ValueError('USA game data not supplied; explicit executable-only candidate mode is required')
+    else:
+        assets_root = Path(assets_source)
+        if assets_root.is_symlink() or not assets_root.is_dir():
+            raise ValueError('Authenticated USA game-data directory is missing')
+        assets_files = sorted(path for path in assets_root.rglob('*') if path.is_file() or path.is_symlink())
+        if not assets_files:
+            raise ValueError('Authenticated USA game-data directory is empty')
+        usa_index_verified = False
+        folded_asset_names = set()
+        for path in assets_files:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+                raise ValueError('Game-data tree contains a symlink, special or empty file')
+            relative = PurePosixPath(path.relative_to(assets_root).as_posix())
+            if relative.is_absolute() or any(part in ('', '.', '..') for part in relative.parts):
+                raise ValueError('Unsafe relative game-data path')
+            if ':' in relative.as_posix() or chr(92) in relative.as_posix():
+                raise ValueError('Unsafe Windows game-data path')
+            if relative.suffix.casefold() in {'.xex', '.xbe', '.iso', '.xiso'}:
+                raise ValueError('Game-data tree contains an Xbox executable or disc image: ' + relative.as_posix())
+            archive_name = 'assets/' + relative.as_posix()
+            folded = archive_name.casefold()
+            if folded in folded_asset_names:
+                raise ValueError('Case-insensitive duplicate game-data path: ' + archive_name)
+            folded_asset_names.add(folded)
+            if relative.name.casefold() == 'index.ind':
+                with path.open('rb') as stream:
+                    actual_index = hashlib.file_digest(stream, 'sha256').hexdigest()
+                if actual_index == USA_INDEX_SHA256:
+                    usa_index_verified = True
+            add(archive_name, path)
+        if not usa_index_verified:
+            raise ValueError('Bundled game-data tree has no pinned USA INDEX.IND')
 
     source_root = Path(eor_source)
     if source_root.is_symlink() or not source_root.is_dir():
@@ -120,9 +122,9 @@ def package(build, crt, project, output, revision, eor_source, assets_source):
             hashes[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
     manifest = {
         'revision': revision,
-        'status': 'single-executable USA 6534 static PPC runtime with linked EoR Vulkan host and fingerprint-verified USA game data; gameplay parity not yet certified',
+        'status': ('single-executable USA 6534 static PPC runtime with linked EoR Vulkan host and fingerprint-verified USA game data; gameplay parity not yet certified' if assets_files else 'executable-only CI candidate; USA game-data archives are not bundled and the game cannot launch until assets/Data is supplied'),
         'assets_files': len(assets_files),
-        'usa_index_sha256': USA_INDEX_SHA256,
+        'usa_index_sha256': (USA_INDEX_SHA256 if assets_files else None),
         'sha256': hashes,
     }
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -131,10 +133,14 @@ def package(build, crt, project, output, revision, eor_source, assets_source):
         with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=4) as z:
             for name, path in sorted(files.items()):
                 z.write(path, name)
-            z.writestr('assets/', '')
+            if not assets_files:
+                z.writestr('assets/', '')
             z.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2) + '\n')
         with zipfile.ZipFile(temp) as z:
-            if z.testzip() or set(z.namelist()) != set(files) | {'assets/', 'NATIVEPC-MANIFEST.json'}:
+            expected_members = set(files) | {'NATIVEPC-MANIFEST.json'}
+            if not assets_files:
+                expected_members.add('assets/')
+            if z.testzip() or set(z.namelist()) != expected_members:
                 raise ValueError('NativePC runtime archive verification failed')
         temp.replace(output)
     finally:
@@ -148,9 +154,11 @@ def main():
         p.add_argument('--' + name, type=Path, required=True)
     p.add_argument('--revision', required=True)
     p.add_argument('--eor-source', type=Path, required=True)
-    p.add_argument('--assets-source', type=Path, required=True)
+    p.add_argument('--assets-source', type=Path)
+    p.add_argument('--allow-unbundled-assets', action='store_true')
     a = p.parse_args()
-    package(a.build, a.crt, a.project, a.output, a.revision, a.eor_source, a.assets_source)
+    package(a.build, a.crt, a.project, a.output, a.revision, a.eor_source, a.assets_source,
+            allow_unbundled_assets=a.allow_unbundled_assets)
 
 
 if __name__ == '__main__':
