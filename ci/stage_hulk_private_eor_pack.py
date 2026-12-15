@@ -39,6 +39,11 @@ USA_INDEX_ARCHIVE_PATHS = frozenset({
     'game/data/index.ind', 'game/assets/index.ind',
     'game/data/xenon/index.ind', 'game/data/xenon/usenglish/index.ind',
     'game/data/xenon/ukenglish/index.ind',
+    # Earlier private NativePC archives used assets/ before the unified
+    # portable game/ layout. These aliases map to the same USA game paths.
+    'assets/data/index.ind', 'assets/assets/index.ind',
+    'assets/data/xenon/index.ind', 'assets/data/xenon/usenglish/index.ind',
+    'assets/data/xenon/ukenglish/index.ind',
 })
 FORBIDDEN_GAME_SUFFIXES = frozenset({'.xex', '.xbe', '.iso', '.xiso'})
 
@@ -164,6 +169,19 @@ def valid_game_archive_name(name):
     return True
 
 
+def valid_portable_game_data_name(name):
+    """Validate a game-data member under either historical portable root."""
+    if not isinstance(name, str):
+        return False
+    if name.startswith('game/'):
+        canonical = name
+    elif name.startswith('assets/'):
+        canonical = 'game/' + name[len('assets/'):]
+    else:
+        return False
+    return valid_game_archive_name(canonical)
+
+
 def collect_game_files(game_root):
     """Return safe archive-name -> file-path entries without loading game data into RAM."""
     root_arg = Path(game_root)
@@ -276,12 +294,18 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         names = [entry.filename for entry in entries]
         if len(names) != len({name.casefold() for name in names}):
             raise ValueError('Duplicate final archive entries (case-insensitive)')
-        game_names = {name for name in names if name.startswith('game/')}
-        if not game_names:
+        data_roots = {root for root in ('game/', 'assets/')
+                      if any(name.startswith(root) for name in names)}
+        if not data_roots:
             raise ValueError('Final portable ZIP is missing the USA game data directory')
-        if any(not valid_game_archive_name(name) for name in game_names):
+        if len(data_roots) != 1:
+            raise ValueError('Final portable ZIP mixes game/ and assets/ data roots')
+        data_root = next(iter(data_roots))
+        data_names = {name for name in names if name.startswith(data_root)}
+        if any(not valid_portable_game_data_name(name) for name in data_names):
             raise ValueError('Unsafe path or Xbox executable/image in final portable game directory')
-        fixed_names = [name for name in names if not name.startswith('game/')]
+        fixed_names = [name for name in names
+                       if not name.startswith(('game/', 'assets/'))]
         check_inventory(fixed_names, required, OPTIONAL)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')
@@ -315,7 +339,11 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             actual = digest.hexdigest()
             if actual != fingerprints[name]:
                 raise ValueError('Final manifest fingerprint mismatch: ' + name)
-            if name.casefold() in USA_INDEX_ARCHIVE_PATHS and actual == USA_INDEX_SHA256:
+            canonical_game_name = (
+                'game/' + name[len('assets/'):]
+                if name.startswith('assets/') else name
+            )
+            if canonical_game_name.casefold() in USA_INDEX_ARCHIVE_PATHS and actual == USA_INDEX_SHA256:
                 usa_index_verified = True
             if name in BANKS and actual != BANKS[name][1]:
                 raise ValueError('Final authenticated bank fingerprint mismatch: ' + name)

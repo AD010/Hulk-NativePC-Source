@@ -93,6 +93,49 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
             self.assertFalse((output / "default.xex").exists())
 
+    def test_extracts_verified_legacy_assets_root_and_strips_build_only_xex(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive = root / "legacy-assets.zip"
+            output = root / "assets-out"
+            index = b"pinned USA index in previous package"
+            game = b"original USA ARC bytes"
+            xex = b"authenticated build-only USA XEX"
+            xex_hash = hashlib.sha256(xex).hexdigest()
+            manifest = {
+                "source_commit": "c" * 40,
+                "source_tree": "d" * 40,
+                "embedded_guest_sync": False,
+                "files_sha256": {"assets/default.xex": xex_hash},
+            }
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("build_manifest.json", json.dumps(manifest))
+                z.writestr("assets/DATA/INDEX.IND", index)
+                z.writestr("assets/DATA/MAIN.ARC", game)
+                z.writestr("assets/default.xex", xex)
+                z.writestr("incredible_hulk.exe", b"old host exe")
+                z.writestr("rexruntime.dll", b"old runtime")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync):
+                self.assertEqual(source_sha, "c" * 40)
+                self.assertEqual(source_tree, "d" * 40)
+                self.assertFalse(embedded_guest_sync)
+                with zipfile.ZipFile(path) as sanitized:
+                    self.assertNotIn("assets/default.xex", sanitized.namelist())
+                    clean = json.loads(sanitized.read("build_manifest.json"))
+                    self.assertNotIn("assets/default.xex", clean["files_sha256"])
+
+            with patch.object(extractor, "USA_XEX_SHA256", xex_hash), patch.object(
+                extractor, "verify_final_release", side_effect=verify_sanitized
+            ) as verify:
+                count = extractor.extract_game_data(archive, output, digest)
+            verify.assert_called_once()
+            self.assertEqual(count, 2)
+            self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
+            self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
+            self.assertFalse((output / "default.xex").exists())
+
     def test_rejects_archive_hash_mismatch_before_extraction(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -198,6 +198,41 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             write(files)
             self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                              set(files))
+
+            # Earlier owner-private packages used assets/ instead of game/.
+            # The root spelling changes, but USA INDEX, provenance and every
+            # file fingerprint remain mandatory.
+            assets_files = {
+                (name.replace('game/', 'assets/', 1) if name.startswith('game/') else name): data
+                for name, data in files.items()
+            }
+            assets_manifest = {
+                **manifest,
+                'files_sha256': {
+                    (name.replace('game/', 'assets/', 1) if name.startswith('game/') else name): digest(data)
+                    for name, data in files.items() if name != 'build_manifest.json'
+                },
+            }
+            assets_files['build_manifest.json'] = json.dumps(assets_manifest).encode()
+            write(assets_files)
+            self.assertEqual(
+                set(private_pack.verify_final_release(path, source_sha, source_tree)),
+                set(assets_files),
+            )
+
+            mixed_roots = {**files, 'assets/DATA/EXTRA.ARC': b'mixed root'}
+            mixed_manifest = {
+                **manifest,
+                'files_sha256': {
+                    **manifest['files_sha256'],
+                    'assets/DATA/EXTRA.ARC': digest(b'mixed root'),
+                },
+            }
+            mixed_roots['build_manifest.json'] = json.dumps(mixed_manifest).encode()
+            write(mixed_roots)
+            with self.assertRaisesRegex(ValueError, 'mixes game/ and assets/'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
+
             # A reviewed native runtime DLL is permitted when explicitly
             # listed and authenticated, never through a wildcard SDK copy.
             native = 'hulk-native-service.dll'

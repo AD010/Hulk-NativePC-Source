@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 
-from stage_hulk_private_eor_pack import verify_final_release, valid_game_archive_name
+from stage_hulk_private_eor_pack import verify_final_release, valid_portable_game_data_name
 
 USA_XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
 USA_INDEX_SHA256 = "ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d"
@@ -19,15 +19,17 @@ def verify_source_package_without_runtime_xex(
 ) -> str | None:
     """Verify the complete old package while removing only the pinned USA XEX.
 
-    The previous transitional package carried default.xex in game/. Its exact
-    bytes are authenticated here, then the verifier is run against an identical
+    Previous private packages carried build-only default.xex under either
+    game/ or the earlier assets/ root. Its exact bytes are authenticated here,
+    then the verifier is run against an identical
     temporary ZIP with that one build-only file removed from both the entries
     and manifest. No other path or fingerprint check is relaxed.
     """
     with zipfile.ZipFile(archive_path) as source:
+        data_roots = ("game/", "assets/")
         xex_entries = [
             info for info in source.infolist()
-            if info.filename.startswith("game/")
+            if info.filename.startswith(data_roots)
             and PurePosixPath(info.filename).suffix.casefold() == ".xex"
         ]
         if not xex_entries:
@@ -168,17 +170,19 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
             archive_path, source_sha, source_tree, embedded_sync
         )
         members = []
+        data_roots = ("game/", "assets/")
         for info in archive.infolist():
-            if not info.filename.startswith("game/") or info.filename == verified_xex_name:
+            if not info.filename.startswith(data_roots) or info.filename == verified_xex_name:
                 continue
             if info.is_dir() or not info.file_size:
                 raise ValueError("Unsafe or empty entry in the authenticated game directory")
-            relative = PurePosixPath(info.filename).relative_to("game")
+            root_name = info.filename.split("/", 1)[0]
+            relative = PurePosixPath(info.filename).relative_to(root_name)
             if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
                 raise ValueError("Unsafe relative game-data path")
             if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
                 raise ValueError("Refusing to copy Xbox executable or disc-image files into NativePC assets")
-            if not valid_game_archive_name(info.filename):
+            if not valid_portable_game_data_name(info.filename):
                 raise ValueError("Unsafe, empty or unsupported entry in the authenticated game directory")
             members.append((info, relative))
         if not members:
