@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
 import zipfile
