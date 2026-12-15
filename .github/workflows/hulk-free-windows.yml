@@ -291,6 +291,7 @@ jobs:
               [pscustomobject]@{ Id=[long]$fields[0]; Name=$fields[1]; Size=[long]$fields[2]; CreatedAt=$fields[3]; Digest=$fields[4] }
             }
           }
+          # Walk recent history, not only the newest archive of each format.
           $sourcePatterns = @(
             '^Hulk-NativePC-XEXRecomp-Runtime-[0-9a-f]{12}\.zip$',
             '^Hulk-NativePC-Standalone-Candidate-[0-9a-f]{12}\.zip$',
