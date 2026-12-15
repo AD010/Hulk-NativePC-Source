@@ -218,15 +218,30 @@ condition, not a style preference.
   code added only to make a build/test pass. A missing behavior remains
   an explicit failing/unimplemented gate until its real implementation is
   reconstructed and integrated.
-- Do not use hooks, trampolines, detours, callback interception or a
-  compatibility shim as a substitute for the original function's behavior.
-  An override at a verified original USA callsite is permitted only when
-  it is itself a complete, behaviorally faithful implementation of that
-  function, backed by the exact address, ABI, arguments, caller context,
-  state ownership and data-flow evidence. It must not return success while
-  omitting the original work. Every retained override must have focused
-  regression coverage and an explicit owner/purpose record. Unverified or
-  merely convenient hooks are prohibited.
+- Do not add or retain instruction-level `[[hook]]` patches, callsite
+  rewrites, detours, trampolines, runtime byte patches or callback
+  interception in the final game path. This is a hard prohibition, including
+  when a patch body is non-empty. Do not call a workaround "real code" merely
+  because it mutates registers or memory.
+- Replace each existing callsite hook with the recovered original instruction
+  sequence/function body, or with a complete direct implementation at the
+  exact original function/API entry resolved through the normal guest import
+  or function dispatch. Preserve the original calling convention, all
+  register/stack effects, memory writes, ordering, error returns and
+  synchronization. The replacement must be ordinary control flow at the
+  original ABI boundary, not a hidden interceptor.
+- A direct function/API implementation is allowed only when its exact USA
+  identity, address, ABI, arguments, caller context, state ownership and
+  data-flow are proven. It must execute the full required behavior, have
+  focused regression coverage and be exercised in integration. It must
+  never return success while omitting original work. An unverified or
+  convenient override is prohibited.
+- Every pre-existing `[[hook]]` entry and hook-specific source file is a
+  transitional defect to inventory and eliminate from the final executable.
+  It does not count as a completed port feature even when its helper tests
+  pass. Keep it only while the equivalent full implementation is being
+  reconstructed; do not certify the subsystem or retail runtime until it
+  has been replaced and verified.
 - A Windows/XDK boundary adapter is acceptable only when the original
   service boundary is proven and the adapter invokes a real native Windows
   implementation with equivalent semantics, lifetime, failure handling and
