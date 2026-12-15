@@ -44,6 +44,10 @@ int main() {
   assert(rex::cvar::Query<std::string>("test_static_string")=="ready\\path");
   assert(rex::cvar::ValueBase::Registry().at("test_static_string")->Type()==rex::cvar::Kind::String);
   std::fputs("[CVAR] scalar conversion passed\n",stderr); std::fflush(stderr);
+  assert(rex::cvar::SetFlagByName("test_static_bool",false));
+  assert(!rex::cvar::Query<bool>("test_static_bool"));
+  assert(rex::cvar::SetFlagByName("test_static_bool",true));
+  assert(rex::cvar::Query<bool>("test_static_bool"));
 
   assert(rex::cvar::DefineFromToml("hulk_guest_swap_fps_cap","0"));
   assert(rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")==0);
