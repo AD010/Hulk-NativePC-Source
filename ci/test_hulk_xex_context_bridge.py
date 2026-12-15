@@ -151,6 +151,9 @@ class XexContextBridgeTests(unittest.TestCase):
         for name, value in (("confirm", "Space"), ("back", "F"),
                             ("primary", "MouseLeft"), ("secondary", "MouseRight")):
             self.assertIn(f'key=="hulk_bind_{name}")return "{value}"', prompts)
+        cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE /UNDEBUG /EHsc)", cmake)
+        self.assertIn("target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE -UNDEBUG -fexceptions)", cmake)
 
     def test_register_view_test_covers_all_consumed_nonvolatile_gprs(self):
         source = (ROOT / "ci/eor_xex_guest_runtime_api_test.cpp").read_text()
