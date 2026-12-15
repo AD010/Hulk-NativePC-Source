@@ -21,6 +21,7 @@ on:
       - 'ci/test_patch_sdk_hulk_native_save_root.py'
       - 'native_port/src/eor_win32_startup.cpp'
       - 'native_port/src/main.cpp'
+      - 'native_port/src/launcher/native_camera_direct.cpp'
       - 'native_port/src/launcher/game_window.cpp'
       - 'ci/test_hulk_rectlist_gpu_preflight.py'
       - 'ci/report_hulk_compiler_failure.py'
