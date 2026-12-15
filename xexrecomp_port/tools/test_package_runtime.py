@@ -7,7 +7,7 @@ import zipfile
 from unittest.mock import patch
 
 import package_runtime
-from package_runtime import package
+from package_runtime import package, verify_archive
 
 
 class PackageTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class PackageTests(unittest.TestCase):
             for image_name in ('assets/default.xex', 'assets/DEFAULT.XEX', 'assets/game.XBE'):
                 put(build, image_name)
                 with self.assertRaisesRegex(ValueError, 'game image files'):
-                    package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
+                    package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_source, assets_source)
                 (build / image_name).unlink()
 
             # Every obsolete sidecar is independently rejected, not merely
@@ -73,12 +73,14 @@ class PackageTests(unittest.TestCase):
             ):
                 put(build, sidecar)
                 with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
-                    package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
+                    package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_source, assets_source)
                 (build / sidecar).unlink()
 
-            package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
+            package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_source, assets_source)
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
+                self.assertIn('incredible_hulk.exe', names)
+                self.assertNotIn('HulkXexNative.exe', names)
                 self.assertNotIn('HulkXexNative.dll', names)
                 self.assertIn('incredible_hulk.toml', names)
                 self.assertIn('hulk_guest_swap_fps_cap = 0', archive.read('incredible_hulk.toml').decode('utf-8'))
@@ -88,8 +90,10 @@ class PackageTests(unittest.TestCase):
                 self.assertIn('assets/DATA/INDEX.IND', names)
                 self.assertFalse(any(n.startswith(('generated/', 'compiler/', 'assets/default')) for n in names))
                 manifest = json.loads(archive.read('NATIVEPC-MANIFEST.json'))
-                self.assertEqual(manifest['revision'], 'a' * 40)
-                self.assertIn('linked EoR Vulkan host', manifest['status'])
+                self.assertEqual(manifest['source_commit'], 'a' * 40)
+                self.assertEqual(manifest['source_tree'], 'b' * 40)
+                self.assertFalse(manifest['gameplay_certified'])
+                self.assertEqual(manifest['runtime_status'], 'single_executable_static_xexrecomp_eor_vulkan_candidate')
                 self.assertEqual(manifest['assets_files'], 1)
                 self.assertEqual(manifest['usa_index_sha256'], index_hash)
                 for name, digest in manifest['sha256'].items():
@@ -99,17 +103,20 @@ class PackageTests(unittest.TestCase):
                     expected_names.add('assets/')
                 self.assertEqual(names, expected_names)
 
+            verify_archive(output, 'a' * 40, 'b' * 40)
+            with self.assertRaisesRegex(ValueError, 'provenance/status'):
+                verify_archive(output, 'c' * 40, 'b' * 40)
             original = output.read_bytes()
             put(build, 'avcodec-99.dll')
             with self.assertRaisesRegex(ValueError, 'exactly one avcodec'):
-                package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
+                package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_source, assets_source)
             (build / 'avcodec-99.dll').unlink()
             (crt / 'vcruntime140_1.dll').unlink()
             with self.assertRaises(ValueError):
-                package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
+                package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_source, assets_source)
             self.assertEqual(original, output.read_bytes())
             with self.assertRaises(ValueError):
-                package(build, crt, project, output, 'main', eor_source, assets_source)
+                package(build, crt, project, output, 'main', 'b' * 40, eor_source, assets_source)
 
 
 if __name__ == '__main__':

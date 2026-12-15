@@ -11,6 +11,7 @@ import zipfile
 from stage_hulk_private_eor_pack import verify_final_release, valid_game_archive_name
 
 USA_XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
+USA_INDEX_SHA256 = "ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d"
 
 
 def verify_source_package_without_runtime_xex(
@@ -77,6 +78,69 @@ def verify_source_package_without_runtime_xex(
         return xex_info.filename
 
 
+def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> int:
+    try:
+        manifest = json.loads(archive.read("NATIVEPC-MANIFEST.json"))
+    except (KeyError, json.JSONDecodeError) as exc:
+        raise ValueError("Direct NativePC ZIP has no valid provenance manifest") from exc
+    source_sha, source_tree = manifest.get("source_commit"), manifest.get("source_tree")
+    if (not isinstance(source_sha, str) or not isinstance(source_tree, str)
+            or len(source_sha) != 40 or len(source_tree) != 40
+            or any(c not in "0123456789abcdef" for c in source_sha + source_tree)
+            or manifest.get("gameplay_certified") is not False
+            or manifest.get("runtime_status") != "single_executable_static_xexrecomp_eor_vulkan_candidate"):
+        raise ValueError("Direct NativePC ZIP provenance or runtime status is invalid")
+    fingerprints = manifest.get("sha256")
+    entries = archive.infolist()
+    names = [info.filename for info in entries]
+    if (not isinstance(fingerprints, dict)
+            or set(names) != set(fingerprints) | {"NATIVEPC-MANIFEST.json"}
+            or len(names) != len({name.casefold() for name in names})
+            or archive.testzip() is not None):
+        raise ValueError("Direct NativePC ZIP inventory or CRC is invalid")
+    if not {"incredible_hulk.exe", "incredible_hulk.toml"}.issubset(names):
+        raise ValueError("Direct NativePC ZIP is missing its product executable or configuration")
+    if any(name in {"HulkXexNative.exe", "HulkXexNative.dll", "HulkXexNative_code.dll",
+                    "HulkXexNative.lib", "rexruntime.dll", "rexgpu-xenos.dll"} for name in names):
+        raise ValueError("Direct NativePC ZIP contains a forbidden runtime dependency")
+    assets, index_verified = [], False
+    for info in entries:
+        name = info.filename
+        if info.is_dir() or info.file_size == 0:
+            raise ValueError("Direct NativePC ZIP contains an empty or directory entry")
+        digest = hashlib.sha256(archive.read(info)).hexdigest()
+        if fingerprints.get(name) != digest:
+            raise ValueError("Direct NativePC ZIP fingerprint mismatch: " + name)
+        if not name.startswith("assets/"):
+            continue
+        relative_text = name[len("assets/"):]
+        if not relative_text or not valid_game_archive_name("game/" + relative_text):
+            raise ValueError("Unsafe or forbidden USA asset path in direct NativePC ZIP")
+        relative = PurePosixPath(relative_text)
+        if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
+            raise ValueError("Direct NativePC ZIP includes an Xbox executable or disc image")
+        if relative.name.casefold() == "index.ind" and digest == USA_INDEX_SHA256:
+            index_verified = True
+        assets.append((info, relative))
+    if (not assets or len(assets) != manifest.get("assets_files")
+            or manifest.get("usa_index_sha256") != USA_INDEX_SHA256 or not index_verified):
+        raise ValueError("Direct NativePC ZIP does not contain an authenticated USA data tree")
+    if output.exists():
+        if not output.is_dir() or any(output.iterdir()):
+            raise ValueError("Refusing to overwrite a non-empty NativePC assets directory")
+    else:
+        output.mkdir(parents=True)
+    for info, relative in assets:
+        target = output.joinpath(*relative.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            raise ValueError("Duplicate or symlink game-data output path")
+        with archive.open(info, "r") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst, length=1024 * 1024)
+    print(f"[HULK/PRIVATE-ASSETS] Extracted {len(assets)} fingerprint-verified USA game-data files from direct NativePC ZIP.")
+    return len(assets)
+
+
 def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) -> int:
     if len(expected_sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in expected_sha256):
         raise ValueError("Expected a complete SHA-256 digest from the private release asset API")
@@ -84,8 +148,9 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest.casefold() != expected_sha256.casefold():
         raise ValueError("Private source game ZIP digest does not match the GitHub release asset")
-
     with zipfile.ZipFile(archive_path) as archive:
+        if "NATIVEPC-MANIFEST.json" in archive.namelist():
+            return _extract_direct_runtime_assets(archive, output)
         try:
             manifest = json.loads(archive.read("build_manifest.json"))
         except (KeyError, json.JSONDecodeError) as exc:
@@ -97,18 +162,12 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
         embedded_sync = manifest.get("embedded_guest_sync", False)
         if not isinstance(source_sha, str) or not isinstance(source_tree, str):
             raise ValueError("Private source ZIP does not identify its source commit/tree")
-        # This checks every old runtime, EoR bank, PC UI, USA index and game-file
-        # fingerprint before any original data is copied to the new package.
         verified_xex_name = verify_source_package_without_runtime_xex(
             archive_path, source_sha, source_tree, embedded_sync
         )
         members = []
         for info in archive.infolist():
-            if not info.filename.startswith("game/"):
-                continue
-            if info.filename == verified_xex_name:
-                # The exact USA source XEX was hash-verified, but it is a
-                # build-only input and is deliberately never staged at runtime.
+            if not info.filename.startswith("game/") or info.filename == verified_xex_name:
                 continue
             if info.is_dir() or not info.file_size:
                 raise ValueError("Unsafe or empty entry in the authenticated game directory")

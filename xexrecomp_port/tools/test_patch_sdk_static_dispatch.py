@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 SDK_ROOT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else None
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 from patch_sdk_static_dispatch import (
     patch_boot,
@@ -314,6 +315,13 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("${GEN}/code.lib", source)
         self.assertNotIn("add_library(${target}_code SHARED", source)
         self.assertEqual(patch_cmake(source), source)
+
+    def test_direct_product_keeps_sdk_target_but_has_one_nativepc_filename(self):
+        source = (PROJECT_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("add_xex_image(HulkXexNative default.xex game.toml", source)
+        self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", source)
+        self.assertIn("Direct XEX NativePC product must be incredible_hulk.exe", source)
+        self.assertNotIn("add_executable(incredible_hulk", source)
 
     def test_rejects_unrecognised_upstream_anchors(self):
         for function, invalid in (

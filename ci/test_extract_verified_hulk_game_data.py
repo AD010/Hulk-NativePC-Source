@@ -55,6 +55,41 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             self.assertFalse((output / "incredible_hulk.exe").exists())
             self.assertFalse((output / "rexruntime.dll").exists())
 
+    def test_extracts_assets_from_direct_static_runtime_archive(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive = root / "direct-runtime.zip"
+            index = b"pinned direct USA index fixture"
+            game = b"USA game archive bytes"
+            index_hash = hashlib.sha256(index).hexdigest()
+            files = {
+                "incredible_hulk.exe": b"one direct product executable",
+                "incredible_hulk.toml": b"fullscreen = true\n",
+                "eor_source/hulk_shader_bank.bin": b"authenticated bank fixture",
+                "assets/DATA/INDEX.IND": index,
+                "assets/DATA/MAIN.ARC": game,
+            }
+            manifest = {
+                "schema": 1, "source_commit": "a" * 40, "source_tree": "b" * 40,
+                "runtime_status": "single_executable_static_xexrecomp_eor_vulkan_candidate",
+                "gameplay_certified": False, "assets_files": 2, "usa_index_sha256": index_hash,
+                "sha256": {name: hashlib.sha256(payload).hexdigest() for name, payload in files.items()},
+            }
+            with zipfile.ZipFile(archive, "w") as z:
+                for name, payload in files.items():
+                    z.writestr(name, payload)
+                z.writestr("NATIVEPC-MANIFEST.json", json.dumps(manifest))
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            output = root / "assets"
+            with patch.object(extractor, "USA_INDEX_SHA256", index_hash), patch.object(
+                extractor, "valid_game_archive_name", return_value=True
+            ):
+                count = extractor.extract_game_data(archive, output, digest)
+            self.assertEqual(count, 2)
+            self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
+            self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
+            self.assertFalse((output / "default.xex").exists())
+
     def test_rejects_archive_hash_mismatch_before_extraction(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
