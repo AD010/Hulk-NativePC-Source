@@ -176,6 +176,7 @@ CMAKE_GENERATED_NEW = """    set_source_files_properties(${GEN}/host_bodies.cpp 
     # the SDK's freestanding ABI and a portable CPU baseline. They are not a DLL.
     set_source_files_properties(${GEN_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"
+        COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN
         COMPILE_OPTIONS "-fms-compatibility-version=19.40;-O2;-march=x86-64-v2;-ffp-contract=off;-fno-math-errno;-mno-stack-arg-probe;-fno-strict-aliasing;-nostdinc;-nostdinc++;-w;-mllvm;-inline-threshold=500")"""
 CMAKE_DEPENDENCY_OLD = "    add_dependencies(${target} recompile_${target} compiler_files)"
 CMAKE_DEPENDENCY_NEW = "    add_dependencies(${target} recompile_${target})"
@@ -350,7 +351,7 @@ def patch_cmake(source: str) -> str:
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
             "-march=x86-64-v2",
             "-mllvm;-inline-threshold=500",
-            'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
+            'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"\n        COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN',
             "add_dependencies(${target} recompile_${target})",
         )
         if (all(token in source for token in required) and
