@@ -81,9 +81,9 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 z.writestr("NATIVEPC-MANIFEST.json", json.dumps(manifest))
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             output = root / "assets"
-            with patch.object(extractor, "USA_INDEX_SHA256", index_hash), patch.object(
-                extractor, "valid_portable_game_data_name", return_value=True
-            ):
+            # Exercise the production path validator for real assets/ members.
+            # A test-only mock could hide a missing or renamed import.
+            with patch.object(extractor, "USA_INDEX_SHA256", index_hash):
                 count = extractor.extract_game_data(archive, output, digest)
             with zipfile.ZipFile(archive) as verified:
                 manifest = json.loads(verified.read("NATIVEPC-MANIFEST.json"))

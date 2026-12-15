@@ -118,7 +118,7 @@ def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> in
         if not name.startswith("assets/"):
             continue
         relative_text = name[len("assets/"):]
-        if not relative_text or not valid_game_archive_name("game/" + relative_text):
+        if not relative_text or not valid_portable_game_data_name(name):
             raise ValueError("Unsafe or forbidden USA asset path in direct NativePC ZIP")
         relative = PurePosixPath(relative_text)
         if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
