@@ -27,6 +27,20 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("native_port/src/eor_guest_memory.cpp", text)
         self.assertIn("[HULK/EOR-GUEST-MEMORY] split mapping", text)
 
+    def test_native_port_build_is_not_cancelled_and_parallelism_is_bounded(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertNotIn("cancel-in-progress: true", workflow)
+        for command in (
+            "@('--build', $BuildDir, '--target', 'rexglue', '--parallel', '4')",
+            "@('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel', '4')",
+            "@('--build', $TestDir, '--parallel', '4')",
+            "@('--build', $BuildDir, '--target', 'incredible_hulk_stage_dlls', '--parallel', '4')",
+            "@('--build', $BuildDir, '--parallel', '4')",
+        ):
+            self.assertIn(command, build)
+
     def test_native_port_is_the_manual_default_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
