@@ -769,8 +769,33 @@ try {
       'eor_native_frame_executor.cpp', 'eor_win32_startup.cpp',
       'eor_win32_vulkan_host.cpp', 'eor_vulkan_color_transfer.cpp')
   }
-  $targetLines = @(& ninja -C $BuildDir -t targets all)
-  if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate actual Release Ninja object targets' }
+  # Use the CMake-selected Ninja executable for this exact build tree.
+  $CmakeCache = Join-Path $BuildDir 'CMakeCache.txt'
+  $BuildNinja = Join-Path $BuildDir 'build.ninja'
+  $CompileDatabase = Join-Path $BuildDir 'compile_commands.json'
+  foreach ($requiredBuildFile in @($CmakeCache, $BuildNinja, $CompileDatabase)) {
+    if (-not (Test-Path -LiteralPath $requiredBuildFile -PathType Leaf)) {
+      throw "Configured Release build is incomplete; missing $requiredBuildFile"
+    }
+  }
+  $cacheText = Get-Content -LiteralPath $CmakeCache -Raw
+  if ($cacheText -notmatch '(?m)^CMAKE_GENERATOR:INTERNAL=Ninja\s*$') {
+    throw 'Configured Release build generator is not Ninja'
+  }
+  $makeProgramMatch = [regex]::Match($cacheText, '(?m)^CMAKE_MAKE_PROGRAM:(?:FILEPATH|STRING)=(.+)$')
+  if (-not $makeProgramMatch.Success) { throw 'CMakeCache lacks CMAKE_MAKE_PROGRAM' }
+  $Ninja = $makeProgramMatch.Groups[1].Value.Trim()
+  if (-not [IO.Path]::IsPathRooted($Ninja) -or
+      -not (Test-Path -LiteralPath $Ninja -PathType Leaf) -or
+      [IO.Path]::GetFileName($Ninja) -notmatch '^ninja(?:[.]exe)?$') {
+    throw 'CMake-selected Ninja executable is missing or invalid'
+  }
+  Write-Host ("RUN: ninja -C $BuildDir -t targets all")
+  $targetLines = @(& $Ninja -C $BuildDir -t targets all)
+  $targetEnumerationExit = $LASTEXITCODE
+  if ($targetEnumerationExit -ne 0) {
+    throw "CMake-selected Ninja target enumeration failed ($targetEnumerationExit)"
+  }
   if ($NativeXLink) {
     # Check the actual generated build graph, not only CMake option values.
     # The compatibility library and its duplicated SDK shader translator
