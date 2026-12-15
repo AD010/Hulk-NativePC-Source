@@ -175,12 +175,11 @@ CMAKE_GENERATED_NEW = """    set_source_files_properties(${GEN}/host_bodies.cpp 
     # The original PPC translation units are compiled into the host EXE using
     # the SDK's freestanding ABI and a portable CPU baseline. They are not a DLL.
     set_source_files_properties(${GEN_SOURCES} PROPERTIES
+        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"
         COMPILE_OPTIONS "-fms-compatibility-version=19.40;-O2;-march=x86-64-v2;-ffp-contract=off;-fno-math-errno;-mno-stack-arg-probe;-fno-strict-aliasing;-nostdinc;-nostdinc++;-w;-mllvm;-inline-threshold=500")"""
 CMAKE_DEPENDENCY_OLD = "    add_dependencies(${target} recompile_${target} compiler_files)"
 CMAKE_DEPENDENCY_NEW = "    add_dependencies(${target} recompile_${target})"
 CMAKE_EXPORTS_OLD = "    set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XEX_COMPILER_DIR})"
-CMAKE_INCLUDE_OLD = "    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XEX_SDK_DIR}/runtime ${GEN})"
-CMAKE_INCLUDE_NEW = CMAKE_INCLUDE_OLD + "\n    target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)"
 CMAKE_DEFINES_OLD = "    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)"
 CMAKE_DEFINES_NEW = "    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES HULK_XEX_STATIC_BUILTIN)"
 CMAKE_CODELIB_LINK = "    target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)"
@@ -351,10 +350,11 @@ def patch_cmake(source: str) -> str:
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
             "-march=x86-64-v2",
             "-mllvm;-inline-threshold=500",
-            "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)",
+            'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
             "add_dependencies(${target} recompile_${target})",
         )
         if (all(token in source for token in required) and
+            "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)" not in source and
             "compiler_files ALL" not in source and
             "ENABLE_EXPORTS ON" not in source and
             "delayimp" not in source and
@@ -372,7 +372,6 @@ def patch_cmake(source: str) -> str:
     source = _replace_once(source, CMAKE_EXE_OLD, CMAKE_EXE_NEW, "single-executable sources")
     source = _replace_once(source, CMAKE_DEPENDENCY_OLD, CMAKE_DEPENDENCY_NEW, "host build dependencies")
     source = _replace_once(source, CMAKE_EXPORTS_OLD, "", "executable import-library setting")
-    source = _replace_once(source, CMAKE_INCLUDE_OLD, CMAKE_INCLUDE_NEW, "freestanding include path")
     source = _replace_once(source, CMAKE_DEFINES_OLD, CMAKE_DEFINES_NEW, "static guest ABI define")
     source = _replace_once(source, CMAKE_CODELIB_LINK, "", "code.lib/delayimp link")
     source = _replace_once(source, CMAKE_LINK_OPTIONS_OLD, CMAKE_LINK_OPTIONS_NEW, "delay-load linker option")

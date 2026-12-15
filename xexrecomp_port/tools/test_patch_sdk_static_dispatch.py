@@ -296,6 +296,14 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64-v2", source)
+        self.assertIn(
+            'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
+            source,
+        )
+        self.assertNotIn(
+            "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)",
+            source,
+        )
         self.assertIn("add_dependencies(${target} recompile_${target})", source)
         self.assertNotIn("compiler_files ALL", source)
         self.assertNotIn("ENABLE_EXPORTS ON", source)
