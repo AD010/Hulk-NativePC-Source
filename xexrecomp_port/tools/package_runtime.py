@@ -78,7 +78,7 @@ def package(build, crt, project, output, revision, eor_source, assets_source):
         relative = PurePosixPath(path.relative_to(assets_root).as_posix())
         if relative.is_absolute() or any(part in ('', '.', '..') for part in relative.parts):
             raise ValueError('Unsafe relative game-data path')
-        if ':' in relative.as_posix() or '\\\\' in relative.as_posix():
+        if ':' in relative.as_posix() or chr(92) in relative.as_posix():
             raise ValueError('Unsafe Windows game-data path')
         if relative.suffix.casefold() in {'.xex', '.xbe', '.iso', '.xiso'}:
             raise ValueError('Game-data tree contains an Xbox executable or disc image: ' + relative.as_posix())
