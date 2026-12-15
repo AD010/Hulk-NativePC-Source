@@ -110,7 +110,7 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             output = root / "out"
             with patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
-                with self.assertRaisesRegex(ValueError, "data tree and manifest inventory differ|fingerprint mismatch"):
+                with self.assertRaisesRegex(ValueError, "duplicate case-insensitive paths|data tree and manifest inventory differ|fingerprint mismatch"):
                     extractor.extract_game_data(archive, output, digest)
             self.assertFalse(output.exists())
 
