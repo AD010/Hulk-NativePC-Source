@@ -39,6 +39,10 @@ USA_INDEX_ARCHIVE_PATHS = frozenset({
     'game/data/index.ind', 'game/assets/index.ind',
     'game/data/xenon/index.ind', 'game/data/xenon/usenglish/index.ind',
     'game/data/xenon/ukenglish/index.ind',
+    # Canonical Windows install root used by the NativePC release.
+    'data/data/index.ind', 'data/assets/index.ind',
+    'data/data/xenon/index.ind', 'data/data/xenon/usenglish/index.ind',
+    'data/data/xenon/ukenglish/index.ind',
     # Earlier private NativePC archives used assets/ before the unified
     # portable game/ layout. These aliases map to the same USA game paths.
     'assets/data/index.ind', 'assets/assets/index.ind',

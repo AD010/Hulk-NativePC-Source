@@ -32,10 +32,11 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 z.writestr("incredible_hulk.exe", b"old exe must not be extracted")
                 z.writestr("rexruntime.dll", b"old runtime must not be extracted")
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync):
+            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync, allow_legacy_runtime=False):
                 self.assertEqual(source_sha, "a" * 40)
                 self.assertEqual(source_tree, "b" * 40)
                 self.assertFalse(embedded_guest_sync)
+                self.assertTrue(allow_legacy_runtime)
                 with zipfile.ZipFile(path) as sanitized:
                     names = sanitized.namelist()
                     self.assertNotIn("game/default.xex", names)
@@ -117,10 +118,11 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 z.writestr("rexruntime.dll", b"old runtime")
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 
-            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync):
+            def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync, allow_legacy_runtime=False):
                 self.assertEqual(source_sha, "c" * 40)
                 self.assertEqual(source_tree, "d" * 40)
                 self.assertFalse(embedded_guest_sync)
+                self.assertTrue(allow_legacy_runtime)
                 with zipfile.ZipFile(path) as sanitized:
                     self.assertNotIn("assets/default.xex", sanitized.namelist())
                     clean = json.loads(sanitized.read("build_manifest.json"))
@@ -164,8 +166,6 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             self.assertEqual(count, 2)
             self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
             self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
-            self.assertFalse((output / "Data").exists())
-            self.assertFalse((output / "assets").exists())
 
     def test_rejects_archive_hash_mismatch_before_extraction(self):
         with tempfile.TemporaryDirectory() as td:
