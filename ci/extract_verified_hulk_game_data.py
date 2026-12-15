@@ -65,7 +65,7 @@ def verify_source_package_without_runtime_xex(
                     if info.filename == "build_manifest.json":
                         target.writestr(
                             info.filename,
-                            (json.dumps(manifest, indent=2, sort_keys=True) + "\\n").encode("utf-8"),
+                            (json.dumps(manifest, indent=2, sort_keys=True)).encode("utf-8"),
                         )
                         continue
                     with source.open(info) as src, target.open(info, "w") as dst:
