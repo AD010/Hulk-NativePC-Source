@@ -17,6 +17,7 @@ inline void Write(std::string_view format,const Args&...) noexcept {
   Write(format);
 }
 }
+#define REXLOG_DEBUG(...) ::rex::logging::Write(__VA_ARGS__)
 #define REXLOG_INFO(...) ::rex::logging::Write(__VA_ARGS__)
 #define REXLOG_WARN(...) ::rex::logging::Write(__VA_ARGS__)
 #define REXLOG_ERROR(...) ::rex::logging::Write(__VA_ARGS__)

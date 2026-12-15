@@ -979,7 +979,7 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
           const auto w=rex::cvar::Query<int32_t>("window_width"),h=rex::cvar::Query<int32_t>("window_height");
           return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"0x0"};
         }
-        return rex::cvar::GetFlagByName(std::string(key));
+        return rex::cvar::GetValueByName(std::string(key));
       },
       [](std::string_view key,std::string_view value){
         const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
@@ -1643,7 +1643,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
               const auto h=rex::cvar::Query<int32_t>("window_height");
               return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"0x0"};
             }
-            return rex::cvar::GetFlagByName(std::string(key));
+            return rex::cvar::GetValueByName(std::string(key));
           },
           [](std::string_view key,std::string_view value){
             const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
@@ -1827,7 +1827,7 @@ void FinishOriginalCameraSpeed(std::optional<vm::CameraSpeedEvent> event,uint8_t
     const auto& e=*event;
     const auto read=[&](uint32_t a,uint8_t* b,size_t n){return ReadGuest(base,a,reinterpret_cast<std::byte*>(b),n);};
     const std::string key=e.method->horizontal?"hulk_mouse_horizontal_multiplier":"hulk_mouse_vertical_multiplier";
-    const auto current=rex::cvar::GetFlagByName(key);
+    const auto current=rex::cvar::GetValueByName(key);
     if(e.method->setter) {
       if(!vm::CameraSpeedApplied(e,read))return;
       const auto value=std::to_string(vm::CameraSpeedMultiplier(e.value));

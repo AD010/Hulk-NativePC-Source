@@ -11,6 +11,7 @@ namespace rex::cvar {
 class ValueBase {
  public:
   explicit ValueBase(std::string name):name_(std::move(name)) { Registry()[name_]=this; }
+  ValueBase(const ValueBase& other):name_(other.name_) { Registry()[name_]=this; }
   virtual ~ValueBase()=default;
   virtual std::string ToString() const=0;
   virtual bool FromString(std::string_view)=0;
@@ -28,6 +29,7 @@ template<class T>
 class Value final : public ValueBase {
  public:
   Value(const char* name,T value):ValueBase(name),value_(std::move(value)) {}
+  Value(const Value& other):ValueBase(other),value_(other.Get()) {}
   Value& range(double,double) noexcept { return *this; }
   T Get() const { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); return value_; }
   void Set(T value) { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); value_=std::move(value); }
@@ -77,6 +79,11 @@ T Query(std::string_view name) {
     if(name=="vsync") return true;
   return T{};
 }
+inline std::string GetValueByName(std::string_view name) {
+  std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
+  const auto it=ValueBase::Registry().find(std::string(name));
+  return it==ValueBase::Registry().end()?std::string{}:it->second->ToString();
+}
 inline bool GetFlagByName(std::string_view name) { return Query<bool>(name); }
 inline bool SetFlagByName(std::string_view name,std::string_view value) {
   std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
@@ -91,7 +98,7 @@ inline bool SetFlagByName(std::string_view name,bool value) {
 #define REXCVAR_DEFINE_BOOL(name,def,category,description) \
   inline ::rex::cvar::Value<bool> name{#name,(def)}
 #define REXCVAR_DEFINE_INT32(name,def,category,description) \
-  inline ::rex::cvar::Value<int32_t> name{#name,(def)}
+  inline ::rex::cvar::Value<int32_t> name = ::rex::cvar::Value<int32_t>{#name,(def)}
 #define REXCVAR_DEFINE_DOUBLE(name,def,category,description) \
   inline ::rex::cvar::Value<double> name{#name,(def)}
 #define REXCVAR_DEFINE_STRING(name,def,category,description) \
