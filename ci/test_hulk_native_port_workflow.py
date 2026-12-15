@@ -41,6 +41,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(command, build)
 
+    def test_release_target_enumeration_uses_cmake_selected_ninja(self):
+        build = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        self.assertIn("CMAKE_MAKE_PROGRAM", build)
+        self.assertIn("CMAKE_GENERATOR:INTERNAL=Ninja", build)
+        self.assertIn("$BuildNinja = Join-Path $BuildDir 'build.ninja'", build)
+        self.assertIn("$Ninja = $makeProgramMatch.Groups[1].Value.Trim()", build)
+        self.assertIn('Write-Host ("RUN: ninja -C $BuildDir -t targets all")', build)
+        self.assertIn("@(& $Ninja -C $BuildDir -t targets all)", build)
+        self.assertNotIn("@(& ninja -C $BuildDir -t targets all)", build)
+
     def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
