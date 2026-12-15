@@ -13,7 +13,8 @@ from stage_hulk_private_eor_pack import verify_final_release, valid_game_archive
 def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) -> int:
     if len(expected_sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in expected_sha256):
         raise ValueError("Expected a complete SHA-256 digest from the private release asset API")
-    digest = hashlib.file_digest(archive_path.open("rb"), "sha256").hexdigest()
+    with archive_path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest.casefold() != expected_sha256.casefold():
         raise ValueError("Private source game ZIP digest does not match the GitHub release asset")
 
