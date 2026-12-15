@@ -63,7 +63,9 @@ function Require-Command([string]$name) {
 function Invoke-Checked([string]$exe, [string[]]$arguments, [string]$dir) {
   Push-Location -LiteralPath $dir
   try {
-    Write-Host ("RUN: " + $exe + " " + ($arguments -join ' '))
+    $displayExe = $exe
+    if ([IO.Path]::GetFileName($exe) -match '^ninja(?:[.]exe)?$') { $displayExe = 'ninja' }
+    Write-Host ("RUN: " + $displayExe + " " + ($arguments -join ' '))
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE): $exe" }
   } finally { Pop-Location }
@@ -840,7 +842,7 @@ try {
   $nativeObjectTargets = @($nativeObjectTargets | Select-Object -Unique)
   Write-Host "[HULK/RELEASE-PREFLIGHT] Found $($nativeObjectTargets.Count) native integration objects"
   Write-Host '[HULK/RELEASE-PREFLIGHT] Compile real game, native menu and Vulkan integration objects before the full PPC build'
-  Invoke-Checked 'ninja' (@('-C', $BuildDir, '-j', '4') + $nativeObjectTargets) $Source
+  Invoke-Checked $Ninja (@('-C', $BuildDir, '-j', '4') + $nativeObjectTargets) $Source
   Write-Host '[HULK/RELEASE-PREFLIGHT] All selected real Release integration objects compiled'
   # The optional native Vulkan QA probe links the actual GPU/host libraries.
   # Build it now rather than discovering a probe or native-library link
