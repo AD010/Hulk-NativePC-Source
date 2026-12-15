@@ -121,7 +121,7 @@ permissions:
 concurrency:
   group: ${{ (github.event_name == 'push' || inputs.target == 'native_port') && 'hulk-native-port-windows' || 'hulk-pc2008-asi-windows' }}
   # Only the latest source revision should consume the Windows runner.
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   native_port:
     name: Hulk NativePC - existing EoR Vulkan application
