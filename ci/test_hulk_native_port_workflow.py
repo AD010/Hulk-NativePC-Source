@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard the manually selectable native_port Actions build."""
+"""Guard the unified standalone NativePC Actions build."""
 from pathlib import Path
 import unittest
 
@@ -41,12 +41,21 @@ class NativePortWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(command, build)
 
-    def test_native_port_is_the_manual_default_target(self):
+    def test_static_xexrecomp_is_the_default_and_primary_nativepc_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("default: native_port", text)
-        self.assertIn("- native_port", text)
-        self.assertIn("inputs.target == 'native_port'", text)
+        self.assertIn("default: xbox_nativepc", text)
+        self.assertIn("- xbox_nativepc", text)
+        self.assertIn("inputs.target == 'xbox_nativepc'", text)
+        self.assertIn("github.event_name == 'push'", text)
+        direct = text.split("  build:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertIn("Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", direct)
+        self.assertIn("HULK_XEX_BUILD_RUNTIME=ON", direct)
+        self.assertIn("HULK_XEX_DILIGENT_SOURCE_DIR", direct)
+        self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
+        legacy = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
+        self.assertNotIn("github.event_name == 'push'", legacy)
 
     def test_native_port_actions_expressions_are_not_escaped(self):
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -348,13 +357,20 @@ class NativePortWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(required, push)
         self.assertIn("github.event_name == 'push'", text)
-        # Direct XEXRecomp is now part of the single NativePC source/build
-        # path, not a separately selectable or separately released job.
-        self.assertNotIn("inputs.target == 'xbox_" + "nativepc'", text)
-        self.assertNotIn("  " + "build:", text)
-        self.assertNotIn("contains(github.event.head_commit.message, '[HULK-" + "EOR-XEX]')", text)
-        self.assertIn("github.event_name == 'push'", text)
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", text)
+        # The direct static USA guest + EoR Vulkan target is the only push build.
+        self.assertIn("  build:", text)
+        self.assertIn("inputs.target == 'xbox_nativepc'", text)
+        self.assertIn("name: Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", text)
+        direct = text.split("  build:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertIn("github.event_name == 'push'", direct)
+        self.assertIn("HulkXexNative.exe", direct)
+        self.assertIn("hulk_cloud_vulkan_pixel_test", direct)
+        self.assertIn("ci/run_hulk_rectlist_gpu_preflight.py", direct)
+        self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
+        self.assertIn("cancel-in-progress: false", text)
+        legacy = text.split("  native_port:", 1)[1].split("\\n  build:", 1)[0]
+        self.assertNotIn("github.event_name == 'push'", legacy)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
         self.assertNotIn("-Avx2", text)
         native_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("set(HULK_NATIVE_AVX2 OFF CACHE BOOL", native_cmake)
