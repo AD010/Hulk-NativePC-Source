@@ -12,7 +12,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         recovery = workflow.split("$sourcePatterns = @(", 1)[1].split("$archive = Join-Path", 1)[0]
         self.assertIn("Select-Object -First 12", recovery)
-        self.assertNotRegex(recovery, r"Select-Object\\s+-First\\s+1(?:\\s|$)")
+        self.assertNotRegex(recovery, r"Select-Object\s+-First\s+1(?:\s|$)")
         self.assertIn("foreach ($candidate in $candidates)", workflow)
 
     def test_renderer_window_registration_has_matching_rollback(self):
