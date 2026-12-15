@@ -40,13 +40,15 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
         for info in archive.infolist():
             if not info.filename.startswith("game/"):
                 continue
-            if info.is_dir() or not info.file_size or not valid_game_archive_name(info.filename):
-                raise ValueError("Unsafe, empty or unsupported entry in the authenticated game directory")
+            if info.is_dir() or not info.file_size:
+                raise ValueError("Unsafe or empty entry in the authenticated game directory")
             relative = PurePosixPath(info.filename).relative_to("game")
             if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
                 raise ValueError("Unsafe relative game-data path")
             if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
                 raise ValueError("Refusing to copy Xbox executable or disc-image files into NativePC assets")
+            if not valid_game_archive_name(info.filename):
+                raise ValueError("Unsafe, empty or unsupported entry in the authenticated game directory")
             members.append((info, relative))
         if not members:
             raise ValueError("Verified private package has no USA game-data tree")
