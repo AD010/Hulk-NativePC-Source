@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -109,29 +110,34 @@ void Trim(std::string& s) {
 }
 
 bool ParseUint(const std::string& s, uint32_t& value) {
-  try {
-    size_t end = 0;
-    auto n = std::stoull(s, &end, 0);
-    if (end != s.size() || n > UINT32_MAX)
-      return false;
-    value = static_cast<uint32_t>(n);
-    return true;
-  } catch (...) {
+  // Preserve base-0 syntax (decimal, octal and 0x-prefixed hex) without
+  // std::stoull's exception path; this host library is also built in the
+  // no-exceptions configuration used by generated guest code.
+  const char* const begin = s.c_str();
+  char* end = nullptr;
+  errno = 0;
+  const unsigned long long n = std::strtoull(begin, &end, 0);
+  if (end == begin || end != begin + s.size() || errno == ERANGE ||
+      n > UINT32_MAX) {
     return false;
   }
+  value = static_cast<uint32_t>(n);
+  return true;
 }
 
 bool ParseFloat(const std::string& s, float& value) {
-  try {
-    size_t end = 0;
-    const float n = std::stof(s, &end);
-    if (end != s.size() || !std::isfinite(n))
-      return false;
-    value = n;
-    return true;
-  } catch (...) {
+  // std::stof delegates to strtof; mirror its consumed-length and range
+  // checks explicitly so malformed profiles fail closed without EH.
+  const char* const begin = s.c_str();
+  char* end = nullptr;
+  errno = 0;
+  const float n = std::strtof(begin, &end);
+  if (end == begin || end != begin + s.size() || errno == ERANGE ||
+      !std::isfinite(n)) {
     return false;
   }
+  value = n;
+  return true;
 }
 
 Settings LoadSettings() {
