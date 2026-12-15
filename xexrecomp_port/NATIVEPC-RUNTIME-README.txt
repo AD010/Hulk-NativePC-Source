@@ -7,20 +7,20 @@ and no first-launch compiler shipped in the package.
 
 REQUIRED ORIGINAL GAME DATA
 ---------------------------
-Use your own legally obtained USA release. Place the original default.xex
-and the matching extracted USA game data under this package's assets folder.
-Do not substitute a European executable or apply a European title update.
+Use your own legally obtained USA release. Extract the matching USA game
+data (the original game archives and loose data files) into assets/.
+Do not place default.xex, an XEX loader, an ISO, or a European release there.
 
-Required default.xex SHA-256:
-346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0
+The USA executable identity, loaded-image metadata and PPC translation are
+authenticated and built into HulkXexNative.exe. The retail runtime does not
+search for, open, parse, or require a separate default.xex.
 
 STARTUP
 -------
 1. Extract the complete ZIP into a writable folder.
-2. Put default.xex and the original matching game data in assets/.
-3. Start HulkXexNative.exe.
-4. The executable verifies the supplied XEX fingerprint and binds the
-   statically linked USA PPC tables before guest kernel startup.
+2. Extract the matching USA game data into assets/.
+3. Keep the supplied incredible_hulk.toml beside HulkXexNative.exe.
+4. Start HulkXexNative.exe.
 5. Keep logs/ if startup fails; include the logs and NATIVEPC-MANIFEST.json
    when reporting the failure.
 
@@ -34,18 +34,25 @@ executable; the original XEX and matching game data remain user supplied.
 
 SCOPE AND LIMITATIONS
 ---------------------
-This is a single-executable direct XEXRecomp candidate built from the pinned
-TGP482 XEXRecomp SDK and authenticated USA XDK 6534 profile. Its static PPC
-translation removes the first-launch DLL compiler and the separate guest
-code DLL. It does not certify that every XEX import, kernel ABI, guest sync,
-GPU writeback, render-target, tiled texture, query, or gameplay path works.
+This package is a single-executable Windows x64 static recompilation.
+The PPC translation and a normalized, decoded USA guest memory image are
+built into the executable at build time. It contains no default.xex, XEX/XBE
+loader, first-launch compiler, generated-code DLL, Xenia, ReX runtime, ReXGlue,
+Xenos GPU runtime, or Xbox image file. The original game archives in assets/
+remain user-supplied data.
 
-This candidate is not yet the final EoR NativePC port. The independent EoR
-Vulkan renderer is not integrated into this XEXRecomp host, and the original
-EoR frame graph, original PC menu/input parity, save migration, audio event
-coverage, Havok frame independence, collision fixes and stable full-game
-performance remain separate acceptance gates. A successful compile or
-successful static table binding alone is not proof of playable parity.
+The host still implements the guest kernel/XAM/XDK contracts required by the
+recompiled title. This is a static recompilation compatibility boundary, not
+a complete hand-written rewrite of the original Edge of Reality engine.
+The independent EoR Vulkan renderer and host own graphics/presentation; no
+Xenos PM4/EDRAM renderer is shipped in this runtime.
+
+This candidate is not yet certified for complete retail parity. XEX import
+and kernel API coverage, original EoR frame graph parity, menus, saves,
+interactive audio events, Havok timing, collision corrections, visual
+fidelity and sustained gameplay performance remain acceptance gates.
+A successful compile, a clean PE import audit, or an isolated Vulkan pixel
+fixture alone is not proof of a glitch-free full-game port.
 
 The four USA-specific Title Update behavior corrections remain represented
 by the existing instruction hooks. Their gameplay effects still require

@@ -29,6 +29,14 @@ def package(build, crt, project, output, revision, eor_source):
     present = [name for name in forbidden if (build / name).exists()]
     if present:
         raise ValueError('Single-executable build contains forbidden sidecars: ' + ', '.join(present))
+    game_images = sorted(
+        path.relative_to(build).as_posix()
+        for path in build.rglob('*')
+        if path.is_file() and not path.is_symlink() and
+           path.suffix.casefold() in {'.xex', '.xbe'}
+    )
+    if game_images:
+        raise ValueError('Runtime build tree still contains game image files: ' + ', '.join(game_images))
 
     files = {}
 
@@ -48,6 +56,7 @@ def package(build, crt, project, output, revision, eor_source):
         add(name, crt / name)
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
+    add('incredible_hulk.toml', project.parent / 'native_port' / 'incredible_hulk.toml')
 
     source_root = Path(eor_source)
     if source_root.is_symlink() or not source_root.is_dir():

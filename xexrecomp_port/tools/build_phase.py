@@ -51,11 +51,21 @@ MSVC_CPP = re.compile(
     r"\((?P<line>\d+)(?:,(?P<col>\d+))?\):\s*"
     r"(?P<kind>fatal error|error|warning)(?:\s+[A-Z]+\d+)?\s*:\s*(?P<msg>.*)$"
 )
+# Do not scan arbitrary source/context lines for words such as "undefined" or
+# "error code": they are common identifiers/comments and used to exhaust the
+# bounded diagnostics list before the actual compiler failure. Exact source,
+# MSVC and compiler-driver diagnostics are parsed above; this fallback is only
+# for Ninja's failed-target marker and linker/driver lines not covered there.
 NINJA_FAILURE_SIGNAL = re.compile(
-    r"(?i)(?:\berror\b|\bfatal\b|\bunresolved\b|\bundefined\b|"
-    r"\bcannot\b|\bno such file\b|\bnot found\b|"
-    r"\bLNK\d{4}\b|\bC\d{4}\b|\bFAILED:)"
+    r"(?i)^\s*(?:FAILED:\s+|"
+    r"(?:clang(?:\+\+|-cl)?|lld-link|ld\.lld|link|lib|llvm-lib|ninja|cmake)(?:\.exe)?"
+    r"\s*:\s*(?:fatal error|error)(?:\s+[A-Z]+\d+)?\s*:|"
+    r"(?:LINK|LNK)\s*:\s*fatal error\s+LNK\d{4}\b)"
 )
+NINJA_LINK_FAILURE = re.compile(
+    r"(?i)\b(?:unresolved external symbol|undefined reference to|LNK\d{4}|C\d{4})\b"
+)
+
 DRIVER_ERROR = re.compile(
     r"(?i)^\s*(?P<tool>clang(?:\+\+|-cl)?|lld-link|ld\.lld|ld|link|lib|llvm-lib|llvm-ar|"
     r"ninja|cmake)(?:\.exe)?\s*:\s*(?P<kind>fatal error|error)"
@@ -276,7 +286,7 @@ def diagnostics(log):
                 target = stripped[len("FAILED:"):].strip()
                 target = re.split(r"\s+", target)[-1].replace("\\", "/").rsplit("/", 1)[-1]
                 record = f"FAILED target: {sanitize(target)}"
-            elif NINJA_FAILURE_SIGNAL.search(stripped):
+            elif NINJA_FAILURE_SIGNAL.search(stripped) or NINJA_LINK_FAILURE.search(stripped):
                 safe = sanitize(stripped)
                 safe = re.sub(r"(?i)(?:__imp__)?sub_[0-9a-f]{8}",
                               "<generated PPC symbol withheld>", safe)

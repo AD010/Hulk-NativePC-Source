@@ -10,6 +10,7 @@ from patch_sdk_static_dispatch import (
     patch_cmake,
     patch_dispatch,
     patch_game_code,
+    patch_game_files,
     patch_header,
     patch_ppc_ops,
     patch_sdk,
@@ -128,9 +129,19 @@ bool PrepareGameCode(const GameFiles& game) {
 }  // namespace app
 """
 
-BOOT = """bool Boot(const std::vector<uint8_t>& xex, const std::vector<uint8_t>& update,
+BOOT = """#include "xex/package.h"
+bool Boot(const std::vector<uint8_t>& xex, const std::vector<uint8_t>& update,
           const std::string& xex_name, const std::string& game_dir, const std::string& data_dir) {
-    if (!g_image.Load(xex, err)) return false;
+    xex::Package package;
+    if (!g_image.Load(xex, err)) {
+        LOGE("boot: %s: %s", xex_name.c_str(), err.c_str());
+        return false;
+    }
+    if (!update.empty() && (!package.Load(update, err) ||
+        !xex::ApplyUpdate(package, xex_name, g_image, err))) {
+        LOGE("boot: title update: %s", err.c_str());
+        return false;
+    }
     const xex::Image& img = g_image;
     if (img.entry != dispatch::EntryPoint()) {
         LOGE("boot: %s entry %08X does not match the recompiled entry %08X, wrong executable",
@@ -143,6 +154,26 @@ BOOT = """bool Boot(const std::vector<uint8_t>& xex, const std::vector<uint8_t>&
     dispatch::Init();
     return true;
 }
+"""
+
+GAME_FILES = """#include "app/app.h"
+#include <filesystem>
+#include <fstream>
+namespace app {
+namespace fs = std::filesystem;
+bool FindGame(GameFiles& game) {
+    fs::path assets = FindFolder("assets");
+    std::vector<uint8_t> xex;
+    bool extracted = !assets.empty() && ReadHostFile(assets / IMAGE_XEX, xex);
+    if (extracted && consider(assets, std::move(xex), nullptr)) {
+        AddUpdate(assets, game);
+        return true;
+    }
+    MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
+    return false;
+}
+
+}  // namespace app
 """
 
 XEX_CMAKE = """add_custom_target(compiler_files ALL
@@ -237,16 +268,27 @@ class StaticDispatchPatchTests(unittest.TestCase):
                         source.index("#elif defined(PPC_GAME_CODE)"))
         self.assertEqual(patch_ppc_ops(source), source)
 
-    def test_prepare_game_code_admits_only_the_pinned_static_image(self):
+    def test_prepare_game_code_uses_only_the_embedded_image_on_static_path(self):
         source = patch_game_code(GAME_CODE)
-        self.assertIn("Sha1(game.xex) != kImageSha1", source)
-        self.assertIn("dispatch::LoadBuiltin()", source)
+        static_path = source.split("#else", 1)[0]
+        self.assertIn("(void)game;", static_path)
+        self.assertIn("dispatch::LoadBuiltin()", static_path)
+        self.assertNotIn("Sha1(game.xex)", static_path)
         self.assertIn("#ifndef HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("#endif", source)
-        self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("#else", source)
         self.assertIn("dispatch::Load(CodeDll(image))", source)
         self.assertEqual(patch_game_code(source), source)
+
+    def test_static_game_discovery_requires_assets_but_not_default_xex(self):
+        source = patch_game_files(GAME_FILES)
+        static_path = source.split("#else", 1)[0]
+        self.assertIn("USA guest image is embedded in this executable", static_path)
+        self.assertIn('fs::path assets = FindFolder("assets");', static_path)
+        self.assertIn("game = {assets, {}, {}, nullptr};", static_path)
+        self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
+        self.assertIn("ReadHostFile(assets / IMAGE_XEX", source.split("#else", 1)[1])
+        self.assertEqual(patch_game_files(source), source)
 
     def test_cmake_links_generated_guest_sources_into_one_executable(self):
         source = patch_cmake(XEX_CMAKE)
@@ -284,6 +326,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
             SDK_ROOT / "runtime/cpu/dispatch.h",
             SDK_ROOT / "runtime/cpu/ppc_ops.h",
             SDK_ROOT / "runtime/app/game_code.cpp",
+            SDK_ROOT / "runtime/app/game_files.cpp",
             SDK_ROOT / "runtime/kernel/boot.cpp",
             SDK_ROOT / "cmake/XexRecomp.cmake",
         )
@@ -294,8 +337,10 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("g_image_lo = PPCImageBase;", after[paths[0]])
         self.assertIn("g_image_hi = PPCImageEnd;", after[paths[0]])
         self.assertIn("bool LoadBuiltin()", after[paths[0]])
-        self.assertIn("Sha1(game.xex) != kImageSha1", after[paths[3]])
-        self.assertIn("dispatch::ImageEnd()", after[paths[4]])
+        self.assertIn("dispatch::LoadBuiltin()", after[paths[3]])
+        self.assertNotIn("Sha1(game.xex)", after[paths[3]].split("#else", 1)[0])
+        self.assertIn("USA guest image is embedded in this executable", after[paths[4]])
+        self.assertIn("dispatch::ImageEnd()", after[paths[5]])
         self.assertNotIn("add_library(${target}_code SHARED", after[paths[5]])
         self.assertNotIn("/delayload:${target}.dll", after[paths[5]])
 
@@ -307,6 +352,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
                 root / "runtime/cpu/dispatch.h": HEADER,
                 root / "runtime/cpu/ppc_ops.h": PPC_OPS,
                 root / "runtime/app/game_code.cpp": GAME_CODE,
+                root / "runtime/app/game_files.cpp": GAME_FILES,
                 root / "runtime/kernel/boot.cpp": BOOT,
                 root / "cmake/XexRecomp.cmake": XEX_CMAKE,
             }
@@ -317,6 +363,9 @@ class StaticDispatchPatchTests(unittest.TestCase):
             patched = {path: path.read_text(encoding="utf-8") for path in files}
             self.assertIn("bool LoadBuiltin();", patched[root / "runtime/cpu/dispatch.h"])
             self.assertIn("dispatch::LoadBuiltin()", patched[root / "runtime/app/game_code.cpp"])
+            self.assertNotIn("Sha1(game.xex)", patched[root / "runtime/app/game_code.cpp"].split("#else", 1)[0])
+            self.assertIn("USA guest image is embedded in this executable", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn("LoadBuiltinGuestImage(g_image, err)", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("dispatch::ImageEnd()", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("${GEN_SOURCES}", patched[root / "cmake/XexRecomp.cmake"])
             patch_sdk(root)

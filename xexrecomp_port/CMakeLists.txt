@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(HulkXexNative LANGUAGES C CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR
@@ -316,6 +319,45 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
+    # Normalize the authenticated USA guest image once at build time. The
+    # retail executable receives its loaded address-space image and typed
+    # loader metadata as a PE resource; it never opens default.xex at launch.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex")
+    file(SHA1 "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex" HULK_XEX_BUILD_SHA1)
+    add_executable(hulk_xex_image_pack
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_xex_image.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.cpp"
+        "${SDK}/runtime/xex/xex.cpp"
+        "${SDK}/runtime/xex/lzx.cpp"
+        "${SDK}/runtime/kernel/crypto.cpp")
+    target_include_directories(hulk_xex_image_pack PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common" "${SDK}/runtime")
+    target_compile_options(hulk_xex_image_pack PRIVATE /EHsc)
+    target_compile_definitions(hulk_xex_image_pack PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    set_target_properties(hulk_xex_image_pack PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    set(HULK_XEX_BUILTIN_IMAGE "${CMAKE_CURRENT_BINARY_DIR}/hulk_builtin_guest_image.bin")
+    add_custom_command(OUTPUT "${HULK_XEX_BUILTIN_IMAGE}"
+        COMMAND "$<TARGET_FILE:hulk_xex_image_pack>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+            "${HULK_XEX_BUILTIN_IMAGE}" "${HULK_XEX_BUILD_SHA1}"
+        DEPENDS hulk_xex_image_pack
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xex"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_xex_image.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.h"
+        VERBATIM)
+    add_custom_target(hulk_xex_builtin_image DEPENDS "${HULK_XEX_BUILTIN_IMAGE}")
+    set(HULK_XEX_BUILTIN_RC "${CMAKE_CURRENT_BINARY_DIR}/hulk_builtin_guest_image.rc")
+    file(TO_CMAKE_PATH "${HULK_XEX_BUILTIN_IMAGE}" HULK_XEX_BUILTIN_RC_PATH)
+    file(WRITE "${HULK_XEX_BUILTIN_RC}"
+        "101 \"HULK_PC_GUEST_IMAGE\" \"${HULK_XEX_BUILTIN_RC_PATH}\"\n")
+    set_source_files_properties("${HULK_XEX_BUILTIN_RC}" PROPERTIES GENERATED TRUE)
+    target_sources(HulkXexNative PRIVATE "${HULK_XEX_BUILTIN_RC}")
+    target_include_directories(HulkXexNative PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
+    add_dependencies(HulkXexNative hulk_xex_builtin_image)
     # The pinned SDK's host tools and Win32 runtime use TOML++ parse_error
     # and C++ try/catch. clang-cl defaults to exceptions disabled unless
     # /EHsc is explicit. Keep this local to host/tool targets: generated PPC
@@ -442,20 +484,23 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         fence_delivery_test
         query_samples_test
         test_tu1_semantics
-        eor_guest_bridge_state_test)
+        eor_guest_bridge_state_test
+        cvar_compat_test)
         set(_target "hulk_xex_${_test}")
         add_executable(${_target} "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_test}.cpp")
         set_target_properties(${_target} PROPERTIES
             CXX_STANDARD 20
             CXX_STANDARD_REQUIRED ON)
         target_include_directories(${_target} PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+            "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/compat")
         if(MSVC)
             target_compile_options(${_target} PRIVATE /UNDEBUG)
         else()
             target_compile_options(${_target} PRIVATE -UNDEBUG)
         endif()
-        if(_test STREQUAL "eor_guest_bridge_state_test")
+        if(_test STREQUAL "eor_guest_bridge_state_test" OR
+           _test STREQUAL "cvar_compat_test")
             if(MSVC)
                 target_compile_options(${_target} PRIVATE /EHsc)
             else()
@@ -470,6 +515,21 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         list(APPEND HULK_XEX_ABI_TEST_TARGETS ${_target})
     endforeach()
     add_custom_target(hulk_xex_abi_tests DEPENDS ${HULK_XEX_ABI_TEST_TARGETS})
+
+    add_executable(hulk_xex_image_format_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/xex_image_format_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.cpp")
+    target_include_directories(hulk_xex_image_format_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common" "${SDK}/runtime")
+    set_target_properties(hulk_xex_image_format_test PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(hulk_xex_image_format_test PRIVATE /UNDEBUG /EHsc)
+    else()
+        target_compile_options(hulk_xex_image_format_test PRIVATE -UNDEBUG -fexceptions)
+    endif()
+    add_test(NAME hulk_xex_image_format_test COMMAND hulk_xex_image_format_test)
+    add_dependencies(hulk_xex_abi_tests hulk_xex_image_format_test)
 
     # Exercise the exact mapping code linked into the direct runtime.
     add_executable(hulk_xex_native_input_map_test

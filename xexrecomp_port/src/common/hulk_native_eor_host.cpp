@@ -15,6 +15,8 @@
 #include "xex_guest_runtime_api.h"
 #include "launcher/native_input_map.h"
 #include "hulk_native_input.h"
+#include "native_pc_options_store.h"
+#include <rex/cvar.h>
 
 #include <algorithm>
 #include <atomic>
@@ -186,6 +188,59 @@ void OnNativeWindow(void* native_window) {
     }
 }
 
+bool ApplyNativePcOption(std::string_view key,std::string_view value) noexcept {
+    try {
+        auto& settings=app::Get();
+        if(key=="hulk_guest_swap_fps_cap") {
+            uint32_t cap=0;
+            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),cap);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||
+               !(cap==0u||cap==1u||cap==30u||cap==60u||cap==90u||
+                 cap==120u||cap==144u||cap==165u||cap==240u))return false;
+            settings.fps_cap=cap;
+            return true;
+        }
+        if(key=="vsync") {
+            if(value!="true"&&value!="false")return false;
+            settings.vsync=value=="true";
+            return true;
+        }
+        if(key=="display_mode") {
+            if(value=="Windowed") {
+                if(!rex::cvar::SetFlagByName("fullscreen",false)||
+                   !rex::cvar::SetFlagByName("fullscreen_exclusive",false))return false;
+                settings.display_mode=app::DisplayMode::Windowed;
+            } else if(value=="Borderless") {
+                if(!rex::cvar::SetFlagByName("fullscreen",true)||
+                   !rex::cvar::SetFlagByName("fullscreen_exclusive",false))return false;
+                settings.display_mode=app::DisplayMode::Borderless;
+            } else if(value=="Exclusive") {
+                if(!rex::cvar::SetFlagByName("fullscreen",true)||
+                   !rex::cvar::SetFlagByName("fullscreen_exclusive",true))return false;
+                settings.display_mode=app::DisplayMode::Fullscreen;
+            } else return false;
+            // The existing NativePC config was atomically persisted by the menu action.
+
+            app::ApplyDisplay();
+            return true;
+        }
+        if(key=="fullscreen"||key=="fullscreen_exclusive") {
+            if(value!="true"&&value!="false")return false;
+            const bool fullscreen=rex::cvar::Query<bool>("fullscreen");
+            const bool exclusive=rex::cvar::Query<bool>("fullscreen_exclusive");
+            settings.display_mode=!fullscreen?app::DisplayMode::Windowed:
+                (exclusive?app::DisplayMode::Fullscreen:app::DisplayMode::Borderless);
+            // The existing NativePC config was atomically persisted by the menu action.
+
+            app::ApplyDisplay();
+            return true;
+        }
+        return true;
+    } catch(...) {
+        return false;
+    }
+}
+
 bool OnNativeMessage(void* native_window,uint32_t message,uintptr_t wparam,intptr_t lparam,intptr_t* result) {
     (void)wparam;(void)lparam;
     if(native_input::HandleMessage(static_cast<HWND>(native_window),message,
@@ -281,9 +336,20 @@ bool GameWindowQueueResolution(std::string_view value) {
            b.ec!=std::errc{}||b.ptr!=value.data()+value.size()||
            width<320u||width>16384u||height<200u||height>16384u)return false;
     }
+    const std::string next_width=std::to_string(width),next_height=std::to_string(height);
+    const std::string old_width=rex::cvar::GetValueByName("window_width");
+    const std::string old_height=rex::cvar::GetValueByName("window_height");
+    if(old_width.empty()||old_height.empty()||
+       !rex::cvar::SetFlagByName("window_width",next_width))return false;
+    if(!rex::cvar::SetFlagByName("window_height",next_height)) {
+        (void)rex::cvar::SetFlagByName("window_width",old_width);
+        return false;
+    }
     auto& settings=app::Get();
     settings.width=width;settings.height=height;
-    app::Save();app::ApplyDisplay();return true;
+    // The original PC menu has already committed both dimensions through the
+    // atomic NativePC options store. Do not truncate/rewrite the TOML here.
+    app::ApplyDisplay();return true;
 }
 bool GameWindowResolutionPending(std::string_view value) {
     const auto& settings=app::Get();

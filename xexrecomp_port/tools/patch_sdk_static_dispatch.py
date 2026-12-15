@@ -148,12 +148,9 @@ GAME_CODE_START = "bool PrepareGameCode(const GameFiles& game) {"
 GAME_CODE_END = "\n}\n\n}  // namespace app"
 GAME_CODE_STATIC = """bool PrepareGameCode(const GameFiles& game) {
 #ifdef HULK_XEX_STATIC_BUILTIN
-    // FindGame has already matched the original XEX fingerprint. Check it
-    // again at the boundary where the statically compiled image is admitted.
-    if (Sha1(game.xex) != kImageSha1) {
-        LOGE("Game code: selected XEX does not match the statically linked USA image");
-        return false;
-    }
+    // The USA image is embedded as a validated memory image resource. This
+    // path never opens or hashes a separate default.xex file at run time.
+    (void)game;
     if (!dispatch::LoadBuiltin()) {
         LOGE("Game code: static USA PPC tables or guest image bounds are invalid");
         return false;
@@ -243,11 +240,77 @@ def patch_boot(source: str) -> str:
             "dispatch::ImageBase()",
             "dispatch::ImageEnd()",
             "uint32_t(image_end) != dispatch::ImageEnd()",
+            "#ifdef HULK_XEX_STATIC_BUILTIN",
+            "hulk::xexrecomp::LoadBuiltinGuestImage(g_image, err)",
+            '#include "hulk_builtin_guest_image.h"',
         )
         if all(token in source for token in required):
             return source
-        raise ValueError("A partial or conflicting kernel boot image-range patch already exists")
-    return _replace_once(source, BOOT_IMAGE_ANCHOR, BOOT_IMAGE_NEW, "kernel/boot.cpp compiled image range")
+        raise ValueError("A partial or conflicting kernel boot embedded-image patch already exists")
+    source = _replace_once(source, '#include "xex/package.h"',
+        '#include "xex/package.h"\n#ifdef HULK_XEX_STATIC_BUILTIN\n#include "hulk_builtin_guest_image.h"\n#endif',
+        "kernel/boot.cpp embedded image include")
+    start = source.find("    if (!g_image.Load(xex, err)) {")
+    end = source.find("    const xex::Image& img = g_image;", start)
+    if start < 0 or end < 0 or source.find("    if (!g_image.Load(xex, err)) {", start + 1) >= 0:
+        raise ValueError("Pinned kernel/boot.cpp XEX load block mismatch")
+    old_block = source[start:end]
+    new_block = """#ifdef HULK_XEX_STATIC_BUILTIN
+    if (!update.empty()) {
+        LOGE("boot: static USA image does not accept a runtime XEXP update");
+        return false;
+    }
+    if (!hulk::xexrecomp::LoadBuiltinGuestImage(g_image, err)) {
+        LOGE("boot: embedded USA image: %s", err.c_str());
+        return false;
+    }
+#else
+""" + old_block + """#endif
+"""
+    source = source[:start] + new_block + source[end:]
+    return _replace_once(source, BOOT_IMAGE_ANCHOR, BOOT_IMAGE_NEW,
+                         "kernel/boot.cpp compiled image range")
+
+def patch_game_files(source: str) -> str:
+    marker = "USA guest image is embedded in this executable"
+    if marker in source:
+        required = (
+            "#ifdef HULK_XEX_STATIC_BUILTIN",
+            'fs::path assets = FindFolder("assets");',
+            "game = {assets, {}, {}, nullptr};",
+            "return true;",
+        )
+        if all(token in source for token in required):
+            return source
+        raise ValueError("A partial or conflicting game_files.cpp embedded-image patch already exists")
+    signature = "bool FindGame(GameFiles& game) {"
+    start = source.find(signature)
+    end_marker = "\n}\n\n}  // namespace app"
+    end = source.find(end_marker, start)
+    if start < 0 or end < 0 or source.count(signature) != 1:
+        raise ValueError("Pinned game_files.cpp FindGame anchor mismatch")
+    original = source[start:end + 2]
+    body = original[len(signature):-2]
+    static = """bool FindGame(GameFiles& game) {
+#ifdef HULK_XEX_STATIC_BUILTIN
+    std::error_code ec;
+    fs::path assets = FindFolder("assets");
+    if (assets.empty() || !fs::is_directory(assets, ec) || ec) {
+        MessageBoxW(nullptr,
+            L"Extract the original USA game data into the assets folder. "
+            L"The USA guest image is embedded in HulkXexNative.exe; no default.xex is required.",
+            kGame.short_title, MB_ICONERROR);
+        return false;
+    }
+    game = {assets, {}, {}, nullptr};
+    LOGR("Game: USA guest image is embedded in this executable; assets from %s",
+         assets.string().c_str());
+    return true;
+#else
+""" + body + """
+#endif
+}"""
+    return source[:start] + static + source[end + 2:]
 
 def patch_ppc_ops(source: str) -> str:
     if "HULK_XEX_STATIC_BUILTIN" in source:
@@ -259,9 +322,13 @@ def patch_ppc_ops(source: str) -> str:
 def patch_game_code(source: str) -> str:
     if "dispatch::LoadBuiltin()" in source:
         required = (
-            "Sha1(game.xex) != kImageSha1",
+            "(void)game;",
+            "dispatch::LoadBuiltin()",
             "#ifndef HULK_XEX_STATIC_BUILTIN\n#include \"hook_exports.h\"",
         )
+        static_path = source.split("#else", 1)[0]
+        if "Sha1(game.xex)" in static_path:
+            raise ValueError("Static embedded-image startup still reads an external XEX")
         if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting game_code.cpp static startup patch already exists")
@@ -325,6 +392,7 @@ def patch_sdk(root: Path) -> None:
         "ppc_ops.h": root / "runtime" / "cpu" / "ppc_ops.h",
         "game_code.cpp": root / "runtime" / "app" / "game_code.cpp",
         "boot.cpp": root / "runtime" / "kernel" / "boot.cpp",
+        "game_files.cpp": root / "runtime" / "app" / "game_files.cpp",
         "XexRecomp.cmake": root / "cmake" / "XexRecomp.cmake",
     }
     for name, path in paths.items():
@@ -337,6 +405,7 @@ def patch_sdk(root: Path) -> None:
         "ppc_ops.h": patch_ppc_ops(old["ppc_ops.h"]),
         "game_code.cpp": patch_game_code(old["game_code.cpp"]),
         "boot.cpp": patch_boot(old["boot.cpp"]),
+        "game_files.cpp": patch_game_files(old["game_files.cpp"]),
         "XexRecomp.cmake": patch_cmake(old["XexRecomp.cmake"]),
     }
     for name, path in paths.items():

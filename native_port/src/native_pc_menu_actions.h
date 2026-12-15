@@ -42,7 +42,11 @@ template<class Apply>
 PcMenuCommitResult CommitLivePcMenuValue(std::string_view key,std::string_view value,Apply&& apply) {
   // Windows native storage is mandatory, not a player-adjustable mode.
   if(key=="hulk_native_pc_saves")return {};
-  if(key=="display_mode")return {SaveLiveDisplayMode(value),false};
+  if(key=="display_mode") {
+    if(!SaveLiveDisplayMode(value))return {};
+    try {return {true,apply(key,value)};}
+    catch(...) {return {true,false};}
+  }
   if(key=="window_size") {
     const auto size=display::ParseHostSize(value);
     return size?PcMenuCommitResult{SaveLiveWindowSize(size->width,size->height),false}:

@@ -143,6 +143,9 @@ REXCVAR_DEFINE_INT32(hulk_original_sfx_volume,-1,"Hulk/Original Settings",
                     "Original EoR effects volume, -1 inherits game").range(-1,100);
 REXCVAR_DEFINE_INT32(hulk_original_dialog_volume,-1,"Hulk/Original Settings",
                     "Original EoR dialogue volume, -1 inherits game").range(-1,100);
+namespace hulk::xexrecomp {
+bool ApplyNativePcOption(std::string_view key,std::string_view value) noexcept;
+}
 namespace hulk {
 bool GameWindowRequestClose();
 bool GameWindowNativeMenuPointer(float& x,float& y);
@@ -983,7 +986,8 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
       },
       [](std::string_view key,std::string_view value){
         const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
-          return rex::cvar::SetFlagByName(std::string(k),std::string(v));});
+          const bool stored=rex::cvar::SetFlagByName(k,v);
+          return stored&&hulk::xexrecomp::ApplyNativePcOption(k,v);});
         if(result.persisted && key=="window_size")(void)hulk::GameWindowQueueResolution(value);
         return result;
       },[](std::string_view current,bool forward){return hulk::GameWindowNextResolution(current,forward);},
@@ -1647,7 +1651,8 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           },
           [](std::string_view key,std::string_view value){
             const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
-              return rex::cvar::SetFlagByName(std::string(k),std::string(v));});
+              const bool stored=rex::cvar::SetFlagByName(k,v);
+              return stored&&hulk::xexrecomp::ApplyNativePcOption(k,v);});
             // Persist first; queued window work is NOT live-applied until
             // the UI thread verifies its actual client dimensions.
             if(result.persisted && key=="window_size")

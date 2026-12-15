@@ -76,6 +76,27 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
         self.assertTrue(any("hulk_native_eor_host.cpp:39:5: error:" in x for x in records))
         self.assertFalse(any("warning:" in x for x in records))
 
+    def test_source_context_words_do_not_consume_failure_diagnostic_budget(self):
+        log = "\n".join([
+            "789 | auto Type = TokenType::Undefined;",
+            '352 | LOG_ERROR_MESSAGE("FindFirstFile failed with error code ", GetLastError());',
+            "886 | const auto& LastTokenType = !Tokens.empty() ? Tokens.back().GetType() : TokenType::Undefined;",
+            "FAILED: generated/game/ppc_recomp.19.obj",
+            "clang-cl.exe @D:\\a\\_temp\\private.rsp",
+            "generated/game/ppc_recomp.19.cpp(184,7): error C2065: 'private_xex_symbol' undeclared identifier",
+            "ninja: build stopped: subcommand failed.",
+        ])
+        records = list(diagnostics(log))
+        self.assertEqual(len(records), 3)
+        self.assertIn("FAILED target: ppc_recomp.19.obj", records)
+        self.assertIn("Generated/private game-code compile failure: ppc_recomp.19.cpp:184:7", records)
+        self.assertIn("Build tool: build stopped: subcommand failed.", records)
+        rendered = "\n".join(records)
+        self.assertNotIn("TokenType::Undefined", rendered)
+        self.assertNotIn("error code", rendered)
+        self.assertNotIn("private_xex_symbol", rendered)
+        self.assertNotIn("D:\\a\\_temp", rendered)
+
     def test_reports_compiler_driver_errors(self):
         log = "clang++: error: unsupported option '-funknown-flag'"
         self.assertEqual(list(diagnostics(log)), ["clang++: error: unsupported option '-funknown-flag'"])

@@ -1,13 +1,20 @@
 #pragma once
+#include <charconv>
+#include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 namespace rex::cvar {
+enum class Kind : uint8_t { Boolean, Integer, Floating, String };
 class ValueBase {
  public:
   explicit ValueBase(std::string name):name_(std::move(name)) { Registry()[name_]=this; }
@@ -15,6 +22,7 @@ class ValueBase {
   virtual ~ValueBase()=default;
   virtual std::string ToString() const=0;
   virtual bool FromString(std::string_view)=0;
+  virtual Kind Type() const noexcept=0;
   const std::string& Name() const noexcept { return name_; }
   static std::unordered_map<std::string,ValueBase*>& Registry() {
     static std::unordered_map<std::string,ValueBase*> values;
@@ -34,6 +42,12 @@ class Value final : public ValueBase {
   T Get() const { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); return value_; }
   void Set(T value) { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); value_=std::move(value); }
   operator T() const { return Get(); }
+  Kind Type() const noexcept override {
+    if constexpr(std::is_same_v<T,bool>) return Kind::Boolean;
+    else if constexpr(std::is_same_v<T,std::string>) return Kind::String;
+    else if constexpr(std::is_floating_point_v<T>) return Kind::Floating;
+    else return Kind::Integer;
+  }
   std::string ToString() const override {
     const auto value=Get();
     if constexpr(std::is_same_v<T,bool>) return value?"true":"false";
@@ -47,24 +61,107 @@ class Value final : public ValueBase {
       else if(text=="false"||text=="0"||text=="no") value=false;
       else return false;
     } else if constexpr(std::is_same_v<T,std::string>) value=std::string(text);
-    else {
+    else if constexpr(std::is_floating_point_v<T>) {
+      if(text.empty())return false;
       std::string copy(text);
       char* end=nullptr;
-      if constexpr(std::is_floating_point_v<T>) {
-        const auto parsed=std::strtod(copy.c_str(),&end);
-        if(end==copy.c_str()||*end!='\0')return false;
-        value=static_cast<T>(parsed);
-      } else {
-        const auto parsed=std::strtoll(copy.c_str(),&end,10);
-        if(end==copy.c_str()||*end!='\0')return false;
-        value=static_cast<T>(parsed);
-      }
+      const double parsed=std::strtod(copy.c_str(),&end);
+      if(end==copy.c_str()||*end!='\0'||!std::isfinite(parsed))return false;
+      value=static_cast<T>(parsed);
+      if(!std::isfinite(value))return false;
+    } else {
+      const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value,10);
+      if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())return false;
     }
     Set(std::move(value));return true;
   }
  private:
   T value_;
 };
+
+inline std::unordered_map<std::string,std::unique_ptr<ValueBase>>& DynamicValues() {
+  static std::unordered_map<std::string,std::unique_ptr<ValueBase>> values;
+  return values;
+}
+inline bool ValidName(std::string_view name) noexcept {
+  if(name.empty()||name.size()>128u)return false;
+  for(const unsigned char c:name)
+    if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+         (c>='0'&&c<='9')||c=='_'||c=='-'))return false;
+  return true;
+}
+inline bool DecodeTomlString(std::string_view raw,std::string& out) {
+  if(raw.size()<2u||raw.size()>4096u||raw.front()!='"'||raw.back()!='"')return false;
+  out.clear();
+  for(size_t i=1;i+1<raw.size();++i) {
+    const char c=raw[i];
+    if(c=='"')return false;
+    if(c=='\\') {
+      if(++i+1>=raw.size())return false;
+      switch(raw[i]) {
+        case '"':out.push_back('"');break;
+        case '\\':out.push_back('\\');break;
+        case 'b':out.push_back('\b');break;
+        case 'f':out.push_back('\f');break;
+        case 'n':out.push_back('\n');break;
+        case 'r':out.push_back('\r');break;
+        case 't':out.push_back('\t');break;
+        default:return false;
+      }
+    } else {
+      const unsigned char u=static_cast<unsigned char>(c);
+      if(u<0x20u)return false;
+      out.push_back(c);
+    }
+  }
+  return true;
+}
+inline bool DefineFromToml(std::string_view name,std::string_view raw) {
+  if(!ValidName(name)||raw.empty()||raw.size()>4096u)return false;
+  std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock());
+  auto& registry=ValueBase::Registry();
+  const auto existing=registry.find(std::string(name));
+  if(raw=="true"||raw=="false") {
+    if(existing!=registry.end())return existing->second->FromString(raw);
+    auto value=std::make_unique<Value<bool>>(std::string(name).c_str(),raw=="true");
+    auto* ptr=value.get();
+    try {DynamicValues().emplace(std::string(name),std::move(value));}
+    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
+    return true;
+  }
+  if(raw.front()=='"') {
+    std::string decoded;
+    if(!DecodeTomlString(raw,decoded))return false;
+    if(existing!=registry.end())return existing->second->FromString(decoded);
+    auto value=std::make_unique<Value<std::string>>(std::string(name).c_str(),std::move(decoded));
+    auto* ptr=value.get();
+    try {DynamicValues().emplace(std::string(name),std::move(value));}
+    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
+    return true;
+  }
+  if(raw.find_first_of(".eE")!=std::string_view::npos) {
+    double number=0.0;
+    const auto parsed=std::from_chars(raw.data(),raw.data()+raw.size(),number,
+                                     std::chars_format::general);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=raw.data()+raw.size()||
+       !std::isfinite(number))return false;
+    if(existing!=registry.end())return existing->second->FromString(raw);
+    auto value=std::make_unique<Value<double>>(std::string(name).c_str(),number);
+    auto* ptr=value.get();
+    try {DynamicValues().emplace(std::string(name),std::move(value));}
+    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
+    return true;
+  }
+  int32_t number=0;
+  const auto parsed=std::from_chars(raw.data(),raw.data()+raw.size(),number,10);
+  if(parsed.ec!=std::errc{}||parsed.ptr!=raw.data()+raw.size())return false;
+  if(existing!=registry.end())return existing->second->FromString(raw);
+  auto value=std::make_unique<Value<int32_t>>(std::string(name).c_str(),number);
+  auto* ptr=value.get();
+  try {DynamicValues().emplace(std::string(name),std::move(value));}
+  catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
+  return true;
+}
 
 template<class T>
 T Query(std::string_view name) {

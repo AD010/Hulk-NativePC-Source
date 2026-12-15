@@ -1,0 +1,42 @@
+#include "rex/cvar.h"
+#include <cassert>
+#include <cmath>
+#include <string>
+
+REXCVAR_DEFINE_BOOL(test_static_bool,false,"test","test");
+REXCVAR_DEFINE_INT32(test_static_int,7,"test","test");
+REXCVAR_DEFINE_DOUBLE(test_static_double,1.5,"test","test");
+REXCVAR_DEFINE_STRING(test_static_string,"default","test","test");
+
+int main() {
+  assert(rex::cvar::DefineFromToml("test_static_bool","true"));
+  assert(rex::cvar::Query<bool>("test_static_bool"));
+  assert(rex::cvar::ValueBase::Registry().at("test_static_bool")->Type()==rex::cvar::Kind::Boolean);
+  assert(rex::cvar::DefineFromToml("test_static_int","42"));
+  assert(rex::cvar::Query<int32_t>("test_static_int")==42);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_int")->Type()==rex::cvar::Kind::Integer);
+  assert(rex::cvar::DefineFromToml("test_static_double","2.75"));
+  assert(std::abs(rex::cvar::Query<double>("test_static_double")-2.75)<1e-12);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_double")->Type()==rex::cvar::Kind::Floating);
+  assert(rex::cvar::DefineFromToml("test_static_string",R"("ready\\path")"));
+  assert(rex::cvar::Query<std::string>("test_static_string")=="ready\\path");
+  assert(rex::cvar::ValueBase::Registry().at("test_static_string")->Type()==rex::cvar::Kind::String);
+
+  assert(rex::cvar::DefineFromToml("hulk_guest_swap_fps_cap","0"));
+  assert(rex::cvar::Query<int32_t>("hulk_guest_swap_fps_cap")==0);
+  assert(rex::cvar::SetFlagByName("hulk_guest_swap_fps_cap","144"));
+  assert(rex::cvar::GetValueByName("hulk_guest_swap_fps_cap")=="144");
+  assert(rex::cvar::DefineFromToml("game_data_root",R"("C:\\Hulk\\assets")"));
+  assert(rex::cvar::Query<std::string>("game_data_root")=="C:\\Hulk\\assets");
+  assert(rex::cvar::SetFlagByName("game_data_root",R"(D:\Hulk)"));
+  assert(rex::cvar::GetValueByName("game_data_root")==R"(D:\Hulk)");
+
+  assert(!rex::cvar::DefineFromToml("bad-array","[1,2]"));
+  assert(!rex::cvar::DefineFromToml("bad-table","{ key = 1 }"));
+  assert(!rex::cvar::DefineFromToml("bad-float","nan"));
+  assert(!rex::cvar::DefineFromToml("bad-bool","truth"));
+  assert(!rex::cvar::DefineFromToml("bad-string",R"("unterminated)"));
+  assert(!rex::cvar::DefineFromToml("bad key","1"));
+  assert(!rex::cvar::DefineFromToml("bad-int","2147483648"));
+  return 0;
+}

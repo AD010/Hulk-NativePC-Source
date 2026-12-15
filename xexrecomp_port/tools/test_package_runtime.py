@@ -38,11 +38,23 @@ class PackageTests(unittest.TestCase):
             put(build, (
                 'HulkXexNative.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
                 'avcodec-62.dll avutil-60.dll swresample-6.dll '
-                'assets/default.xex generated/game/ppc_recomp.0.cpp '
-                'compiler/clang.exe compiler/xex_recomp.exe'
+                'generated/game/ppc_recomp.0.cpp compiler/clang.exe compiler/xex_recomp.exe'
             ))
             put(crt, 'msvcp140.dll vcruntime140.dll vcruntime140_1.dll')
             put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
+            native = root / 'native_port'
+            native.mkdir()
+            (native / 'incredible_hulk.toml').write_text(
+                'fullscreen = true\nfullscreen_exclusive = false\n'
+                'window_width = 0\nwindow_height = 0\n'
+                'hulk_guest_swap_fps_cap = 0\nvsync = false\n', encoding='utf-8')
+
+            # The installed runtime must not contain or depend on any case variant of XEX/XBE.
+            for image_name in ('assets/default.xex', 'assets/DEFAULT.XEX', 'assets/game.XBE'):
+                put(build, image_name)
+                with self.assertRaisesRegex(ValueError, 'game image files'):
+                    package(build, crt, project, output, 'a' * 40, eor_source)
+                (build / image_name).unlink()
 
             # Every obsolete sidecar is independently rejected, not merely
             # excluded from the ZIP allowlist.
@@ -59,6 +71,8 @@ class PackageTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
                 self.assertNotIn('HulkXexNative.dll', names)
+                self.assertIn('incredible_hulk.toml', names)
+                self.assertIn('hulk_guest_swap_fps_cap = 0', archive.read('incredible_hulk.toml').decode('utf-8'))
                 self.assertNotIn('rexgpu-xenos.dll', names)
                 self.assertTrue(all(('eor_source/' + name) in names for name in source_payloads))
                 self.assertFalse(any(n.startswith(('generated/', 'compiler/', 'assets/default')) for n in names))
