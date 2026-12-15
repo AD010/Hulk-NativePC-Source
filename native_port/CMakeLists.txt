@@ -451,6 +451,16 @@ if(HULK_NATIVE_CORE_ONLY)
     return()
 endif()
 
+option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME
+    "Allow the legacy ReXGlue executable for explicit developer QA only; never a NativePC release" OFF)
+if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)
+    message(FATAL_ERROR
+        "The standalone NativePC executable is built from xexrecomp_port, not native_port. "
+        "The remaining native_port game target is a transitional ReX runtime. "
+        "Use ci/build_hulk_nativepc_direct.ps1 for NativePC; set "
+        "HULK_ENABLE_TRANSITIONAL_REX_RUNTIME=ON only for explicit legacy QA.")
+endif()
+
 # Temporary generated-code and host compatibility integration. Native core
 # above deliberately does not consume this package or its target settings.
 hulk_add_eor_native_resources_target()

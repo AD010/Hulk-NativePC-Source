@@ -11,7 +11,8 @@ param(
   [switch]$InputProbe,
   [switch]$EuTu1Analysis,
   [string]$EuTu1Zip = "",
-  [string]$EuRexGlue = ""
+  [string]$EuRexGlue = "",
+  [switch]$AllowTransitionalReXRuntime
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -120,6 +121,9 @@ try {
     Write-Host 'This is codegen analysis, NOT a rebuilt EU game; EU hook ABI and Vulkan must be remapped.'
     try { Stop-Transcript | Out-Null } catch {}
     exit 0
+  }
+  if (-not $AllowTransitionalReXRuntime) {
+    throw 'This legacy NativePort builder is not the standalone NativePC release path. Use ci/build_hulk_nativepc_direct.ps1; pass -AllowTransitionalReXRuntime only for explicit developer QA.'
   }
   foreach ($cmd in @('git', 'cmake', 'ctest', 'ninja', 'clang++', 'python')) { Require-Command $cmd }
   # Fail early if a future update reintroduces PAL data acceptance or unbounded GPU.
@@ -723,6 +727,8 @@ try {
   $cmakeArgs = @('--preset', 'win-amd64-release', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
     '-DHULK_SDK_BOOTSTRAP_ONLY=OFF',
     "-DHULK_PREPARED_CODEGEN=$PreparedCodegen")
+  # Only explicit developer QA can enter the transitional ReXGlue game target.
+  $cmakeArgs += '-DHULK_ENABLE_TRANSITIONAL_REX_RUNTIME=ON'
   # Explicit read-only debug instrumentation (OFF by default).
   if ($Pm4Probe) { $cmakeArgs += '-DHULK_XDK_PM4_PROBE=ON' }
   else { $cmakeArgs += '-DHULK_XDK_PM4_PROBE=OFF' }

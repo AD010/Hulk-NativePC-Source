@@ -51,6 +51,23 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", cmake)
         self.assertIn("if (Test-Path -LiteralPath (Join-Path $BuildDir 'HulkXexNative.exe'))", build)
 
+    def test_transitional_rex_native_port_target_requires_explicit_developer_opt_in(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        builder = (ROOT / "native_port/BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        direct = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn('option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', cmake)
+        self.assertIn('HULK_ENABLE_TRANSITIONAL_REX_RUNTIME OFF)', cmake)
+        self.assertIn('if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)', cmake)
+        guard = cmake.split('# Temporary generated-code and host compatibility integration.', 1)[0]
+        self.assertIn('message(FATAL_ERROR', guard)
+        self.assertIn('HULK_ENABLE_TRANSITIONAL_REX_RUNTIME=ON', builder)
+        self.assertIn('[switch]$AllowTransitionalReXRuntime', builder)
+        self.assertIn('if (-not $AllowTransitionalReXRuntime)', builder)
+        self.assertIn('ci/build_hulk_nativepc_direct.ps1', workflow)
+        self.assertNotIn('HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', direct)
+        self.assertNotIn('native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative', workflow)
+
     def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
