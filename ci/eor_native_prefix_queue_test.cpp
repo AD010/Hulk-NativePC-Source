@@ -354,3 +354,5 @@ static void TestPrefetchBudget(){
   Check(archive.TryTextureSet(1,keys));
   std::cout<<"1000 source epochs: caps, duplicates, invalid masks, stale frame rejection passed\n";
 }
+
+// Keep this existing NativePC preflight source in the bounded push validation gate.
