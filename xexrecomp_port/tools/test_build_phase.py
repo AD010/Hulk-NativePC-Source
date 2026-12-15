@@ -77,17 +77,20 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
 
     def test_ctest_failure_is_reported_without_private_paths(self):
         log = "\n".join([
-            "3/9 Test #3: hulk_xex_cvar_compat_test ..........***Failed 0.01 sec",
+            "Start 8: hulk_xex_cvar_compat_test",
+            "8/10 Test #8: hulk_xex_cvar_compat_test ..........***Exception: SegFault 0.01 sec",
             "FAIL: CVar float conversion mismatch at line 27",
             "D:\\a\\_temp\\private\\runner.log",
             "The following tests FAILED:",
-            "  3 - hulk_xex_cvar_compat_test (Failed)",
+            "  8 - hulk_xex_cvar_compat_test (SEGFAULT)",
+            "80% tests passed, 2 tests failed out of 10",
         ])
         records = list(diagnostics(log))
-        self.assertIn("CTest failed: hulk_xex_cvar_compat_test", records)
+        self.assertIn("CTest failed: hulk_xex_cvar_compat_test (Exception)", records)
         self.assertIn("Test assertion: CVar float conversion mismatch at line 27", records)
+        self.assertIn("CTest failed: hulk_xex_cvar_compat_test (SEGFAULT)", records)
+        self.assertIn("CTest summary: 80% passed; 2 failed of 10", records)
         self.assertNotIn("D:\\a\\_temp", "\n".join(records))
-        self.assertEqual(records.count("CTest failed: hulk_xex_cvar_compat_test"), 1)
 
     def test_source_context_words_do_not_consume_failure_diagnostic_budget(self):
         log = "\n".join([

@@ -861,7 +861,7 @@ jobs:
         run: |
           python xexrecomp_port/tools/build_phase.py --phase abi-tests --log $env:HULK_XEX_PRIVATE_LOG -- cmake --build $env:HULK_XEX_BUILD_DIR --config Release --target hulk_xex_abi_tests --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp USA ABI regression compilation failed; private log retained.' }
-          python xexrecomp_port/tools/build_phase.py --phase abi-tests --log $env:HULK_XEX_PRIVATE_LOG -- ctest --test-dir $env:HULK_XEX_BUILD_DIR -C Release --output-on-failure -R '^hulk_xex_'
+          python xexrecomp_port/tools/build_phase.py --phase abi-tests --log $env:HULK_XEX_PRIVATE_LOG -- ctest --test-dir $env:HULK_XEX_BUILD_DIR -C Release --verbose --output-on-failure -R '^hulk_xex_'
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp USA ABI regression suite failed; private log retained.' }
       - name: Build pinned XDK signature scanner
         shell: pwsh

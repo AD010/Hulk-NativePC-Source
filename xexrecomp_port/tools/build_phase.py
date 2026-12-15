@@ -76,13 +76,19 @@ BUILD_TOOL_FAILURE = re.compile(
     r"(?P<message>build stopped:.*|subcommand failed.*)$"
 )
 CTEST_FAILED = re.compile(
-    r"^\s*\d+/\d+\s+Test\s+#\d+:\s+(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+\*{3}Failed\b",
+    r"^\s*(?:(?:\d+/\d+\s+)?Test\s+#\d+:\s+)?"
+    r"(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+.*\*{3}(?P<status>Failed|Not Run|Exception|Timeout|SEGFAULT)\b",
     re.IGNORECASE,
 )
 CTEST_FAILED_SUMMARY = re.compile(
-    r"^\s*\d+\s*-\s*(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+\(Failed\)\s*$",
+    r"^\s*\d+\s*-\s*(?P<name>hulk_xex_[A-Za-z0-9_]+)\s+\((?P<status>[^)]+)\)\s*$",
     re.IGNORECASE,
 )
+CTEST_PERCENT_SUMMARY = re.compile(
+    r"^\s*(?P<passed>\d+)%\s+tests?\s+passed,\s*(?P<failed>\d+)\s+tests?\s+failed(?:\s+out\s+of\s+(?P<total>\d+))?",
+    re.IGNORECASE,
+)
+
 TEST_CHECK_FAILURE = re.compile(
     r"^\s*FAIL:\s*(?P<message>.*?)\s+at line\s+(?P<line>\d+)\s*$",
     re.IGNORECASE,
@@ -223,7 +229,14 @@ def diagnostics(log):
 
         failed_test = CTEST_FAILED.match(line) or CTEST_FAILED_SUMMARY.match(line)
         if failed_test:
-            emit(f'CTest failed: {failed_test["name"]}')
+            emit(f'CTest failed: {failed_test["name"]} ({sanitize(failed_test["status"])})')
+            index += 1
+            continue
+
+        ctest_summary = CTEST_PERCENT_SUMMARY.match(line)
+        if ctest_summary:
+            total = ctest_summary["total"] or "unknown"
+            emit(f'CTest summary: {ctest_summary["passed"]}% passed; {ctest_summary["failed"]} failed of {total}')
             index += 1
             continue
 
