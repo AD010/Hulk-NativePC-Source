@@ -963,7 +963,7 @@ jobs:
             Select-Object -First 1 -ExpandProperty DirectoryName
           if (-not $crt) { throw 'Matching x64 MSVC runtime directory not found.' }
           $out = Join-Path $env:RUNNER_TEMP 'Hulk-NativePC-XEXRecomp-Runtime.zip'
-          python xexrecomp_port/tools/package_runtime.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA --eor-source $env:HULK_EOR_SOURCE_DIR
+          python xexrecomp_port/tools/package_runtime.py --build $env:HULK_XEX_BUILD_DIR --crt $crt --project xexrecomp_port --output $out --revision $env:GITHUB_SHA --eor-source $env:HULK_EOR_SOURCE_DIR --assets-source $env:HULK_ASSETS_SOURCE
           if ($LASTEXITCODE -ne 0) { throw 'NativePC runtime packaging failed.' }
           "HULK_XEX_RUNTIME_ZIP=$out" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Audit the exact packaged runtime PE imports
@@ -1055,7 +1055,7 @@ jobs:
           Write-Host "[HULK/XEXRECOMP] Private NativePC runtime package: $name"
           Write-Host "[HULK/XEXRECOMP] SHA256: $digest"
           Write-Host '[HULK/NATIVEPC] USA guest code is embedded; the runtime does not load default.xex or a ReX/Xenos runtime.'
-          Write-Host '[HULK/NATIVEPC] The candidate still requires the original USA game data in assets/; interactive retail parity is not certified.'
+          Write-Host '[HULK/NATIVEPC] The authenticated USA game-data tree is included in assets/; interactive retail parity is not certified.'
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
