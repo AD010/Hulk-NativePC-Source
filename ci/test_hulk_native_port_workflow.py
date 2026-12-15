@@ -41,28 +41,26 @@ class NativePortWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(command, build)
 
-    def test_static_xexrecomp_is_the_default_and_primary_nativepc_target(self):
+    def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("default: xbox_nativepc", text)
-        self.assertIn("- xbox_nativepc", text)
-        self.assertIn("inputs.target == 'xbox_nativepc'", text)
+        self.assertIn("default: native_port", text)
+        self.assertIn("- native_port", text)
+        self.assertIn("inputs.target == 'native_port'", text)
+        self.assertNotIn("xbox_nativepc", text)
+        self.assertNotIn("HulkXexNative.exe", text)
+        self.assertNotIn("Hulk NativePC - standalone USA XEXRecomp", text)
+        self.assertNotIn("\\n  build:", text)
         self.assertIn("github.event_name == 'push'", text)
-        direct = text.split("  build:", 1)[1].split("\n  pc2008_asi:", 1)[0]
-        self.assertIn("Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", direct)
-        self.assertIn("HULK_XEX_BUILD_RUNTIME=ON", direct)
-        self.assertIn("HULK_XEX_DILIGENT_SOURCE_DIR", direct)
-        self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
-        self.assertIn("--assets-source $env:HULK_ASSETS_SOURCE", direct)
-        self.assertIn("Restore fingerprint-verified USA game assets from the private release", direct)
-        self.assertIn("ci/test_extract_verified_hulk_game_data.py", direct)
-        legacy = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
-        self.assertNotIn("github.event_name == 'push'", legacy)
+        native = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", native)
+        self.assertIn("native_port/out/HULK_NATIVE_PC_TEST", native)
+        self.assertIn("incredible_hulk.exe", native)
+        self.assertIn("((github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'))", native)
 
     def test_native_port_actions_expressions_are_not_escaped(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertNotIn(r"\${{", job)
         self.assertIn("ref: ${{ github.sha }}", job)
         self.assertIn("GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}", job)
@@ -73,7 +71,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("-EorNative -Avx2", text)
         self.assertIn("native_port/out/HULK_NATIVE_PC_TEST", text)
         self.assertIn("incredible_hulk.exe", text)
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertNotIn("HulkXexNative.exe", job)
 
     def test_native_host_exception_handling_is_limited_to_required_translation_units(self):
@@ -109,7 +107,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_runtime_texture_compile_regression_is_in_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("ci/eor_runtime_pixel_image_test.cpp", job)
         self.assertIn("native_port/src/eor_xenos_texture_mips.cpp", job)
         self.assertIn("Runtime XDK texture ownership/decoder regression did not compile", job)
@@ -119,7 +117,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_particle2_texture_owner_publication_regression_runs_before_build(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("ci/test_gen_native_x_hooks_probe.py", job)
         self.assertIn("ci/eor_original_texture_owner_test.cpp", job)
         self.assertIn("Original ERTexture owner/Particle2 post-call regression failed", job)
@@ -159,7 +157,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_existing_windows_build_restores_and_persists_authenticated_incremental_caches(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         restore = job.index("Restore authenticated private NativePC incremental caches")
         build = job.index("Build the existing native_port EoR Windows application")
         persist = job.index("Persist changed private NativePC incremental caches")
@@ -200,7 +198,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_native_port_binary_delivery_is_private_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("repos/AD010/hulk-cloud", job)
         self.assertIn("gh release upload hulk-ci-input-on-publish", job)
         self.assertNotIn("actions/upload-artifact@", job)
@@ -208,7 +206,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_private_eor_inputs_restore_bank_recovery_and_pc_ui_authentication(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("Hulk-EoR-Offline-USA.zip", job)
         self.assertIn("--check-pack", job)
         self.assertIn("--recover-from-release", job)
@@ -218,7 +216,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_verified_private_portable_zip_pipeline_is_restored(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         for required in (
             "git diff --quiet HEAD -- native_port/src native_port/CMakeLists.txt native_port/incredible_hulk.toml",
             "artifacts/Hulk-NativePC-Vulkan.zip",
@@ -341,9 +339,9 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_renderer_changes_get_a_bounded_native_port_push_gate(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("\n  push:", text)
-        self.assertNotIn("\n  pull_request:", text)
-        push = text.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        self.assertIn("\\n  push:", text)
+        self.assertNotIn("\\n  pull_request:", text)
+        push = text.split("\\n  push:", 1)[1].split("\\n  workflow_dispatch:", 1)[0]
         for required in (
             ".github/workflows/hulk-free-windows.yml",
             "ci/eor_native_prefix_queue_test.cpp",
@@ -359,27 +357,22 @@ class NativePortWorkflowTests(unittest.TestCase):
             "native_port/src/eor_usa_material_textures.*",
         ):
             self.assertIn(required, push)
+        self.assertIn("default: native_port", text)
         self.assertIn("github.event_name == 'push'", text)
-        # The direct static USA guest + EoR Vulkan target is the only push build.
-        self.assertIn("  build:", text)
-        self.assertIn("inputs.target == 'xbox_nativepc'", text)
-        self.assertIn("name: Hulk NativePC - standalone USA XEXRecomp and EoR Vulkan", text)
-        direct = text.split("  build:", 1)[1].split("\n  pc2008_asi:", 1)[0]
-        self.assertIn("github.event_name == 'push'", direct)
-        self.assertIn("HulkXexNative.exe", direct)
-        self.assertIn("hulk_cloud_vulkan_pixel_test", direct)
-        self.assertIn("ci/run_hulk_rectlist_gpu_preflight.py", direct)
-        self.assertIn("--eor-source $env:HULK_EOR_SOURCE_DIR", direct)
+        self.assertNotIn("xbox_nativepc", text)
+        self.assertNotIn("HulkXexNative.exe", text)
+        self.assertNotIn("\\n  build:", text)
+        native = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertIn("github.event_name == 'push'", native)
+        self.assertIn("inputs.target == 'native_port'", native)
+        self.assertIn("hulk-native-port-windows", text)
         self.assertIn("cancel-in-progress: false", text)
-        legacy = text.split("  native_port:", 1)[1].split("\n  build:", 1)[0]
-        self.assertNotIn("github.event_name == 'push'", legacy)
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", legacy)
         self.assertNotIn("-Avx2", text)
-        native_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("set(HULK_NATIVE_AVX2 OFF CACHE BOOL", native_cmake)
-        # The unrelated original PC ASI track remains separately selectable.
+        native_cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("add_executable(incredible_hulk", native_cmake)
+        self.assertNotIn("HulkXexNative", text)
+        # The original Windows PC ASI remains a separate opt-in project.
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
-
 
 
     def test_runtime_texture_capture_reports_failures_for_every_verified_admission_path(self):

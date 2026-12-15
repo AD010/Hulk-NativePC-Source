@@ -94,7 +94,10 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(manifest['usa_index_sha256'], index_hash)
                 for name, digest in manifest['sha256'].items():
                     self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
-                self.assertEqual(names, set(manifest['sha256']) | {'assets/', 'NATIVEPC-MANIFEST.json'})
+                expected_names = set(manifest['sha256']) | {'NATIVEPC-MANIFEST.json'}
+                if manifest['assets_files'] == 0:
+                    expected_names.add('assets/')
+                self.assertEqual(names, expected_names)
 
             original = output.read_bytes()
             put(build, 'avcodec-99.dll')
