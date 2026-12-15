@@ -136,6 +136,37 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
             self.assertFalse((output / "default.xex").exists())
 
+    def test_extracts_official_windows_data_root_without_renaming_it_to_assets(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive = root / "windows-data.zip"
+            output = root / "verified-data"
+            index = b"pinned USA INDEX in official Data directory"
+            game = b"original USA ARC bytes"
+            manifest = {
+                "source_commit": "e" * 40,
+                "source_tree": "f" * 40,
+                "embedded_guest_sync": False,
+                "files_sha256": {
+                    "Data/DATA/INDEX.IND": hashlib.sha256(index).hexdigest(),
+                    "Data/DATA/MAIN.ARC": hashlib.sha256(game).hexdigest(),
+                },
+            }
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("build_manifest.json", json.dumps(manifest))
+                z.writestr("Data/DATA/INDEX.IND", index)
+                z.writestr("Data/DATA/MAIN.ARC", game)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.object(extractor, "verify_final_release") as verify:
+                count = extractor.extract_game_data(archive, output, digest)
+            verify.assert_called_once()
+            self.assertTrue(extractor.valid_portable_game_data_name("Data/DATA/INDEX.IND"))
+            self.assertEqual(count, 2)
+            self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
+            self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
+            self.assertFalse((output / "Data").exists())
+            self.assertFalse((output / "assets").exists())
+
     def test_rejects_archive_hash_mismatch_before_extraction(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -14,6 +14,14 @@ USA_XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11
 USA_INDEX_SHA256 = "ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d"
 
 
+def portable_data_root(name: str) -> str | None:
+    """Return the first path component for canonical or historical game-data roots."""
+    if not isinstance(name, str) or "/" not in name:
+        return None
+    root = name.split("/", 1)[0]
+    return root if root.casefold() in {"data", "game", "assets"} else None
+
+
 def verify_source_package_without_runtime_xex(
     archive_path: Path, source_sha: str, source_tree: str, embedded_sync: bool
 ) -> str | None:
@@ -26,10 +34,9 @@ def verify_source_package_without_runtime_xex(
     and manifest. No other path or fingerprint check is relaxed.
     """
     with zipfile.ZipFile(archive_path) as source:
-        data_roots = ("game/", "assets/")
         xex_entries = [
             info for info in source.infolist()
-            if info.filename.startswith(data_roots)
+            if portable_data_root(info.filename) is not None
             and PurePosixPath(info.filename).suffix.casefold() == ".xex"
         ]
         if not xex_entries:
@@ -115,11 +122,12 @@ def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> in
         digest = hashlib.sha256(archive.read(info)).hexdigest()
         if fingerprints.get(name) != digest:
             raise ValueError("Direct NativePC ZIP fingerprint mismatch: " + name)
-        if not name.startswith("assets/"):
+        root_name = portable_data_root(name)
+        if root_name is None:
             continue
-        relative_text = name[len("assets/"):]
+        relative_text = name.split("/", 1)[1]
         if not relative_text or not valid_portable_game_data_name(name):
-            raise ValueError("Unsafe or forbidden USA asset path in direct NativePC ZIP")
+            raise ValueError("Unsafe or forbidden USA Data path in direct NativePC ZIP")
         relative = PurePosixPath(relative_text)
         if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
             raise ValueError("Direct NativePC ZIP includes an Xbox executable or disc image")
@@ -131,7 +139,7 @@ def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> in
         raise ValueError("Direct NativePC ZIP does not contain an authenticated USA data tree")
     if output.exists():
         if not output.is_dir() or any(output.iterdir()):
-            raise ValueError("Refusing to overwrite a non-empty NativePC assets directory")
+            raise ValueError("Refusing to overwrite a non-empty NativePC Data staging directory")
     else:
         output.mkdir(parents=True)
     for info, relative in assets:
@@ -170,20 +178,19 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
             archive_path, source_sha, source_tree, embedded_sync
         )
         members = []
-        data_roots = ("game/", "assets/")
         for info in archive.infolist():
-            if not info.filename.startswith(data_roots) or info.filename == verified_xex_name:
+            root_name = portable_data_root(info.filename)
+            if root_name is None or info.filename == verified_xex_name:
                 continue
             if info.is_dir() or not info.file_size:
-                raise ValueError("Unsafe or empty entry in the authenticated game directory")
-            root_name = info.filename.split("/", 1)[0]
+                raise ValueError("Unsafe or empty entry in the authenticated Data directory")
             relative = PurePosixPath(info.filename).relative_to(root_name)
             if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
                 raise ValueError("Unsafe relative game-data path")
             if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
-                raise ValueError("Refusing to copy Xbox executable or disc-image files into NativePC assets")
+                raise ValueError("Refusing to copy Xbox executable or disc-image files into Windows Data")
             if not valid_portable_game_data_name(info.filename):
-                raise ValueError("Unsafe, empty or unsupported entry in the authenticated game directory")
+                raise ValueError("Unsafe, empty or unsupported entry in the authenticated Data directory")
             members.append((info, relative))
         if not members:
             raise ValueError("Verified private package has no USA game-data tree")
@@ -201,7 +208,7 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
             with archive.open(info, "r") as src, target.open("xb") as dst:
                 shutil.copyfileobj(src, dst, length=1024 * 1024)
             written += 1
-        print(f"[HULK/PRIVATE-ASSETS] Extracted {written} authenticated USA game-data files; no XEX/XBE/disc images.")
+        print(f"[HULK/PRIVATE-ASSETS] Extracted {written} authenticated USA Data files; no XEX/XBE/disc images.")
         return written
 
 

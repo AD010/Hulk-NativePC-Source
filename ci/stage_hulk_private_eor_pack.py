@@ -151,7 +151,7 @@ def sha256_file(path):
 
 
 def valid_game_archive_name(name):
-    """Accept only ordinary files strictly below the portable game/ root."""
+    """Accept only ordinary files strictly below the canonical Windows Data/ root."""
     if not isinstance(name, str) or not name.startswith('game/'):
         return False
     parts = name.split('/')
@@ -297,7 +297,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         data_roots = {root for root in ('game/', 'assets/')
                       if any(name.startswith(root) for name in names)}
         if not data_roots:
-            raise ValueError('Final portable ZIP is missing the USA game data directory')
+            raise ValueError('Final portable ZIP is missing the USA Data/ directory')
         if len(data_roots) != 1:
             raise ValueError('Final portable ZIP mixes game/ and assets/ data roots')
         data_root = next(iter(data_roots))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify the single-executable static USA XEXRecomp + EoR Vulkan package."""
+"""Build and verify the single-executable Windows Data/ + USA XEXRecomp + EoR Vulkan package."""
 import argparse, hashlib, json, re, zipfile
 from pathlib import Path, PurePosixPath
 
@@ -79,7 +79,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package contains an Xbox executable or disc image')
         assets = [n for n in names if n.startswith('assets/')]
         if not assets or manifest.get('assets_files') != len(assets):
-            raise ValueError('Runtime package USA assets inventory is empty or inconsistent')
+            raise ValueError('Runtime package USA Data inventory is empty or inconsistent')
         eor = {n.removeprefix('eor_source/') for n in names if n.startswith('eor_source/')}
         if eor != set(EOR_SOURCE_FILES):
             raise ValueError('Runtime package authenticated EoR bank inventory mismatch')
@@ -99,7 +99,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
                 if archive.getinfo(name).file_size != size or digest != expected:
                     raise ValueError('Runtime package EoR bank fingerprint mismatch: ' + bank)
         if not index_verified or manifest.get('usa_index_sha256') != USA_INDEX_SHA256:
-            raise ValueError('Runtime package has no authenticated USA INDEX.IND')
+            raise ValueError('Runtime package has no authenticated USA Data/ INDEX.IND')
     return sorted(names)
 
 
