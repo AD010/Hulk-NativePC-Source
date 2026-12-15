@@ -108,6 +108,13 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
     present = sorted(n for n in FORBIDDEN_RUNTIME_NAMES if (build / n).exists())
     if present:
         raise ValueError('Single-executable build contains forbidden sidecars: ' + ', '.join(present))
+    build_images = sorted(
+        path.relative_to(build).as_posix()
+        for path in build.rglob('*')
+        if path.is_file() and path.suffix.casefold() in FORBIDDEN_GAME_SUFFIXES
+    )
+    if build_images:
+        raise ValueError('Runtime build tree contains forbidden game image files: ' + ', '.join(build_images[:8]))
     if not (build / 'incredible_hulk.exe').is_file():
         raise ValueError('Direct XEXRecomp build did not produce incredible_hulk.exe')
     if (build / 'HulkXexNative.exe').exists():
@@ -179,7 +186,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
             for name, path in sorted(files.items()):
                 archive.write(path, name)
-            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '\\n')
+            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '\n')
         verify_archive(temp, revision, source_tree)
         temp.replace(output)
     finally:
