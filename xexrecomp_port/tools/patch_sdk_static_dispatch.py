@@ -278,6 +278,7 @@ def patch_game_files(source: str) -> str:
             "#ifdef HULK_XEX_STATIC_BUILTIN",
             'fs::path assets = FindFolder("assets");',
             "game = {assets, {}, {}, nullptr};",
+            "incredible_hulk.exe",
             "return true;",
         )
         if all(token in source for token in required):
@@ -298,7 +299,7 @@ def patch_game_files(source: str) -> str:
     if (assets.empty() || !fs::is_directory(assets, ec) || ec) {
         MessageBoxW(nullptr,
             L"Extract the original USA game data into the assets folder. "
-            L"The USA guest image is embedded in HulkXexNative.exe; no default.xex is required.",
+            L"The USA guest image is embedded in incredible_hulk.exe; no default.xex is required.",
             kGame.short_title, MB_ICONERROR);
         return false;
     }
