@@ -100,6 +100,13 @@ PYTHON_FRAME = re.compile(
 )
 SAFE_PROGRESS = re.compile(r"^\[HULK_SHADER_QA\] [A-Za-z0-9 _=.-]{1,160}$")
 ASSERTION = re.compile(r"(?i)^Assertion failed:\s*(.*?)(?:,\s*(?:file|function)\s+.*)?$")
+CVAR_PROGRESS = re.compile(
+    r"^\s*\d+:\s*\[CVAR\]\s*"
+    r"(?P<message>(?:global-before|global-bool|global-int|global-double|global-string|"
+    r"entered main|static registration passed|scalar conversion passed|"
+    r"runtime updates passed|dynamic lifetime passed|validation passed|successful return))"
+    r"\s*$"
+)
 PRIVATE_PATH_COMPONENTS = {"generated", "assets", "private-codegen-probe", ".."}
 
 
@@ -263,6 +270,12 @@ def diagnostics(log):
         progress = SAFE_PROGRESS.match(line.strip())
         if progress:
             emit(progress.group(0))
+            index += 1
+            continue
+
+        cvar_progress = CVAR_PROGRESS.match(line)
+        if cvar_progress:
+            emit(f'[CVAR] {cvar_progress["message"]}')
             index += 1
             continue
 

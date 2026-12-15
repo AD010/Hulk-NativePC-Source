@@ -20,6 +20,8 @@ bool OnNativeMessage(void* hwnd,uint32_t message,uintptr_t wparam,intptr_t lpara
 }
 
 namespace {
+bool IsHostOwnedSetting(std::string_view key) noexcept;
+
 std::string QuoteTomlString(std::string_view value) {
     std::string out="\"";
     for(unsigned char ch:value) {

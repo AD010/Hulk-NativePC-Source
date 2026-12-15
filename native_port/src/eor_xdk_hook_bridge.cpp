@@ -986,6 +986,7 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
       },
       [](std::string_view key,std::string_view value){
         const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
+          if(k=="display_mode")return hulk::xexrecomp::ApplyNativePcOption(k,v);
           const bool stored=rex::cvar::SetFlagByName(k,v);
           return stored&&hulk::xexrecomp::ApplyNativePcOption(k,v);});
         if(result.persisted && key=="window_size")(void)hulk::GameWindowQueueResolution(value);
@@ -1651,6 +1652,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
           },
           [](std::string_view key,std::string_view value){
             const auto result=options::CommitOriginalPcMenuValue(key,value,[](std::string_view k,std::string_view v){
+              if(k=="display_mode")return hulk::xexrecomp::ApplyNativePcOption(k,v);
               const bool stored=rex::cvar::SetFlagByName(k,v);
               return stored&&hulk::xexrecomp::ApplyNativePcOption(k,v);});
             // Persist first; queued window work is NOT live-applied until

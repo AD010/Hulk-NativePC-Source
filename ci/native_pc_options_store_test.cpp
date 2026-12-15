@@ -413,7 +413,12 @@ int main() try {
   // Rejected values must never reach the engine; restart-only values
   // must not invoke an unsafe live swapchain/device reconfiguration.
   unsigned live_calls=0;
+  unsigned display_calls=0;
   const auto apply=[&](std::string_view key,std::string_view value) {
+    if(key=="display_mode") {
+      ++display_calls;
+      return hulk::display::ParseHostDisplayMode(value).has_value();
+    }
     ++live_calls;
     Expect(key=="vsync" && value=="false","Unexpected live PC setting");
     return true;
@@ -460,15 +465,20 @@ int main() try {
       const auto e=flags->exclusive?"true":"false";
       Expect(HostDisplayModeName(f,e)==mode,"Display mode flags failed roundtrip");
       const auto result=hulk::options::CommitOriginalPcMenuValue("display_mode",mode,apply);
-      Expect(result.RestartRequired() && live_calls==1,"Display mode must apply only on restart");
+      Expect(result.persisted && result.live_applied && !result.RestartRequired() &&
+             live_calls==1 && display_calls>0,
+             "Display mode was saved but not applied to the native window");
       const auto saved=Read(config);
       Expect(saved.find(std::string("fullscreen = ")+f)!=std::string::npos &&
              saved.find(std::string("fullscreen_exclusive = ")+e)!=std::string::npos &&
              saved.find("display_mode =")==std::string::npos,"Display mode was not saved as two real flags");
     }
     const auto before=Read(config);
+    const auto display_calls_before_invalid=display_calls;
     Expect(!hulk::options::CommitOriginalPcMenuValue("display_mode","invalid",apply).persisted &&
-           Read(config)==before && live_calls==1,"Invalid display mode modified config");
+           Read(config)==before && live_calls==1 &&
+           display_calls==display_calls_before_invalid,
+           "Invalid display mode modified config or reached the native handler");
     Expect(HostDisplayModeName("false","true")=="Windowed" &&
            HostDisplayModeName("1","0")=="Borderless" &&
            HostDisplayModeName("unknown","false").empty(),"Display flag observation mismatch");

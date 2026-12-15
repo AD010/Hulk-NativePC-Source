@@ -193,6 +193,20 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
             ],
         )
 
+    def test_reports_only_whitelisted_cvar_startup_markers(self):
+        log = "\n".join([
+            "1: [CVAR] global-before",
+            "1: [CVAR] global-bool",
+            "1: [CVAR] entered main",
+            r"1: [CVAR] private-address 0x12345678",
+        ])
+        records = list(diagnostics(log))
+        self.assertEqual(records, [
+            "[CVAR] global-before",
+            "[CVAR] global-bool",
+            "[CVAR] entered main",
+        ])
+
     def test_reports_safe_shader_progress_marker(self):
         records = list(diagnostics("[HULK_SHADER_QA] metadata fixture compile"))
         self.assertEqual(records, ["[HULK_SHADER_QA] metadata fixture compile"])
