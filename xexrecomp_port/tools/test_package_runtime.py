@@ -16,6 +16,15 @@ class PackageTests(unittest.TestCase):
             root = Path(td)
             build, crt, project = (root / n for n in ('build', 'crt', 'project'))
             output = root / 'nativepc-runtime.zip'
+            assets_source = root / 'assets-source'
+            assets_source.mkdir()
+            (assets_source / 'DATA').mkdir()
+            usa_index = b'authenticated USA index fixture'
+            (assets_source / 'DATA' / 'INDEX.IND').write_bytes(usa_index)
+            index_hash = hashlib.sha256(usa_index).hexdigest()
+            index_patcher = patch.object(package_runtime, 'USA_INDEX_SHA256', index_hash)
+            index_patcher.start()
+            self.addCleanup(index_patcher.stop)
             eor_source = root / 'eor_source'
             eor_source.mkdir()
             source_payloads = {name: ('bank-' + name).encode() for name in (
@@ -53,7 +62,7 @@ class PackageTests(unittest.TestCase):
             for image_name in ('assets/default.xex', 'assets/DEFAULT.XEX', 'assets/game.XBE'):
                 put(build, image_name)
                 with self.assertRaisesRegex(ValueError, 'game image files'):
-                    package(build, crt, project, output, 'a' * 40, eor_source)
+                    package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
                 (build / image_name).unlink()
 
             # Every obsolete sidecar is independently rejected, not merely
@@ -64,10 +73,10 @@ class PackageTests(unittest.TestCase):
             ):
                 put(build, sidecar)
                 with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
-                    package(build, crt, project, output, 'a' * 40, eor_source)
+                    package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
                 (build / sidecar).unlink()
 
-            package(build, crt, project, output, 'a' * 40, eor_source)
+            package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
                 self.assertNotIn('HulkXexNative.dll', names)
@@ -75,10 +84,14 @@ class PackageTests(unittest.TestCase):
                 self.assertIn('hulk_guest_swap_fps_cap = 0', archive.read('incredible_hulk.toml').decode('utf-8'))
                 self.assertNotIn('rexgpu-xenos.dll', names)
                 self.assertTrue(all(('eor_source/' + name) in names for name in source_payloads))
+                self.assertEqual(archive.read('assets/DATA/INDEX.IND'), usa_index)
+                self.assertIn('assets/DATA/INDEX.IND', names)
                 self.assertFalse(any(n.startswith(('generated/', 'compiler/', 'assets/default')) for n in names))
                 manifest = json.loads(archive.read('NATIVEPC-MANIFEST.json'))
                 self.assertEqual(manifest['revision'], 'a' * 40)
                 self.assertIn('linked EoR Vulkan host', manifest['status'])
+                self.assertEqual(manifest['assets_files'], 1)
+                self.assertEqual(manifest['usa_index_sha256'], index_hash)
                 for name, digest in manifest['sha256'].items():
                     self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest)
                 self.assertEqual(names, set(manifest['sha256']) | {'assets/', 'NATIVEPC-MANIFEST.json'})
@@ -86,11 +99,11 @@ class PackageTests(unittest.TestCase):
             original = output.read_bytes()
             put(build, 'avcodec-99.dll')
             with self.assertRaisesRegex(ValueError, 'exactly one avcodec'):
-                package(build, crt, project, output, 'a' * 40, eor_source)
+                package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
             (build / 'avcodec-99.dll').unlink()
             (crt / 'vcruntime140_1.dll').unlink()
             with self.assertRaises(ValueError):
-                package(build, crt, project, output, 'a' * 40, eor_source)
+                package(build, crt, project, output, 'a' * 40, eor_source, assets_source)
             self.assertEqual(original, output.read_bytes())
             with self.assertRaises(ValueError):
                 package(build, crt, project, output, 'main', eor_source)
