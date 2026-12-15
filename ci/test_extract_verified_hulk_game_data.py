@@ -85,6 +85,9 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 extractor, "valid_game_archive_name", return_value=True
             ):
                 count = extractor.extract_game_data(archive, output, digest)
+            with zipfile.ZipFile(archive) as verified:
+                manifest = json.loads(verified.read("NATIVEPC-MANIFEST.json"))
+                self.assertNotIn("NATIVEPC-MANIFEST.json", manifest["sha256"])
             self.assertEqual(count, 2)
             self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
             self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)

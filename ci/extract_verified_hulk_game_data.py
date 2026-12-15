@@ -108,6 +108,8 @@ def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> in
         name = info.filename
         if info.is_dir() or info.file_size == 0:
             raise ValueError("Direct NativePC ZIP contains an empty or directory entry")
+        if name == "NATIVEPC-MANIFEST.json":
+            continue
         digest = hashlib.sha256(archive.read(info)).hexdigest()
         if fingerprints.get(name) != digest:
             raise ValueError("Direct NativePC ZIP fingerprint mismatch: " + name)
