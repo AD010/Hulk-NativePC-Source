@@ -348,7 +348,7 @@ try {
   }
   Invoke-Checked 'python' @($CpuAudit, $SdkCompileDb, $Sdk) $Source
   if ($NativeXLink) {
-    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'rexglue', '--parallel') $Source
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'rexglue', '--parallel', '4') $Source
     $ToolLocation = Join-Path $BuildDir 'hulk-bootstrap-codegen.txt'
     $Codegen = (Get-Content -LiteralPath $ToolLocation -Raw).Trim()
     if (-not [IO.Path]::IsPathRooted($Codegen) -or
@@ -360,7 +360,7 @@ try {
     $SdkRuntimeDir = Split-Path -Parent $Codegen
     Write-Host '[HULK/BUILD] SDK Codegen and game share one Ninja graph'
   } else {
-    Invoke-Checked 'cmake' @('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel') $Sdk
+    Invoke-Checked 'cmake' @('--build', 'out/build/win-amd64', '--config', 'Release', '--target', 'install', '--parallel', '4') $Sdk
     $SdkRuntimeDir = Join-Path $SdkInstall 'bin'
     $Codegen = Join-Path $SdkRuntimeDir 'rexglue.exe'
   }
@@ -715,7 +715,7 @@ try {
   Invoke-Checked 'cmake' (@('-S', (Join-Path $Source 'tests'), '-B', $TestDir, '-G', 'Ninja',
     '-DCMAKE_CXX_COMPILER=clang++', '-DCMAKE_BUILD_TYPE=Release',
     "-DHULK_REQUIRE_NATIVE_PROFILE_TEST=$RequireNativeProfile") + $CompilerLauncherArgs) $Source
-  Invoke-Checked 'cmake' @('--build', $TestDir, '--parallel') $Source
+  Invoke-Checked 'cmake' @('--build', $TestDir, '--parallel', '4') $Source
   Invoke-Checked 'ctest' @('--test-dir', $TestDir, '--output-on-failure') $Source
 
   $cmakeArgs = @('--preset', 'win-amd64-release', '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF',
@@ -838,9 +838,9 @@ try {
   if ($NativeXLink) {
     # Include the SDK's actual runtime/plugin staging target, not ALL
     # unrelated SDK tools or samples.
-    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'incredible_hulk_stage_dlls', '--parallel') $Source
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--target', 'incredible_hulk_stage_dlls', '--parallel', '4') $Source
   } else {
-    Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel') $Source
+    Invoke-Checked 'cmake' @('--build', $BuildDir, '--parallel', '4') $Source
   }
   $exe = Join-Path $BuildDir 'incredible_hulk.exe'
   if (-not (Test-Path $exe)) { throw "Build exited without producing $exe" }
