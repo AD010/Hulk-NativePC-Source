@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 
-from stage_hulk_private_eor_pack import verify_final_release, valid_portable_game_data_name
+from stage_hulk_private_eor_pack import USA_INDEX_ARCHIVE_PATHS, valid_portable_game_data_name
 
 USA_XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
 USA_INDEX_SHA256 = "ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d"
@@ -25,66 +25,105 @@ def portable_data_root(name: str) -> str | None:
 def verify_source_package_without_runtime_xex(
     archive_path: Path, source_sha: str, source_tree: str, embedded_sync: bool
 ) -> str | None:
-    """Verify the complete old package while removing only the pinned USA XEX.
+    """Authenticate only the USA data tree needed for recovery.
 
-    Previous private packages carried build-only default.xex under either
-    game/ or the earlier assets/ root. Its exact bytes are authenticated here,
-    then the verifier is run against an identical
-    temporary ZIP with that one build-only file removed from both the entries
-    and manifest. No other path or fingerprint check is relaxed.
+    Old runtime executables/configurations are irrelevant to data recovery and
+    can legitimately predate current runtime acceptance rules. The archive
+    itself is authenticated by the private release asset SHA-256; every
+    extracted game-data member is independently checked against its embedded
+    build manifest and the pinned USA INDEX. No runtime file is extracted.
     """
+    if (not isinstance(source_sha, str) or len(source_sha) != 40
+            or any(c not in "0123456789abcdef" for c in source_sha)
+            or not isinstance(source_tree, str) or len(source_tree) != 40
+            or any(c not in "0123456789abcdef" for c in source_tree)
+            or type(embedded_sync) is not bool):
+        raise ValueError("Invalid prior NativePC source provenance")
     with zipfile.ZipFile(archive_path) as source:
-        xex_entries = [
-            info for info in source.infolist()
-            if portable_data_root(info.filename) is not None
-            and PurePosixPath(info.filename).suffix.casefold() == ".xex"
-        ]
-        if not xex_entries:
-            verify_final_release(
-                archive_path, source_sha, source_tree,
-                embedded_guest_sync=embedded_sync, allow_legacy_runtime=True,
-            )
-            return None
-        if len(xex_entries) != 1 or PurePosixPath(xex_entries[0].filename).name.casefold() != "default.xex":
-            raise ValueError("Prior NativePC source ZIP contains an unexpected extra XEX")
-        xex_info = xex_entries[0]
-        if xex_info.is_dir() or xex_info.file_size == 0:
-            raise ValueError("Prior USA XEX source entry is empty or not a regular file")
-        xex_digest = hashlib.sha256()
-        with source.open(xex_info) as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                xex_digest.update(block)
-        actual_xex_sha = xex_digest.hexdigest()
-        manifest = json.loads(source.read("build_manifest.json"))
+        names = [info.filename for info in source.infolist()]
+        if len(names) != len({name.casefold() for name in names}):
+            raise ValueError("Prior NativePC source ZIP has duplicate case-insensitive paths")
+        try:
+            manifest = json.loads(source.read("build_manifest.json"))
+        except (KeyError, json.JSONDecodeError) as exc:
+            raise ValueError("Private source ZIP has no valid provenance manifest") from exc
+        if (not isinstance(manifest, dict)
+                or manifest.get("source_commit") != source_sha
+                or manifest.get("source_tree") != source_tree
+                or manifest.get("embedded_guest_sync", False) is not embedded_sync):
+            raise ValueError("Prior NativePC source ZIP provenance mismatch")
         fingerprints = manifest.get("files_sha256")
-        if (actual_xex_sha != USA_XEX_SHA256
-                or not isinstance(fingerprints, dict)
-                or fingerprints.get(xex_info.filename) != USA_XEX_SHA256):
-            raise ValueError("Prior default.xex does not match the pinned USA build-only XEX")
+        if not isinstance(fingerprints, dict):
+            raise ValueError("Prior NativePC source ZIP has no file fingerprint inventory")
 
-        fingerprints = dict(fingerprints)
-        del fingerprints[xex_info.filename]
-        manifest = dict(manifest)
-        manifest["files_sha256"] = fingerprints
-        with tempfile.TemporaryDirectory(prefix="hulk-verified-source-") as temp_dir:
-            sanitized = Path(temp_dir) / "source-without-xex.zip"
-            with zipfile.ZipFile(sanitized, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as target:
-                for info in source.infolist():
-                    if info.filename == xex_info.filename:
-                        continue
-                    if info.filename == "build_manifest.json":
-                        target.writestr(
-                            info.filename,
-                            (json.dumps(manifest, indent=2, sort_keys=True)).encode("utf-8"),
-                        )
-                        continue
-                    with source.open(info) as src, target.open(info, "w") as dst:
-                        shutil.copyfileobj(src, dst, length=1024 * 1024)
-            verify_final_release(
-                sanitized, source_sha, source_tree,
-                embedded_guest_sync=embedded_sync, allow_legacy_runtime=True,
-            )
-        return xex_info.filename
+        data_infos = []
+        roots = set()
+        xex_infos = []
+        for info in source.infolist():
+            root = portable_data_root(info.filename)
+            if root is None:
+                continue
+            roots.add(root.casefold())
+            if info.is_dir() or info.file_size <= 0:
+                raise ValueError("Unsafe or empty entry in authenticated USA data tree")
+            relative = PurePosixPath(info.filename).relative_to(root)
+            if not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+                raise ValueError("Unsafe relative USA game-data path")
+            suffix = relative.suffix.casefold()
+            if suffix in {".xbe", ".iso", ".xiso"}:
+                raise ValueError("Prior NativePC source ZIP contains an unexpected Xbox image")
+            if suffix == ".xex":
+                if relative.name.casefold() != "default.xex":
+                    raise ValueError("Prior NativePC source ZIP contains an unexpected extra XEX")
+                xex_infos.append((info, root))
+            else:
+                if not valid_portable_game_data_name(info.filename):
+                    raise ValueError("Unsafe or forbidden USA game-data path")
+                data_infos.append((info, root, relative))
+
+        if len(roots) != 1:
+            raise ValueError("Prior NativePC source ZIP must contain exactly one USA data root")
+        if len(xex_infos) > 1:
+            raise ValueError("Prior NativePC source ZIP contains multiple default.xex entries")
+
+        actual_data_names = {info.filename for info, _, _ in data_infos}
+        manifest_data_names = {
+            name for name in fingerprints
+            if isinstance(name, str) and portable_data_root(name) is not None
+            and PurePosixPath(name).suffix.casefold() != ".xex"
+        }
+        if actual_data_names != manifest_data_names:
+            raise ValueError("Prior NativePC data tree and manifest inventory differ")
+
+        usa_index_verified = False
+        for info, root, relative in data_infos:
+            digest = hashlib.sha256()
+            with source.open(info) as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            actual = digest.hexdigest()
+            if fingerprints.get(info.filename) != actual:
+                raise ValueError("Prior USA data fingerprint mismatch: " + info.filename)
+            canonical = "game/" + relative.as_posix()
+            if (canonical.casefold() in USA_INDEX_ARCHIVE_PATHS
+                    and actual == USA_INDEX_SHA256):
+                usa_index_verified = True
+        if not data_infos or not usa_index_verified:
+            raise ValueError("Prior source ZIP has no authenticated pinned USA INDEX.IND")
+
+        verified_xex_name = None
+        if xex_infos:
+            info, _ = xex_infos[0]
+            digest = hashlib.sha256()
+            with source.open(info) as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            actual_xex_sha = digest.hexdigest()
+            if (actual_xex_sha != USA_XEX_SHA256
+                    or fingerprints.get(info.filename) != USA_XEX_SHA256):
+                raise ValueError("Prior default.xex does not match the pinned USA build-only XEX")
+            verified_xex_name = info.filename
+        return verified_xex_name
 
 
 def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> int:
