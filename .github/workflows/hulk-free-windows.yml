@@ -378,24 +378,57 @@ jobs:
               [pscustomobject]@{ Id=[long]$fields[0]; Name=$fields[1]; Size=[long]$fields[2]; CreatedAt=$fields[3]; Digest=$fields[4] }
             }
           }
-          $candidate = $assets | Where-Object {
-            $_.Name -match '^Hulk-NativePC-Vulkan-PresentFix-[0-9a-f]{12}\.zip$' -and
-            $_.Digest -match '^sha256:[0-9a-f]{64}$' -and $_.Size -gt 0 -and $_.Size -lt 1000000000
-          } | Sort-Object CreatedAt -Descending | Select-Object -First 1
-          if (-not $candidate) { throw 'No SHA-256 authenticated private NativePC ZIP is available as the USA assets source.' }
+          $sourcePatterns = @(
+            '^Hulk-NativePC-XEXRecomp-Runtime-[0-9a-f]{12}\.zip$',
+            '^Hulk-NativePC-Standalone-Candidate-[0-9a-f]{12}\.zip$',
+            '^Hulk-NativePC-Vulkan-PresentFix-[0-9a-f]{12}\.zip$',
+            '^Hulk-NativePC-Vulkan\.zip$'
+          )
+          $candidates = @(
+            foreach ($pattern in $sourcePatterns) {
+              $assets | Where-Object {
+                $_.Name -match $pattern -and
+                $_.Digest -match '^sha256:[0-9a-f]{64}$' -and $_.Size -gt 0 -and $_.Size -lt 1000000000
+              } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+            }
+          ) | Sort-Object CreatedAt -Descending
+          if ($candidates.Count -eq 0) { throw 'No SHA-256 authenticated private NativePC ZIP is available as the USA assets source.' }
           $archive = Join-Path $env:RUNNER_TEMP 'hulk-verified-usa-source.zip'
-          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'; 'X-GitHub-Api-Version'='2022-11-28' }
-          Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.Id)" -Headers $headers -OutFile $archive -ErrorAction Stop
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $length = (Get-Item -LiteralPath $archive).Length
-          if ($actual -cne $candidate.Digest.Substring(7) -or $length -ne $candidate.Size) {
-            throw 'Downloaded private USA source ZIP failed the release API SHA-256/size check.'
-          }
           $assetsRoot = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-verified-usa-assets'
-          if (Test-Path -LiteralPath $assetsRoot) { Remove-Item -LiteralPath $assetsRoot -Recurse -Force }
-          python ci/extract_verified_hulk_game_data.py --archive $archive --output $assetsRoot --expected-sha256 $actual
-          if ($LASTEXITCODE -ne 0) { throw 'Private USA assets could not be authenticated and extracted.' }
-          Write-Host "[HULK/PRIVATE-ASSETS] Recovered and verified $((Get-ChildItem -LiteralPath $assetsRoot -File -Recurse).Count) USA game-data files."
+          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'; 'X-GitHub-Api-Version'='2022-11-28' }
+          $verifiedSource = $false
+          $lastFailure = 'No candidate completed validation.'
+          foreach ($candidate in $candidates) {
+            try {
+              Write-Host "[HULK/PRIVATE-ASSETS] Checking authenticated source candidate $($candidate.Name)."
+              Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.Id)" -Headers $headers -OutFile $archive -ErrorAction Stop
+              $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+              $length = (Get-Item -LiteralPath $archive).Length
+              if ($actual -cne $candidate.Digest.Substring(7) -or $length -ne $candidate.Size) {
+                throw 'Downloaded private USA source ZIP failed the release API SHA-256/size check.'
+              }
+              if (Test-Path -LiteralPath $assetsRoot) { Remove-Item -LiteralPath $assetsRoot -Recurse -Force }
+              python ci/extract_verified_hulk_game_data.py --archive $archive --output $assetsRoot --expected-sha256 $actual
+              $extractExit = $LASTEXITCODE
+              if ($extractExit -ne 0) { throw "The authenticated package failed full USA data/provenance validation (exit $extractExit)." }
+              $gameFileCount = @(Get-ChildItem -LiteralPath $assetsRoot -File -Recurse).Count
+              if ($gameFileCount -le 0) { throw 'The authenticated package yielded an empty USA game-data tree.' }
+              $verifiedSource = $true
+              Write-Host "[HULK/PRIVATE-ASSETS] Recovered and verified $gameFileCount USA game-data files from $($candidate.Name)."
+              break
+            } catch {
+              $lastFailure = "$($candidate.Name): $($_.Exception.Message)"
+              Write-Warning "[HULK/PRIVATE-ASSETS] Candidate rejected; trying the next authenticated package. $lastFailure"
+            } finally {
+              if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+              if (-not $verifiedSource -and (Test-Path -LiteralPath $assetsRoot)) {
+                Remove-Item -LiteralPath $assetsRoot -Recurse -Force
+              }
+            }
+          }
+          if (-not $verifiedSource) {
+            throw "No private NativePC package passed provenance, pinned USA XEX, and complete game-data-tree validation. Last rejection: $lastFailure"
+          }
       - name: Restore authenticated private NativePC incremental caches
         id: restore_private_cache
         continue-on-error: true

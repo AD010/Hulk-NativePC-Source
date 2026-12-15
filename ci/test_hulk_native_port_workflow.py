@@ -59,7 +59,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn('option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', cmake)
         option_block = cmake.split('option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', 1)[1].split('if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)', 1)[0]
         self.assertIn('"Allow the legacy ReXGlue executable for explicit developer QA only; never a NativePC release"', option_block)
-        self.assertRegex(option_block, r'\\bOFF\\s*\\)')
+        self.assertRegex(option_block, r'\bOFF\s*\)')
         self.assertIn('if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)', cmake)
         guard = cmake.split('# Temporary generated-code and host compatibility integration.', 1)[0]
         self.assertIn('message(FATAL_ERROR', guard)
@@ -250,6 +250,11 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("NATIVEPC-MANIFEST.json", package)
         self.assertIn("'assets/'", package)
         self.assertIn("'eor_source/'", package)
+        self.assertIn("Hulk-NativePC-XEXRecomp-Runtime", job)
+        self.assertIn("Hulk-NativePC-Standalone-Candidate", job)
+        self.assertIn("foreach ($candidate in $candidates)", job)
+        self.assertIn("trying the next authenticated package", job)
+        self.assertIn("complete game-data-tree validation", job)
         delivery = job.split("      - name: Deliver verified NativePC ZIP", 1)[1].split(
             "      - name: Save NativePC diagnostics privately on failure", 1)[0]
         self.assertIn("gh release upload hulk-ci-input-on-publish", delivery)
