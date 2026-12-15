@@ -974,7 +974,7 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
     const bool consumed=g_original_pc_storage_menu.Handle(root,row,event,true,paint,
       [](std::string_view key){
         if(key=="display_mode")return std::string(display::HostDisplayModeName(
-            rex::cvar::GetFlagByName("fullscreen"),rex::cvar::GetFlagByName("fullscreen_exclusive")));
+            rex::cvar::GetValueByName("fullscreen"),rex::cvar::GetValueByName("fullscreen_exclusive")));
         if(key=="window_size"){
           const auto w=rex::cvar::Query<int32_t>("window_width"),h=rex::cvar::Query<int32_t>("window_height");
           return w>0 && h>0?std::to_string(w)+"x"+std::to_string(h):std::string{"0x0"};
@@ -1637,7 +1637,7 @@ void DispatchOriginalPcMenu(PPCContext& ctx,uint8_t* base,PPCFunc* original,[[ma
         return g_original_pc_storage_menu.Handle(event->root,row->object,event->event,focused,
           paint,[](std::string_view key){
             if(key=="display_mode")return std::string(display::HostDisplayModeName(
-                rex::cvar::GetFlagByName("fullscreen"),rex::cvar::GetFlagByName("fullscreen_exclusive")));
+                rex::cvar::GetValueByName("fullscreen"),rex::cvar::GetValueByName("fullscreen_exclusive")));
             if(key=="window_size") {
               const auto w=rex::cvar::Query<int32_t>("window_width");
               const auto h=rex::cvar::Query<int32_t>("window_height");
