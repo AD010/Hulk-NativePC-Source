@@ -846,6 +846,7 @@ jobs:
           git -C $dir submodule update --init --recursive
           if ($LASTEXITCODE -ne 0 -or (git -C $dir rev-parse HEAD).Trim() -ne $commit) { throw 'Pinned DiligentCore source identity mismatch.' }
           "HULK_XEX_DILIGENT_SOURCE_DIR=$dir" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      # [HULK-EOR-XEX] Keep the isolated static USA runtime build on the existing incremental compiler cache.
       - name: Configure the primary direct XEXRecomp runtime
         shell: pwsh
         run: |
