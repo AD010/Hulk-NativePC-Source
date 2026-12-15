@@ -51,7 +51,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("@(& $Ninja -C $BuildDir -t targets all)", build)
         self.assertNotIn("@(& ninja -C $BuildDir -t targets all)", build)
         self.assertIn("Invoke-Checked $Ninja (@('-C', $BuildDir, '-j', '4') + $nativeObjectTargets) $Source", build)
-        self.assertIn("if ([IO.Path]::GetFileName($exe) -match '^ninja(?:[.]exe)?
+        self.assertIn("if ([IO.Path]::GetFileName($exe) -match '^ninja(?:[.]exe)?$')", build)
     def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
