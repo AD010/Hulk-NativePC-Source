@@ -153,6 +153,10 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             raise ValueError('USA game-data tree contains a symlink, special or empty file')
         relative = PurePosixPath(path.relative_to(assets_root).as_posix())
+        if relative.parts and relative.parts[0].casefold() in {'data', 'assets'}:
+            relative = PurePosixPath(*relative.parts[1:])
+        if not relative.parts:
+            raise ValueError('USA game-data file has no relative Windows Data path')
         validate_archive_path(relative.as_posix())
         name = 'Data/' + relative.as_posix()
         if name.casefold() in folded:

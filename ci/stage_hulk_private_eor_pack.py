@@ -36,13 +36,15 @@ PC_UI_SHA = 'f5a12728f15536fd4c91bf0da8af38ef80c78c2c3fdf583ef2deb9cc71c1703e'
 PC_UI_XZ_SHA = '3ea81bf2373b489c5a52a47491c263b9bef1c35646c397c7e7977488be4a456f'
 USA_INDEX_SHA256 = 'ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
 USA_INDEX_ARCHIVE_PATHS = frozenset({
+    'game/index.ind', 'game/xenon/index.ind',
+    'game/xenon/usenglish/index.ind', 'game/xenon/ukenglish/index.ind',
     'game/data/index.ind', 'game/assets/index.ind',
     'game/data/xenon/index.ind', 'game/data/xenon/usenglish/index.ind',
     'game/data/xenon/ukenglish/index.ind',
     # Canonical Windows install root used by the NativePC release.
-    'data/data/index.ind', 'data/assets/index.ind',
-    'data/data/xenon/index.ind', 'data/data/xenon/usenglish/index.ind',
-    'data/data/xenon/ukenglish/index.ind',
+    'data/index.ind', 'data/assets/index.ind',
+    'data/xenon/index.ind', 'data/xenon/usenglish/index.ind',
+    'data/xenon/ukenglish/index.ind',
     # Earlier private NativePC archives used assets/ before the unified
     # portable game/ layout. These aliases map to the same USA game paths.
     'assets/data/index.ind', 'assets/assets/index.ind',
@@ -208,7 +210,12 @@ def collect_game_files(game_root):
             source = base / filename
             if source.is_symlink() or not source.is_file():
                 raise ValueError('Non-regular file in portable game directory')
-            archive_name = 'Data/' + source.relative_to(root).as_posix()
+            relative = PurePosixPath(source.relative_to(root).as_posix())
+            if relative.parts and relative.parts[0].casefold() in {'data', 'assets'}:
+                relative = PurePosixPath(*relative.parts[1:])
+            if not relative.parts:
+                raise ValueError('Empty relative Windows Data path')
+            archive_name = 'Data/' + relative.as_posix()
             if not valid_game_archive_name(archive_name):
                 raise ValueError('Unsafe portable game path: ' + archive_name)
             folded = archive_name.casefold()
@@ -218,8 +225,10 @@ def collect_game_files(game_root):
             if source.stat().st_size <= 0:
                 raise ValueError('Empty portable game file: ' + archive_name)
             result[archive_name] = source
-    index_files = [(name, source) for name, source in result.items()
-                   if name.casefold() in USA_INDEX_ARCHIVE_PATHS]
+    index_files = [
+        (name, source) for name, source in result.items()
+        if ('game/' + name.split('/', 1)[1]).casefold() in USA_INDEX_ARCHIVE_PATHS
+    ]
     if not any(sha256_file(source) == USA_INDEX_SHA256 for _, source in index_files):
         raise ValueError('Portable game directory is missing the authenticated USA INDEX.IND')
     return result

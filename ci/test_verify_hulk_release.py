@@ -176,8 +176,8 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         files.update({
             bank_name: bank,
             private_pack.PC_UI_PATH: ui,
-            'Data/DATA/INDEX.IND': game_index,
-            'Data/DATA/test.arc': game_arc,
+            'Data/INDEX.IND': game_index,
+            'Data/test.arc': game_arc,
         })
         manifest = {'schema': 1, 'source_commit': source_sha,
                     'source_tree': source_tree,
@@ -277,9 +277,9 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     private_pack.verify_final_release(path, source_sha, source_tree)
             # A self-consistent manifest still cannot authorize a different USA index.
-            changed_index = {**files, 'Data/DATA/INDEX.IND': b'wrong-index'}
+            changed_index = {**files, 'Data/INDEX.IND': b'wrong-index'}
             bad_manifest = {**manifest, 'files_sha256': {
-                **manifest['files_sha256'], 'Data/DATA/INDEX.IND': digest(b'wrong-index')}}
+                **manifest['files_sha256'], 'Data/INDEX.IND': digest(b'wrong-index')}}
             changed_index['build_manifest.json'] = json.dumps(bad_manifest).encode()
             write(changed_index)
             with self.assertRaisesRegex(ValueError, 'USA INDEX.IND fingerprint'):
@@ -322,9 +322,9 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                     runtime_zip, pack_zip, source_sha, source_tree, ui_file,
                     game_root=game_root)
                 names = set(private_pack.verify_final_release(runtime_zip, source_sha, source_tree))
-            self.assertIn('Data/DATA/INDEX.IND', names)
+            self.assertIn('Data/INDEX.IND', names)
             self.assertNotIn('Data/default.xex', names)
-            self.assertIn('Data/DATA/test.arc', names)
+            self.assertIn('Data/test.arc', names)
             self.assertIn(private_pack.PC_UI_PATH, names)
             self.assertIn('build_manifest.json', names)
 
