@@ -854,7 +854,22 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private.log'
           "HULK_XEX_BUILD_DIR=$build" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           "HULK_XEX_PRIVATE_LOG=$log" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake -S xexrecomp_port -B $build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_XEX_BUILD_RUNTIME=ON "-DHULK_XEX_DILIGENT_SOURCE_DIR=$env:HULK_XEX_DILIGENT_SOURCE_DIR" '-DCMAKE_C_FLAGS=-march=x86-64-v2' '-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
+          $configure = @(
+            '-S','xexrecomp_port','-B',$build,'-G','Ninja',
+            '-DCMAKE_C_COMPILER=clang-cl','-DCMAKE_CXX_COMPILER=clang-cl',
+            '-DCMAKE_BUILD_TYPE=Release','-DHULK_XEX_BUILD_RUNTIME=ON',
+            '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+            "-DHULK_XEX_DILIGENT_SOURCE_DIR=$env:HULK_XEX_DILIGENT_SOURCE_DIR",
+            '-DCMAKE_C_FLAGS=-march=x86-64-v2','-DCMAKE_CXX_FLAGS=-march=x86-64-v2'
+          )
+          if ($env:HULK_SCCACHE_EXE -and (Test-Path -LiteralPath $env:HULK_SCCACHE_EXE -PathType Leaf)) {
+            $configure += "-DCMAKE_C_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE"
+            $configure += "-DCMAKE_CXX_COMPILER_LAUNCHER=$env:HULK_SCCACHE_EXE"
+            Write-Host '[HULK/XEXRECOMP] Restored authenticated sccache enabled for C and C++ host compilation.'
+          } else {
+            Write-Host '[HULK/XEXRECOMP] No authenticated sccache restored; using CMake/Ninja incremental build state.'
+          }
+          python xexrecomp_port/tools/build_phase.py --phase configure --log $log -- cmake @configure
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake configure or pinned SDK/profile gate failed; private log retained.' }
       - name: Compile and run direct USA 6534 ABI regressions
         shell: pwsh
