@@ -57,7 +57,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         direct = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn('option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', cmake)
-        self.assertIn('HULK_ENABLE_TRANSITIONAL_REX_RUNTIME OFF)', cmake)
+        option_block = cmake.split('option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME', 1)[1].split('if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)', 1)[0]
+        self.assertIn('"Allow the legacy ReXGlue executable for explicit developer QA only; never a NativePC release"', option_block)
+        self.assertRegex(option_block, r'\\bOFF\\s*\\)')
         self.assertIn('if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)', cmake)
         guard = cmake.split('# Temporary generated-code and host compatibility integration.', 1)[0]
         self.assertIn('message(FATAL_ERROR', guard)
