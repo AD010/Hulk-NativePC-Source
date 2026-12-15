@@ -38,8 +38,17 @@
 #include <windows.h>
 #endif
 
+// The EoR Windows NativePC target is a keyboard/mouse PC build, not a
+// console-controller-first build. Own input slot zero by default so original
+// UI prompts resolve to PC key art from the first frame. Other targets retain
+// the historical opt-in behavior.
+#if defined(_WIN32) && defined(HULK_EOR_ONLY)
+REXCVAR_DEFINE_BOOL(hulk_native_mnk, true, "Hulk",
+                    "Use native Windows keyboard and Raw Input mouse for NativePC");
+#else
 REXCVAR_DEFINE_BOOL(hulk_native_mnk, false, "Hulk",
-                    "Enable keyboard and Raw Input mouse bridge (Xbox analog-stick emulation)");
+                    "Enable keyboard and Raw Input mouse bridge");
+#endif
 REXCVAR_DEFINE_BOOL(hulk_native_mnk_force, true, "Hulk",
                     "Native keyboard/mouse has priority over physical controller state");
 

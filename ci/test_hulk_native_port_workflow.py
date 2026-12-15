@@ -245,6 +245,20 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("inline bool PcMenuIsOpen() noexcept {return false;}", menu_header)
         self.assertTrue(menu_header_path.is_file())
 
+    def test_windows_eor_nativepc_owns_keyboard_mouse_and_pc_prompt_slot_by_default(self):
+        input_source = (ROOT / "native_port/src/launcher/native_input_win.cpp").read_text(encoding="utf-8")
+        native_default = (
+            '#if defined(_WIN32) && defined(HULK_EOR_ONLY)\\n'
+            'REXCVAR_DEFINE_BOOL(hulk_native_mnk, true'
+        )
+        self.assertIn(native_default, input_source)
+        self.assertIn("bool NativeInputOwnsSlotZero()", input_source)
+        self.assertIn("return NativeInputEnabled() && REXCVAR_GET(hulk_native_mnk_force);", input_source)
+        self.assertIn("PublishPcPromptInput(NativeInputOwnsSlotZero())", input_source)
+        self.assertIn("eor::ui::PublishPcPromptInput(true);", input_source)
+        self.assertIn("bool NativeInputEnabled()", input_source)
+
+
     def test_diligent_avx2_is_explicit_and_scoped(self):
         cmake = (ROOT / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
         build = (ROOT / "native_port" / "BUILD_WINDOWS.ps1").read_text(encoding="utf-8")
