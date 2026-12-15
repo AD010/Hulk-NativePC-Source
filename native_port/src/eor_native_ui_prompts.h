@@ -27,6 +27,30 @@ inline void PublishPcPromptInput(bool keyboard) noexcept {
 inline bool PcPromptInputActive() noexcept {
   return g_pc_prompt_input_active.load(std::memory_order_acquire);
 }
+// Stable defaults for the standalone XEX/Win32 host, which has no ReX
+// CVar registry. Keep these tokens identical to native_input_win.cpp; the
+// renderer uses them only when the real Windows keyboard owns input slot zero.
+inline std::string_view DefaultPcPromptBinding(std::string_view key) noexcept {
+  if(key=="hulk_bind_confirm")return "Space";
+  if(key=="hulk_bind_back")return "F";
+  if(key=="hulk_bind_primary")return "MouseLeft";
+  if(key=="hulk_bind_secondary")return "MouseRight";
+  if(key=="hulk_bind_lt")return "Shift";
+  if(key=="hulk_bind_rt")return "Ctrl";
+  if(key=="hulk_bind_lb")return "Q";
+  if(key=="hulk_bind_rb")return "R";
+  if(key=="hulk_bind_start")return "Enter";
+  if(key=="hulk_bind_select")return "Tab";
+  if(key=="hulk_bind_menu_up")return "Up";
+  if(key=="hulk_bind_menu_down")return "Down";
+  if(key=="hulk_bind_menu_left")return "Left";
+  if(key=="hulk_bind_menu_right")return "Right";
+  if(key=="hulk_bind_forward")return "W";
+  if(key=="hulk_bind_left")return "A";
+  if(key=="hulk_bind_backward")return "S";
+  if(key=="hulk_bind_right")return "D";
+  return {};
+}
 inline std::string_view PcPromptBinding(uint32_t source_hash) noexcept {
   switch(source_hash) {
     case 0x16FEB6A7u:return "hulk_bind_confirm";

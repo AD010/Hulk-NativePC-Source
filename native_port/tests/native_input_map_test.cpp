@@ -94,9 +94,9 @@ int main() {
  ApplyFrame(pending,pending_state.data());
  CHECK(be(pending_state,4)==0x1000);
  // All short navigation/back/tab-switch taps use the existing guest ABI.
- constexpr std::array<std::pair<uint32_t,uint32_t>,8> menu_taps{{
+ constexpr std::array<std::pair<uint32_t,uint32_t>,9> menu_taps{{
    {Up,0x0001u},{Down,0x0002u},{Left,0x0004u},{Right,0x0008u},
-   {E,0x2000u},{MouseRight,0x2000u},{Q,0x0100u},{R,0x0200u}}};
+   {E,0x2000u},{F,0x2000u},{MouseRight,0x8000u},{Q,0x0100u},{R,0x0200u}}};
  for(const auto& [key,mask]:menu_taps) {
    presses.Queue(key);
    pending.keys=presses.Take();
@@ -160,7 +160,7 @@ int main() {
  f.keys=A|S|Left|Down|MouseRight|Tab;
  f.mouse_dx=-10000; f.mouse_dy=10000;
  ApplyFrame(f,s.data());
- CHECK(be(s,4)==static_cast<int16_t>(0x2026));
+ CHECK(be(s,4)==static_cast<int16_t>(0x8026));
  CHECK(be(s,8)<0 && be(s,10)<0 && be(s,12)==-32767 && be(s,14)==-32767);
  // Even a one-count mouse delta must clear the XInput right-stick deadzone.
  Frame tiny{}; tiny.mouse_dx=1; tiny.sensitivity=0.1f;

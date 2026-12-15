@@ -487,4 +487,21 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
     endif()
     add_test(NAME hulk_xex_native_input_map_test COMMAND hulk_xex_native_input_map_test)
     add_dependencies(hulk_xex_abi_tests hulk_xex_native_input_map_test)
+
+    # Compile the actual original-UI prompt resolver and PC/QTE key assets
+    # with the direct Windows host before producing a runtime package.
+    add_executable(hulk_xex_native_ui_prompt_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_ui_prompts_test.cpp")
+    set_target_properties(hulk_xex_native_ui_prompt_test PROPERTIES
+        CXX_STANDARD 23
+        CXX_STANDARD_REQUIRED ON)
+    target_include_directories(hulk_xex_native_ui_prompt_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+    if(MSVC)
+        target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME hulk_xex_native_ui_prompt_test COMMAND hulk_xex_native_ui_prompt_test)
+    add_dependencies(hulk_xex_abi_tests hulk_xex_native_ui_prompt_test)
 endif()

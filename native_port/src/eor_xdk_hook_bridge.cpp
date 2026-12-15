@@ -5899,8 +5899,14 @@ struct AutomaticEorOwner {
           "hulk_bind_secondary","hulk_bind_lt","hulk_bind_rt","hulk_bind_lb",
           "hulk_bind_rb","hulk_bind_start","hulk_bind_select","hulk_bind_menu_up",
           "hulk_bind_menu_down","hulk_bind_menu_left","hulk_bind_menu_right",
-          "hulk_bind_forward","hulk_bind_left","hulk_bind_backward","hulk_bind_right"})
+          "hulk_bind_forward","hulk_bind_left","hulk_bind_backward","hulk_bind_right"}) {
+#if defined(HULK_XEX_RUNTIME)
+        const auto value=ui::DefaultPcPromptBinding(key);
+        if(!value.empty())pc_bindings.emplace(key,std::string(value));
+#else
         pc_bindings.emplace(key,rex::cvar::Query<std::string>(key));
+#endif
+      }
     }
     // Native AF is a real Vulkan sampler option, not an SDK/Xenos override.
     const auto native_af=rex::cvar::Query<int32_t>("hulk_world_anisotropy");

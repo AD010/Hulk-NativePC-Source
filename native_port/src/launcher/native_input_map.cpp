@@ -70,10 +70,10 @@ void EncodeLegacyXboxState(const NativeActionState& f,uint8_t state[16]) noexcep
   if (pressed(MouseMiddle)) buttons |= 0x0080; // Right stick click
   if (pressed(Q)) buttons |= 0x0100; // LB
   if (pressed(R)) buttons |= 0x0200; // RB
-  if (pressed(Space)) buttons |= 0x1000; // A
-  if (pressed(E) || pressed(MouseRight)) buttons |= 0x2000; // B
-  if (pressed(MouseLeft)) buttons |= 0x4000; // X
-  if (pressed(F)) buttons |= 0x8000; // Y
+  if (pressed(Space)) buttons |= 0x1000; // A / confirm
+  if (pressed(E) || pressed(F)) buttons |= 0x2000; // B / alternate and configured back
+  if (pressed(MouseLeft)) buttons |= 0x4000; // X / primary
+  if (pressed(MouseRight)) buttons |= 0x8000; // Y / secondary
   StoreBE16(state, 4, buttons);
   state[6] = pressed(Shift) ? 255 : 0;
   state[7] = pressed(Ctrl) ? 255 : 0;

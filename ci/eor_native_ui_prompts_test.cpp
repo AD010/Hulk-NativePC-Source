@@ -19,6 +19,25 @@ int main(){
   Check(PcPromptBinding(0x9E32DFE1u)=="hulk_bind_menu_down");
   Check(PcPromptBinding(0x6E62BB29u)=="hulk_bind_menu_left");
   Check(PcPromptBinding(0xEBDDBBC2u)=="hulk_bind_menu_right");
+  Check(DefaultPcPromptBinding("hulk_bind_confirm")=="Space");
+  Check(DefaultPcPromptBinding("hulk_bind_back")=="F");
+  Check(DefaultPcPromptBinding("hulk_bind_primary")=="MouseLeft");
+  Check(DefaultPcPromptBinding("hulk_bind_secondary")=="MouseRight");
+  Check(DefaultPcPromptBinding("hulk_bind_lt")=="Shift");
+  Check(DefaultPcPromptBinding("hulk_bind_rt")=="Ctrl");
+  Check(DefaultPcPromptBinding("hulk_bind_lb")=="Q");
+  Check(DefaultPcPromptBinding("hulk_bind_rb")=="R");
+  Check(DefaultPcPromptBinding("hulk_bind_start")=="Enter");
+  Check(DefaultPcPromptBinding("hulk_bind_select")=="Tab");
+  Check(DefaultPcPromptBinding("hulk_bind_menu_up")=="Up");
+  Check(DefaultPcPromptBinding("hulk_bind_menu_down")=="Down");
+  Check(DefaultPcPromptBinding("hulk_bind_menu_left")=="Left");
+  Check(DefaultPcPromptBinding("hulk_bind_menu_right")=="Right");
+  Check(DefaultPcPromptBinding("hulk_bind_forward")=="W");
+  Check(DefaultPcPromptBinding("hulk_bind_left")=="A");
+  Check(DefaultPcPromptBinding("hulk_bind_backward")=="S");
+  Check(DefaultPcPromptBinding("hulk_bind_right")=="D");
+  Check(DefaultPcPromptBinding("hulk_bind_unknown").empty());
   Check(PcPromptBinding(0).empty());
   Check(PcPromptBinding(kDirectionalPromptHash).empty()); // composite is not a single key
   // Resource ownership, not the viewport's camera classification, proves

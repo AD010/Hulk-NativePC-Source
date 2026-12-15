@@ -134,6 +134,24 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("PAGE_NOACCESS", memory_test)
         self.assertIn("PlanXexPhysicalGuestAddress(0x3000u,16u)", memory_test)
 
+    def test_direct_native_input_publishes_pc_prompt_mode_and_uses_native_defaults(self):
+        source = (ROOT / "xexrecomp_port/src/common/hulk_native_input.cpp").read_text()
+        initialize = source.split("bool Initialize(HWND hwnd)", 1)[1].split(
+            "void Shutdown()", 1)[0]
+        shutdown = source.split("void Shutdown()", 1)[1].split(
+            "void ApplyPad(", 1)[0]
+        self.assertIn('#include "eor_native_ui_prompts.h"', source)
+        self.assertIn("PublishPcPromptInput(true)", initialize)
+        self.assertIn("PublishPcPromptInput(false)", shutdown)
+        hook = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        self.assertIn("#if defined(HULK_XEX_RUNTIME)", hook)
+        self.assertIn("const auto value=ui::DefaultPcPromptBinding(key);", hook)
+        self.assertIn("pc_bindings.emplace(key,std::string(value));", hook)
+        prompts = (ROOT / "native_port/src/eor_native_ui_prompts.h").read_text()
+        for name, value in (("confirm", "Space"), ("back", "F"),
+                            ("primary", "MouseLeft"), ("secondary", "MouseRight")):
+            self.assertIn(f'key=="hulk_bind_{name}")return "{value}"', prompts)
+
     def test_register_view_test_covers_all_consumed_nonvolatile_gprs(self):
         source = (ROOT / "ci/eor_xex_guest_runtime_api_test.cpp").read_text()
         for register in ("r1", "r3", "r4", "r5", "r6", "r7", "r8",

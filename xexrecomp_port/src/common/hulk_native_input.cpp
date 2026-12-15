@@ -9,6 +9,7 @@
 #include "hulk_native_input.h"
 #include "core/log.h"
 #include "launcher/native_input_map.h"
+#include "eor_native_ui_prompts.h"
 
 #include <algorithm>
 #include <atomic>
@@ -110,6 +111,7 @@ int16_t ReadBE16(const uint8_t* bytes) noexcept {
 
 bool Initialize(HWND hwnd) noexcept {
     if(!hwnd||!IsWindow(hwnd))return false;
+    hulk::eor::ui::PublishPcPromptInput(true);
     RAWINPUTDEVICE device{};
     device.usUsagePage=0x01; // Generic Desktop Controls
     device.usUsage=0x02;     // Mouse
@@ -191,6 +193,7 @@ bool HandleMessage(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam) noexcept 
 
 void Shutdown() noexcept {
     ReleaseMouse();
+    hulk::eor::ui::PublishPcPromptInput(false);
     if(g_registered) {
         RAWINPUTDEVICE device{};
         device.usUsagePage=0x01;
