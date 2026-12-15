@@ -50,9 +50,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("xbox_nativepc", text)
         self.assertNotIn("HulkXexNative.exe", text)
         self.assertNotIn("Hulk NativePC - standalone USA XEXRecomp", text)
-        self.assertNotIn("\\n  build:", text)
+        self.assertNotIn("\n  build:", text)
         self.assertIn("github.event_name == 'push'", text)
-        native = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        native = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", native)
         self.assertIn("native_port/out/HULK_NATIVE_PC_TEST", native)
         self.assertIn("incredible_hulk.exe", native)
@@ -361,8 +361,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", text)
         self.assertNotIn("xbox_nativepc", text)
         self.assertNotIn("HulkXexNative.exe", text)
-        self.assertNotIn("\\n  build:", text)
-        native = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertNotIn("\n  build:", text)
+        native = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("github.event_name == 'push'", native)
         self.assertIn("inputs.target == 'native_port'", native)
         self.assertIn("hulk-native-port-windows", text)
