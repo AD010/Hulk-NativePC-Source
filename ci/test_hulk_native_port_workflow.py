@@ -320,7 +320,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         # Other release candidates must remain manual-only.
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", text)
         xex_job = text.split("  build:", 1)[1].split("\n  pc2008_asi:", 1)[0]
-        self.assertNotIn("github.event_name == 'push'", xex_job)
+        # The expensive direct XEXRecomp job is push-eligible only for an
+        # explicitly tagged host/runtime change. Ordinary NativePC pushes
+        # must never start that four-hour XEX/codegen/pixel pipeline.
+        self.assertIn("github.event_name == 'push'", xex_job)
+        self.assertIn("contains(github.event.head_commit.message, '[HULK-EOR-XEX]')", xex_job)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'xbox_nativepc'", xex_job)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
 
