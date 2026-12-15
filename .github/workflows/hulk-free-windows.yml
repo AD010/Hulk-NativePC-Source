@@ -1,5 +1,23 @@
 name: Hulk - NativePC Windows Build
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/hulk-free-windows.yml'
+      - 'ci/eor_native_prefix_queue_test.cpp'
+      - 'ci/eor_native_guest_signal_service_test.cpp'
+      - 'ci/eor_runtime_pixel_image_test.cpp'
+      - 'ci/test_hulk_xex_context_bridge.py'
+      - 'ci/test_hulk_rectlist_gpu_preflight.py'
+      - 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
+      - 'native_port/src/eor_diligent_*'
+      - 'native_port/src/eor_runtime_pixel_image.*'
+      - 'native_port/src/eor_native_frame_executor.*'
+      - 'native_port/src/eor_xdk_*'
+      - 'native_port/src/eor_usa_material_textures.*'
+      - 'ci/build_hulk_nativepc_direct.ps1'
+      - 'xexrecomp_port/CMakePresets.json'
   workflow_dispatch:
     inputs:
       target:
@@ -21,13 +39,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'native_port' && 'hulk-native-port-windows' || 'hulk-pc2008-asi-windows' }}
+  group: ${{ (github.event_name == 'push' || inputs.target == 'native_port') && 'hulk-native-port-windows' || 'hulk-pc2008-asi-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: false
 jobs:
   native_port:
     name: Hulk NativePC - existing EoR Vulkan application
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'native_port'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.target == 'native_port')
     runs-on: windows-2022
     timeout-minutes: 330
     env:
