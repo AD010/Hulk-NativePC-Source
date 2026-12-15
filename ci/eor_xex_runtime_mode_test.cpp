@@ -5,6 +5,23 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <memory>
+#include <type_traits>
+
+namespace {
+template<class Capture>
+int32_t RunCapture(Capture&& capture) {
+    using Function = std::remove_reference_t<Capture>;
+    struct Context { Function* function; };
+    Context context{std::addressof(capture)};
+    const auto invoke=[](void* opaque)->int32_t {
+        auto* state=static_cast<Context*>(opaque);
+        return (*state->function)();
+    };
+    return hulk::eor::xdk::xex_runtime::RunDirectEorSourceCapture(
+        invoke,&context);
+}
+}
 
 int main() {
     using namespace hulk::eor::xdk::xex_runtime;
@@ -35,27 +52,27 @@ int main() {
     // before guest Boot. A rejected per-call dispatch must restore that
     // installed mode instead of silently disabling the renderer.
     ActivateDirectEor();
-    const auto unhandled_while_installed=RunDirectEorSourceCapture([] {
+    const auto unhandled_while_installed=RunCapture([] {
         assert(GetMode()==kDirectEorMode);
         return 1;
     });
     assert(unhandled_while_installed==1 && GetMode()==kDirectEorMode);
 
     DeactivateDirectEor();
-    const auto unhandled=RunDirectEorSourceCapture([] {
+    const auto unhandled=RunCapture([] {
         assert(DirectEorSourceCallsActive() && NativeEorReplayActive());
         return 1; // HULK_XEX_BRIDGE_UNHANDLED
     });
     assert(unhandled==1 && GetMode()==0);
 
     SetMode(kCaptureSourceCalls);
-    const auto rejected=RunDirectEorSourceCapture([] {
+    const auto rejected=RunCapture([] {
         assert(GetMode()==kDirectEorMode);
         return -3; // capture exception
     });
     assert(rejected==-3 && GetMode()==kCaptureSourceCalls);
 
-    const auto accepted=RunDirectEorSourceCapture([] {
+    const auto accepted=RunCapture([] {
         assert(GetMode()==kDirectEorMode);
         return 0;
     });
@@ -64,21 +81,21 @@ int main() {
     // A thrown source capture must restore the exact pre-call mode without
     // releasing the ownership mutex between activation and rollback.
     SetMode(kCaptureSourceCalls);
-    const auto thrown_partial=RunDirectEorSourceCapture([]() -> int32_t {
+    const auto thrown_partial=RunCapture([]() -> int32_t {
         assert(GetMode()==kDirectEorMode);
         throw 7;
     });
     assert(thrown_partial==-3 && GetMode()==kCaptureSourceCalls);
 
     DeactivateDirectEor();
-    const auto thrown_disabled=RunDirectEorSourceCapture([]() -> int32_t {
+    const auto thrown_disabled=RunCapture([]() -> int32_t {
         assert(GetMode()==kDirectEorMode);
         throw 9;
     });
     assert(thrown_disabled==-3 && GetMode()==0);
 
     ActivateDirectEor();
-    const auto thrown_installed=RunDirectEorSourceCapture([]() -> int32_t {
+    const auto thrown_installed=RunCapture([]() -> int32_t {
         assert(GetMode()==kDirectEorMode);
         throw 11;
     });
@@ -95,7 +112,7 @@ int main() {
     std::atomic<int> first_result{-99};
     std::atomic<int> second_result{-99};
     std::thread first_thread([&] {
-        first_result.store(RunDirectEorSourceCapture([&] {
+        first_result.store(RunCapture([&] {
             first_inside.store(true,std::memory_order_release);
             first_entered.store(true,std::memory_order_release);
             while(!release_first.load(std::memory_order_acquire))
@@ -108,7 +125,7 @@ int main() {
     while(!first_entered.load(std::memory_order_acquire))
         std::this_thread::yield();
     std::thread second_thread([&] {
-        second_result.store(RunDirectEorSourceCapture([&] {
+        second_result.store(RunCapture([&] {
             assert(!first_inside.load(std::memory_order_acquire));
             assert(first_finished.load(std::memory_order_acquire));
             second_entered.store(true,std::memory_order_release);

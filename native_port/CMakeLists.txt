@@ -118,6 +118,7 @@ set(INCREDIBLEHULK_SOURCES
 # link dependencies are inherited by these translation units.
 add_library(hulk_native_core STATIC
     src/eor_guest_memory.cpp
+    src/eor_xex_runtime_mode.cpp
     src/launcher/native_input_map.cpp
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
@@ -133,6 +134,14 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_format.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+# Keep exception handling out of the header consumed by generated PPC units.
+if(MSVC)
+    set_source_files_properties(src/eor_xex_runtime_mode.cpp
+        PROPERTIES COMPILE_OPTIONS "/EHsc")
+else()
+    set_source_files_properties(src/eor_xex_runtime_mode.cpp
+        PROPERTIES COMPILE_OPTIONS "-fexceptions")
+endif()
 if(WIN32)
     # An actual Windows x64 audio device backend, isolated from guest PPC.
     # Its PCM input must come from a verified decoded original sound bank.
@@ -386,6 +395,13 @@ if(HULK_NATIVE_CORE_ONLY)
         if(_test STREQUAL "eor_native_startup_test")
             target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
             target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
+        endif()
+        if(_test STREQUAL "eor_xex_runtime_mode_test")
+            if(MSVC)
+                target_compile_options(${_test} PRIVATE /EHsc)
+            else()
+                target_compile_options(${_test} PRIVATE -fexceptions)
+            endif()
         endif()
         if(_test STREQUAL "eor_live_dsp_stream_test" OR
            _test STREQUAL "eor_xex_runtime_mode_test")

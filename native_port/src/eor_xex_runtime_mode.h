@@ -46,31 +46,10 @@ inline void DeactivateDirectEor() noexcept {
     SetMode(0);
 }
 
-// Activate the direct route only for the duration of a candidate source
-// capture. Unsupported or failed calls must not silently take ownership of
-// the whole renderer; restore the exact prior mode, not just an active bit.
-template<class Capture>
-int32_t RunDirectEorSourceCapture(Capture&& capture) noexcept {
-    try {
-        // Keep the lock held while rolling back an exception. Releasing it
-        // before restoring the prior mode would let a concurrent guest call
-        // observe a failed capture's temporary renderer ownership.
-        std::lock_guard<std::recursive_mutex> lock(g_mode_mutex);
-        const uint32_t previous=GetMode();
-        ActivateDirectEor();
-        try {
-            const int32_t result=capture();
-            if(result!=HULK_XEX_BRIDGE_OK)SetMode(previous);
-            return result;
-        } catch(...) {
-            SetMode(previous);
-            return HULK_XEX_BRIDGE_EXCEPTION;
-        }
-    } catch(...) {
-        // Failure to acquire the host ownership lock cannot have changed
-        // the active renderer mode.
-        return HULK_XEX_BRIDGE_EXCEPTION;
-    }
-}
+// The exception boundary is out-of-line so generated PPC translation units
+// can include this header without enabling C++ exceptions.
+using SourceCaptureCallback = int32_t (*)(void*);
+int32_t RunDirectEorSourceCapture(SourceCaptureCallback capture,
+                                  void* context) noexcept;
 
 } // namespace hulk::eor::xdk::xex_runtime

@@ -4,6 +4,20 @@
 
 #include <cstdint>
 
+namespace {
+struct XexSourceCallContext {
+    const HulkXexGuestCallV1* guest_call;
+};
+int32_t CaptureXexSourceCall(void* opaque) {
+    const auto* context=static_cast<const XexSourceCallContext*>(opaque);
+    const auto* call=context ? context->guest_call : nullptr;
+    if(!call)return HULK_XEX_BRIDGE_INVALID_ARGUMENT;
+    return hulk::eor::xdk::CaptureOriginalXexSourceCall(
+        call->guest_function,call->registers,
+        static_cast<uint8_t*>(call->guest_memory_base));
+}
+}
+
 extern "C" int32_t HulkNativeCaptureXexSourceCall(
     void* host_user,const HulkXexGuestCallV1* guest_call) noexcept {
     (void)host_user;
@@ -17,11 +31,9 @@ extern "C" int32_t HulkNativeCaptureXexSourceCall(
     // CaptureEnabled() consults DirectEorSourceCallsActive(), so activate
     // for the duration of this candidate call. An unhandled/rejected guest
     // function rolls the mode back instead of stealing renderer ownership.
-    return hulk::eor::xdk::xex_runtime::RunDirectEorSourceCapture([&] {
-        return hulk::eor::xdk::CaptureOriginalXexSourceCall(
-            guest_call->guest_function,guest_call->registers,
-            static_cast<uint8_t*>(guest_call->guest_memory_base));
-    });
+    XexSourceCallContext context{guest_call};
+    return hulk::eor::xdk::xex_runtime::RunDirectEorSourceCapture(
+        &CaptureXexSourceCall,&context);
 }
 
 extern "C" int32_t HulkNativeBuildXexHostServicesV1(

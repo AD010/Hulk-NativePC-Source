@@ -253,6 +253,17 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         self.assertIn('PROPERTIES COMPILE_OPTIONS "/EHsc")', source_policy)
         self.assertNotIn("target_compile_options(${target}_code PRIVATE /EHsc)", cmake)
 
+        # The generated PPC target may include the mode header with exceptions
+        # disabled. Keep try/catch only in the separately compiled host TU.
+        root = Path(__file__).resolve().parents[2]
+        mode_header = (root / "native_port" / "src" / "eor_xex_runtime_mode.h").read_text(encoding="utf-8")
+        mode_source = (root / "native_port" / "src" / "eor_xex_runtime_mode.cpp").read_text(encoding="utf-8")
+        self.assertIn("SourceCaptureCallback", mode_header)
+        self.assertNotIn("try {", mode_header)
+        self.assertIn("catch(...)", mode_source)
+        native_cmake = (root / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("src/eor_xex_runtime_mode.cpp", native_cmake)
+
 
 if __name__ == "__main__":
     unittest.main()
