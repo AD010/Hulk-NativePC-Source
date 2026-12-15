@@ -389,8 +389,10 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     endif()
     set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
-    set(HULK_NATIVE_AVX2 ON CACHE BOOL
-        "Use AVX2 only for the Diligent Vulkan graphics engine" FORCE)
+    # Release NativePC must run on x64 CPUs without AVX/AVX2.
+    # Override reused CMake cache values to preserve the portable baseline.
+    set(HULK_NATIVE_AVX2 OFF CACHE BOOL
+        "Keep NativePC Vulkan on the portable x64 baseline" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
     # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine

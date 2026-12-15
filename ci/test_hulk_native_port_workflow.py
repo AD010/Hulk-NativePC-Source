@@ -339,6 +339,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("contains(github.event.head_commit.message, '[HULK-" + "EOR-XEX]')", text)
         self.assertIn("github.event_name == 'push'", text)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'", text)
+        self.assertNotIn("-Avx2", text)
+        native_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("set(HULK_NATIVE_AVX2 OFF CACHE BOOL", native_cmake)
         # The unrelated original PC ASI track remains separately selectable.
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
