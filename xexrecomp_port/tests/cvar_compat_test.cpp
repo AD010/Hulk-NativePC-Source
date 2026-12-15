@@ -9,6 +9,11 @@ REXCVAR_DEFINE_DOUBLE(test_static_double,1.5,"test","test");
 REXCVAR_DEFINE_STRING(test_static_string,"default","test","test");
 
 int main() {
+  assert(rex::cvar::ValueBase::Registry().at("test_static_bool")==&test_static_bool);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_int")==&test_static_int);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_double")==&test_static_double);
+  assert(rex::cvar::ValueBase::Registry().at("test_static_string")==&test_static_string);
+
   assert(rex::cvar::DefineFromToml("test_static_bool","true"));
   assert(rex::cvar::Query<bool>("test_static_bool"));
   assert(rex::cvar::ValueBase::Registry().at("test_static_bool")->Type()==rex::cvar::Kind::Boolean);
@@ -30,6 +35,14 @@ int main() {
   assert(rex::cvar::Query<std::string>("game_data_root")=="C:\\Hulk\\assets");
   assert(rex::cvar::SetFlagByName("game_data_root",R"(D:\Hulk)"));
   assert(rex::cvar::GetValueByName("game_data_root")==R"(D:\Hulk)");
+
+  {
+    rex::cvar::Value<int32_t> transient{"test_transient_value",11};
+    assert(rex::cvar::Query<int32_t>("test_transient_value")==11);
+    assert(rex::cvar::ValueBase::Registry().at("test_transient_value")==&transient);
+  }
+  assert(rex::cvar::ValueBase::Registry().find("test_transient_value")==
+         rex::cvar::ValueBase::Registry().end());
 
   assert(!rex::cvar::DefineFromToml("bad-array","[1,2]"));
   assert(!rex::cvar::DefineFromToml("bad-table","{ key = 1 }"));

@@ -17,13 +17,26 @@ namespace rex::cvar {
 enum class Kind : uint8_t { Boolean, Integer, Floating, String };
 class ValueBase {
  public:
-  explicit ValueBase(std::string name):name_(std::move(name)) { Registry()[name_]=this; }
-  ValueBase(const ValueBase& other):name_(other.name_) { Registry()[name_]=this; }
-  virtual ~ValueBase()=default;
+  explicit ValueBase(std::string name):name_(std::move(name)) {}
+  ValueBase(const ValueBase&)=delete;
+  ValueBase& operator=(const ValueBase&)=delete;
+  virtual ~ValueBase() { Unregister(); }
   virtual std::string ToString() const=0;
   virtual bool FromString(std::string_view)=0;
   virtual Kind Type() const noexcept=0;
   const std::string& Name() const noexcept { return name_; }
+  void Register() {
+    std::lock_guard<std::recursive_mutex> guard(Lock());
+    Registry().insert_or_assign(name_,this);
+  }
+  void Unregister() noexcept {
+    try {
+      std::lock_guard<std::recursive_mutex> guard(Lock());
+      auto& values=Registry();
+      const auto it=values.find(name_);
+      if(it!=values.end()&&it->second==this)values.erase(it);
+    } catch(...) {}
+  }
   static std::unordered_map<std::string,ValueBase*>& Registry() {
     static std::unordered_map<std::string,ValueBase*> values;
     return values;
@@ -36,8 +49,9 @@ class ValueBase {
 template<class T>
 class Value final : public ValueBase {
  public:
-  Value(const char* name,T value):ValueBase(name),value_(std::move(value)) {}
-  Value(const Value& other):ValueBase(other),value_(other.Get()) {}
+  Value(const char* name,T value):ValueBase(name),value_(std::move(value)) { Register(); }
+  Value(const Value&)=delete;
+  Value& operator=(const Value&)=delete;
   Value& range(double,double) noexcept { return *this; }
   T Get() const { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); return value_; }
   void Set(T value) { std::lock_guard<std::recursive_mutex> guard(ValueBase::Lock()); value_=std::move(value); }
@@ -124,20 +138,18 @@ inline bool DefineFromToml(std::string_view name,std::string_view raw) {
   if(raw=="true"||raw=="false") {
     if(existing!=registry.end())return existing->second->FromString(raw);
     auto value=std::make_unique<Value<bool>>(std::string(name).c_str(),raw=="true");
-    auto* ptr=value.get();
-    try {DynamicValues().emplace(std::string(name),std::move(value));}
-    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
-    return true;
+    const auto [it,inserted]=DynamicValues().emplace(std::string(name),std::move(value));
+    (void)it;
+    return inserted;
   }
   if(raw.front()=='"') {
     std::string decoded;
     if(!DecodeTomlString(raw,decoded))return false;
     if(existing!=registry.end())return existing->second->FromString(decoded);
     auto value=std::make_unique<Value<std::string>>(std::string(name).c_str(),std::move(decoded));
-    auto* ptr=value.get();
-    try {DynamicValues().emplace(std::string(name),std::move(value));}
-    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
-    return true;
+    const auto [it,inserted]=DynamicValues().emplace(std::string(name),std::move(value));
+    (void)it;
+    return inserted;
   }
   if(raw.find_first_of(".eE")!=std::string_view::npos) {
     double number=0.0;
@@ -147,20 +159,18 @@ inline bool DefineFromToml(std::string_view name,std::string_view raw) {
        !std::isfinite(number))return false;
     if(existing!=registry.end())return existing->second->FromString(raw);
     auto value=std::make_unique<Value<double>>(std::string(name).c_str(),number);
-    auto* ptr=value.get();
-    try {DynamicValues().emplace(std::string(name),std::move(value));}
-    catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
-    return true;
+    const auto [it,inserted]=DynamicValues().emplace(std::string(name),std::move(value));
+    (void)it;
+    return inserted;
   }
   int32_t number=0;
   const auto parsed=std::from_chars(raw.data(),raw.data()+raw.size(),number,10);
   if(parsed.ec!=std::errc{}||parsed.ptr!=raw.data()+raw.size())return false;
   if(existing!=registry.end())return existing->second->FromString(raw);
   auto value=std::make_unique<Value<int32_t>>(std::string(name).c_str(),number);
-  auto* ptr=value.get();
-  try {DynamicValues().emplace(std::string(name),std::move(value));}
-  catch(...) {auto it=registry.find(std::string(name));if(it!=registry.end()&&it->second==ptr)registry.erase(it);throw;}
-  return true;
+  const auto [it,inserted]=DynamicValues().emplace(std::string(name),std::move(value));
+  (void)it;
+  return inserted;
 }
 
 template<class T>
@@ -195,7 +205,7 @@ inline bool SetFlagByName(std::string_view name,bool value) {
 #define REXCVAR_DEFINE_BOOL(name,def,category,description) \
   inline ::rex::cvar::Value<bool> name{#name,(def)}
 #define REXCVAR_DEFINE_INT32(name,def,category,description) \
-  inline ::rex::cvar::Value<int32_t> name = ::rex::cvar::Value<int32_t>{#name,(def)}
+  inline ::rex::cvar::Value<int32_t> name{#name,(def)}
 #define REXCVAR_DEFINE_DOUBLE(name,def,category,description) \
   inline ::rex::cvar::Value<double> name{#name,(def)}
 #define REXCVAR_DEFINE_STRING(name,def,category,description) \
