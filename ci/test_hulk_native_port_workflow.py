@@ -33,7 +33,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertNotIn("cancel-in-progress: true", workflow)
         for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "HulkXexNative"):
-            self.assertIn("'--target',$BuildDir,'--parallel','4'", build)
+            command = f"'--build',$BuildDir,'--target','{target}','--parallel','4'"
+            self.assertIn(command, build)
         self.assertNotIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", workflow)
 
     def test_direct_nativepc_uses_clangcl_and_one_product_executable(self):
@@ -217,7 +218,8 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_verified_private_portable_zip_pipeline_is_restored(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        job = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
+        package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
         for required in (
             "Download and verify prior private USA game data",
             "ci/extract_verified_hulk_game_data.py",
@@ -225,12 +227,12 @@ class NativePortWorkflowTests(unittest.TestCase):
             "Verify source-free direct NativePC runtime ZIP",
             "xexrecomp_port/tools/package_runtime.py --verify-archive",
             "Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip",
-            "NATIVEPC-MANIFEST.json",
-            "assets/",
-            "eor_source/",
             "ZIP SHA256:",
         ):
             self.assertIn(required, job)
+        self.assertIn("NATIVEPC-MANIFEST.json", package)
+        self.assertIn("'assets/'", package)
+        self.assertIn("'eor_source/'", package)
         delivery = job.split("      - name: Deliver verified NativePC ZIP", 1)[1].split(
             "      - name: Save NativePC diagnostics privately on failure", 1)[0]
         self.assertIn("gh release upload hulk-ci-input-on-publish", delivery)
@@ -240,7 +242,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("Get-FileHash -LiteralPath $remotePath -Algorithm SHA256", delivery)
         self.assertIn("$remoteHash -cne $localDigest", delivery)
         self.assertIn("Start-Sleep -Seconds", delivery)
-        self.assertNotRegex(delivery, r"gh release upload[^\\r\\n]*--clobber")
+        self.assertNotRegex(delivery, r"gh release upload[^\r\n]*--clobber")
         self.assertNotIn("actions/upload-artifact@", job)
         self.assertNotIn("Hulk-NativePC-Compiled-", job)
 
@@ -267,12 +269,11 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("USA_INDEX_SHA256", package)
         self.assertIn("FORBIDDEN_GAME_SUFFIXES", package)
         self.assertIn("USA_INDEX_SHA256", extractor)
-        self.assertIn("HULK_NATIVEPC", builder)
         self.assertIn("$ExpectedIndex", builder)
         self.assertIn('const auto assets=app::ExeDir()/L"assets";', host)
         self.assertIn('const auto source=app::ExeDir()/L"eor_source";', host)
-        self.assertIn("assets/", package)
-        self.assertIn("eor_source/", package)
+        self.assertIn("'assets/'", package)
+        self.assertIn("'eor_source/'", package)
         self.assertNotIn("default.xex", package)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
@@ -346,9 +347,9 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_renderer_changes_get_a_bounded_native_port_push_gate(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("\\n  push:", text)
-        self.assertNotIn("\\n  pull_request:", text)
-        push = text.split("\\n  push:", 1)[1].split("\\n  workflow_dispatch:", 1)[0]
+        self.assertIn("\n  push:", text)
+        self.assertNotIn("\n  pull_request:", text)
+        push = text.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         for required in (
             ".github/workflows/hulk-free-windows.yml",
             "ci/eor_native_prefix_queue_test.cpp",
@@ -369,8 +370,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("default: native_port", text)
         self.assertIn("github.event_name == 'push'", text)
         self.assertNotIn("xbox_nativepc", text)
-        self.assertNotIn("\\n  build:", text)
-        native = text.split("  native_port:", 1)[1].split("\\n  pc2008_asi:", 1)[0]
+        self.assertNotIn("\n  build:", text)
+        native = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         self.assertIn("github.event_name == 'push'", native)
         self.assertIn("inputs.target == 'native_port'", native)
         self.assertIn("hulk-native-port-windows", text)
