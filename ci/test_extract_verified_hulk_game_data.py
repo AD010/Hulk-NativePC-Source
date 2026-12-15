@@ -31,6 +31,7 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                 z.writestr("game/default.xex", xex)
                 z.writestr("incredible_hulk.exe", b"old exe must not be extracted")
                 z.writestr("rexruntime.dll", b"old runtime must not be extracted")
+                z.writestr("rexgpu-xenos.dll", b"old Xenos GPU plugin must not be extracted")
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             def verify_sanitized(path, source_sha, source_tree, *, embedded_guest_sync, allow_legacy_runtime=False):
                 self.assertEqual(source_sha, "a" * 40)
@@ -55,6 +56,7 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             self.assertFalse((output / "default.xex").exists())
             self.assertFalse((output / "incredible_hulk.exe").exists())
             self.assertFalse((output / "rexruntime.dll").exists())
+            self.assertFalse((output / "rexgpu-xenos.dll").exists())
 
     def test_extracts_assets_from_direct_static_runtime_archive(self):
         with tempfile.TemporaryDirectory() as td:

@@ -328,7 +328,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             raise ValueError('Unsafe path or Xbox executable/image in final portable game directory')
         fixed_names = [name for name in names
                        if not ('/' in name and name.split('/', 1)[0].casefold() == data_root)]
-        legacy_optional = {'rexruntime.dll'} if allow_legacy_runtime else set()
+        legacy_optional = {'rexruntime.dll', 'rexgpu-xenos.dll'} if allow_legacy_runtime else set()
         check_inventory(fixed_names, required, set(OPTIONAL) | legacy_optional)
         if any(entry.is_dir() or not entry.file_size for entry in entries):
             raise ValueError('Empty or non-file final game entry')

@@ -201,18 +201,27 @@ class FinalPrivateReleaseTests(unittest.TestCase):
 
             # Old source archives may carry ReX, but the shipped NativePC
             # package must never retain that transitional runtime.
-            legacy_source = {**files, 'rexruntime.dll': b'legacy source-only runtime'}
+            legacy_source = {
+                **files,
+                'rexruntime.dll': b'legacy source-only runtime',
+                'rexgpu-xenos.dll': b'legacy source-only Xenos GPU plugin',
+            }
             legacy_manifest = {
                 **manifest,
                 'files_sha256': {
                     **manifest['files_sha256'],
                     'rexruntime.dll': digest(b'legacy source-only runtime'),
+                    'rexgpu-xenos.dll': digest(b'legacy source-only Xenos GPU plugin'),
                 },
             }
             legacy_source['build_manifest.json'] = json.dumps(legacy_manifest).encode()
             write(legacy_source)
             with self.assertRaisesRegex(ValueError, 'rexruntime.dll'):
                 private_pack.verify_final_release(path, source_sha, source_tree)
+            with self.assertRaisesRegex(ValueError, 'rexgpu-xenos.dll'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
+            # Recovery may authenticate old transitional runtimes only to
+            # extract the USA Data tree; the final NativePC inventory stays strict.
             self.assertEqual(
                 set(private_pack.verify_final_release(
                     path, source_sha, source_tree, allow_legacy_runtime=True)),
