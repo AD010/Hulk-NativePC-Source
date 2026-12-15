@@ -284,7 +284,7 @@ jobs:
               $assets | Where-Object {
                 $_.Name -match $pattern -and
                 $_.Digest -match '^sha256:[0-9a-f]{64}$' -and $_.Size -gt 0 -and $_.Size -lt 1000000000
-              } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+              } | Sort-Object CreatedAt -Descending | Select-Object -First 12
             }
           ) | Sort-Object CreatedAt -Descending
           if ($candidates.Count -eq 0) { throw 'No SHA-256 authenticated private NativePC ZIP is available as the USA assets source.' }
@@ -345,8 +345,8 @@ jobs:
               [pscustomobject]@{ Id=[long]$fields[0]; Name=$fields[1]; Size=[long]$fields[2]; CreatedAt=$fields[3]; Digest=$fields[4] }
             }
           }
-          $compilerAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Sccache-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 1
-          $codegenAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Codegen-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 1
+          $compilerAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Sccache-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 12
+          $codegenAsset = $assets | Where-Object { $_.Name -match '^Hulk-Private-Codegen-v1-win64-retail(?:-[0-9a-f]{12}(?:-[0-9]+-[0-9]+)?)?\.zip$' -and $_.Digest -match '^sha256:[0-9a-f]{64}$' } | Sort-Object CreatedAt -Descending | Select-Object -First 12
           if (-not $compilerAsset -or -not $codegenAsset) { throw 'No fully indexed, SHA-256 authenticated sccache and PPC codegen cache assets were found.' }
           if ($compilerAsset.Size -gt 1700000000 -or $codegenAsset.Size -gt 536870912) { throw 'Private build-cache asset exceeds its transport budget.' }
           $cacheRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-incremental-cache'

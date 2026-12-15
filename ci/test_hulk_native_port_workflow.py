@@ -8,6 +8,13 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePortWorkflowTests(unittest.TestCase):
+    def test_private_game_data_recovery_checks_recent_authenticated_history(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        recovery = workflow.split("$sourcePatterns = @(", 1)[1].split("$archive = Join-Path", 1)[0]
+        self.assertIn("Select-Object -First 12", recovery)
+        self.assertNotIn("Select-Object -First 1", recovery)
+        self.assertIn("foreach ($candidate in $candidates)", workflow)
+
     def test_renderer_window_registration_has_matching_rollback(self):
         window = (ROOT / "native_port/src/launcher/game_window.cpp").read_text(encoding="utf-8")
         startup = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text(encoding="utf-8")
