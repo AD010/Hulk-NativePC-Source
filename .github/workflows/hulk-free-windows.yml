@@ -16,6 +16,12 @@ on:
       - 'native_port/src/eor_native_frame_executor.*'
       - 'native_port/src/eor_xdk_*'
       - 'native_port/src/eor_usa_material_textures.*'
+      - 'ci/private_compiler_cache.py'
+      - 'ci/private_codegen_cache.py'
+      - 'ci/eor_original_texture_owner_test.cpp'
+      - 'native_port/tools/gen_native_x_hooks.py'
+      - 'ci/report_hulk_compiler_failure.py'
+      - 'ci/test_report_hulk_compiler_failure.py'
       - 'ci/build_hulk_nativepc_direct.ps1'
       - 'xexrecomp_port/CMakePresets.json'
   workflow_dispatch:
