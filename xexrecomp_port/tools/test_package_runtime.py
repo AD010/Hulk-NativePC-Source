@@ -45,7 +45,7 @@ class PackageTests(unittest.TestCase):
                     path.write_bytes(name.encode())
 
             put(build, (
-                'HulkXexNative.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
+                'incredible_hulk.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
                 'avcodec-62.dll avutil-60.dll swresample-6.dll '
                 'generated/game/ppc_recomp.0.cpp compiler/clang.exe compiler/xex_recomp.exe'
             ))
@@ -68,8 +68,8 @@ class PackageTests(unittest.TestCase):
             # Every obsolete sidecar is independently rejected, not merely
             # excluded from the ZIP allowlist.
             for sidecar in (
-                'HulkXexNative.dll', 'HulkXexNative_code.dll',
-                'HulkXexNative.lib', 'rexruntime.dll', 'rexgpu-xenos.dll',
+                'HulkXexNative.exe', 'HulkXexNative.dll', 'HulkXexNative_code.dll',
+                'HulkXexNative.lib', 'incredible_hulk.dll', 'rexruntime.dll', 'rexgpu-xenos.dll',
             ):
                 put(build, sidecar)
                 with self.assertRaisesRegex(ValueError, 'forbidden sidecars'):
