@@ -1,110 +1,5 @@
 name: Hulk - NativePC Windows Build
 on:
-  # Production NativePC changes use the single EoR Windows build gate.
-  # Guest-recompiler sources are not a separate build or release target.
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/hulk-free-windows.yml'
-      - 'ci/eor_native_prefix_queue_test.cpp'
-      - 'ci/eor_native_guest_signal_service_test.cpp'
-      - 'ci/eor_runtime_pixel_image_test.cpp'
-      - 'ci/test_hulk_xex_context_bridge.py'
-      - 'ci/eor_native_startup_test.cpp'
-      - 'native_port/src/eor_native_startup.h'
-      - 'native_port/src/native_windows_save_root.h'
-      - 'native_port/src/native_save_commit.h'
-      - 'xexrecomp_port/tools/patch_sdk_6534_saves.py'
-      - 'xexrecomp_port/src/sdk/hulk_6534_save_slot.h'
-      - 'xexrecomp_port/tests/native_save_slot_test.cpp'
-      - 'ci/test_patch_sdk_hulk_native_save_root.py'
-      - 'native_port/src/eor_win32_startup.cpp'
-      - 'native_port/src/main.cpp'
-      - 'native_port/src/launcher/native_camera_direct.cpp'
-      - 'native_port/src/launcher/game_window.cpp'
-      - 'ci/test_hulk_rectlist_gpu_preflight.py'
-      - 'ci/report_hulk_compiler_failure.py'
-      - 'ci/test_report_hulk_compiler_failure.py'
-      - 'native_port/BUILD_WINDOWS.ps1'
-      - 'native_port/src/assets_locator.cpp'
-      - 'ci/stage_hulk_private_eor_pack.py'
-      - 'ci/test_hulk_nativepc_layout.py'
-      - 'native_port/CMakeLists.txt'
-      - 'native_port/native_hook_addresses.txt'
-      - 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
-      - 'native_port/tests/eor_vulkan_original_ui_test.cpp'
-      - 'native_port/src/eor_diligent_*'
-      - 'native_port/src/eor_runtime_pixel_image.*'
-      - 'native_port/src/eor_native_frame_executor.*'
-      - 'native_port/src/eor_xdk_*'
-      - 'native_port/src/eor_xex_runtime_mode.h'
-      - 'native_port/src/eor_xex_runtime_mode.cpp'
-      - 'ci/eor_xex_runtime_mode_test.cpp'
-      - 'native_port/src/eor_usa_material_textures.*'
-      - 'ci/test_hulk_native_port_workflow.py'
-      - 'ci/extract_verified_hulk_game_data.py'
-      - 'ci/test_extract_verified_hulk_game_data.py'
-      - 'ci/hulk_release_inventory.py'
-      - 'ci/test_hulk_release_inventory.py'
-      - 'ci/verify_hulk_release.py'
-      - 'ci/test_verify_hulk_release.py'
-      - 'ci/audit_hulk_cpu_baseline.py'
-      - 'ci/test_audit_hulk_cpu_baseline.py'
-      - 'ci/eor_original_texture_owner_test.cpp'
-      - 'ci/test_gen_native_x_hooks_probe.py'
-      - 'native_port/tools/gen_native_x_hooks.py'
-      - 'ci/test_hulk_us_gpu_defaults.py'
-      - 'ci/verify_hulk_release.py'
-      - 'ci/test_verify_hulk_release.py'
-      - 'ci/eor_spirv_bank_test.cpp'
-      - 'native_port/src/eor_spirv_cube_gamma.h'
-      - 'native_port/src/eor_original_resolved_gamma.h'
-      - 'native_port/src/eor_native_xenos_gamma_present.h'
-      - 'native_port/src/eor_vulkan_color_transfer.cpp'
-      - 'native_port/src/eor_vulkan_color_transfer.h'
-      - 'native_port/src/eor_diligent_spirv_shaders.cpp'
-      - 'native_port/src/eor_diligent_material_textures.cpp'
-      - 'native_port/src/eor_particle_texture_assets.h'
-      - 'native_port/src/eor_original_fog.h'
-      - 'native_port/incredible_hulk.toml'
-      - 'ci/private_compiler_cache.py'
-      - 'ci/private_codegen_cache.py'
-      - 'xexrecomp_port/CMakeLists.txt'
-      - 'xexrecomp_port/compat/**'
-      - 'xexrecomp_port/src/common/game_info.cpp'
-      - 'xexrecomp_port/src/common/hulk_native_eor_host.cpp'
-      - 'xexrecomp_port/src/common/hulk_native_input.cpp'
-      - 'xexrecomp_port/src/common/hulk_native_input.h'
-      - 'xexrecomp_port/src/common/game_info.cpp'
-      - 'native_port/src/launcher/native_input_map.cpp'
-      - 'native_port/src/launcher/native_input_map.h'
-      - 'native_port/tests/native_input_map_test.cpp'
-      - 'native_port/src/eor_native_startup.h'
-      - 'native_port/src/eor_xdk_hook_bridge.cpp'
-      - 'native_port/src/native_pc_menu_actions.h'
-      - 'native_port/src/native_pc_options_store.h'
-      - 'native_port/src/native_pc_options_store.cpp'
-      - 'native_port/src/eor_xdk_fmod_bridge.cpp'
-      - 'xexrecomp_port/config/game.toml'
-      - 'xexrecomp_port/src/game/tu1_hooks.cpp'
-      - 'xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py'
-      - 'xexrecomp_port/tools/test_build_phase.py'
-      - 'xexrecomp_port/tools/build_phase.py'
-      - 'xexrecomp_port/tools/package_runtime.py'
-      - 'xexrecomp_port/tools/test_package_runtime.py'
-      - 'xexrecomp_port/NATIVEPC-RUNTIME-README.txt'
-      - 'xexrecomp_port/tools/pack_xex_image.cpp'
-      - 'xexrecomp_port/tests/cvar_compat_test.cpp'
-      - 'xexrecomp_port/tests/xex_image_format_test.cpp'
-      - 'xexrecomp_port/src/common/hulk_guest_image_format.*'
-      - 'xexrecomp_port/src/common/hulk_builtin_guest_image.*'
-      - 'xexrecomp_port/tools/test_patch_sdk_static_dispatch.py'
-      - 'ci/build_hulk_nativepc_direct.ps1'
-      - 'ci/test_extract_verified_hulk_game_data.py'
-      - 'xexrecomp_port/CMakePresets.json'
-      - 'xexrecomp_port/tools/package_runtime.py'
-      - 'xexrecomp_port/tools/test_package_runtime.py'
-
   workflow_dispatch:
     inputs:
       target:
@@ -126,13 +21,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ (github.event_name == 'push' || inputs.target == 'native_port') && 'hulk-native-port-windows' || 'hulk-pc2008-asi-windows' }}
+  group: ${{ inputs.target == 'native_port' && 'hulk-native-port-windows' || 'hulk-pc2008-asi-windows' }}
   # Only the latest source revision should consume the Windows runner.
   cancel-in-progress: false
 jobs:
   native_port:
     name: Hulk NativePC - existing EoR Vulkan application
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_port'))
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && inputs.target == 'native_port'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
