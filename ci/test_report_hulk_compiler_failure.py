@@ -119,11 +119,11 @@ class RedactionTests(unittest.TestCase):
 
     def test_cpu_rejection_report_is_relative_and_hides_private_paths(self):
         raw = (
-            "[HULK/CPU-REJECT] native_port/src/eor_native_frame.cpp /arch:AVX2\\n"
-            "[HULK/CPU-REJECT] generated-guest-source -march=native\\n"
-            "[HULK/CPU-REJECT] ../private/default.xex -mavx512f\\n"
+            "[HULK/CPU-REJECT] native_port/src/eor_native_frame.cpp /arch:AVX2\n"
+            "[HULK/CPU-REJECT] generated-guest-source -march=native\n"
+            "[HULK/CPU-REJECT] ../private/default.xex -mavx512f\n"
         )
-        out = "\\n".join(cpu_baseline_rejections(raw))
+        out = "\n".join(cpu_baseline_rejections(raw))
         self.assertEqual(out.count("cpu_baseline_reject="), 3)
         self.assertIn("native_port/src/eor_native_frame.cpp /arch:AVX2", out)
         self.assertIn("generated-guest-source -march=native", out)
