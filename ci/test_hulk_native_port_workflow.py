@@ -142,6 +142,20 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("BASELINE = \"-march=x86-64-v2 -mno-avx -mno-avx2\"", audit)
         self.assertNotIn("-Avx2", workflow)
 
+    def test_pinned_diligent_clang_avx2_default_is_removed_before_compile_database(self):
+        patch = (ROOT / "native_port/thirdparty/diligent-vulkan-patches" /
+                 "0018-Hulk-remove-global-clang-AVX2-default.patch").read_text(encoding="utf-8")
+        prepare = (ROOT / "native_port/tools/prepare_diligent_vulkan.py").read_text(encoding="utf-8")
+        self.assertIn('-        set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "-mavx2")', patch)
+        self.assertNotIn('+        set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "-mavx2")', patch)
+        self.assertIn("if len(patches) != 15:", prepare)
+        self.assertIn('"0018-Hulk-remove-global-clang-AVX2-default.patch"', prepare)
+        self.assertIn("for old_count in (14, 13, 12, 11, 10, 9):", prepare)
+        # The release builder must continue running the strict compiler-command audit.
+        build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("ci/audit_hulk_cpu_baseline.py", build)
+        self.assertNotIn("--allow-diligent-avx2", build)
+
     def test_runtime_texture_compile_regression_is_in_preflight(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
