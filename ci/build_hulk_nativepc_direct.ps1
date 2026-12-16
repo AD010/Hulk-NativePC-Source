@@ -135,7 +135,17 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
 
     # Run the production EoR Vulkan readback test before compiling the full guest.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
+    # If the four-way Ninja compile loses a clang-cl worker on the hosted Windows
+    # runner, retry only this target serially. Completed objects remain in place
+    # and in sccache; the retry therefore isolates process/PDB contention without
+    # throwing away the successful dependency compilation.
+    try {
+        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
+    } catch {
+        Write-Warning '[HULK/DILIGENT] Parallel Vulkan pixel-test build failed; retrying the same target with one compiler process.'
+        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
+        Write-Host '[HULK/DILIGENT] Serial Vulkan pixel-test compile retry succeeded.'
+    }
     $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
     if ($pixelCandidates.Count -ne 1) {
         throw ("Expected one linked production Vulkan pixel test, found " + $pixelCandidates.Count)
