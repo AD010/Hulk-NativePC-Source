@@ -3,7 +3,7 @@
 import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
-    cpu_baseline_rejections, safe_runtime_failures,
+    cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -146,6 +146,21 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("build_command_failure=cmake exit=1", details)
         self.assertIn("vulkan_pixel_test_executable_count=0", details)
         self.assertNotIn("private", stages + hints + details)
+
+    def test_failed_diligent_compile_context_is_sanitized(self):
+        raw = (
+            r"FAILED: D:\\private\\build\\Diligent-GraphicsAccessories.dir\\src\\ColorConversion.cpp.obj" + "\n"
+            r"C:\\Program Files\\LLVM\\bin\\clang-cl.exe /nologo /TP /std:c++17 /MD /O2 /I\"D:\\private\\src\" -march=x86-64-v2 -mno-avx -mno-avx2 /c ColorConversion.cpp" + "\n"
+            "clang-cl: error: invalid argument provided to compiler" + "\n"
+        )
+        details = " ".join(failed_compile_context(raw))
+        self.assertIn("failed_object=ColorConversion.cpp", details)
+        self.assertIn("compiler=clang-cl", details)
+        self.assertIn("cxx_standard=17", details)
+        self.assertIn("avx2_disabled", details)
+        self.assertIn("compiler_option_rejected", details)
+        self.assertNotIn("private", details)
+        self.assertNotIn("Program Files", details)
 
     def test_error_group_count_limit(self):
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
