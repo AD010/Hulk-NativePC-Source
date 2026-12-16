@@ -287,12 +287,18 @@ DIAGNOSTIC_PATTERNS = (
     (r"(?i)unknown argument|unsupported option|invalid argument", "compiler_option_rejected"),
     (r"(?i)no such file or directory|cannot open (?:include )?file|file not found", "compiler_input_missing"),
     (r"(?i)access is denied|permission denied|sharing violation", "compiler_file_access_denied"),
-    (r"(?i)error C\d{4}", "msvc_frontend_error"),
-    (r"(?i)fatal error C\d{4}", "msvc_frontend_fatal"),
+    (r"(?i)error C\\d{4}|fatal error C\\d{4}", "msvc_frontend_error"),
+    (r"(?i)(?:fatal )?error:.*(?:no member named|no type named|no template named|unknown type name)", "compiler_type_or_member_lookup"),
+    (r"(?i)(?:fatal )?error:.*(?:use of undeclared identifier|undeclared identifier|was not declared in this scope)", "compiler_undeclared_identifier"),
+    (r"(?i)(?:fatal )?error:.*(?:no matching function|no viable conversion|candidate function)", "compiler_overload_or_conversion"),
+    (r"(?i)(?:fatal )?error:.*(?:expected|extraneous|unterminated)", "compiler_syntax_error"),
+    (r"(?i)(?:fatal )?error:.*(?:requires|concept|consteval|constexpr|C\\+\\+17|C\\+\\+20|C\\+\\+23)", "compiler_language_feature_or_standard"),
+    (r"(?i)warning.*treated as error|(?:^|\\s)(?:/WX|-Werror)(?:\\s|$)", "warnings_as_errors"),
+    (r"(?i)(?:fatal )?error:", "compiler_frontend_error"),
 )
 
 def failed_compile_context(log: str, cap: int = 8) -> list[str]:
-    """Expose a narrow allowlist of failed dependency compile command facts."""
+    """Expose compile settings and classified diagnostics for the two pinned dependency failures."""
     lines = log.splitlines()
     findings = []
     for index, line in enumerate(lines):
@@ -303,21 +309,33 @@ def failed_compile_context(log: str, cap: int = 8) -> list[str]:
         compiler_matches = COMPILER_NAME.findall(command)
         compiler = compiler_matches[-1].lower().removesuffix(".exe") if compiler_matches else "unidentified"
         std_match = STD_FLAG.search(command)
-        standard = std_match.group(2) if std_match else "not-explicit"
+        standard = std_match.group(2) if std_match else "compiler_default"
         include_count = len(INCLUDE_SWITCH.findall(command))
         flags = [name for pattern, name in SAFE_FLAGS if re.search(pattern, command)]
         findings.append(
             f"failed_object={source} compiler={compiler} cxx_standard={standard} "
             f"include_switches={include_count} command_chars={len(command)} "
-            f"response_file={'yes' if re.search(r'(?i)(?:^|\s)@[^ ]+', command) else 'no'} "
+            f"response_file={'yes' if re.search(r'(?i)(?:^|\\s)@[^ ]+', command) else 'no'} "
             f"flags={','.join(flags) if flags else 'none'}"
         )
-        nearby = "\n".join(lines[index + 1:min(len(lines), index + 10)])
-        categories = [name for pattern, name in DIAGNOSTIC_PATTERNS if re.search(pattern, nearby)]
+        end = min(len(lines), index + 160)
+        for stop in range(index + 2, min(len(lines), index + 160)):
+            if FAILED_OBJECT.search(lines[stop].strip()):
+                end = stop
+                break
+            if re.search(r"(?im)^ninja: build stopped", lines[stop]):
+                end = stop
+                break
+        diagnostic_text = "\\n".join(lines[index + 2:end])
+        categories = [name for pattern, name in DIAGNOSTIC_PATTERNS
+                      if re.search(pattern, diagnostic_text)]
         if categories:
-            findings.append(f"failed_object_diagnostic={source}:{','.join(categories)}")
+            findings.append(
+                f"failed_object_diagnostic={source}:{','.join(dict.fromkeys(categories))}"
+            )
+        else:
+            findings.append(f"failed_object_diagnostic={source}:compiler_diagnostic_not_emitted")
     return ["safe_compile_context=" + item for item in findings[:cap]]
-
 
 def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     """Report only allowlisted build-stage failures; never expose private text."""
