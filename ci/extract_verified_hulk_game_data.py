@@ -81,7 +81,29 @@ def verify_source_package_without_runtime_xex(
                 data_infos.append((info, root, relative))
 
         if not roots:
-            raise ValueError("Prior NativePC source ZIP has no portable USA game-data root")
+            # Report only sanitized top-level prefixes and the final path
+            # components of INDEX.IND candidates. This is enough to diagnose
+            # historical ZIP layouts without dumping proprietary file lists.
+            prefix_counts = {}
+            index_suffixes = []
+            for name in fingerprints:
+                if not isinstance(name, str):
+                    continue
+                normalized = name.replace("\\\\", "/").strip("/")
+                parts = [part for part in normalized.split("/") if part]
+                if len(parts) > 1:
+                    prefix_counts[parts[0]] = prefix_counts.get(parts[0], 0) + 1
+                if parts and parts[-1].casefold() == "index.ind":
+                    index_suffixes.append("/".join(parts[-3:]))
+            prefix_summary = ", ".join(
+                f"{prefix}={count}" for prefix, count in
+                sorted(prefix_counts.items(), key=lambda item: item[0].casefold())[:24]
+            ) or "<no nested manifest paths>"
+            index_summary = ", ".join(sorted(set(index_suffixes))[:8]) or "<none>"
+            raise ValueError(
+                "Prior NativePC source ZIP has no portable USA game-data root; "
+                f"manifest prefixes: {prefix_summary}; INDEX.IND paths: {index_summary}"
+            )
         if len(xex_infos) > 1:
             raise ValueError("Prior NativePC source ZIP contains multiple default.xex entries")
 
