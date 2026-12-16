@@ -189,6 +189,8 @@ jobs:
           Write-Host '[HULK/EOR-GUEST-MEMORY] split mapping, page permission, and XEX physical alias regressions passed.'
           python ci/test_hulk_nativepc_layout.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC portable-folder layout regression failed.' }
+          python ci/test_report_hulk_compiler_failure.py
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler failure report regression failed.' }
           python ci/test_hulk_native_port_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
           python xexrecomp_port/tools/test_package_runtime.py
