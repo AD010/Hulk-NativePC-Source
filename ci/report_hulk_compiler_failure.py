@@ -213,7 +213,7 @@ def public_error_locations(log: str, cap: int = 16) -> list[str]:
             for name, n in locations.most_common(cap)]
 
 CPU_REJECT = re.compile(
-    r"^\\[HULK/CPU-REJECT\\] ([A-Za-z0-9_./-]{1,240}) ([-/A-Za-z0-9_.+]+)$"
+    r"^\\[HULK/CPU-REJECT\\] ([A-Za-z0-9_./-]{1,240}) ([-A-Za-z0-9_./+]+)$"
 )
 
 

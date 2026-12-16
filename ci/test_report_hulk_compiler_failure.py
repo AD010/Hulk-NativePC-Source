@@ -124,6 +124,7 @@ class RedactionTests(unittest.TestCase):
             "[HULK/CPU-REJECT] ../private/default.xex -mavx512f\\n"
         )
         out = "\\n".join(cpu_baseline_rejections(raw))
+        self.assertEqual(out.count("cpu_baseline_reject="), 3)
         self.assertIn("native_port/src/eor_native_frame.cpp /arch:AVX2", out)
         self.assertIn("generated-guest-source -march=native", out)
         self.assertIn("source-path-unavailable -mavx512f", out)
