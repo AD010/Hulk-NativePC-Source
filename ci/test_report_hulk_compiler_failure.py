@@ -4,6 +4,7 @@ import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
+    diligent_replay_report,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -177,7 +178,53 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("private", details)
         self.assertNotIn("LLVM", details)
 
+    def test_diligent_replay_reports_exit_code_without_private_output(self):
+        raw = (
+            "[HULK/DILIGENT-REPLAY] source=ColorConversion.cpp compiler=clang-cl launcher=bypassed mode=serial\n"
+            "[HULK/DILIGENT-REPLAY] source=ColorConversion.cpp return_code=0xC0000005 output_bytes=0\n"
+            "[HULK/DILIGENT-REPLAY] source=ColorConversion.cpp failure_without_compiler_text=true\n"
+            "[HULK/DILIGENT-REPLAY] source=DynamicAtlasManager.cpp return_code=0x00000000 output_bytes=31\n"
+        )
+        details = " ".join(diligent_replay_report(raw))
+        self.assertIn(
+            "diligent_replay=ColorConversion.cpp return_code=0XC0000005 output_bytes=0",
+            details,
+        )
+        self.assertIn("diligent_replay_no_compiler_text=ColorConversion.cpp", details)
+        self.assertIn(
+            "diligent_replay=DynamicAtlasManager.cpp return_code=0X00000000 output_bytes=31",
+            details,
+        )
+        self.assertNotIn("clang-cl", details)
+        self.assertNotIn("private", details)
+
+    def test_diligent_replay_compiler_error_is_classified_not_echoed(self):
+        raw = (
+            "[HULK/DILIGENT-REPLAY] compiler_error=ColorConversion.cpp:line=78:"
+            "no member named hidden_symbol in namespace std at C:\\\\private\\\\runner\\\\source.cpp\n"
+        )
+        details = " ".join(diligent_replay_report(raw))
+        self.assertIn(
+            "diligent_replay_error=ColorConversion.cpp:line=78:compiler_type_or_member_lookup",
+            details,
+        )
+        self.assertNotIn("hidden_symbol", details)
+        self.assertNotIn("private", details)
+        self.assertNotIn("runner", details)
+
+    def test_diligent_replay_ignores_untrusted_source_and_error_types(self):
+        raw = (
+            "[HULK/DILIGENT-REPLAY] source=private_recomp.cpp return_code=0xC0000005 output_bytes=0\n"
+            "[HULK/DILIGENT-REPLAY] source=ColorConversion.cpp process_start_error=PrivatePathError\n"
+            "[HULK/DILIGENT-REPLAY] compiler_error=private.cpp:line=9:secret\n"
+        )
+        details = " ".join(diligent_replay_report(raw))
+        self.assertIn("diligent_replay=not-reached-or-no-allowlisted-output", details)
+        self.assertNotIn("private", details)
+        self.assertNotIn("secret", details)
+
     def test_error_group_count_limit(self):
+
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
         out = summarize(raw, cap=3)
         self.assertEqual(len(out), 4)
