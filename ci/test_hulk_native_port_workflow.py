@@ -29,6 +29,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("$codegenAsset = Receive-VerifiedPrivateAsset -Assets $codegenAsset", workflow)
         self.assertNotIn("Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive", workflow)
 
+    def test_incremental_compiler_cache_is_persisted_after_failed_builds(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        step_start = workflow.index("- name: Persist changed private NativePC incremental caches")
+        step_end = workflow.index("- name: Verify source-free direct NativePC runtime ZIP", step_start)
+        persist_step = workflow[step_start:step_end]
+        self.assertIn("if: always() && !cancelled()", persist_step)
+        self.assertIn("steps.restore_private_cache.outcome == 'success'", persist_step)
+        self.assertIn("steps.restore_private_cache.outputs.restored == 'true'", persist_step)
+        self.assertNotIn("steps.build_application.outcome == 'success'", persist_step)
+
     def test_renderer_window_registration_has_matching_rollback(self):
         window = (ROOT / "native_port/src/launcher/game_window.cpp").read_text(encoding="utf-8")
         startup = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text(encoding="utf-8")
