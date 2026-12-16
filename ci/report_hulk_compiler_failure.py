@@ -336,8 +336,8 @@ REPLAY_DIAGNOSTIC_PATTERNS = (
     (r"(?i)use of undeclared identifier|undeclared identifier|was not declared in this scope", "compiler_undeclared_identifier"),
     (r"(?i)no matching function|no viable conversion|candidate function", "compiler_overload_or_conversion"),
     (r"(?i)expected|extraneous|unterminated", "compiler_syntax_error"),
-    (r"(?i)requires|concept|consteval|constexpr|C\\+\\+17|C\\+\\+20|C\\+\\+23", "compiler_language_feature_or_standard"),
-    (r"(?i)warning.*treated as error|(?:^|\\s)(?:/WX|-Werror)(?:\\s|$)", "warnings_as_errors"),
+    (r"(?i)requires|concept|consteval|constexpr|C\+\+17|C\+\+20|C\+\+23", "compiler_language_feature_or_standard"),
+    (r"(?i)warning.*treated as error|(?:^|\s)(?:/WX|-Werror)(?:\s|$)", "warnings_as_errors"),
     (r"(?i).+", "compiler_frontend_error"),
 )
 
