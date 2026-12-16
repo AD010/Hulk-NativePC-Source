@@ -297,6 +297,30 @@ DIAGNOSTIC_PATTERNS = (
     (r"(?i)(?:fatal )?error:", "compiler_frontend_error"),
 )
 
+def safe_compiler_error_messages(diagnostic_text: str, source: str, cap: int = 2) -> list[str]:
+    """Return only compiler error messages from the two public, pinned DiligentCore sources."""
+    findings = []
+    for line in diagnostic_text.splitlines():
+        if len(findings) >= cap:
+            break
+        match = re.search(r"(?i)(?:fatal )?error(?: C\\d{4})?:\\s*(.*)$", line)
+        if not match:
+            continue
+        location = re.search(
+            re.escape(source) + r"(?:\\((\\d+)(?:,\\d+)?\\)|:(\\d+)(?::\\d+)?):",
+            line,
+            re.IGNORECASE,
+        )
+        line_number = (location.group(1) or location.group(2)) if location else "?"
+        message = match.group(1)
+        message = re.sub(r"(?i)(?:[A-Z]:)?[\\\\/][^\\s,:;]+", "<path>", message)
+        message = re.sub(r"(?i)\\b0x[0-9a-f]{8,}\\b", "<hex>", message)
+        message = re.sub(r"\\s+", " ", message).strip()
+        message = re.sub(r"[^A-Za-z0-9_ .,:;()<>+\\-/\\\"']", "?", message)[:180]
+        if message:
+            findings.append(f"failed_object_error={source}:line={line_number}:{message}")
+    return findings
+
 def failed_compile_context(log: str, cap: int = 8) -> list[str]:
     """Expose compile settings and classified diagnostics for the two pinned dependency failures."""
     lines = log.splitlines()
@@ -335,6 +359,7 @@ def failed_compile_context(log: str, cap: int = 8) -> list[str]:
             )
         else:
             findings.append(f"failed_object_diagnostic={source}:compiler_diagnostic_not_emitted")
+        findings.extend(safe_compiler_error_messages(diagnostic_text, source, cap=2))
     return ["safe_compile_context=" + item for item in findings[:cap]]
 
 def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
