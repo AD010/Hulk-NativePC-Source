@@ -19,6 +19,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("Download and authenticate original USA XEX", workflow)
         self.assertIn("HULK_PINNED_XEX_SHA256", workflow)
 
+    def test_private_cache_candidates_are_verified_one_at_a_time(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("param([object[]]$Assets,[string]$Destination)", workflow)
+        self.assertIn("foreach ($candidate in $Assets)", workflow)
+        self.assertIn("$expectedDigest = [string]$candidate.Digest", workflow)
+        self.assertIn("Move-Item -LiteralPath $partial -Destination $Destination -Force", workflow)
+        self.assertIn("$compilerAsset = Receive-VerifiedPrivateAsset -Assets $compilerAsset", workflow)
+        self.assertIn("$codegenAsset = Receive-VerifiedPrivateAsset -Assets $codegenAsset", workflow)
+        self.assertNotIn("Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive", workflow)
+
     def test_renderer_window_registration_has_matching_rollback(self):
         window = (ROOT / "native_port/src/launcher/game_window.cpp").read_text(encoding="utf-8")
         startup = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text(encoding="utf-8")
