@@ -323,6 +323,24 @@ DIAGNOSTIC_PATTERNS = (
     (r"(?i)(?:fatal )?error:", "compiler_frontend_error"),
 )
 
+# Direct replay strips the leading "error:" token before logging the
+# diagnostic. Keep this classifier equivalent but match the message body.
+REPLAY_DIAGNOSTIC_PATTERNS = (
+    (r"(?i)internal compiler error|clang frontend command failed", "compiler_internal_failure"),
+    (r"(?i)out of memory|not enough memory|memory allocation failed", "compiler_out_of_memory"),
+    (r"(?i)CreateProcess failed|failed to launch|cannot execute", "compiler_process_launch_failure"),
+    (r"(?i)unknown argument|unsupported option|invalid argument", "compiler_option_rejected"),
+    (r"(?i)no such file or directory|cannot open (?:include )?file|file not found", "compiler_input_missing"),
+    (r"(?i)access is denied|permission denied|sharing violation", "compiler_file_access_denied"),
+    (r"(?i)no member named|no type named|no template named|unknown type name", "compiler_type_or_member_lookup"),
+    (r"(?i)use of undeclared identifier|undeclared identifier|was not declared in this scope", "compiler_undeclared_identifier"),
+    (r"(?i)no matching function|no viable conversion|candidate function", "compiler_overload_or_conversion"),
+    (r"(?i)expected|extraneous|unterminated", "compiler_syntax_error"),
+    (r"(?i)requires|concept|consteval|constexpr|C\\+\\+17|C\\+\\+20|C\\+\\+23", "compiler_language_feature_or_standard"),
+    (r"(?i)warning.*treated as error|(?:^|\\s)(?:/WX|-Werror)(?:\\s|$)", "warnings_as_errors"),
+    (r"(?i).+", "compiler_frontend_error"),
+)
+
 def safe_compiler_error_messages(diagnostic_text: str, source: str, cap: int = 2) -> list[str]:
     """Return only compiler error messages from the two public, pinned DiligentCore sources."""
     findings = []
@@ -422,7 +440,7 @@ def diligent_replay_report(log: str, cap: int = 12) -> list[str]:
         if compiler_error:
             source, line_number, message = compiler_error.groups()
             categories = [
-                name for pattern, name in DIAGNOSTIC_PATTERNS
+                name for pattern, name in REPLAY_DIAGNOSTIC_PATTERNS
                 if re.search(pattern, message)
             ]
             category = ",".join(dict.fromkeys(categories)) if categories else "compiler_frontend_error"
