@@ -7,7 +7,7 @@ CONFIG = tomllib.loads((ROOT / "config" / "game.toml").read_text(encoding="utf-8
 SIGNATURES = tomllib.loads((ROOT / "profile" / "6534" / "signatures.toml").read_text(encoding="utf-8"))
 HOOK_SOURCE = (ROOT / "src" / "game" / "tu1_hooks.cpp").read_text(encoding="utf-8")
 NATIVE_BRIDGE = (ROOT.parent / "src" / "eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
-API = (ROOT.parent / "native_port" / "src" / "xex_guest_runtime_api.h").read_text(encoding="utf-8")
+API = (ROOT.parent / "src" / "xex_guest_runtime_api.h").read_text(encoding="utf-8")
 
 EXPECTED_REGS = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r27", "r28", "r31", "lr"]
 EXPECTED_HOOKS = {0x82676344, 0x82676518}
