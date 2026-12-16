@@ -33,6 +33,11 @@ class NativePcFolderLayoutTests(unittest.TestCase):
         self.assertNotIn("../native_port/src", cmake)
         self.assertIn("native_port/recompiler/**", WORKFLOW.read_text(encoding="utf-8"))
 
+    def test_recompiler_sdk_tests_use_nativeport_relative_headers(self):
+        source = (ROOT / "native_port/recompiler/tests/bound_index_sdk_test.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "../../src/eor_engine_index_allocation.h"', source)
+        self.assertNotIn("../../native_port/", source)
+
     def test_direct_package_contains_one_exe_and_no_runtime_xex(self):
         package = (ROOT / "native_port/recompiler/tools/package_runtime.py").read_text(encoding="utf-8")
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-#include "../../native_port/src/eor_engine_index_allocation.h"
+#include "../../src/eor_engine_index_allocation.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
