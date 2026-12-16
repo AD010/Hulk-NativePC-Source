@@ -7,6 +7,7 @@ on:
       - '.github/workflows/hulk-free-windows.yml'
       - 'native_port/CMakeLists.txt'
       - 'native_port/src/**'
+      - 'native_port/tests/**'
       - 'native_port/recompiler/**'
       - 'native_port/tools/prepare_diligent_vulkan.py'
       - 'native_port/thirdparty/diligent-vulkan-patches/**'
