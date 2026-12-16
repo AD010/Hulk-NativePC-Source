@@ -1,5 +1,5 @@
 import unittest
-from audit_hulk_cpu_baseline import audit, BASELINE
+from audit_hulk_cpu_baseline import audit, audit_details, BASELINE
 
 class Baseline(unittest.TestCase):
     def test_safe(self):
@@ -52,6 +52,25 @@ class Baseline(unittest.TestCase):
         entries = [{"file":"/hulk/thirdparty/ffmpeg/a.c","command":"clang -mavx2"},
                    {"file":"/hulk/thirdparty/diligent-core/a.cpp","command":"clang++ -mavx2"}]
         self.assertEqual(audit(entries,"/hulk"),(1,["-mavx2"]))
+    def test_rejection_details_identify_only_relative_first_party_source(self):
+        root = "C:/work/hulk"
+        entries = [
+            {"file": root+"/native_port/src/eor_native_frame.cpp",
+             "command": "clang-cl /arch:AVX2"},
+            {"file": root+"/generated/ppc_recomp.13.cpp",
+             "command": "clang-cl -march=native"},
+            {"file": root+"/thirdparty/ffmpeg/src/avx.c",
+             "command": "clang -mavx2"},
+        ]
+        count, details = audit_details(entries, root)
+        self.assertEqual(count, 2)
+        self.assertEqual(details, [
+            ("native_port/src/eor_native_frame.cpp", "/arch:AVX2"),
+            ("generated-guest-source", "-march=native"),
+        ])
+        self.assertNotIn("C:/work", repr(details))
+        self.assertNotIn("ppc_recomp.13.cpp", repr(details))
+
     def test_empty(self):
         with self.assertRaises(ValueError):
             audit([],"/hulk")

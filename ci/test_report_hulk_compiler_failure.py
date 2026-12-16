@@ -3,6 +3,7 @@
 import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
+    cpu_baseline_rejections,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -115,6 +116,18 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(r"D:\a", out)
         self.assertNotIn("private_xex_blob", out)
         self.assertNotIn("private source bytes", out)
+
+    def test_cpu_rejection_report_is_relative_and_hides_private_paths(self):
+        raw = (
+            "[HULK/CPU-REJECT] native_port/src/eor_native_frame.cpp /arch:AVX2\\n"
+            "[HULK/CPU-REJECT] generated-guest-source -march=native\\n"
+            "[HULK/CPU-REJECT] ../private/default.xex -mavx512f\\n"
+        )
+        out = "\\n".join(cpu_baseline_rejections(raw))
+        self.assertIn("native_port/src/eor_native_frame.cpp /arch:AVX2", out)
+        self.assertIn("generated-guest-source -march=native", out)
+        self.assertIn("source-path-unavailable -mavx512f", out)
+        self.assertNotIn("default.xex", out)
 
     def test_error_group_count_limit(self):
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))

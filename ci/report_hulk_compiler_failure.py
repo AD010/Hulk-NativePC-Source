@@ -212,6 +212,25 @@ def public_error_locations(log: str, cap: int = 16) -> list[str]:
     return ["public_error_location=" + name + f" count={n}"
             for name, n in locations.most_common(cap)]
 
+CPU_REJECT = re.compile(
+    r"^\\[HULK/CPU-REJECT\\] ([A-Za-z0-9_./-]{1,240}) ([-/A-Za-z0-9_.+]+)$"
+)
+
+
+def cpu_baseline_rejections(log: str, cap: int = 16) -> list[str]:
+    findings = Counter()
+    for line in log.splitlines():
+        match = CPU_REJECT.fullmatch(line.strip())
+        if not match:
+            continue
+        source, flag = match.groups()
+        if source.startswith("/") or ".." in source.split("/"):
+            source = "source-path-unavailable"
+        findings[f"{source} {flag}"] += 1
+    return ["cpu_baseline_reject=" + item + f" count={count}"
+            for item, count in findings.most_common(cap)]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
@@ -219,7 +238,8 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 failed_source_tests(log) + public_error_locations(log)):
+                 cpu_baseline_rejections(log) + failed_source_tests(log) +
+                 public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
 

@@ -127,6 +127,7 @@ try {
     if (-not (Test-Path -LiteralPath $compileDb -PathType Leaf)) {
         throw 'Direct XEXRecomp configure did not emit compile_commands.json.'
     }
+    Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
     Invoke-Checked 'python' @('xexrecomp_port/tools/test_patch_sdk_static_dispatch.py')
