@@ -29,6 +29,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("$codegenAsset = Receive-VerifiedPrivateAsset -Assets $codegenAsset", workflow)
         self.assertNotIn("Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive", workflow)
 
+    def test_diligent_serial_failure_replays_exact_compile_commands_without_sccache(self):
+        builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("ci/test_replay_diligent_compile.py", builder)
+        self.assertIn("ci/replay_diligent_compile.py", builder)
+        serial = builder.index("--parallel','1')")
+        replay = builder.index("ci/replay_diligent_compile.py", serial)
+        self.assertLess(serial, replay)
+        self.assertIn("without sccache", builder)
+        self.assertIn("Direct clang-cl replay succeeded", builder)
+
     def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         target = "hulk_cloud_vulkan_pixel_test"
