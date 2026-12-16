@@ -1,0 +1,14 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -524,10 +524,6 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+         message("Additional Clang compile options for debug configuration: " ${DILIGENT_CLANG_DEBUG_COMPILE_OPTIONS})
+     endif()
+ 
+-    if("${TARGET_CPU}" STREQUAL "x86_64")
+-        # Enable AVX2
+-        set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "-mavx2")
+-    endif()
+     set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS ${DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS} CACHE STRING "Additional Clang compile options for release configurations")
+     if (DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS)
+         message("Additional Clang compile options for release configurations: " ${DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS})
