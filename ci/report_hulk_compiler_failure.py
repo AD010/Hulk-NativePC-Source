@@ -276,7 +276,7 @@ def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "HulkXexNative"):
         if re.search(r"(?i)--target\s+" + re.escape(target) + r"(?:\s|$)", log):
             findings.append("attempted_target=" + target)
-    return ["safe_build_detail=" + item for item in dict.fromkeys(findings)[:cap]]
+    return ["safe_build_detail=" + item for item in list(dict.fromkeys(findings))[:cap]]
 
 
 def main() -> int:
