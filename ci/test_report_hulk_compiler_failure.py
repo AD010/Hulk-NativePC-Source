@@ -173,6 +173,7 @@ class RedactionTests(unittest.TestCase):
         details = " ".join(failed_compile_context(raw))
         self.assertIn("cxx_standard=compiler_default", details)
         self.assertIn("compiler_type_or_member_lookup", details)
+        self.assertIn("failed_object_error=DynamicAtlasManager.cpp:line=380:no template named 'make_unique' in namespace 'std'", details)
         self.assertNotIn("private", details)
         self.assertNotIn("LLVM", details)
 
