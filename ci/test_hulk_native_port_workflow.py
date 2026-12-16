@@ -12,7 +12,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         recovery = workflow.split("$sourcePatterns = @(", 1)[1].split("$archive = Join-Path", 1)[0]
         candidates = recovery.split("$candidates = @(", 1)[1].split(
-            "# Keep the last fully verified source package", 1
+            "# Older, larger PresentFix packages", 1
         )[0]
         self.assertIn("Select-Object -First 12", candidates)
         self.assertNotRegex(candidates, r"Select-Object\s+-First\s+1(?:\s|$)")
