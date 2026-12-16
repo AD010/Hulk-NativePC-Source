@@ -17,8 +17,37 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("Select-Object -First 12", candidates)
         self.assertNotRegex(candidates, r"Select-Object\s+-First\s+1(?:\s|$)")
 
-        # The separately retained fallback is one exact, immutable known-good
-        # asset, not a truncation of the recent candidate history.
+        # Older, larger packages outside the recent window must remain
+        # reachable as fixed release candidates, but still go through the
+        # independent manifest, per-file SHA-256 and pinned INDEX.IND checks.
+        legacy_seeds = recovery.split("$legacyDataSeeds = @(", 1)[1].split(
+            "$legacyDataSeeds = @($legacyDataSeeds", 1
+        )[0]
+        legacy_fingerprints = (
+            (
+                "Hulk-NativePC-Vulkan-PresentFix-c286d0c2525e.zip",
+                "sha256:44fdf7e28c06b7acf887fb85b9c4817f2e194b011c192937f98e99c1fe5e08c2",
+                "Size -eq 65789752",
+            ),
+            (
+                "Hulk-NativePC-Vulkan-PresentFix-bb13ba59ed64.zip",
+                "sha256:efd955dc1f31b843d737746ceda2f70bc404c499710122de3463cdf51cdcafb3",
+                "Size -eq 65703228",
+            ),
+            (
+                "Hulk-NativePC-Vulkan-PresentFix-8dde37893c28.zip",
+                "sha256:29d203f0ede7bcb9060885bbe183517d32f9febfe29633d5d3e93e17d7f8216f",
+                "Size -eq 55991777",
+            ),
+        )
+        for name, digest, size in legacy_fingerprints:
+            self.assertIn(name, legacy_seeds)
+            self.assertIn(digest, legacy_seeds)
+            self.assertIn(size, legacy_seeds)
+        self.assertIn("$candidates = @($legacyDataSeeds) + @(", recovery)
+
+        # Keep the previous candidate reachable, but never assume it contains
+        # valid game data merely because its release asset identity is pinned.
         known_good = recovery.split("$knownGood = $assets", 1)[1].split(
             "if ($knownGood", 1
         )[0]
