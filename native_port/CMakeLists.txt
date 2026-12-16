@@ -34,6 +34,24 @@ function(hulk_prepare_diligent_clangcl_release_flags)
     endif()
 endfunction()
 
+function(hulk_disable_compiler_launchers_in_subtree directory)
+    # CMAKE_<LANG>_COMPILER_LAUNCHER can be inherited from the cache by nested
+    # project() calls. Clear target properties recursively as a second guarantee
+    # for every target created below the pinned DiligentCore directory.
+    get_property(_hulk_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _hulk_targets)
+        get_target_property(_hulk_imported "${_target}" IMPORTED)
+        if(NOT _hulk_imported)
+            set_property(TARGET "${_target}" PROPERTY C_COMPILER_LAUNCHER "")
+            set_property(TARGET "${_target}" PROPERTY CXX_COMPILER_LAUNCHER "")
+        endif()
+    endforeach()
+    get_property(_hulk_subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(_subdirectory IN LISTS _hulk_subdirectories)
+        hulk_disable_compiler_launchers_in_subtree("${_subdirectory}")
+    endforeach()
+endfunction()
+
 function(hulk_configure_diligent_cpu_isa)
     if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-GraphicsEngineVk-static)
         message(FATAL_ERROR "Diligent Vulkan CPU policy requires the pinned static Vulkan backend")
@@ -364,10 +382,21 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # the failing launcher path.
     set(_hulk_parent_c_launcher "${CMAKE_C_COMPILER_LAUNCHER}")
     set(_hulk_parent_cxx_launcher "${CMAKE_CXX_COMPILER_LAUNCHER}")
+    # Save and clear the cache as well as the normal directory variables.
+    # The pinned DiligentCore has a nested project() call; clearing only the
+    # normal variable can leave the cached sccache launcher visible there.
+    set(CMAKE_C_COMPILER_LAUNCHER "" CACHE STRING "DiligentCore direct compiler" FORCE)
+    set(CMAKE_CXX_COMPILER_LAUNCHER "" CACHE STRING "DiligentCore direct compiler" FORCE)
     set(CMAKE_C_COMPILER_LAUNCHER "")
     set(CMAKE_CXX_COMPILER_LAUNCHER "")
     add_subdirectory("${_hulk_diligent_source}"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
+    hulk_disable_compiler_launchers_in_subtree(
+        "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
+    # Restore incremental sccache for XEXRecomp and native host targets outside
+    # the DiligentCore source subtree.
+    set(CMAKE_C_COMPILER_LAUNCHER "${_hulk_parent_c_launcher}" CACHE STRING "NativePC compiler launcher" FORCE)
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${_hulk_parent_cxx_launcher}" CACHE STRING "NativePC compiler launcher" FORCE)
     set(CMAKE_C_COMPILER_LAUNCHER "${_hulk_parent_c_launcher}")
     set(CMAKE_CXX_COMPILER_LAUNCHER "${_hulk_parent_cxx_launcher}")
     unset(_hulk_parent_c_launcher)

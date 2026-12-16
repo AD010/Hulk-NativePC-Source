@@ -78,6 +78,10 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertGreater(restore_cxx, add)
         self.assertLess(add, restore_c)
         self.assertLess(add, restore_cxx)
+        self.assertIn('set(CMAKE_CXX_COMPILER_LAUNCHER "" CACHE STRING "DiligentCore direct compiler" FORCE)', standalone)
+        self.assertIn('set(CMAKE_CXX_COMPILER_LAUNCHER "${_hulk_parent_cxx_launcher}" CACHE STRING "NativePC compiler launcher" FORCE)', standalone)
+        self.assertIn("hulk_disable_compiler_launchers_in_subtree(", standalone)
+        self.assertIn("--audit-launcher-only", (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8"))
 
     def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")

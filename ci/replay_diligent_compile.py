@@ -55,7 +55,7 @@ def select_compile_entry(database: list[dict[str, Any]], source: str) -> dict[st
     return matches[0]
 
 
-def compiler_argv(entry: dict[str, Any]) -> list[str]:
+def compile_entry_argv(entry: dict[str, Any]) -> list[str]:
     if isinstance(entry.get("arguments"), list):
         argv = [str(value) for value in entry["arguments"]]
     else:
@@ -63,11 +63,36 @@ def compiler_argv(entry: dict[str, Any]) -> list[str]:
         if not isinstance(command, str) or not command:
             raise ValueError("compile database entry has no command")
         argv = split_windows_command_line(command)
-    if argv and "sccache" in PureWindowsPath(argv[0]).name.casefold():
+    if not argv:
+        raise ValueError("compile database entry has an empty command")
+    return argv
+
+
+def compiler_argv(entry: dict[str, Any]) -> list[str]:
+    argv = compile_entry_argv(entry)
+    if "sccache" in PureWindowsPath(argv[0]).name.casefold():
         argv = argv[1:]
     if not argv or PureWindowsPath(argv[0]).name.casefold() != COMPILER_NAME:
         raise ValueError("compile database entry did not resolve to clang-cl after launcher removal")
     return argv
+
+
+def audit_diligent_launchers(database: list[dict[str, Any]]) -> list[str]:
+    findings: list[str] = []
+    for source in TARGET_SOURCES:
+        entry = select_compile_entry(database, source)
+        argv = compile_entry_argv(entry)
+        first = PureWindowsPath(argv[0]).name.casefold()
+        if first in ("sccache.exe", "sccache"):
+            if len(argv) > 1 and PureWindowsPath(argv[1]).name.casefold() == COMPILER_NAME:
+                findings.append(f"source={source} launcher=sccache")
+            else:
+                findings.append(f"source={source} launcher=unknown-wrapper")
+        elif first == COMPILER_NAME:
+            print(f"[HULK/DILIGENT-LAUNCHER] source={source} launcher=none compiler=clang-cl")
+        else:
+            findings.append(f"source={source} compiler={first[:48]} unexpected")
+    return findings
 
 
 def format_return_code(code: int) -> str:
@@ -132,6 +157,7 @@ def replay_source(database: list[dict[str, Any]], source: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("compile_database", type=Path)
+    parser.add_argument("--audit-launcher-only", action="store_true")
     args = parser.parse_args()
     if os.name != "nt":
         print("[HULK/DILIGENT-REPLAY] Windows runner required.")
@@ -140,6 +166,14 @@ def main() -> int:
         database = json.loads(args.compile_database.read_text(encoding="utf-8"))
         if not isinstance(database, list):
             raise ValueError("compile database root is not an array")
+        if args.audit_launcher_only:
+            findings = audit_diligent_launchers(database)
+            for finding in findings:
+                print(f"[HULK/DILIGENT-LAUNCHER] {finding}")
+            if findings:
+                return 1
+            print("[HULK/DILIGENT-LAUNCHER] compile database verified: direct clang-cl for both Diligent objects")
+            return 0
         results = [replay_source(database, source) for source in TARGET_SOURCES]
     except Exception as exc:
         print(f"[HULK/DILIGENT-REPLAY] diagnostic_failed={type(exc).__name__}:{str(exc)[:160]}")

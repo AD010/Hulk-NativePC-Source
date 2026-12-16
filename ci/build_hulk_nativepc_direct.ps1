@@ -127,6 +127,8 @@ try {
     if (-not (Test-Path -LiteralPath $compileDb -PathType Leaf)) {
         throw 'Direct XEXRecomp configure did not emit compile_commands.json.'
     }
+    # Audit the actual generated commands, not just CMake source or properties.
+    Invoke-Checked 'python' @('ci/replay_diligent_compile.py',$compileDb,'--audit-launcher-only')
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')

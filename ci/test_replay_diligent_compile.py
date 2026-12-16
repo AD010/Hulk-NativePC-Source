@@ -1,6 +1,7 @@
 import unittest
 
 from replay_diligent_compile import (
+    audit_diligent_launchers,
     compiler_argv,
     format_return_code,
     safe_compiler_errors,
@@ -32,6 +33,37 @@ class ReplayDiligentCompileTests(unittest.TestCase):
         argv = compiler_argv(entry)
         self.assertEqual(argv[0], r"C:\LLVM\bin\clang-cl.exe")
         self.assertIn("/nologo", argv)
+
+    def test_launcher_audit_rejects_sccache_for_diligent_objects(self):
+        database = [
+            {
+                "file": rf"C:\\work\\DiligentCore\\Graphics\\GraphicsAccessories\\src\\{source}",
+                "arguments": [
+                    r"D:\\cache\\sccache.exe",
+                    r"C:\\LLVM\\bin\\clang-cl.exe",
+                    "/c",
+                    source,
+                ],
+            }
+            for source in ("ColorConversion.cpp", "DynamicAtlasManager.cpp")
+        ]
+        self.assertEqual(
+            audit_diligent_launchers(database),
+            [
+                "source=ColorConversion.cpp launcher=sccache",
+                "source=DynamicAtlasManager.cpp launcher=sccache",
+            ],
+        )
+
+    def test_launcher_audit_accepts_direct_clang_cl(self):
+        database = [
+            {
+                "file": rf"C:\\work\\DiligentCore\\Graphics\\GraphicsAccessories\\src\\{source}",
+                "arguments": [r"C:\\LLVM\\bin\\clang-cl.exe", "/c", source],
+            }
+            for source in ("ColorConversion.cpp", "DynamicAtlasManager.cpp")
+        ]
+        self.assertEqual(audit_diligent_launchers(database), [])
 
     def test_formats_windows_exception_exit_code(self):
         self.assertEqual(format_return_code(-1073741819), "0xC0000005")
