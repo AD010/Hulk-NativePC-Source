@@ -317,8 +317,39 @@ jobs:
               } | Sort-Object CreatedAt -Descending | Select-Object -First 12
             }
           ) | Sort-Object CreatedAt -Descending
-          # Keep the last fully verified source package reachable even when
-          # more than twelve later, incomplete candidates have accumulated.
+          # Older, larger PresentFix packages are outside the recent 12-item
+          # window and may be the only archives retaining the complete USA
+          # Data tree. Pin their release identities, then still validate the
+          # embedded per-file manifest and USA INDEX.IND before extraction.
+          $legacyDataSeeds = @(
+            $assets | Where-Object {
+              $_.Name -ceq 'Hulk-NativePC-Vulkan-PresentFix-c286d0c2525e.zip' -and
+              $_.Digest -ceq 'sha256:44fdf7e28c06b7acf887fb85b9c4817f2e194b011c192937f98e99c1fe5e08c2' -and
+              $_.Size -eq 65789752
+            }
+            $assets | Where-Object {
+              $_.Name -ceq 'Hulk-NativePC-Vulkan-PresentFix-bb13ba59ed64.zip' -and
+              $_.Digest -ceq 'sha256:efd955dc1f31b843d737746ceda2f70bc404c499710122de3463cdf51cdcafb3' -and
+              $_.Size -eq 65703228
+            }
+            $assets | Where-Object {
+              $_.Name -ceq 'Hulk-NativePC-Vulkan-PresentFix-8dde37893c28.zip' -and
+              $_.Digest -ceq 'sha256:29d203f0ede7bcb9060885bbe183517d32f9febfe29633d5d3e93e17d7f8216f' -and
+              $_.Size -eq 55991777
+            }
+          )
+          $legacyDataSeeds = @($legacyDataSeeds | Where-Object { $null -ne $_ })
+          # Retain the exact older candidate even when the source release has
+          # accumulated many newer builds; the normal extraction gate remains
+          # authoritative and will reject incomplete or mismatched packages.
+          $legacySeedIds = @($legacyDataSeeds | ForEach-Object { $_.Id })
+          $candidates = @($legacyDataSeeds) + @(
+            $candidates | Where-Object { $_.Id -notin $legacySeedIds }
+          )
+
+          # Keep the previously pinned archive reachable as an additional
+          # fallback, but do not assume it is valid: the extractor must prove
+          # the USA data inventory and INDEX.IND hash before accepting it.
           $knownGood = $assets | Where-Object {
             $_.Name -ceq 'Hulk-NativePC-Vulkan-PresentFix-530bf15c5513.zip' -and
             $_.Digest -ceq 'sha256:1c15fbd3fec9447e61ed0e4c0046765c24fdf1e1f9b0f6b6f5da4b161ee254f3' -and
