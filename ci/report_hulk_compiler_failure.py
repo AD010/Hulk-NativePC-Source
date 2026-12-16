@@ -15,8 +15,9 @@ import re
 ERROR = re.compile(
     r"(?i)\b(?:fatal error|error C\d{4}|error LNK\d{4}|"
     r"error MSB\d{4}|error:|CMake Error|ValueError:|"
-    r"AssertionError:|ModuleNotFoundError:|"
-    r"ninja: error|undefined reference)"
+    r"AssertionError:|ModuleNotFoundError:|Exception:|"
+    r"Command failed with exit code|FAILED:|ninja: (?:error|build stopped)|"
+    r"undefined reference)"
 )
 MSVC = re.compile(r"(?i)\b(?:fatal )?error (C\d{4}|LNK\d{4}|MSB\d{4})\b")
 STAGE = re.compile(r"(?i)(?:^|\s)RUN:\s*(.*)")
@@ -24,8 +25,9 @@ SOURCE = re.compile(
     r"(?i)([\w.-]+\.(?:cpp|c|h|hpp|py|cmake|ps1))"
 )
 EXTRA = re.compile(
-    r"(?i)\b(?:ValueError|AssertionError|ModuleNotFoundError|"
-    r"CMake Error|ninja: error|undefined reference|fatal error|error:)"
+    r"(?i)\b(?:ValueError|AssertionError|ModuleNotFoundError|Exception|"
+    r"CMake Error|ninja: error|ninja: build stopped|undefined reference|"
+    r"fatal error|error:|FAILED:|Command failed with exit code)"
 )
 # A function named sub_XXXXXXXX or a generated guest-source filename must not
 # accidentally be published in CI. The standard errors keep only the class,
@@ -66,6 +68,13 @@ ALLOWED_FAILURE_HINTS = {
     "too few arguments": "too-few-arguments",
     "syntaxerror": "python-syntax",
     "could not resolve": "unresolved-dependency",
+    "command failed with exit code": "build-command-exit-nonzero",
+    "expected one linked production vulkan pixel test": "vulkan-pixel-test-output-count",
+    "unified direct runtime did not link incredible_hulk.exe": "nativepc-executable-missing",
+    "ninja: build stopped": "ninja-subcommand-failed",
+    "subcommand failed": "build-subcommand-failed",
+    "failed:": "ninja-failed-step",
+    "exception:": "powershell-build-exception",
 }
 
 
@@ -107,6 +116,17 @@ def stage_report(log: str, cap: int = 8) -> list[str]:
                                            "check_", "seed_", "run_", "hulk_"))
                        and name.endswith(".py") and not SECRET.search(name)), "")
         label = tool + (" script=" + script if script else "")
+        if tool == "cmake":
+            target = re.search(
+                r"(?i)(?:^|\s)--target\s+([A-Za-z0-9_.-]+)(?:\s|$)",
+                command)
+            allowed_targets = {
+                "hulk_cloud_vulkan_pixel_test",
+                "hulk_xex_abi_tests",
+                "HulkXexNative",
+            }
+            if target and target.group(1) in allowed_targets:
+                label += " target=" + target.group(1)
         # Three distinct source mutations share a filename. The 21-Nov
         # Windows failure redacted their modes, so an index fix and a mip fix
         # were indistinguishable. Only literal audited mode names are safe.
@@ -231,6 +251,34 @@ def cpu_baseline_rejections(log: str, cap: int = 16) -> list[str]:
             for item, count in findings.most_common(cap)]
 
 
+PS_COMMAND_FAILURE = re.compile(
+    r"(?i)Command failed with exit code (\d+): (cmake|python|ctest|ninja)(?:\.exe)?"
+)
+PIXEL_TEST_COUNT = re.compile(
+    r"(?i)Expected one linked production Vulkan pixel test, found (\d+)"
+)
+
+def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
+    """Report only allowlisted build-stage failures; never expose private text."""
+    findings = []
+    for code, tool in PS_COMMAND_FAILURE.findall(log):
+        findings.append(f"build_command_failure={tool.lower()} exit={code}")
+    for count in PIXEL_TEST_COUNT.findall(log):
+        findings.append(f"vulkan_pixel_test_executable_count={count}")
+    if re.search(r"(?i)Unified direct runtime did not link incredible_hulk\.exe", log):
+        findings.append("nativepc_executable_missing")
+    if re.search(r"(?i)Direct XEXRecomp configure did not emit compile_commands\.json", log):
+        findings.append("compile_commands_missing")
+    if re.search(r"(?im)^ninja: build stopped: subcommand failed", log):
+        findings.append("ninja_subcommand_failed")
+    # These are fixed source-controlled build target names, not arbitrary
+    # filenames or compiler arguments from the private log.
+    for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "HulkXexNative"):
+        if re.search(r"(?i)--target\s+" + re.escape(target) + r"(?:\s|$)", log):
+            findings.append("attempted_target=" + target)
+    return ["safe_build_detail=" + item for item in dict.fromkeys(findings)[:cap]]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
@@ -238,8 +286,8 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 cpu_baseline_rejections(log) + failed_source_tests(log) +
-                 public_error_locations(log)):
+                 safe_runtime_failures(log) + cpu_baseline_rejections(log) +
+                 failed_source_tests(log) + public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
 
