@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$GameXex,
-    [Parameter(Mandatory=$true)][string]$AssetsSource,
     [Parameter(Mandatory=$true)][string]$EorPack,
     [Parameter(Mandatory=$true)][string]$PcUiBank,
     [Parameter(Mandatory=$true)][string]$OutputZip,
@@ -20,7 +19,6 @@ $EorSource = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-eor-source'
 $DiligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
 $DiligentRoot = Join-Path $RepoRoot 'native_port/out/direct-nativepc-deps/diligent-core'
 $ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
-$ExpectedIndex = 'AD22432B3484D079080047A5D6B8A0BFFA54B7E8AFFBA1D2273003D9B3C6090D'
 $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
 $StagedProjectAssets = $false
 
@@ -60,45 +58,21 @@ try {
     if ($xexSha -cne $ExpectedXex) {
         throw 'Direct NativePC requires the pinned original USA XEX.'
     }
-    if (-not (Test-Path -LiteralPath $AssetsSource -PathType Container)) {
-        throw 'Verified USA game-data directory is missing.'
-    }
     if (-not (Test-Path -LiteralPath $EorPack -PathType Leaf) -or
         -not (Test-Path -LiteralPath $PcUiBank -PathType Leaf)) {
         throw 'Authenticated EoR source pack or original PC UI bank is missing.'
     }
 
-    # The guest image is a build-only input; assets are packaged separately.
-    $assetItems = @(Get-ChildItem -LiteralPath $AssetsSource -File -Recurse -Force)
-    if ($assetItems.Count -eq 0) {
-        throw 'Verified USA game-data directory is empty.'
-    }
-    $indexVerified = $false
-    foreach ($item in $assetItems) {
-        if ($item.Extension.ToLowerInvariant() -in @('.xex','.xbe','.iso','.xiso')) {
-            throw ("USA game data contains a forbidden Xbox payload: " + $item.Name)
-        }
-        if ($item.Name -ieq 'INDEX.IND') {
-            $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($hash -ceq $ExpectedIndex) { $indexVerified = $true }
-        }
-    }
-    if (-not $indexVerified) {
-        throw 'USA game-data tree has no pinned INDEX.IND.'
-    }
-
-    # XEXRecomp's static path embeds a normalized USA guest image in the PE resource.
+    # The authenticated USA XEX remains a private build-time PPC translation input.
+    # Original Xbox DATA/ARC/IND is never staged into the NativePC runtime ZIP.
     if (Test-Path -LiteralPath $XexAssets) {
         if (@(Get-ChildItem -LiteralPath $XexAssets -Force).Count -ne 0) {
-            throw 'Refusing to overlay a non-empty XEXRecomp assets staging directory.'
+            throw 'Refusing to overlay a non-empty XEXRecomp image staging directory.'
         }
     } else {
         New-Item -ItemType Directory -Path $XexAssets -Force | Out-Null
     }
     $StagedProjectAssets = $true
-    foreach ($item in Get-ChildItem -LiteralPath $AssetsSource -Force) {
-        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $XexAssets $item.Name) -Recurse -Force
-    }
     Copy-Item -LiteralPath $GameXex -Destination (Join-Path $XexAssets 'default.xex') -Force
 
     # The direct runtime and the existing NativePort EoR renderer use this
@@ -158,7 +132,6 @@ try {
     Invoke-Checked 'python' @('xexrecomp_port/tools/test_patch_sdk_static_dispatch.py')
     Invoke-Checked 'python' @('xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('xexrecomp_port/tools/test_package_runtime.py')
-    Invoke-Checked 'python' @('ci/test_extract_verified_hulk_game_data.py')
 
     # Run the production EoR Vulkan readback test before compiling the full guest.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
@@ -218,8 +191,7 @@ try {
         '--output',$OutputZip,
         '--revision',$SourceSha,
         '--source-tree',$SourceTree,
-        '--eor-source',$EorSource,
-        '--assets-source',$AssetsSource
+        '--eor-source',$EorSource
     )
     Invoke-Checked 'python' @(
         'xexrecomp_port/tools/package_runtime.py',

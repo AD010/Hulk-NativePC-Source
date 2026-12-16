@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Build and verify the single-executable Windows Data/ + USA XEXRecomp + EoR Vulkan package."""
+"""Build and verify the compact Windows NativePC executable and EoR bank package."""
 import argparse, hashlib, json, re, zipfile
 from pathlib import Path, PurePosixPath
 
-USA_INDEX_SHA256 = 'ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d'
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
     'HEORMAT2.bin': (187000, 'a0ca20fce21a1eb9a5159a40205e0d7f92c970fdf7506a0834432e2d4e20b03d'),
@@ -63,7 +62,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
                 or manifest.get('source_commit') != revision
                 or manifest.get('source_tree') != source_tree
                 or manifest.get('gameplay_certified') is not False
-                or manifest.get('runtime_status') != 'single_executable_static_xexrecomp_eor_vulkan_candidate'):
+                or manifest.get('runtime_status') != 'single_executable_static_xexrecomp_eor_vulkan_candidate_no_bundled_xbox_data'):
             raise ValueError('Runtime package provenance/status mismatch')
         hashes = manifest.get('sha256')
         if not isinstance(hashes, dict) or set(hashes) != set(names) - {'NATIVEPC-MANIFEST.json'}:
@@ -77,16 +76,11 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):
             raise ValueError('Runtime package contains an Xbox executable or disc image')
-        game_data = [n for n in names if n.casefold().startswith('data/')]
-        legacy_assets = [n for n in names if n.startswith('assets/')]
-        if (game_data and legacy_assets) or not (game_data or legacy_assets):
-            raise ValueError('Runtime package must contain one Windows Data/ game-data tree')
-        if manifest.get('assets_files') != len(game_data or legacy_assets):
-            raise ValueError('Runtime package USA Data inventory is empty or inconsistent')
-        eor = {n.removeprefix('eor_source/') for n in names if n.startswith('eor_source/')}
+        if any(n.casefold().startswith(('data/', 'assets/')) for n in names):
+            raise ValueError('Runtime package must not contain a copied Xbox game-data tree')
+        eor = {n.removeprefix('eor_offline/') for n in names if n.startswith('eor_offline/')}
         if eor != set(EOR_SOURCE_FILES):
             raise ValueError('Runtime package authenticated EoR bank inventory mismatch')
-        index_verified = False
         for name in names:
             validate_archive_path(name)
             if name == 'NATIVEPC-MANIFEST.json':
@@ -94,20 +88,16 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             digest = sha256_file_from_zip(archive, name)
             if digest != hashes[name]:
                 raise ValueError('Runtime package fingerprint mismatch: ' + name)
-            if (name.casefold().startswith('data/') or name.startswith('assets/')) and PurePosixPath(name).name.casefold() == 'index.ind':
-                index_verified |= digest == USA_INDEX_SHA256
-            if name.startswith('eor_source/'):
+            if name.startswith('eor_offline/'):
                 bank = PurePosixPath(name).name
                 size, expected = EOR_SOURCE_FILES[bank]
                 if archive.getinfo(name).file_size != size or digest != expected:
                     raise ValueError('Runtime package EoR bank fingerprint mismatch: ' + bank)
-        if not index_verified or manifest.get('usa_index_sha256') != USA_INDEX_SHA256:
-            raise ValueError('Runtime package has no authenticated USA Data/ INDEX.IND')
     return sorted(names)
 
 
 def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
-            source_tree: str, eor_source: Path, assets_source: Path) -> None:
+            source_tree: str, eor_source: Path) -> None:
     if not valid_sha(revision) or not valid_sha(source_tree):
         raise ValueError('Expected exact source commit and tree SHA values')
     present = sorted(n for n in FORBIDDEN_RUNTIME_NAMES if (build / n).exists())
@@ -142,31 +132,8 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
     add('incredible_hulk.toml', project.parent / 'native_port' / 'incredible_hulk.toml')
 
-    assets_root = Path(assets_source)
-    if assets_root.is_symlink() or not assets_root.is_dir():
-        raise ValueError('Authenticated USA game-data directory is missing')
-    asset_paths = sorted(p for p in assets_root.rglob('*') if p.is_file() or p.is_symlink())
-    if not asset_paths:
-        raise ValueError('Authenticated USA game-data directory is empty')
-    index_verified, folded = False, set()
-    for path in asset_paths:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-            raise ValueError('USA game-data tree contains a symlink, special or empty file')
-        relative = PurePosixPath(path.relative_to(assets_root).as_posix())
-        if relative.parts and relative.parts[0].casefold() in {'data', 'assets'}:
-            relative = PurePosixPath(*relative.parts[1:])
-        if not relative.parts:
-            raise ValueError('USA game-data file has no relative Windows Data path')
-        validate_archive_path(relative.as_posix())
-        name = 'Data/' + relative.as_posix()
-        if name.casefold() in folded:
-            raise ValueError('Case-insensitive duplicate game-data path: ' + name)
-        folded.add(name.casefold())
-        if relative.name.casefold() == 'index.ind' and sha256_file(path) == USA_INDEX_SHA256:
-            index_verified = True
-        add(name, path)
-    if not index_verified:
-        raise ValueError('USA game-data tree has no pinned USA INDEX.IND')
+    # Original Xbox DATA/ARC/IND is not part of the NativePC runtime ZIP.
+    # The game-data locator currently resolves a separately installed USA root.
 
     source_root = Path(eor_source)
     if source_root.is_symlink() or not source_root.is_dir():
@@ -180,14 +147,13 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
             raise ValueError(f'Invalid EoR source bank size or type: {name}')
         if sha256_file(path) != expected:
             raise ValueError(f'Authenticated EoR source bank fingerprint mismatch: {name}')
-        add('eor_source/' + name, path)
+        add('eor_offline/' + name, path)
 
     hashes = {name: sha256_file(path) for name, path in files.items()}
     manifest = {
         'schema': 1, 'source_commit': revision, 'source_tree': source_tree,
-        'runtime_status': 'single_executable_static_xexrecomp_eor_vulkan_candidate',
-        'gameplay_certified': False, 'assets_files': len(asset_paths),
-        'usa_index_sha256': USA_INDEX_SHA256, 'sha256': hashes,
+        'runtime_status': 'single_executable_static_xexrecomp_eor_vulkan_candidate_no_bundled_xbox_data',
+        'gameplay_certified': False, 'sha256': hashes,
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_suffix('.tmp')
@@ -213,24 +179,23 @@ def main() -> None:
     parser.add_argument('--project', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--eor-source', type=Path)
-    parser.add_argument('--assets-source', type=Path)
     args = parser.parse_args()
     if args.verify_archive:
         if not args.revision or not args.source_tree:
             parser.error('--verify-archive requires --revision and --source-tree')
         verify_archive(args.verify_archive, args.revision, args.source_tree)
-        print('[HULK/NATIVEPC-PACKAGE] Provenance, inventory, USA data and EoR bank hashes verified')
+        print('[HULK/NATIVEPC-PACKAGE] Provenance, compact inventory and EoR bank hashes verified')
         return
     required = {
         '--revision': args.revision, '--source-tree': args.source_tree, '--build': args.build,
         '--crt': args.crt, '--project': args.project, '--output': args.output,
-        '--eor-source': args.eor_source, '--assets-source': args.assets_source,
+        '--eor-source': args.eor_source,
     }
     missing = [name for name, value in required.items() if value is None]
     if missing:
         parser.error('build mode requires ' + ', '.join(missing))
     package(args.build, args.crt, args.project, args.output, args.revision,
-            args.source_tree, args.eor_source, args.assets_source)
+            args.source_tree, args.eor_source)
 
 
 if __name__ == '__main__':
