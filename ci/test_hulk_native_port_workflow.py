@@ -29,6 +29,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("$codegenAsset = Receive-VerifiedPrivateAsset -Assets $codegenAsset", workflow)
         self.assertNotIn("Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive", workflow)
 
+    def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
+        builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        target = "hulk_cloud_vulkan_pixel_test"
+        first = builder.index("Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')")
+        retry = builder.index("Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')", first)
+        self.assertLess(first, retry)
+        self.assertIn("retrying the same target with one compiler process", builder)
+        self.assertIn("Serial Vulkan pixel-test compile retry succeeded.", builder)
+
     def test_incremental_compiler_cache_is_persisted_after_failed_builds(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         step_start = workflow.index("- name: Persist changed private NativePC incremental caches")
