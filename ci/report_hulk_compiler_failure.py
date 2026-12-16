@@ -258,6 +258,67 @@ PIXEL_TEST_COUNT = re.compile(
     r"(?i)Expected one linked production Vulkan pixel test, found (\d+)"
 )
 
+FAILED_OBJECT = re.compile(
+    r"(?i)^FAILED:\s+.*(?:ColorConversion|DynamicAtlasManager)\.cpp\.(?:obj|o)\s*$"
+)
+COMPILER_NAME = re.compile(r"(?i)(clang-cl(?:\.exe)?|cl(?:\.exe)?|sccache(?:\.exe)?)")
+STD_FLAG = re.compile(r"(?i)(?:/std:|[-/]std=)(c\+\+|gnu\+\+)?(17|20|23|latest)")
+INCLUDE_SWITCH = re.compile(r'(?i)(?:^|\s)(?:/I|-I)(?:"[^"]+"|\S+)')
+SAFE_FLAGS = (
+    (r"(?i)(?:^|\s)/GL(?:\s|$)", "msvc_ltcg"),
+    (r"(?i)(?:^|\s)/MP(?:\s|$)", "msvc_mp"),
+    (r"(?i)(?:^|\s)/WX(?:\s|$)", "warnings_as_errors"),
+    (r"(?i)(?:^|\s)-Werror(?:\s|$)", "warnings_as_errors"),
+    (r"(?i)(?:^|\s)-fno-exceptions(?:\s|$)", "exceptions_disabled"),
+    (r"(?i)(?:^|\s)-fno-rtti(?:\s|$)", "rtti_disabled"),
+    (r"(?i)(?:^|\s)/GR-(?:\s|$)", "rtti_disabled"),
+    (r"(?i)(?:^|\s)/EH(?:s|a)[cr-]?(?:\s|$)", "msvc_eh_mode"),
+    (r"(?i)(?:^|\s)-march=[^\s]+", "march_set"),
+    (r"(?i)(?:^|\s)-mno-avx2(?:\s|$)", "avx2_disabled"),
+    (r"(?i)(?:^|\s)-mavx2(?:\s|$)", "avx2_enabled"),
+    (r"(?i)(?:^|\s)/arch:AVX2(?:\s|$)", "avx2_enabled"),
+    (r"(?i)(?:^|\s)/O[0-2sdtxy](?:\s|$)", "msvc_optimization"),
+    (r"(?i)(?:^|\s)-O[0-3sz](?:\s|$)", "clang_optimization"),
+)
+DIAGNOSTIC_PATTERNS = (
+    (r"(?i)internal compiler error|clang frontend command failed", "compiler_internal_failure"),
+    (r"(?i)out of memory|not enough memory|memory allocation failed", "compiler_out_of_memory"),
+    (r"(?i)CreateProcess failed|failed to launch|cannot execute", "compiler_process_launch_failure"),
+    (r"(?i)unknown argument|unsupported option|invalid argument", "compiler_option_rejected"),
+    (r"(?i)no such file or directory|cannot open (?:include )?file|file not found", "compiler_input_missing"),
+    (r"(?i)access is denied|permission denied|sharing violation", "compiler_file_access_denied"),
+    (r"(?i)error C\d{4}", "msvc_frontend_error"),
+    (r"(?i)fatal error C\d{4}", "msvc_frontend_fatal"),
+)
+
+def failed_compile_context(log: str, cap: int = 8) -> list[str]:
+    """Expose a narrow allowlist of failed dependency compile command facts."""
+    lines = log.splitlines()
+    findings = []
+    for index, line in enumerate(lines):
+        if not FAILED_OBJECT.search(line.strip()):
+            continue
+        source = "ColorConversion.cpp" if "ColorConversion" in line else "DynamicAtlasManager.cpp"
+        command = lines[index + 1] if index + 1 < len(lines) else ""
+        compiler_matches = COMPILER_NAME.findall(command)
+        compiler = compiler_matches[-1].lower().removesuffix(".exe") if compiler_matches else "unidentified"
+        std_match = STD_FLAG.search(command)
+        standard = std_match.group(2) if std_match else "not-explicit"
+        include_count = len(INCLUDE_SWITCH.findall(command))
+        flags = [name for pattern, name in SAFE_FLAGS if re.search(pattern, command)]
+        findings.append(
+            f"failed_object={source} compiler={compiler} cxx_standard={standard} "
+            f"include_switches={include_count} command_chars={len(command)} "
+            f"response_file={'yes' if re.search(r'(?i)(?:^|\s)@[^ ]+', command) else 'no'} "
+            f"flags={','.join(flags) if flags else 'none'}"
+        )
+        nearby = "\n".join(lines[index + 1:min(len(lines), index + 10)])
+        categories = [name for pattern, name in DIAGNOSTIC_PATTERNS if re.search(pattern, nearby)]
+        if categories:
+            findings.append(f"failed_object_diagnostic={source}:{','.join(categories)}")
+    return ["safe_compile_context=" + item for item in findings[:cap]]
+
+
 def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     """Report only allowlisted build-stage failures; never expose private text."""
     findings = []
@@ -286,7 +347,8 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 safe_runtime_failures(log) + cpu_baseline_rejections(log) +
+                 safe_runtime_failures(log) + failed_compile_context(log) +
+                 cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
