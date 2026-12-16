@@ -415,7 +415,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Direct NativePC build completed without its verified ZIP.' }
           Write-Host "[HULK/NATIVEPC-DIRECT] Candidate archive: $([IO.Path]::GetFileName($archive))"
       - name: Persist changed private NativePC incremental caches
-        if: success() && steps.build_application.outcome == 'success' && steps.restore_private_cache.outcome == 'success' && steps.restore_private_cache.outputs.restored == 'true'
+        if: always() && !cancelled() && steps.restore_private_cache.outcome == 'success' && steps.restore_private_cache.outputs.restored == 'true'
         continue-on-error: true
         shell: pwsh
         env:
