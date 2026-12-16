@@ -84,7 +84,8 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
-        self.assertNotIn("xexrecomp_port", push)
+        self.assertNotIn("xexrecomp_port", text)
+        self.assertIn("native_port/recompiler/**", text)
         self.assertIn("default: native_port", text)
         self.assertIn("- native_port", text)
         self.assertIn("inputs.target == 'native_port'", text)
