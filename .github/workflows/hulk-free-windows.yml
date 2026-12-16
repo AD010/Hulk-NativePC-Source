@@ -10,6 +10,7 @@ on:
       - 'native_port/tests/**'
       - 'native_port/recompiler/**'
       - 'native_port/tools/prepare_diligent_vulkan.py'
+      - 'native_port/tools/gen_native_x_hooks.py'
       - 'native_port/thirdparty/diligent-vulkan-patches/**'
       - 'ci/build_hulk_nativepc_direct.ps1'
       - 'ci/private_compiler_cache.py'
