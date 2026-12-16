@@ -238,7 +238,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("ci/test_gen_native_x_hooks_probe.py", job)
         self.assertIn("ci/eor_original_texture_owner_test.cpp", job)
         self.assertIn("Original ERTexture owner/Particle2 post-call regression failed", job)
-        self.assertIn("ci/eor_original_texture_owner_test.cpp", text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
+        push = text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        # All checked-in C++ regression fixtures are covered by the ci/*.cpp glob.
+        self.assertIn("'ci/*.cpp'", push)
         self.assertIn("'native_port/tools/gen_native_x_hooks.py'", text.split("  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0])
 
     def test_draw_srb_cache_key_regression_is_in_source_preflight(self):
@@ -255,7 +257,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         push = workflow.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         self.assertIn("ci/report_hulk_compiler_failure.py", push)
-        self.assertIn("ci/test_report_hulk_compiler_failure.py", push)
+        # The production reporter is a build input; its Python unit test is not.
+        self.assertNotIn("ci/test_report_hulk_compiler_failure.py", push)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", push)
 
     def test_legacy_native_x_profile_test_uses_relocated_profile(self):
@@ -467,22 +470,23 @@ class NativePortWorkflowTests(unittest.TestCase):
         push = text.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         for required in (
             ".github/workflows/hulk-free-windows.yml",
-            "ci/eor_native_prefix_queue_test.cpp",
-            "ci/eor_native_guest_signal_service_test.cpp",
-            "ci/eor_runtime_pixel_image_test.cpp",
-            "ci/test_hulk_xex_context_bridge.py",
-            "ci/test_hulk_rectlist_gpu_preflight.py",
-            "native_port/tests/xenos_cube_gamma_curve_test.cpp",
-            "native_port/src/eor_diligent_*",
-            "native_port/src/eor_runtime_pixel_image.*",
-            "native_port/src/eor_native_frame_executor.*",
-            "native_port/src/eor_xdk_*",
-            "native_port/src/eor_usa_material_textures.*",
+            "'ci/*.cpp'",
+            "'native_port/src/**'",
+            "'native_port/tests/**'",
             "ci/build_hulk_nativepc_direct.ps1",
-            "native_port/recompiler/**",
-            "native_port/recompiler/CMakePresets.json",
+            "'native_port/recompiler/**'",
         ):
             self.assertIn(required, push)
+        # Python test edits run in validation, but must not start another
+        # full Windows game build. Production scripts remain explicit inputs.
+        for test_only in (
+            "ci/test_hulk_xex_context_bridge.py",
+            "ci/test_hulk_rectlist_gpu_preflight.py",
+            "ci/test_hulk_native_port_workflow.py",
+        ):
+            self.assertNotIn(test_only, push)
+        self.assertIn("ci/report_hulk_compiler_failure.py", push)
+        self.assertIn("native_port/tests/xenos_cube_gamma_curve_test.cpp", text)
         self.assertIn("default: native_port", text)
         self.assertIn("github.event_name == 'push'", text)
         self.assertNotIn("xbox_nativepc", text)
