@@ -262,26 +262,26 @@ PIXEL_TEST_COUNT = re.compile(
 # allowlist. The private build log may contain arbitrary compiler output,
 # command lines and runner paths; only two public source basenames, an 8-digit
 # process return code, byte count, and known diagnostic classes are exposed.
-REPLAY_SOURCE = r"(ColorConversion\\.cpp|DynamicAtlasManager\\.cpp)"
+REPLAY_SOURCE = r"(ColorConversion\.cpp|DynamicAtlasManager\.cpp)"
 DILIGENT_REPLAY_RESULT = re.compile(
-    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
-    r" return_code=(0x[0-9a-f]{8}) output_bytes=(\\d{1,12})$"
+    r"(?i)^\[HULK/DILIGENT-REPLAY\] source=" + REPLAY_SOURCE +
+    r" return_code=(0x[0-9a-f]{8}) output_bytes=(\d{1,12})$"
 )
 DILIGENT_REPLAY_NO_TEXT = re.compile(
-    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r"(?i)^\[HULK/DILIGENT-REPLAY\] source=" + REPLAY_SOURCE +
     r" failure_without_compiler_text=true$"
 )
 DILIGENT_REPLAY_PROCESS_ERROR = re.compile(
-    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r"(?i)^\[HULK/DILIGENT-REPLAY\] source=" + REPLAY_SOURCE +
     r" process_start_error=(OSError|PermissionError|FileNotFoundError|ValueError|TypeError|SubprocessError)$"
 )
 DILIGENT_REPLAY_DIRECTORY_ERROR = re.compile(
-    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r"(?i)^\[HULK/DILIGENT-REPLAY\] source=" + REPLAY_SOURCE +
     r" result=compile_directory_missing$"
 )
 DILIGENT_REPLAY_COMPILER_ERROR = re.compile(
-    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] compiler_error=" + REPLAY_SOURCE +
-    r":line=(\\d{1,6}|\\?):(.+)$"
+    r"(?i)^\[HULK/DILIGENT-REPLAY\] compiler_error=" + REPLAY_SOURCE +
+    r":line=(\d{1,6}|\?):(.+)$"
 )
 
 FAILED_OBJECT = re.compile(
