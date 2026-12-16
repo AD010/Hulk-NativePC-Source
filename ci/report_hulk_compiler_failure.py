@@ -261,7 +261,7 @@ PIXEL_TEST_COUNT = re.compile(
 FAILED_OBJECT = re.compile(
     r"(?i)^FAILED:\s+.*(?:ColorConversion|DynamicAtlasManager)\.cpp\.(?:obj|o)\s*$"
 )
-COMPILER_NAME = re.compile(r"(?i)(clang-cl(?:\.exe)?|cl(?:\.exe)?|sccache(?:\.exe)?)")
+COMPILER_NAME = re.compile(r"(?i)(?<![A-Za-z0-9_-])(clang-cl|sccache|cl)(?:\.exe)?(?![A-Za-z0-9_.-])")
 STD_FLAG = re.compile(r"(?i)(?:/std:|[-/]std=)(c\+\+|gnu\+\+)?(17|20|23|latest)")
 INCLUDE_SWITCH = re.compile(r'(?i)(?:^|\s)(?:/I|-I)(?:"[^"]+"|\S+)')
 SAFE_FLAGS = (

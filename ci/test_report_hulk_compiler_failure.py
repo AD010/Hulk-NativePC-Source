@@ -149,13 +149,14 @@ class RedactionTests(unittest.TestCase):
 
     def test_failed_diligent_compile_context_is_sanitized(self):
         raw = (
-            r"FAILED: D:\\private\\build\\Diligent-GraphicsAccessories.dir\\src\\ColorConversion.cpp.obj" + "\n"
-            r"C:\\Program Files\\LLVM\\bin\\clang-cl.exe /nologo /TP /std:c++17 /MD /O2 /I\"D:\\private\\src\" -march=x86-64-v2 -mno-avx -mno-avx2 /c ColorConversion.cpp" + "\n"
+            r'FAILED: D:\private\build\Diligent-GraphicsAccessories.dir\src\ColorConversion.cpp.obj' + "\n"
+            r'C:\Program Files\LLVM\bin\clang-cl.exe /nologo /TP /std:c++17 /MD /O2 /I"C:\VCTools\include" -march=x86-64-v2 -mno-avx -mno-avx2 /c ColorConversion.cpp' + "\n"
             "clang-cl: error: invalid argument provided to compiler" + "\n"
         )
         details = " ".join(failed_compile_context(raw))
         self.assertIn("failed_object=ColorConversion.cpp", details)
         self.assertIn("compiler=clang-cl", details)
+        self.assertIn("include_switches=1", details)
         self.assertIn("cxx_standard=17", details)
         self.assertIn("avx2_disabled", details)
         self.assertIn("compiler_option_rejected", details)
