@@ -163,6 +163,19 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("private", details)
         self.assertNotIn("Program Files", details)
 
+    def test_failed_dependency_diagnostics_are_scanned_past_short_command_window(self):
+        raw = (
+            r'FAILED: D:\\private\\build\\Diligent-GraphicsAccessories.dir\\src\\DynamicAtlasManager.cpp.obj' + "\\n"
+            r'C:\\LLVM\\bin\\clang-cl.exe /nologo /TP /MD /O2 /I"C:\\SDK" /c DynamicAtlasManager.cpp' + "\\n"
+            + "\\n".join(["note: build wrapper output"] * 14) + "\\n"
+            + "DynamicAtlasManager.cpp:380:18: error: no template named 'make_unique' in namespace 'std'"
+        )
+        details = " ".join(failed_compile_context(raw))
+        self.assertIn("cxx_standard=compiler_default", details)
+        self.assertIn("compiler_type_or_member_lookup", details)
+        self.assertNotIn("D:\\\\private", details)
+        self.assertNotIn("C:\\\\LLVM", details)
+
     def test_error_group_count_limit(self):
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
         out = summarize(raw, cap=3)
