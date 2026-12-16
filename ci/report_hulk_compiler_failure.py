@@ -258,6 +258,32 @@ PIXEL_TEST_COUNT = re.compile(
     r"(?i)Expected one linked production Vulkan pixel test, found (\d+)"
 )
 
+# Direct Diligent replay output is deliberately parsed through a strict
+# allowlist. The private build log may contain arbitrary compiler output,
+# command lines and runner paths; only two public source basenames, an 8-digit
+# process return code, byte count, and known diagnostic classes are exposed.
+REPLAY_SOURCE = r"(ColorConversion\\.cpp|DynamicAtlasManager\\.cpp)"
+DILIGENT_REPLAY_RESULT = re.compile(
+    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r" return_code=(0x[0-9a-f]{8}) output_bytes=(\\d{1,12})$"
+)
+DILIGENT_REPLAY_NO_TEXT = re.compile(
+    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r" failure_without_compiler_text=true$"
+)
+DILIGENT_REPLAY_PROCESS_ERROR = re.compile(
+    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r" process_start_error=(OSError|PermissionError|FileNotFoundError|ValueError|TypeError|SubprocessError)$"
+)
+DILIGENT_REPLAY_DIRECTORY_ERROR = re.compile(
+    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] source=" + REPLAY_SOURCE +
+    r" result=compile_directory_missing$"
+)
+DILIGENT_REPLAY_COMPILER_ERROR = re.compile(
+    r"(?i)^\\[HULK/DILIGENT-REPLAY\\] compiler_error=" + REPLAY_SOURCE +
+    r":line=(\\d{1,6}|\\?):(.+)$"
+)
+
 FAILED_OBJECT = re.compile(
     r"(?i)^FAILED:\s+.*(?:ColorConversion|DynamicAtlasManager)\.cpp\.(?:obj|o)\s*$"
 )
@@ -363,6 +389,52 @@ def failed_compile_context(log: str, cap: int = 8) -> list[str]:
         findings.extend(safe_compiler_error_messages(diagnostic_text, source, cap=2))
     return ["safe_compile_context=" + item for item in findings[:cap]]
 
+def diligent_replay_report(log: str, cap: int = 12) -> list[str]:
+    """Expose only the replayed source, compiler exit code and safe error classes."""
+    findings = []
+    for line in log.splitlines():
+        result = DILIGENT_REPLAY_RESULT.fullmatch(line.strip())
+        if result:
+            source, return_code, output_bytes = result.groups()
+            findings.append(
+                f"diligent_replay={source} return_code={return_code.upper()} "
+                f"output_bytes={int(output_bytes)}"
+            )
+            continue
+
+        no_text = DILIGENT_REPLAY_NO_TEXT.fullmatch(line.strip())
+        if no_text:
+            findings.append(f"diligent_replay_no_compiler_text={no_text.group(1)}")
+            continue
+
+        process_error = DILIGENT_REPLAY_PROCESS_ERROR.fullmatch(line.strip())
+        if process_error:
+            source, error_type = process_error.groups()
+            findings.append(f"diligent_replay_process_start={source}:{error_type}")
+            continue
+
+        directory_error = DILIGENT_REPLAY_DIRECTORY_ERROR.fullmatch(line.strip())
+        if directory_error:
+            findings.append(f"diligent_replay_directory_missing={directory_error.group(1)}")
+            continue
+
+        compiler_error = DILIGENT_REPLAY_COMPILER_ERROR.fullmatch(line.strip())
+        if compiler_error:
+            source, line_number, message = compiler_error.groups()
+            categories = [
+                name for pattern, name in DIAGNOSTIC_PATTERNS
+                if re.search(pattern, message)
+            ]
+            category = ",".join(dict.fromkeys(categories)) if categories else "compiler_frontend_error"
+            findings.append(
+                f"diligent_replay_error={source}:line={line_number}:{category}"
+            )
+
+    if not findings:
+        return ["diligent_replay=not-reached-or-no-allowlisted-output"]
+    return ["safe_diligent_replay=" + item for item in list(dict.fromkeys(findings))[:cap]]
+
+
 def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     """Report only allowlisted build-stage failures; never expose private text."""
     findings = []
@@ -391,7 +463,7 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 safe_runtime_failures(log) + failed_compile_context(log) +
+                 safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
                  cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
