@@ -89,7 +89,7 @@ def verify_source_package_without_runtime_xex(
             for name in fingerprints:
                 if not isinstance(name, str):
                     continue
-                normalized = name.replace("\\\\", "/").strip("/")
+                normalized = name.replace(chr(92), "/").strip("/")
                 parts = [part for part in normalized.split("/") if part]
                 if len(parts) > 1:
                     prefix_counts[parts[0]] = prefix_counts.get(parts[0], 0) + 1
