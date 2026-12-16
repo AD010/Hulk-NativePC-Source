@@ -14,7 +14,8 @@ class PackageTests(unittest.TestCase):
     def test_static_single_executable_allowlist_and_forbidden_sidecars(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            build, crt, project = (root / n for n in ('build', 'crt', 'project'))
+            build, crt = (root / n for n in ('build', 'crt'))
+            project = root / 'native_port' / 'recompiler'
             output = root / 'nativepc-runtime.zip'
             eor_offline = root / 'eor_offline'
             eor_offline.mkdir()
@@ -43,7 +44,7 @@ class PackageTests(unittest.TestCase):
             put(crt, 'msvcp140.dll vcruntime140.dll vcruntime140_1.dll')
             put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
             native = root / 'native_port'
-            native.mkdir()
+            native.mkdir(parents=True, exist_ok=True)
             (native / 'incredible_hulk.toml').write_text(
                 'fullscreen = true\nfullscreen_exclusive = false\n'
                 'window_width = 0\nwindow_height = 0\n'
