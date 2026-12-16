@@ -3,7 +3,7 @@
 import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
-    cpu_baseline_rejections,
+    cpu_baseline_rejections, safe_runtime_failures,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -129,6 +129,23 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("generated-guest-source -march=native", out)
         self.assertIn("source-path-unavailable -mavx512f", out)
         self.assertNotIn("default.xex", out)
+
+    def test_nativepc_cmake_stage_failure_is_reported_safely(self):
+        raw = (
+            r"RUN: cmake --build D:\\private\\out --target hulk_cloud_vulkan_pixel_test --parallel 4" + "\n"
+            "Exception: Command failed with exit code 1: cmake" + "\n"
+            "ninja: build stopped: subcommand failed" + "\n"
+            "Expected one linked production Vulkan pixel test, found 0" + "\n"
+        )
+        stages = " ".join(stage_report(raw))
+        hints = " ".join(hint_report(raw))
+        details = " ".join(safe_runtime_failures(raw))
+        self.assertIn("cmake target=hulk_cloud_vulkan_pixel_test", stages)
+        self.assertIn("build-command-exit-nonzero", hints)
+        self.assertIn("ninja-subcommand-failed", hints)
+        self.assertIn("build_command_failure=cmake exit=1", details)
+        self.assertIn("vulkan_pixel_test_executable_count=0", details)
+        self.assertNotIn("private", stages + hints + details)
 
     def test_error_group_count_limit(self):
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
