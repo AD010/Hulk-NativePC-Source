@@ -169,7 +169,7 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             output = root / "out"
             with patch.object(extractor, "USA_XEX_SHA256",
-                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \\
+                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \
                  patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
                 count = extractor.extract_game_data(archive, output, digest)
             self.assertEqual(count, 2)
@@ -180,17 +180,18 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
     def test_rejects_multiple_roots_with_the_same_authenticated_usa_index(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            index_fixture = b"pinned USA INDEX fixture"
             archive, _, index, _ = self._source_zip(
                 root,
                 extra_members={
-                    "assets/DATA/INDEX.IND": index,
+                    "assets/DATA/INDEX.IND": index_fixture,
                     "assets/DATA/MAIN.ARC": b"second candidate root",
                 },
             )
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             output = root / "out"
             with patch.object(extractor, "USA_XEX_SHA256",
-                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \\
+                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \
                  patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
                 with self.assertRaisesRegex(ValueError, "exactly one portable root"):
                     extractor.extract_game_data(archive, output, digest)
