@@ -40,6 +40,50 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         return archive, digest, index, game
 
+    def _direct_runtime_zip(self, root, data_root="assets"):
+        archive = root / "direct-runtime.zip"
+        index = b"pinned USA INDEX fixture for a legacy direct runtime"
+        game = b"original USA ARC fixture from a prior package"
+        members = {
+            "incredible_hulk.exe": b"old executable; never extracted",
+            "incredible_hulk.toml": b"old configuration; never extracted",
+            "rexruntime.dll": b"retired runtime; never extracted",
+            "rexgpu-xenos.dll": b"retired GPU plugin; never extracted",
+            f"{data_root}/DATA/INDEX.IND": index,
+            f"{data_root}/DATA/MAIN.ARC": game,
+        }
+        manifest = {
+            "schema": 1,
+            "source_commit": "c" * 40,
+            "source_tree": "d" * 40,
+            "runtime_status": "legacy_runtime_candidate_from_before_the_current_build",
+            "gameplay_certified": False,
+            "assets_files": 2,
+            "usa_index_sha256": hashlib.sha256(index).hexdigest(),
+            "sha256": {name: hashlib.sha256(data).hexdigest()
+                       for name, data in members.items()},
+        }
+        with zipfile.ZipFile(archive, "w") as z:
+            for name, data in members.items():
+                z.writestr(name, data)
+            z.writestr("NATIVEPC-MANIFEST.json", json.dumps(manifest))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        return archive, digest, index, game
+
+    def test_recovers_verified_data_from_legacy_direct_zip_without_runtime_acceptance(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive, digest, index, game = self._direct_runtime_zip(root)
+            output = root / "Data-out"
+            with patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
+                count = extractor.extract_game_data(archive, output, digest)
+            self.assertEqual(count, 2)
+            self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
+            self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
+            for name in ("incredible_hulk.exe", "incredible_hulk.toml",
+                         "rexruntime.dll", "rexgpu-xenos.dll"):
+                self.assertFalse((output / name).exists())
+
     def test_recovers_only_authenticated_data_and_strips_build_xex_and_legacy_dlls(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

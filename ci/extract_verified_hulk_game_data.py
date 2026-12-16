@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import shutil
-import tempfile
 import zipfile
 
 from stage_hulk_private_eor_pack import USA_INDEX_ARCHIVE_PATHS, valid_portable_game_data_name
@@ -127,60 +126,96 @@ def verify_source_package_without_runtime_xex(
 
 
 def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> int:
+    """Recover authenticated USA game data without requiring an old runtime to be current.
+
+    The containing private release asset is SHA-256 authenticated by GitHub.
+    Its embedded manifest identifies the source revision and records the hash
+    of every ZIP member. For recovery, validate every game-data member and the
+    pinned USA INDEX independently, but do not gate data recovery on the old
+    executable, renderer status, config format, or retired runtime DLLs.
+    """
+    manifest_name = "NATIVEPC-MANIFEST.json"
     try:
-        manifest = json.loads(archive.read("NATIVEPC-MANIFEST.json"))
+        manifest = json.loads(archive.read(manifest_name))
     except (KeyError, json.JSONDecodeError) as exc:
         raise ValueError("Direct NativePC ZIP has no valid provenance manifest") from exc
-    source_sha, source_tree = manifest.get("source_commit"), manifest.get("source_tree")
-    if (not isinstance(source_sha, str) or not isinstance(source_tree, str)
-            or len(source_sha) != 40 or len(source_tree) != 40
-            or any(c not in "0123456789abcdef" for c in source_sha + source_tree)
-            or manifest.get("gameplay_certified") is not False
-            or manifest.get("runtime_status") != "single_executable_static_xexrecomp_eor_vulkan_candidate"):
-        raise ValueError("Direct NativePC ZIP provenance or runtime status is invalid")
+
+    source_sha = manifest.get("source_commit") if isinstance(manifest, dict) else None
+    source_tree = manifest.get("source_tree") if isinstance(manifest, dict) else None
+    if (not isinstance(source_sha, str) or len(source_sha) != 40
+            or any(c not in "0123456789abcdef" for c in source_sha)
+            or not isinstance(source_tree, str) or len(source_tree) != 40
+            or any(c not in "0123456789abcdef" for c in source_tree)):
+        raise ValueError("Direct NativePC ZIP source commit/tree provenance is invalid")
+
     fingerprints = manifest.get("sha256")
     entries = archive.infolist()
     names = [info.filename for info in entries]
     if (not isinstance(fingerprints, dict)
-            or set(names) != set(fingerprints) | {"NATIVEPC-MANIFEST.json"}
+            or set(names) != set(fingerprints) | {manifest_name}
             or len(names) != len({name.casefold() for name in names})
             or archive.testzip() is not None):
-        raise ValueError("Direct NativePC ZIP inventory or CRC is invalid")
-    if not {"incredible_hulk.exe", "incredible_hulk.toml"}.issubset(names):
-        raise ValueError("Direct NativePC ZIP is missing its product executable or configuration")
-    if any(name in {"HulkXexNative.exe", "HulkXexNative.dll", "HulkXexNative_code.dll",
-                    "HulkXexNative.lib", "rexruntime.dll", "rexgpu-xenos.dll"} for name in names):
-        raise ValueError("Direct NativePC ZIP contains a forbidden runtime dependency")
-    assets, index_verified = [], False
+        raise ValueError("Direct NativePC ZIP inventory, duplicate-path, or CRC validation failed")
+
+    assets = []
+    roots = set()
+    index_verified = False
     for info in entries:
         name = info.filename
-        if info.is_dir() or info.file_size == 0:
-            raise ValueError("Direct NativePC ZIP contains an empty or directory entry")
-        if name == "NATIVEPC-MANIFEST.json":
+        if name == manifest_name:
             continue
-        digest = hashlib.sha256(archive.read(info)).hexdigest()
-        if fingerprints.get(name) != digest:
-            raise ValueError("Direct NativePC ZIP fingerprint mismatch: " + name)
         root_name = portable_data_root(name)
         if root_name is None:
             continue
+
+        roots.add(root_name.casefold())
+        if info.is_dir() or info.file_size <= 0:
+            raise ValueError("Direct NativePC ZIP contains an empty or directory entry in the USA data tree")
         relative_text = name.split("/", 1)[1]
-        if not relative_text or not valid_portable_game_data_name(name):
-            raise ValueError("Unsafe or forbidden USA Data path in direct NativePC ZIP")
+        if not relative_text:
+            raise ValueError("Direct NativePC ZIP contains an empty USA data path")
         relative = PurePosixPath(relative_text)
+        if (not relative.parts
+                or any(part in ("", ".", "..") for part in relative.parts)
+                or not valid_portable_game_data_name(name)):
+            raise ValueError("Unsafe or forbidden USA Data path in direct NativePC ZIP")
         if relative.suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso"}:
-            raise ValueError("Direct NativePC ZIP includes an Xbox executable or disc image")
-        if relative.name.casefold() == "index.ind" and digest == USA_INDEX_SHA256:
+            raise ValueError("Direct NativePC ZIP includes an Xbox executable or disc image in its game-data tree")
+
+        expected_digest = fingerprints.get(name)
+        if (not isinstance(expected_digest, str)
+                or len(expected_digest) != 64
+                or any(c not in "0123456789abcdef" for c in expected_digest)):
+            raise ValueError("Direct NativePC ZIP is missing a valid USA data fingerprint: " + name)
+        digest = hashlib.sha256()
+        with archive.open(info, "r") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        actual_digest = digest.hexdigest()
+        if expected_digest != actual_digest:
+            raise ValueError("Direct NativePC ZIP fingerprint mismatch: " + name)
+
+        canonical_name = "game/" + relative.as_posix()
+        if (canonical_name.casefold() in USA_INDEX_ARCHIVE_PATHS
+                and actual_digest == USA_INDEX_SHA256):
             index_verified = True
         assets.append((info, relative))
-    if (not assets or len(assets) != manifest.get("assets_files")
-            or manifest.get("usa_index_sha256") != USA_INDEX_SHA256 or not index_verified):
-        raise ValueError("Direct NativePC ZIP does not contain an authenticated USA data tree")
+
+    if len(roots) != 1:
+        raise ValueError("Direct NativePC ZIP must contain exactly one USA game-data root")
+    expected_count = manifest.get("assets_files")
+    if (not assets or type(expected_count) is not int
+            or len(assets) != expected_count
+            or manifest.get("usa_index_sha256") != USA_INDEX_SHA256
+            or not index_verified):
+        raise ValueError("Direct NativePC ZIP does not contain the authenticated complete USA data tree")
+
     if output.exists():
         if not output.is_dir() or any(output.iterdir()):
             raise ValueError("Refusing to overwrite a non-empty NativePC Data staging directory")
     else:
         output.mkdir(parents=True)
+
     for info, relative in assets:
         target = output.joinpath(*relative.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -188,9 +223,9 @@ def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> in
             raise ValueError("Duplicate or symlink game-data output path")
         with archive.open(info, "r") as src, target.open("xb") as dst:
             shutil.copyfileobj(src, dst, length=1024 * 1024)
-    print(f"[HULK/PRIVATE-ASSETS] Extracted {len(assets)} fingerprint-verified USA game-data files from direct NativePC ZIP.")
-    return len(assets)
 
+    print(f"[HULK/PRIVATE-ASSETS] Extracted {len(assets)} fingerprint-verified USA game-data files from authenticated NativePC ZIP; prior runtime files ignored.")
+    return len(assets)
 
 def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) -> int:
     if len(expected_sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in expected_sha256):
