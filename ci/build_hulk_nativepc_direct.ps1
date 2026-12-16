@@ -130,6 +130,7 @@ try {
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
+    Invoke-Checked 'python' @('ci/test_replay_diligent_compile.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_static_dispatch.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
@@ -143,8 +144,15 @@ try {
         Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
     } catch {
         Write-Warning '[HULK/DILIGENT] Parallel Vulkan pixel-test build failed; retrying the same target with one compiler process.'
-        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
-        Write-Host '[HULK/DILIGENT] Serial Vulkan pixel-test compile retry succeeded.'
+        try {
+            Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
+            Write-Host '[HULK/DILIGENT] Serial Vulkan pixel-test compile retry succeeded.'
+        } catch {
+            Write-Warning '[HULK/DILIGENT] Serial Ninja build failed; replaying the two failed DiligentCore compiler commands directly, without sccache.'
+            Invoke-Checked 'python' @('ci/replay_diligent_compile.py',$compileDb)
+            Write-Host '[HULK/DILIGENT] Direct clang-cl replay succeeded; retrying target link/build serially.'
+            Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
+        }
     }
     $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
     if ($pixelCandidates.Count -ne 1) {
