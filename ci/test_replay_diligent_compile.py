@@ -46,7 +46,7 @@ class ReplayDiligentCompileTests(unittest.TestCase):
             findings,
             ["compiler_error=ColorConversion.cpp:line=78:'mystery_symbol' is undefined"],
         )
-        self.assertNotIn(r"C:\a\", " ".join(findings))
+        self.assertNotIn("C:\\a\\", " ".join(findings))
 
 
 if __name__ == "__main__":
