@@ -39,7 +39,7 @@ def main():
     if git(root, "rev-parse", "HEAD") != PIN:
         raise SystemExit("Incorrect standalone DiligentCore source pin")
     patches = sorted(PATCHES.glob("*.patch"))
-    if len(patches) != 14:
+    if len(patches) != 15:
         raise SystemExit("Incomplete reviewed Vulkan patch series")
     series = series_digest(patches)
     stamp = Path(git(root, "rev-parse", "--absolute-git-dir")) / "hulk-vulkan-patches.stamp"
@@ -53,14 +53,15 @@ def main():
             return
         # Upgrade only exact previously stamped reviewed series.
         # Never reverse or overwrite somebody's unreviewed modifications.
-        if [p.name for p in patches[-5:-1]] != [
+        if [p.name for p in patches[-6:-2]] != [
                 "0013-Hulk-verify-native-acquire-and-present-result.patch",
                 "0014-Hulk-enable-native-clip-distances.patch",
                 "0015-Hulk-exact-absolute-depth-bias.patch",
-                "0016-Hulk-bound-vulkan-image-acquire.patch"] or patches[-1].name != (
-                "0017-Hulk-clang-cl-avoid-duplicated-clang-warning-flags.patch"):
+                "0016-Hulk-bound-vulkan-image-acquire.patch"] or patches[-2].name != (
+                "0017-Hulk-clang-cl-avoid-duplicated-clang-warning-flags.patch") or patches[-1].name != (
+                "0018-Hulk-remove-global-clang-AVX2-default.patch"):
             raise SystemExit("Unexpected reviewed Diligent patch series tail")
-        for old_count in (13, 12, 11, 10, 9):
+        for old_count in (14, 13, 12, 11, 10, 9):
             if recorded == series_digest(patches[:old_count]) + "\n" + diff:
                 pending = patches[old_count:]
                 break
