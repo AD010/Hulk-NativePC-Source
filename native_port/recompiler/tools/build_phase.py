@@ -10,7 +10,7 @@ import sys
 # including the isolated regression fixtures which execute during configure.
 SOURCE = re.compile(
     r"(?i)(?:^|[\\/])(?P<path>(?:runtime|tools[\\/](?:recomp|symbols)|"
-    r"src[\\/](?:game|common)|xexrecomp_port[\\/](?:tests|tools)|"
+    r"src[\\/](?:game|common)|native_port/recompiler[\\/](?:tests|tools)|"
     r"native_port[\\/]src)[\\/][A-Za-z0-9_.\\/-]+\.(?:cpp|cc|c|h|hpp)):"
     r"(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>fatal error|error):\s*(?P<msg>.*)$"
 )
@@ -95,7 +95,7 @@ TEST_CHECK_FAILURE = re.compile(
 )
 
 PYTHON_FRAME = re.compile(
-    r"(?i)File [\"'].*?[\\/]xexrecomp_port[\\/]tools[\\/](?P<file>[A-Za-z0-9_.-]+\.py)"
+    r"(?i)File [\"'].*?[\\/]native_port/recompiler[\\/]tools[\\/](?P<file>[A-Za-z0-9_.-]+\.py)"
     r"[\"'], line (?P<line>\d+), in (?P<function>[^\"']+)"
 )
 SAFE_PROGRESS = re.compile(r"^\[HULK_SHADER_QA\] [A-Za-z0-9 _=.-]{1,160}$")
@@ -261,7 +261,7 @@ def diagnostics(log):
         frame = PYTHON_FRAME.search(line)
         if frame:
             emit(
-                f'Python frame: xexrecomp_port/tools/{frame["file"]}:'
+                f'Python frame: native_port/recompiler/tools/{frame["file"]}:'
                 f'{frame["line"]} ({frame["function"].strip()})'
             )
             index += 1

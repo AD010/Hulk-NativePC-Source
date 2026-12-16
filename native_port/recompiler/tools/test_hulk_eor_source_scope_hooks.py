@@ -4,9 +4,9 @@ from pathlib import Path
 import re
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-GAME = ROOT / "xexrecomp_port/config/game.toml"
-HOOKS = ROOT / "xexrecomp_port/src/game/tu1_hooks.cpp"
+ROOT = Path(__file__).resolve().parents[3]
+GAME = ROOT / "native_port/recompiler/config/game.toml"
+HOOKS = ROOT / "native_port/recompiler/src/game/tu1_hooks.cpp"
 DRAW = ROOT / "native_port/src/eor_xdk_draw_capture.h"
 ITEM = ROOT / "native_port/src/eor_original_item_draw_owner.h"
 STATE = ROOT / "native_port/src/eor_xdk_source_scope_state.h"

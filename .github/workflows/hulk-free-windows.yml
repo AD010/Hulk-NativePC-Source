@@ -29,7 +29,8 @@ on:
       - 'ci/stage_hulk_private_eor_pack.py'
       - 'ci/test_verify_hulk_release.py'
       - 'ci/build_hulk_nativepc_direct.ps1'
-      - 'xexrecomp_port/CMakePresets.json'
+      - 'native_port/recompiler/**'
+      - 'native_port/recompiler/CMakePresets.json'
   workflow_dispatch:
     inputs:
       target:
@@ -171,7 +172,7 @@ jobs:
           & $xexModeTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX/EoR capture-mode exception rollback regression failed.' }
           Write-Host '[HULK/XEX-EOR-MODE] rejected and throwing guest captures restore the exact prior renderer mode.'
-          python xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py
+          python native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEX USA EoR source-owner scope regression failed.' }
           $startupTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_startup_test.cpp'
           $startupHostSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_win32_startup.cpp'
@@ -196,9 +197,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler failure report regression failed.' }
           python ci/test_hulk_native_port_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
-          python xexrecomp_port/tools/test_package_runtime.py
+          python native_port/recompiler/tools/test_package_runtime.py
           if ($LASTEXITCODE -ne 0) { throw 'Retained PPC migration-source package utility regression failed.' }
-          python xexrecomp_port/tools/test_patch_sdk_static_dispatch.py
+          python native_port/recompiler/tools/test_patch_sdk_static_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp static executable regression failed.' }
           if ($LASTEXITCODE -ne 0) { throw 'Direct NativePC USA asset recovery regression failed.' }
           python ci/test_verify_hulk_release.py
@@ -492,12 +493,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw 'Source revision changed during direct NativePC build.' }
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Direct NativePC source tree SHA is invalid.' }
-          git diff --quiet HEAD -- xexrecomp_port/CMakeLists.txt xexrecomp_port/src xexrecomp_port/tools xexrecomp_port/CMakePresets.json native_port/src native_port/CMakeLists.txt
+          git diff --quiet HEAD -- native_port/recompiler/CMakeLists.txt native_port/recompiler/src native_port/recompiler/tools native_port/recompiler/CMakePresets.json native_port/src native_port/CMakeLists.txt
           if ($LASTEXITCODE -ne 0) { throw 'Authored NativePC/XEXRecomp source changed during build.' }
           $shortSha = $env:GITHUB_SHA.Substring(0,12)
           $archive = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
           if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Direct NativePC ZIP is missing.' }
-          python xexrecomp_port/tools/package_runtime.py --verify-archive $archive --revision $env:GITHUB_SHA --source-tree $tree
+          python native_port/recompiler/tools/package_runtime.py --verify-archive $archive --revision $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Direct package provenance, USA assets or EoR bank verification failed.' }
           $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-final-audit'
           if (Test-Path -LiteralPath $auditRoot) { Remove-Item -LiteralPath $auditRoot -Recurse -Force }
@@ -518,7 +519,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to verify direct NativePC source tree.' }
           $shortSha = $env:GITHUB_SHA.Substring(0,12)
           $versioned = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
-          python xexrecomp_port/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
+          python native_port/recompiler/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final direct NativePC ZIP changed after verification.' }
           $digest = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
           "NATIVEPC_FINAL_SHA256=$digest" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
@@ -536,7 +537,7 @@ jobs:
           $tree = (git rev-parse 'HEAD^{tree}').Trim()
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to verify final NativePC source tree' }
           if (-not (Test-Path -LiteralPath $versioned -PathType Leaf)) { throw 'Verified versioned NativePC ZIP is missing' }
-          python xexrecomp_port/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
+          python native_port/recompiler/tools/package_runtime.py --verify-archive $versioned --revision $env:GITHUB_SHA --source-tree $tree
           if ($LASTEXITCODE -ne 0) { throw 'Final direct NativePC ZIP changed after verification' }
 
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()

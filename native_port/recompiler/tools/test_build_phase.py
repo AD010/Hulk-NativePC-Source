@@ -7,10 +7,10 @@ from build_phase import diagnostics
 
 class BuildPhaseDiagnosticsTests(unittest.TestCase):
     def test_reports_public_cpp_fixture_errors(self):
-        log = r"D:\a\Hulk\Hulk\xexrecomp_port\tests\fixture.cpp:17:9: error: no matching function for call to 'Draw'"
+        log = r"D:\a\Hulk\Hulk\native_port/recompiler\tests\fixture.cpp:17:9: error: no matching function for call to 'Draw'"
         records = list(diagnostics(log))
         self.assertEqual(len(records), 1)
-        self.assertIn("xexrecomp_port/tests/fixture.cpp:17:9: error:", records[0])
+        self.assertIn("native_port/recompiler/tests/fixture.cpp:17:9: error:", records[0])
         self.assertIn("no matching function", records[0])
 
     def test_reports_cmake_errors_without_runner_paths_or_urls(self):
@@ -70,7 +70,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
             rf"D:\\a\\Hulk\\Hulk\\diligent-core\\src\\vk\\warning{i}.cpp({i+1},4): warning C4996: deprecated"
             for i in range(35)
         ]
-        error = r"D:\\a\\Hulk\\Hulk\\xexrecomp_port\\src\\common\\hulk_native_eor_host.cpp(39,5): error C2065: undeclared identifier"
+        error = r"D:\\a\\Hulk\\Hulk\\native_port/recompiler\\src\\common\\hulk_native_eor_host.cpp(39,5): error C2065: undeclared identifier"
         records = list(diagnostics("\n".join(warnings + [error])))
         self.assertTrue(any("hulk_native_eor_host.cpp:39:5: error:" in x for x in records))
         self.assertFalse(any("warning:" in x for x in records))
@@ -136,7 +136,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
 
 
     def test_reports_clang_cl_windows_style_host_errors(self):
-        log = r"D:\a\Hulk\Hulk\xexrecomp_port\src\game\tu1_hooks.cpp(1771,28): error: no member named 'Remember' in 'OriginalObservedPassHistory'"
+        log = r"D:\a\Hulk\Hulk\native_port/recompiler\src\game\tu1_hooks.cpp(1771,28): error: no member named 'Remember' in 'OriginalObservedPassHistory'"
         records = list(diagnostics(log))
         self.assertEqual(len(records), 1)
         self.assertIn("tu1_hooks.cpp:1771:28: error:", records[0])
@@ -172,7 +172,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
 
     def test_reports_shader_test_python_failure_frame(self):
         log = (
-            '  File "D:\\a\\Hulk\\Hulk\\xexrecomp_port\\tools\\test_shader_sdk.py", line 221, in main\n'
+            '  File "D:\\a\\Hulk\\Hulk\\native_port/recompiler\\tools\\test_shader_sdk.py", line 221, in main\n'
             "subprocess.CalledProcessError: Command failed\n"
         )
         rendered = "\n".join(diagnostics(log))
@@ -223,7 +223,7 @@ class BuildPhaseDiagnosticsTests(unittest.TestCase):
 
 class DiligentClangClPolicyTests(unittest.TestCase):
     def test_clang_cl_disables_global_msvc_and_clang_isa_flags(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         cmake = (root / "native_port" / "CMakeLists.txt").read_text(encoding="utf-8")
         helper_start = cmake.index("function(hulk_prepare_diligent_clangcl_release_flags)")
         helper_end = cmake.index("endfunction()", helper_start)
@@ -251,10 +251,10 @@ class DiligentClangClPolicyTests(unittest.TestCase):
 
 
     def test_clang_cl_enables_exceptions_on_diligentcore_only(self):
-        root = Path(__file__).resolve().parents[2]
-        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[3]
+        cmake = (root / "native_port/recompiler" / "CMakeLists.txt").read_text(encoding="utf-8")
         native_subdir = cmake.index(
-            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"'
+            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."'
         )
         exception_policy = cmake.index(
             "target_compile_options(Diligent-BuildSettings INTERFACE /EHsc)",
@@ -268,10 +268,10 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         self.assertIn("target_compile_options(Diligent-BasicPlatform PRIVATE /EHsc)", cmake)
 
     def test_clang_cl_enables_exceptions_on_standalone_spirv_targets(self):
-        root = Path(__file__).resolve().parents[2]
-        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[3]
+        cmake = (root / "native_port/recompiler" / "CMakeLists.txt").read_text(encoding="utf-8")
         native_subdir = cmake.index(
-            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"'
+            'add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."'
         )
         bridge_target = cmake.index("add_library(hulk_xex_eor_bridge STATIC", native_subdir)
         exception_targets = (
@@ -293,8 +293,8 @@ class DiligentClangClPolicyTests(unittest.TestCase):
         )
 
     def test_clang_cl_host_exception_options_cover_xex_mode_guard(self):
-        root = Path(__file__).resolve().parents[2]
-        cmake = (root / "xexrecomp_port" / "CMakeLists.txt").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[3]
+        cmake = (root / "native_port/recompiler" / "CMakeLists.txt").read_text(encoding="utf-8")
         for target in ("xex_symbols", "xex_recomp", "HulkXexNative", "hulk_xex_eor_bridge"):
             self.assertIn(f"target_compile_options({target} PRIVATE /EHsc)", cmake)
         source_policy = cmake[cmake.index("set_source_files_properties(",
@@ -306,7 +306,7 @@ class DiligentClangClPolicyTests(unittest.TestCase):
 
         # The generated PPC target may include the mode header with exceptions
         # disabled. Keep try/catch only in the separately compiled host TU.
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         mode_header = (root / "native_port" / "src" / "eor_xex_runtime_mode.h").read_text(encoding="utf-8")
         mode_source = (root / "native_port" / "src" / "eor_xex_runtime_mode.cpp").read_text(encoding="utf-8")
         self.assertIn("SourceCaptureCallback", mode_header)

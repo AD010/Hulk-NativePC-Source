@@ -1,4 +1,4 @@
-HULK NATIVEPC — STATIC USA XEXRECOMP WINDOWS RUNTIME CANDIDATE
+HULK NATIVEPC — INTEGRATED WINDOWS X64 RUNTIME CANDIDATE
 ==================================================================
 
 PACKAGE CONTENTS
@@ -13,10 +13,10 @@ generated C++ sources, compiler tools, or the private build workspace.
 
 BUILD-TIME INPUT BOUNDARY
 -------------------------
-The current static recompilation build still consumes the authenticated USA
+The integrated guest recompiler still consumes the authenticated USA
 default.xex privately as a build-time PPC translation input and embeds the
-normalized guest image in the PE resource. It is not copied into the release
-ZIP and is not opened as a loose file at launch.
+normalized guest image in the PE resource. It is embedded in the resulting single EXE; it is not copied into the release
+ZIP or opened as a loose file at launch.
 
 This is not yet a hand-written native replacement of all original EoR
 gameplay logic. The executable still contains translated PPC guest code and

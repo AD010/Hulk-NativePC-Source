@@ -442,7 +442,7 @@ if(HULK_NATIVE_CORE_ONLY)
         query_samples_test
         test_tu1_semantics)
         set(_xex_test "hulk_xex_${_test}")
-        add_executable(${_xex_test} "${CMAKE_CURRENT_SOURCE_DIR}/../xexrecomp_port/tests/${_test}.cpp")
+        add_executable(${_xex_test} "${CMAKE_CURRENT_SOURCE_DIR}/recompiler/tests/${_test}.cpp")
         set_target_properties(${_xex_test} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
         if(MSVC)
             target_compile_options(${_xex_test} PRIVATE /UNDEBUG)
@@ -469,7 +469,7 @@ option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME
     "Allow the legacy ReXGlue executable for explicit developer QA only; never a NativePC release" OFF)
 if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)
     message(FATAL_ERROR
-        "The standalone NativePC executable is built from xexrecomp_port, not native_port. "
+        "The unified NativePC executable is configured from native_port/recompiler and links this native_port EoR/Vulkan renderer. "
         "The remaining native_port game target is a transitional ReX runtime. "
         "Use ci/build_hulk_nativepc_direct.ps1 for NativePC; set "
         "HULK_ENABLE_TRANSITIONAL_REX_RUNTIME=ON only for explicit legacy QA.")

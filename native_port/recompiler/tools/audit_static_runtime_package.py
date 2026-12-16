@@ -7,7 +7,7 @@ import sys
 import tempfile
 import zipfile
 
-CI = Path(__file__).resolve().parents[2] / "ci"
+CI = Path(__file__).resolve().parents[3] / "ci"
 sys.path.insert(0, str(CI))
 
 from audit_hulk_runtime_imports import audit_directory

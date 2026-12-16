@@ -120,7 +120,7 @@ class XexContextBridgeTests(unittest.TestCase):
         source = (ROOT / "native_port/src/eor_guest_memory.cpp").read_text()
         wrappers = (ROOT / "native_port/src/eor_xdk_guest_memory.cpp").read_text()
         native_cmake = (ROOT / "native_port/CMakeLists.txt").read_text()
-        xex_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text()
+        xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text()
         self.assertIn("namespace hulk::eor::guest_memory", source)
         self.assertNotIn('#include <rex/', source)
         self.assertNotIn("PPCContext", source)
@@ -135,7 +135,7 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("PlanXexPhysicalGuestAddress(0x3000u,16u)", memory_test)
 
     def test_direct_native_input_publishes_pc_prompt_mode_and_uses_native_defaults(self):
-        source = (ROOT / "xexrecomp_port/src/common/hulk_native_input.cpp").read_text()
+        source = (ROOT / "native_port/recompiler/src/common/hulk_native_input.cpp").read_text()
         initialize = source.split("bool Initialize(HWND hwnd)", 1)[1].split(
             "void Shutdown()", 1)[0]
         shutdown = source.split("void Shutdown()", 1)[1].split(
@@ -151,7 +151,7 @@ class XexContextBridgeTests(unittest.TestCase):
         for name, value in (("confirm", "Space"), ("back", "F"),
                             ("primary", "MouseLeft"), ("secondary", "MouseRight")):
             self.assertIn(f'key=="hulk_bind_{name}")return "{value}"', prompts)
-        cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
+        cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE /UNDEBUG /EHsc)", cmake)
         self.assertIn("target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE -UNDEBUG -fexceptions)", cmake)
 

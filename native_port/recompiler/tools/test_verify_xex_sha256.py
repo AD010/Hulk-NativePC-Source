@@ -48,7 +48,7 @@ class VerifyXexSha256Tests(unittest.TestCase):
 
     def test_workflow_pinned_digest_matches_authenticated_usa_xex(self):
         expected = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
-        repository_root = Path(__file__).resolve().parents[2]
+        repository_root = Path(__file__).resolve().parents[3]
         workflow = repository_root / ".github" / "workflows" / "hulk-free-windows.yml"
         content = workflow.read_text(encoding="utf-8")
         configured = re.findall(

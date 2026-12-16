@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $ProgressPreference = 'SilentlyContinue'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$XexProject = Join-Path $RepoRoot 'xexrecomp_port'
+$XexProject = Join-Path $RepoRoot 'native_port/recompiler'
 $XexAssets = Join-Path $XexProject 'assets'
 $BuildDir = Join-Path $XexProject 'out/build/win-amd64-release'
 $EorSource = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-eor-source'
@@ -130,9 +130,9 @@ try {
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
-    Invoke-Checked 'python' @('xexrecomp_port/tools/test_patch_sdk_static_dispatch.py')
-    Invoke-Checked 'python' @('xexrecomp_port/tools/test_hulk_eor_source_scope_hooks.py')
-    Invoke-Checked 'python' @('xexrecomp_port/tools/test_package_runtime.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_static_dispatch.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
 
     # Run the production EoR Vulkan readback test before compiling the full guest.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
@@ -185,7 +185,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputZip) | Out-Null
     Invoke-Checked 'python' @(
-        'xexrecomp_port/tools/package_runtime.py',
+        'native_port/recompiler/tools/package_runtime.py',
         '--build',$BuildDir,
         '--crt',$crt,
         '--project',$XexProject,
@@ -195,7 +195,7 @@ try {
         '--eor-source',$EorSource
     )
     Invoke-Checked 'python' @(
-        'xexrecomp_port/tools/package_runtime.py',
+        'native_port/recompiler/tools/package_runtime.py',
         '--verify-archive',$OutputZip,
         '--revision',$SourceSha,
         '--source-tree',$SourceTree

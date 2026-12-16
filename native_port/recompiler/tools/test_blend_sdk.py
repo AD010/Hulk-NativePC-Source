@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from patch_sdk_6534_events import BLEND_PAIRS, BLEND_RENDERERS
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -35,7 +35,7 @@ def main():
         if args.sanitize:
             flags += ["-g", "-fsanitize=address,undefined"]
         subprocess.run([args.compiler, *flags, "-I", str(header.parent), "-I", td,
-                        str(ROOT / "xexrecomp_port/tests/alpha_blend_sdk_test.cpp"),
+                        str(ROOT / "native_port/recompiler/tests/alpha_blend_sdk_test.cpp"),
                         "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

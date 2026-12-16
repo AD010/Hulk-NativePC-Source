@@ -130,7 +130,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         add(name, crt / name)
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
-    add('incredible_hulk.toml', project.parent / 'native_port' / 'incredible_hulk.toml')
+    add('incredible_hulk.toml', project.parent / 'incredible_hulk.toml')
 
     # Original Xbox DATA/ARC/IND is not part of the NativePC runtime ZIP.
     # The game-data locator currently resolves a separately installed USA root.

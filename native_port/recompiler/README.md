@@ -1,8 +1,36 @@
-# Hulk: direct XEXRecomp migration candidate
+# Hulk NativePC — integrated PPC guest and EoR/Vulkan host
+
+This directory is the PPC guest/runtime integration module of the single
+Windows x64 NativePC executable. It is not a separate game, release, or
+runtime folder. The manual NativePC build entrypoint is
+`ci/build_hulk_nativepc_direct.ps1`; it configures this module and links
+`HulkXexNative` with the existing `native_port` EoR/Vulkan host.
+
+The guest compiler input is the SHA-pinned USA `default.xex`, downloaded
+privately at build time. The release ZIP contains one `incredible_hulk.exe`,
+its TOML configuration, linked runtime dependencies, and the authenticated
+EoR banks in `eor_offline/`. It excludes all XEX/XBE/ISO/XISO files and the
+Xbox `Data/ARC/IND` tree. The executable embeds the translated guest image;
+it does not load an external `default.xex` at runtime.
+
+The guest still executes translated PPC code and host implementations of
+kernel/XAM/XDK contracts. This is not a completed hand-written native rewrite
+of all EoR gameplay logic. The source tree has not yet proven a complete
+live Draw/material/texture owner chain or a first independent in-game
+Vulkan Present. A successful compile or link does not certify gameplay or
+frame correctness.
+
+The renderer path remains the existing `native_port` EoR/Vulkan device,
+swapchain, and presentation path. Do not create another Vulkan device or
+presenter in this module. Keep the compact EoR bank directory name
+`eor_offline/` unchanged.
+
+---
+
+## Guest recompiler implementation notes
 
 Uses TGP482's pinned MIT SDK `f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e` for
-the guest-code/runtime migration. It is not a replacement for the project's
-primary native EoR Vulkan renderer in `native_port/`.
+the guest-code/runtime migration. The guest runtime is now linked with the primary EoR Vulkan renderer in `native_port/`.
 
 The existing EoR production game target builds and links
 `hulk_eor_native_resources`, `hulk_eor_native_gpu` and the independent
@@ -11,9 +39,9 @@ EoR presentation. That renderer owns original EoR Draw/material/shader/texture
 and frame execution work; it is not merely reference code and must remain the
 primary renderer in the finished migration.
 
-When manually selected as `xbox_nativepc`, this workflow candidate builds the pinned XEXRecomp host and its upstream GPU/UI runtime, but does not link the EoR GPU libraries or the EoR XDK Draw/Present bridge. Consequently it is not yet the unified XEXRecomp + EoR renderer executable. The EoR Vulkan pixel-test stage in that job builds the renderer separately; it does not connect XEX guest Draw calls to the EoR presenter.
+The current NativePC build configures this module together with the existing `native_port` EoR/Vulkan host. The `HulkXexNative` executable links the guest bridge and the EoR host in one PE. The source still has a strict owner/evidence gate before a live guest Draw may enter the direct EoR frame path; linking the components does not prove that the game has supplied a complete owned frame.
 
-The single workflow defaults to the existing `native_port` application. `xbox_nativepc` remains an optional research target using `HULK_XEX_BUILD_RUNTIME`; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the USA 6534 ABI and gameplay gates below are actually resolved. The pinned USA 6534 SDK patch now inserts `DispatchSourceCall` into the verified D3D HLE wrappers, and the host side has a versioned callback contract plus a copied XEX register adapter. However, the direct XEX executable still does not link the EoR host/capture libraries or install/enable that host-services table from its Win32 window/boot lifecycle. The wrappers therefore exist but are not yet connected to a live EoR renderer.
+The existing single Windows workflow builds the integrated NativePC application from `native_port/recompiler` and `native_port`. `HULK_XEX_BUILD_RUNTIME` enables the single linked runtime; `HULK_XEX_BUILD_CERTIFIED` remains blocked until the USA 6534 ABI and gameplay gates below are actually resolved. The pinned USA 6534 SDK patch now inserts `DispatchSourceCall` into the verified D3D HLE wrappers, and the host side has a versioned callback contract plus a copied XEX register adapter. However, the direct XEX executable still does not link the EoR host/capture libraries or install/enable that host-services table from its Win32 window/boot lifecycle. The wrappers therefore exist but are not yet connected to a live EoR renderer.
 
 The initial 6534 profile uses the established USA EoR device layout and
 nine independently matched XDK function signatures. The masked FNV-1a
@@ -117,7 +145,7 @@ New independent codegen target (does not need HULK_XEX_BUILD_CERTIFIED):
 
 The target invokes the actual pinned upstream compiler after its symbol
 scan and input hash check. The certified game target is still gated on HLE ABI, completion, query,
-tiling and gameplay validation. The optional `xbox_nativepc` build remains a standalone migration candidate; the workflow's default `native_port` selection builds the separate existing EoR application.
+tiling and gameplay validation. The optional `native_port` build remains a standalone migration candidate; the workflow's default `native_port` selection builds the separate existing EoR application.
 
 ## Indexed user-pointer draw ABI correction
 
@@ -176,9 +204,9 @@ are source-anchor checked; they have not been built or run on Windows.
     g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -mno-avx -mno-avx2 -fsanitize=address,undefined tests/event_test.cpp -o event-test
     ./event-test
 
-## Direct XEXRecomp Windows candidate build
+## Integrated NativePC Windows build
 
-The single `hulk-free-windows.yml` workflow is manual-only and offers three choices: `native_port` (default, established EoR application), `xbox_nativepc` (isolated direct XEXRecomp research candidate), and `pc2008_asi` (separate original-PC bridge). Selecting `xbox_nativepc` uses `HULK_XEX_BUILD_RUNTIME=ON`; `HULK_XEX_BUILD_CERTIFIED` remains closed until the complete USA 6534 ABI and gameplay acceptance gates are implemented and verified. That candidate build performs the source-level regressions, validates the pinned USA layout, and builds the scanner, PPC recompiler, generated game code, Windows host and game-code DLL in separate Windows phases.
+The existing `hulk-free-windows.yml` workflow retains its single manual NativePC build target and the separate original-PC ASI bridge target. The NativePC target configures `native_port/recompiler`, adds the parent `native_port` renderer, and produces one `incredible_hulk.exe`. It runs source regressions, validates the pinned USA layout, runs the PPC translator, and links the Windows host and game code into that executable.
 
     cmake --preset release -DHULK_XEX_BUILD_RUNTIME=ON
     cmake --build --preset release --target HulkXexNative HulkXexNative_code
@@ -187,7 +215,7 @@ Actions run [#48820935942](https://github.com/AD010/Hulk-NativePC-Source/actions
 
 The latest restored `native_port` selection was run as Actions [#48869134736](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/48869134736) on `23779f5`. It failed before checkout/source validation because five GitHub expressions in that job were accidentally escaped, producing an invalid checkout refspec. The expressions were corrected in commit `57beac5834085e4fe4479ec372dc85aa353a41c2` and a regression check was added in `c2bf63f5a048227e4797fcc940acad1126cabd5d`. No post-fix Windows run has yet verified this job.
 
-The isolated workflow package is uploaded only to the owner-private `hulk-cloud` release. It includes the native candidate host, its runtime dependencies and first-launch compiler; it excludes original copyrighted game data and generated game code. That package is a research artifact, not the final Hulk retail folder. The user's matching USA `default.xex` and game data are required for first launch. A successful Windows build or first-launch code generation is not gameplay or rendering certification.
+The compact NativePC runtime ZIP is delivered only to the owner-private `hulk-cloud` release after its inventory and provenance gates. It excludes the original USA XEX and Xbox Data tree; the authenticated USA XEX is a private build-time translation input and its translated guest image is embedded in the EXE. The compact package still expects the matching USA resource root for asset lookups. A successful Windows build or link is not gameplay or rendering certification.
 
 ## Vulkan occlusion query generations and pre-Present submission
 
@@ -300,7 +328,7 @@ private symbol details. CMake also derives the partition count from the
 same TOML as the recompiler and separates the independent codegen probe
 output from the actual game target, avoiding conflicting generated files.
 
-The single Windows workflow now defaults to `native_port`; the direct XEXRecomp NativePC runtime remains an optional manual research choice.
+The single Windows workflow builds the integrated `native_port/recompiler` + `native_port` NativePC executable; it does not build a second XEXRecomp-only retail candidate.
 
 ## Native Vulkan query restart and timeline failure handling
 

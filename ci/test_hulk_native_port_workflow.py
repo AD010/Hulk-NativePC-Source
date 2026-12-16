@@ -50,8 +50,8 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_direct_nativepc_uses_clangcl_and_one_product_executable(self):
         build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
-        cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
-        preset = (ROOT / "xexrecomp_port/CMakePresets.json").read_text(encoding="utf-8")
+        cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
+        preset = (ROOT / "native_port/recompiler/CMakePresets.json").read_text(encoding="utf-8")
         self.assertIn("'-G','Ninja'", build)
         self.assertIn("'-DCMAKE_C_COMPILER=clang-cl'", build)
         self.assertIn("'-DCMAKE_CXX_COMPILER=clang-cl'", build)
@@ -84,6 +84,7 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_existing_nativepc_application_is_the_only_primary_game_target(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn("xexrecomp_port", push)
         self.assertIn("default: native_port", text)
         self.assertIn("- native_port", text)
         self.assertIn("inputs.target == 'native_port'", text)
@@ -131,7 +132,7 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
-        xex_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
+        xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         audit = (ROOT / "ci/audit_hulk_cpu_baseline.py").read_text(encoding="utf-8")
         self.assertIn("$CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'", build)
@@ -169,7 +170,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("ci/test_report_hulk_compiler_failure.py", build)
         self.assertLess(build.index("ci/test_report_hulk_compiler_failure.py"),
-                        build.index("xexrecomp_port/tools/test_package_runtime.py"))
+                        build.index("native_port/recompiler/tools/test_package_runtime.py"))
         workflow = WORKFLOW.read_text(encoding="utf-8")
         push = workflow.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         self.assertIn("ci/report_hulk_compiler_failure.py", push)
@@ -247,13 +248,13 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_verified_private_portable_zip_pipeline_is_restored(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
-        package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
+        package = (ROOT / "native_port/recompiler/tools/package_runtime.py").read_text(encoding="utf-8")
         for required in (
             "Authenticate private USA EoR banks and original PC UI bank",
             "Download and authenticate original USA XEX",
             "Build direct XEXRecomp guest and existing EoR Vulkan host as one NativePC executable",
             "Verify source-free direct NativePC runtime ZIP",
-            "xexrecomp_port/tools/package_runtime.py --verify-archive",
+            "native_port/recompiler/tools/package_runtime.py --verify-archive",
             "Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip",
             "ZIP SHA256:",
         ):
@@ -296,9 +297,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_configure_diligent_cpu_isa()", standalone)
 
     def test_nativepc_runtime_zip_excludes_xbox_data_and_game_images(self):
-        package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
+        package = (ROOT / "native_port/recompiler/tools/package_runtime.py").read_text(encoding="utf-8")
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
-        host = (ROOT / "xexrecomp_port/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
+        host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
         self.assertIn("FORBIDDEN_GAME_SUFFIXES", package)
         self.assertIn("('data/', 'assets/')", package)
         self.assertIn("eor_offline/", package)
@@ -310,7 +311,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
-        package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
+        package = (ROOT / "native_port/recompiler/tools/package_runtime.py").read_text(encoding="utf-8")
         build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         imports = (ROOT / "ci/audit_hulk_runtime_imports.py").read_text(encoding="utf-8")
         self.assertIn("'rexruntime.dll'", package)
@@ -397,7 +398,8 @@ class NativePortWorkflowTests(unittest.TestCase):
             "native_port/src/eor_xdk_*",
             "native_port/src/eor_usa_material_textures.*",
             "ci/build_hulk_nativepc_direct.ps1",
-            "xexrecomp_port/CMakePresets.json",
+            "native_port/recompiler/**",
+            "native_port/recompiler/CMakePresets.json",
         ):
             self.assertIn(required, push)
         self.assertIn("default: native_port", text)
@@ -410,7 +412,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk-native-port-windows", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertNotIn("-Avx2", text)
-        xex_cmake = (ROOT / "xexrecomp_port/CMakeLists.txt").read_text(encoding="utf-8")
+        xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", xex_cmake)
         self.assertNotIn("HulkXexNative.exe", text)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)

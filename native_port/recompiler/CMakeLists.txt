@@ -45,7 +45,7 @@ configure_file("src/sdk/hulk_6534_indexed_up.h"
     "${SDK}/runtime/xdk/hulk_6534_indexed_up.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_event.h"
     "${SDK}/runtime/xdk/hulk_6534_event.h" COPYONLY)
-configure_file("../native_port/src/xex_guest_runtime_api.h"
+configure_file("../src/xex_guest_runtime_api.h"
     "${SDK}/runtime/xdk/xex_guest_runtime_api.h" COPYONLY)
 configure_file("src/sdk/hulk_eor_host_services.h"
     "${SDK}/runtime/xdk/hulk_eor_host_services.h" COPYONLY)
@@ -64,16 +64,16 @@ else()
         PROPERTIES COMPILE_OPTIONS "-fexceptions")
 endif()
 # Reuse the same verified USA watchdog as the active EoR port.
-configure_file("../native_port/src/eor_native_gpu_watchdog.h"
+configure_file("../src/eor_native_gpu_watchdog.h"
     "${SDK}/runtime/xdk/eor_native_gpu_watchdog.h" COPYONLY)
-configure_file("../native_port/src/eor_engine_index_allocation.h"
+configure_file("../src/eor_engine_index_allocation.h"
     "${SDK}/runtime/xdk/eor_engine_index_allocation.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_query_samples.h"
     "${SDK}/runtime/gpu/hulk_6534_query_samples.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_fence_delivery.h"
     "${SDK}/runtime/gpu/hulk_6534_fence_delivery.h" COPYONLY)
 # Share the verified EoR alpha-equation semantics; no duplicate decoder.
-configure_file("../native_port/src/eor_original_blend.h"
+configure_file("../src/eor_original_blend.h"
     "${SDK}/runtime/gpu/eor_original_blend.h" COPYONLY)
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
@@ -173,7 +173,7 @@ if(HULK_XEX_BUILD_RUNTIME)
 endif()
 # Shared native save root, validated original envelope and durable transaction.
 foreach(name native_windows_save_root native_save_commit native_save_metadata)
-    configure_file("../native_port/src/${name}.h" "${SDK}/runtime/xam/${name}.h" COPYONLY)
+    configure_file("../src/${name}.h" "${SDK}/runtime/xam/${name}.h" COPYONLY)
 endforeach()
 configure_file("src/sdk/hulk_6534_save_slot.h"
     "${SDK}/runtime/xam/hulk_6534_save_slot.h" COPYONLY)
@@ -308,7 +308,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # Reuse the reviewed, pure Hulk keyboard-to-XInput mapper in the
     # standalone runtime; the Raw Input/window bridge remains host-specific.
     list(APPEND XEX_HOST_SOURCES
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src/launcher/native_input_map.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/launcher/native_input_map.cpp")
     # Same partition source as the pinned upstream template. The CMake
     # list of generated translation units must not diverge from game.toml.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -401,7 +401,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # Override reused CMake cache values to preserve the portable baseline.
     set(HULK_NATIVE_AVX2 OFF CACHE BOOL
         "Keep NativePC Vulkan on the portable x64 baseline" FORCE)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../native_port"
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
     # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine
     # instantiate Diligent::ThrowIf<true>, which contains std::runtime_error.
@@ -438,18 +438,18 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         endif()
     endif()
     add_library(hulk_xex_eor_bridge STATIC
-        ../native_port/src/eor_xdk_hook_bridge.cpp
-        ../native_port/src/eor_xex_host_bridge.cpp
-        ../native_port/src/eor_xdk_fmod_bridge.cpp
-        ../native_port/src/eor_win32_startup.cpp
-        ../native_port/src/eor_xdk_guest_memory.cpp)
+        ../src/eor_xdk_hook_bridge.cpp
+        ../src/eor_xex_host_bridge.cpp
+        ../src/eor_xdk_fmod_bridge.cpp
+        ../src/eor_win32_startup.cpp
+        ../src/eor_xdk_guest_memory.cpp)
     set_target_properties(hulk_xex_eor_bridge PROPERTIES
         CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
     target_include_directories(hulk_xex_eor_bridge BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src"
         "${SDK}/runtime")
     target_compile_definitions(hulk_xex_eor_bridge PRIVATE
         HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1 NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -458,18 +458,18 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # XEX mode guard. Pin the option on the translation units themselves so
     # no transitive target flag can leave them with exceptions disabled.
     set_source_files_properties(
-        ../native_port/src/eor_xdk_hook_bridge.cpp
-        ../native_port/src/eor_xex_host_bridge.cpp
+        ../src/eor_xdk_hook_bridge.cpp
+        ../src/eor_xex_host_bridge.cpp
         PROPERTIES COMPILE_OPTIONS "/EHsc")
     target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)
     target_include_directories(HulkXexNative BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     target_compile_definitions(HulkXexNative PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
     target_link_libraries(HulkXexNative PRIVATE hulk_xex_eor_bridge)
     # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
-    target_sources(HulkXexNative PRIVATE ../native_port/src/eor_guest_memory.cpp)
-    target_include_directories(HulkXexNative PRIVATE ../native_port/src)
+    target_sources(HulkXexNative PRIVATE ../src/eor_guest_memory.cpp)
+    target_include_directories(HulkXexNative PRIVATE ../src)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     # Pinned upstream FindOverrides scans all title src files and the optional
@@ -502,7 +502,7 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
             CXX_STANDARD 20
             CXX_STANDARD_REQUIRED ON)
         target_include_directories(${_target} PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../src"
             "${CMAKE_CURRENT_SOURCE_DIR}/compat")
         if(MSVC)
             target_compile_options(${_target} PRIVATE /UNDEBUG)
@@ -543,13 +543,13 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
 
     # Exercise the exact mapping code linked into the direct runtime.
     add_executable(hulk_xex_native_input_map_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/tests/native_input_map_test.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src/launcher/native_input_map.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/native_input_map_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/launcher/native_input_map.cpp")
     set_target_properties(hulk_xex_native_input_map_test PROPERTIES
         CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON)
     target_include_directories(hulk_xex_native_input_map_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     if(MSVC)
         target_compile_options(hulk_xex_native_input_map_test PRIVATE /UNDEBUG)
     else()
@@ -561,12 +561,12 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
     # Compile the actual original-UI prompt resolver and PC/QTE key assets
     # with the direct Windows host before producing a runtime package.
     add_executable(hulk_xex_native_ui_prompt_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_ui_prompts_test.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../ci/eor_native_ui_prompts_test.cpp")
     set_target_properties(hulk_xex_native_ui_prompt_test PROPERTIES
         CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON)
     target_include_directories(hulk_xex_native_ui_prompt_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/../native_port/src")
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     if(MSVC)
         target_compile_options(hulk_xex_native_ui_prompt_test PRIVATE /UNDEBUG /EHsc)
     else()
