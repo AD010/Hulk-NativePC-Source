@@ -39,23 +39,20 @@ function(hulk_configure_diligent_cpu_isa)
         message(FATAL_ERROR "Diligent Vulkan CPU policy requires the pinned static Vulkan backend")
     endif()
 
-    # The two GraphicsAccessories compile commands fail when routed through
-    # sccache in the Windows clang-cl Release build. Replaying the exact
-    # compile_commands.json entries directly with clang-cl succeeds (exit 0).
-    # Bypass only the launcher for this four-source static library; preserve
-    # the authenticated incremental sccache cache for every other target.
+    # CMAKE_CXX_COMPILER_LAUNCHER is temporarily cleared before adding the
+    # entire DiligentCore tree (including nested SPIRV dependencies). Verify
+    # its principal graphics target did not inherit a compiler launcher.
     if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         if(NOT TARGET Diligent-GraphicsAccessories)
             message(FATAL_ERROR "Pinned Diligent GraphicsAccessories target is missing")
         endif()
-        set_property(TARGET Diligent-GraphicsAccessories
-            PROPERTY CXX_COMPILER_LAUNCHER "")
         get_target_property(_hulk_accessories_launcher
             Diligent-GraphicsAccessories CXX_COMPILER_LAUNCHER)
         if(_hulk_accessories_launcher)
-            message(FATAL_ERROR "Diligent GraphicsAccessories must compile directly with clang-cl")
+            message(FATAL_ERROR
+                "Diligent GraphicsAccessories inherited a compiler launcher; direct clang-cl is required")
         endif()
-        message(STATUS "Diligent GraphicsAccessories: direct clang-cl (sccache bypass scoped to this target)")
+        message(STATUS "DiligentCore subtree: compiler launcher disabled; direct clang-cl")
     endif()
     get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
     if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
@@ -333,8 +330,22 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         endif()
     endif()
     hulk_prepare_diligent_clangcl_release_flags()
+    # CMake initializes CXX_COMPILER_LAUNCHER on each target when it is
+    # created. Clearing one target afterwards is too narrow: Graphics and
+    # nested SPIRV targets are all part of the same dependency build. Keep
+    # sccache for the guest and Hulk host, but create the complete DiligentCore
+    # subtree with direct clang-cl so Ninja never routes these objects through
+    # the failing launcher path.
+    set(_hulk_parent_c_launcher "${CMAKE_C_COMPILER_LAUNCHER}")
+    set(_hulk_parent_cxx_launcher "${CMAKE_CXX_COMPILER_LAUNCHER}")
+    set(CMAKE_C_COMPILER_LAUNCHER "")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "")
     add_subdirectory("${_hulk_diligent_source}"
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor_diligent")
+    set(CMAKE_C_COMPILER_LAUNCHER "${_hulk_parent_c_launcher}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${_hulk_parent_cxx_launcher}")
+    unset(_hulk_parent_c_launcher)
+    unset(_hulk_parent_cxx_launcher)
     hulk_configure_diligent_cpu_isa()
     hulk_add_eor_vulkan_host_target()
     if(_hulk_pinned_standalone)

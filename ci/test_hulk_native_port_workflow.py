@@ -39,25 +39,32 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("without sccache", builder)
         self.assertIn("Direct clang-cl replay succeeded", builder)
 
-    def test_confirmed_diligent_sccache_failure_is_bypassed_only_for_graphics_accessories(self):
+    def test_diligent_subtree_is_created_without_sccache_launcher(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         policy = cmake.split(
             "function(hulk_configure_diligent_cpu_isa)", 1
         )[1].split("endfunction()", 1)[0]
-        self.assertIn('if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")', policy)
-        self.assertIn("set_property(TARGET Diligent-GraphicsAccessories", policy)
-        self.assertIn('PROPERTY CXX_COMPILER_LAUNCHER "")', policy)
-        self.assertIn("Pinned Diligent GraphicsAccessories target is missing", policy)
-        self.assertIn("Diligent GraphicsAccessories must compile directly with clang-cl", policy)
-        self.assertIn("sccache bypass scoped to this target", policy)
-        # Do not disable CMake's launcher globally or for other Diligent targets.
-        self.assertNotIn("set(CMAKE_CXX_COMPILER_LAUNCHER", policy)
-        self.assertNotIn("set(CMAKE_CXX_COMPILER_LAUNCHER", cmake)
+        self.assertIn("get_target_property(_hulk_accessories_launcher", policy)
+        self.assertIn("compiler launcher disabled", policy)
+        self.assertNotIn("set_property(TARGET Diligent-GraphicsAccessories", policy)
         standalone = cmake.split("if(HULK_NATIVE_EOR_VULKAN_ONLY)", 1)[1].split(
             "if(HULK_NATIVE_CORE_ONLY)", 1
         )[0]
-        self.assertLess(standalone.index("add_subdirectory("),
-                        standalone.index("hulk_configure_diligent_cpu_isa()"))
+        add = standalone.index('add_subdirectory("${_hulk_diligent_source}"')
+        clear_c = standalone.rfind('set(CMAKE_C_COMPILER_LAUNCHER "")', 0, add)
+        clear_cxx = standalone.rfind('set(CMAKE_CXX_COMPILER_LAUNCHER "")', 0, add)
+        restore_c = standalone.index(
+            'set(CMAKE_C_COMPILER_LAUNCHER "${_hulk_parent_c_launcher}")', add
+        )
+        restore_cxx = standalone.index(
+            'set(CMAKE_CXX_COMPILER_LAUNCHER "${_hulk_parent_cxx_launcher}")', add
+        )
+        self.assertGreater(clear_c, 0)
+        self.assertGreater(clear_cxx, clear_c)
+        self.assertGreater(restore_c, add)
+        self.assertGreater(restore_cxx, add)
+        self.assertLess(add, restore_c)
+        self.assertLess(add, restore_cxx)
 
     def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
