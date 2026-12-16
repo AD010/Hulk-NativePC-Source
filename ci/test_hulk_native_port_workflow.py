@@ -11,8 +11,24 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_private_game_data_recovery_checks_recent_authenticated_history(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         recovery = workflow.split("$sourcePatterns = @(", 1)[1].split("$archive = Join-Path", 1)[0]
-        self.assertIn("Select-Object -First 12", recovery)
-        self.assertNotRegex(recovery, r"Select-Object\s+-First\s+1(?:\s|$)")
+        candidates = recovery.split("$candidates = @(", 1)[1].split(
+            "# Keep the last fully verified source package", 1
+        )[0]
+        self.assertIn("Select-Object -First 12", candidates)
+        self.assertNotRegex(candidates, r"Select-Object\s+-First\s+1(?:\s|$)")
+
+        # The separately retained fallback is one exact, immutable known-good
+        # asset, not a truncation of the recent candidate history.
+        known_good = recovery.split("$knownGood = $assets", 1)[1].split(
+            "if ($knownGood", 1
+        )[0]
+        self.assertIn("Hulk-NativePC-Vulkan-PresentFix-530bf15c5513.zip", known_good)
+        self.assertIn(
+            "sha256:1c15fbd3fec9447e61ed0e4c0046765c24fdf1e1f9b0f6b6f5da4b161ee254f3",
+            known_good,
+        )
+        self.assertIn("Size -eq 51741012", known_good)
+        self.assertIn("Select-Object -First 1", known_good)
         self.assertIn("foreach ($candidate in $candidates)", workflow)
 
     def test_renderer_window_registration_has_matching_rollback(self):
