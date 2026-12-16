@@ -40,9 +40,23 @@ function(hulk_configure_diligent_cpu_isa)
     endif()
     get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
     if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
-        list(REMOVE_ITEM _hulk_diligent_options "-mavx2" "/arch:AVX2")
+        # Diligent stores its Release switches inside a generator expression,
+        # e.g. "$<$<NOT:$<CONFIG:Debug>>:-Wno-unused-variable;-mavx2>".
+        # list(REMOVE_ITEM) cannot remove a token nested inside that single
+        # expression, so AVX2 leaked to every dependent Diligent translation
+        # unit even though the old cleanup appeared to remove it.
+        string(REPLACE "-mavx2" "" _hulk_diligent_options "${_hulk_diligent_options}")
+        string(REPLACE "/arch:AVX2" "" _hulk_diligent_options "${_hulk_diligent_options}")
         set_property(TARGET Diligent-BuildSettings PROPERTY INTERFACE_COMPILE_OPTIONS
             "${_hulk_diligent_options}")
+    endif()
+    if(NOT HULK_NATIVE_AVX2)
+        get_target_property(_hulk_diligent_portable_options
+            Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
+        if(_hulk_diligent_portable_options MATCHES "-mavx2|/arch:AVX2")
+            message(FATAL_ERROR
+                "DiligentCore still propagates AVX2 through INTERFACE_COMPILE_OPTIONS")
+        endif()
     endif()
     if(HULK_NATIVE_AVX2)
         # clang-cl reports MSVC as its frontend but uses Clang's CPU feature
