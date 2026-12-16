@@ -10,7 +10,7 @@ import extract_verified_hulk_game_data as extractor
 
 
 class ExtractVerifiedGameDataTests(unittest.TestCase):
-    def _source_zip(self, root, data_root="game", include_xex=True):
+    def _source_zip(self, root, data_root="game", include_xex=True, extra_members=None):
         archive = root / "private-game.zip"
         index = b"pinned USA INDEX fixture"
         game = b"original USA ARC fixture"
@@ -21,6 +21,8 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
         }
         if include_xex:
             members[f"{data_root}/default.xex"] = xex
+        if extra_members:
+            members.update(extra_members)
         fingerprints = {name: hashlib.sha256(data).hexdigest()
                         for name, data in members.items()}
         manifest = {
@@ -158,16 +160,39 @@ class ExtractVerifiedGameDataTests(unittest.TestCase):
                     extractor.extract_game_data(archive, output, digest)
             self.assertFalse(output.exists())
 
-    def test_rejects_mixed_game_data_roots(self):
+    def test_recovers_only_index_authenticated_root_from_mixed_game_data_roots(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            archive, _, index, _ = self._source_zip(root)
-            with zipfile.ZipFile(archive, "a") as z:
-                z.writestr("Data/OTHER.ARC", b"mixed root")
+            archive, _, index, game = self._source_zip(
+                root, extra_members={"assets/DATA/OTHER.ARC": b"unrelated legacy tree"}
+            )
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             output = root / "out"
-            with patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
-                with self.assertRaisesRegex(ValueError, "exactly one USA data root"):
+            with patch.object(extractor, "USA_XEX_SHA256",
+                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \\
+                 patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
+                count = extractor.extract_game_data(archive, output, digest)
+            self.assertEqual(count, 2)
+            self.assertEqual((output / "DATA" / "INDEX.IND").read_bytes(), index)
+            self.assertEqual((output / "DATA" / "MAIN.ARC").read_bytes(), game)
+            self.assertFalse((output / "DATA" / "OTHER.ARC").exists())
+
+    def test_rejects_multiple_roots_with_the_same_authenticated_usa_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive, _, index, _ = self._source_zip(
+                root,
+                extra_members={
+                    "assets/DATA/INDEX.IND": index,
+                    "assets/DATA/MAIN.ARC": b"second candidate root",
+                },
+            )
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            output = root / "out"
+            with patch.object(extractor, "USA_XEX_SHA256",
+                              hashlib.sha256(b"authenticated build-only USA XEX fixture").hexdigest()), \\
+                 patch.object(extractor, "USA_INDEX_SHA256", hashlib.sha256(index).hexdigest()):
+                with self.assertRaisesRegex(ValueError, "exactly one portable root"):
                     extractor.extract_game_data(archive, output, digest)
             self.assertFalse(output.exists())
 
