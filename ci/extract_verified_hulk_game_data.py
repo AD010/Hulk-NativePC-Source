@@ -62,7 +62,6 @@ def verify_source_package_without_runtime_xex(
             root = portable_data_root(info.filename)
             if root is None:
                 continue
-            roots.add(root.casefold())
             if info.is_dir() or info.file_size <= 0:
                 raise ValueError("Unsafe or empty entry in authenticated USA data tree")
             relative = PurePosixPath(info.filename).relative_to(root)
@@ -78,10 +77,11 @@ def verify_source_package_without_runtime_xex(
             else:
                 if not valid_portable_game_data_name(info.filename):
                     raise ValueError("Unsafe or forbidden USA game-data path")
+                roots.add(root.casefold())
                 data_infos.append((info, root, relative))
 
-        if len(roots) != 1:
-            raise ValueError("Prior NativePC source ZIP must contain exactly one USA data root")
+        if not roots:
+            raise ValueError("Prior NativePC source ZIP has no portable USA game-data root")
         if len(xex_infos) > 1:
             raise ValueError("Prior NativePC source ZIP contains multiple default.xex entries")
 
@@ -94,7 +94,11 @@ def verify_source_package_without_runtime_xex(
         if actual_data_names != manifest_data_names:
             raise ValueError("Prior NativePC data tree and manifest inventory differ")
 
-        usa_index_verified = False
+        # A legacy package can contain several independently fingerprinted
+        # portable roots (for example, an old assets/ tree beside game/).
+        # Authenticate every listed data file, then select only the one root
+        # that contains the pinned USA INDEX. Never merge roots together.
+        usa_index_roots = set()
         for info, root, relative in data_infos:
             digest = hashlib.sha256()
             with source.open(info) as stream:
@@ -106,9 +110,12 @@ def verify_source_package_without_runtime_xex(
             canonical = "game/" + relative.as_posix()
             if (canonical.casefold() in USA_INDEX_ARCHIVE_PATHS
                     and actual == USA_INDEX_SHA256):
-                usa_index_verified = True
-        if not data_infos or not usa_index_verified:
-            raise ValueError("Prior source ZIP has no authenticated pinned USA INDEX.IND")
+                usa_index_roots.add(root.casefold())
+        if len(usa_index_roots) != 1:
+            raise ValueError(
+                "Prior source ZIP must contain exactly one portable root with the authenticated pinned USA INDEX.IND"
+            )
+        selected_data_root = next(iter(usa_index_roots))
 
         verified_xex_name = None
         if xex_infos:
@@ -122,7 +129,7 @@ def verify_source_package_without_runtime_xex(
                     or fingerprints.get(info.filename) != USA_XEX_SHA256):
                 raise ValueError("Prior default.xex does not match the pinned USA build-only XEX")
             verified_xex_name = info.filename
-        return verified_xex_name
+        return verified_xex_name, selected_data_root
 
 
 def _extract_direct_runtime_assets(archive: zipfile.ZipFile, output: Path) -> int:
@@ -248,13 +255,14 @@ def extract_game_data(archive_path: Path, output: Path, expected_sha256: str) ->
         embedded_sync = manifest.get("embedded_guest_sync", False)
         if not isinstance(source_sha, str) or not isinstance(source_tree, str):
             raise ValueError("Private source ZIP does not identify its source commit/tree")
-        verified_xex_name = verify_source_package_without_runtime_xex(
+        verified_xex_name, selected_data_root = verify_source_package_without_runtime_xex(
             archive_path, source_sha, source_tree, embedded_sync
         )
         members = []
         for info in archive.infolist():
             root_name = portable_data_root(info.filename)
-            if root_name is None or info.filename == verified_xex_name:
+            if (root_name is None or info.filename == verified_xex_name
+                    or root_name.casefold() != selected_data_root):
                 continue
             if info.is_dir() or not info.file_size:
                 raise ValueError("Unsafe or empty entry in the authenticated Data directory")
