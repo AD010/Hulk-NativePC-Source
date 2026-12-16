@@ -26,6 +26,8 @@ on:
       - 'native_port/tools/gen_native_x_hooks.py'
       - 'ci/report_hulk_compiler_failure.py'
       - 'ci/test_report_hulk_compiler_failure.py'
+      - 'ci/replay_diligent_compile.py'
+      - 'ci/test_replay_diligent_compile.py'
       - 'ci/stage_hulk_private_eor_pack.py'
       - 'ci/test_verify_hulk_release.py'
       - 'ci/build_hulk_nativepc_direct.ps1'
