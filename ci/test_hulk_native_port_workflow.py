@@ -8,57 +8,16 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePortWorkflowTests(unittest.TestCase):
-    def test_private_game_data_recovery_checks_recent_authenticated_history(self):
+    def test_nativepc_release_does_not_restore_or_bundle_xbox_game_data(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        recovery = workflow.split("$sourcePatterns = @(", 1)[1].split("$archive = Join-Path", 1)[0]
-        candidates = recovery.split("$candidates = @(", 1)[1].split(
-            "# Older, larger PresentFix packages", 1
-        )[0]
-        self.assertIn("Select-Object -First 12", candidates)
-        self.assertNotRegex(candidates, r"Select-Object\s+-First\s+1(?:\s|$)")
-
-        # Older, larger packages outside the recent window must remain
-        # reachable as fixed release candidates, but still go through the
-        # independent manifest, per-file SHA-256 and pinned INDEX.IND checks.
-        legacy_seeds = recovery.split("$legacyDataSeeds = @(", 1)[1].split(
-            "$legacyDataSeeds = @($legacyDataSeeds", 1
-        )[0]
-        legacy_fingerprints = (
-            (
-                "Hulk-NativePC-Vulkan-PresentFix-c286d0c2525e.zip",
-                "sha256:44fdf7e28c06b7acf887fb85b9c4817f2e194b011c192937f98e99c1fe5e08c2",
-                "Size -eq 65789752",
-            ),
-            (
-                "Hulk-NativePC-Vulkan-PresentFix-bb13ba59ed64.zip",
-                "sha256:efd955dc1f31b843d737746ceda2f70bc404c499710122de3463cdf51cdcafb3",
-                "Size -eq 65703228",
-            ),
-            (
-                "Hulk-NativePC-Vulkan-PresentFix-8dde37893c28.zip",
-                "sha256:29d203f0ede7bcb9060885bbe183517d32f9febfe29633d5d3e93e17d7f8216f",
-                "Size -eq 55991777",
-            ),
-        )
-        for name, digest, size in legacy_fingerprints:
-            self.assertIn(name, legacy_seeds)
-            self.assertIn(digest, legacy_seeds)
-            self.assertIn(size, legacy_seeds)
-        self.assertIn("$candidates = @($legacyDataSeeds) + @(", recovery)
-
-        # Keep the previous candidate reachable, but never assume it contains
-        # valid game data merely because its release asset identity is pinned.
-        known_good = recovery.split("$knownGood = $assets", 1)[1].split(
-            "if ($knownGood", 1
-        )[0]
-        self.assertIn("Hulk-NativePC-Vulkan-PresentFix-530bf15c5513.zip", known_good)
-        self.assertIn(
-            "sha256:1c15fbd3fec9447e61ed0e4c0046765c24fdf1e1f9b0f6b6f5da4b161ee254f3",
-            known_good,
-        )
-        self.assertIn("Size -eq 51741012", known_good)
-        self.assertIn("Select-Object -First 1", known_good)
-        self.assertIn("foreach ($candidate in $candidates)", workflow)
+        self.assertNotIn("Download and verify prior private USA game data", workflow)
+        self.assertNotIn("ci/extract_verified_hulk_game_data.py", workflow)
+        self.assertNotIn("$sourcePatterns = @(", workflow)
+        self.assertNotIn("$legacyDataSeeds = @(", workflow)
+        self.assertIn("# No Xbox Data/ARC/IND extraction or packaging occurs in this build.", workflow)
+        # This still marks a compiler input; the installed ZIP itself has no XEX.
+        self.assertIn("Download and authenticate original USA XEX", workflow)
+        self.assertIn("HULK_PINNED_XEX_SHA256", workflow)
 
     def test_renderer_window_registration_has_matching_rollback(self):
         window = (ROOT / "native_port/src/launcher/game_window.cpp").read_text(encoding="utf-8")
@@ -290,8 +249,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         job = text.split("  native_port:", 1)[1].split("\n  pc2008_asi:", 1)[0]
         package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
         for required in (
-            "Download and verify prior private USA game data",
-            "ci/extract_verified_hulk_game_data.py",
+            "Authenticate private USA EoR banks and original PC UI bank",
+            "Download and authenticate original USA XEX",
             "Build direct XEXRecomp guest and existing EoR Vulkan host as one NativePC executable",
             "Verify source-free direct NativePC runtime ZIP",
             "xexrecomp_port/tools/package_runtime.py --verify-archive",
@@ -299,14 +258,15 @@ class NativePortWorkflowTests(unittest.TestCase):
             "ZIP SHA256:",
         ):
             self.assertIn(required, job)
+        self.assertNotIn("Download and verify prior private USA game data", job)
+        self.assertNotIn("ci/extract_verified_hulk_game_data.py", job)
         self.assertIn("NATIVEPC-MANIFEST.json", package)
-        self.assertIn("'assets/'", package)
-        self.assertIn("'eor_offline/'", package)
+        self.assertIn("('data/', 'assets/')", package)
+        self.assertIn("eor_offline/", package)
         self.assertIn("Hulk-NativePC-XEXRecomp-Runtime", job)
         self.assertIn("Hulk-NativePC-Standalone-Candidate", job)
-        self.assertIn("foreach ($candidate in $candidates)", job)
-        self.assertIn("trying the next authenticated package", job)
-        self.assertIn("complete game-data-tree validation", job)
+        self.assertIn("--check-pack", job)
+        self.assertIn("--recover-from-release", job)
         delivery = job.split("      - name: Deliver verified NativePC ZIP", 1)[1].split(
             "      - name: Save NativePC diagnostics privately on failure", 1)[0]
         self.assertIn("gh release upload hulk-ci-input-on-publish", delivery)
@@ -335,20 +295,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("rexglue_setup_target", standalone)
         self.assertIn("hulk_configure_diligent_cpu_isa()", standalone)
 
-    def test_nativepc_final_game_payload_has_no_xex_and_uses_pinned_usa_index(self):
+    def test_nativepc_runtime_zip_excludes_xbox_data_and_game_images(self):
         package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
-        extractor = (ROOT / "ci/extract_verified_hulk_game_data.py").read_text(encoding="utf-8")
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         host = (ROOT / "xexrecomp_port/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
-        self.assertIn("USA_INDEX_SHA256", package)
         self.assertIn("FORBIDDEN_GAME_SUFFIXES", package)
-        self.assertIn("USA_INDEX_SHA256", extractor)
-        self.assertIn("$ExpectedIndex", builder)
-        self.assertIn('const auto assets=app::ExeDir()/L"assets";', host)
-        self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
-        self.assertIn("'assets/'", package)
-        self.assertIn("'eor_offline/'", package)
+        self.assertIn("('data/', 'assets/')", package)
+        self.assertIn("eor_offline/", package)
         self.assertNotIn("default.xex", package)
+        self.assertNotIn("USA_INDEX_SHA256", package)
+        self.assertNotIn("$ExpectedIndex", builder)
+        self.assertIn("default.xex", builder)
+        self.assertIn("build-only compiler input", builder)
+        self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
         package = (ROOT / "xexrecomp_port/tools/package_runtime.py").read_text(encoding="utf-8")
