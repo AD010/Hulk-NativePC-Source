@@ -38,6 +38,25 @@ function(hulk_configure_diligent_cpu_isa)
     if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-GraphicsEngineVk-static)
         message(FATAL_ERROR "Diligent Vulkan CPU policy requires the pinned static Vulkan backend")
     endif()
+
+    # The two GraphicsAccessories compile commands fail when routed through
+    # sccache in the Windows clang-cl Release build. Replaying the exact
+    # compile_commands.json entries directly with clang-cl succeeds (exit 0).
+    # Bypass only the launcher for this four-source static library; preserve
+    # the authenticated incremental sccache cache for every other target.
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(NOT TARGET Diligent-GraphicsAccessories)
+            message(FATAL_ERROR "Pinned Diligent GraphicsAccessories target is missing")
+        endif()
+        set_property(TARGET Diligent-GraphicsAccessories
+            PROPERTY CXX_COMPILER_LAUNCHER "")
+        get_target_property(_hulk_accessories_launcher
+            Diligent-GraphicsAccessories CXX_COMPILER_LAUNCHER)
+        if(_hulk_accessories_launcher)
+            message(FATAL_ERROR "Diligent GraphicsAccessories must compile directly with clang-cl")
+        endif()
+        message(STATUS "Diligent GraphicsAccessories: direct clang-cl (sccache bypass scoped to this target)")
+    endif()
     get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
     if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
         # Diligent stores its Release switches inside a generator expression,
