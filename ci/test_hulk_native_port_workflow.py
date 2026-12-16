@@ -46,6 +46,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         )[1].split("endfunction()", 1)[0]
         self.assertIn("get_target_property(_hulk_accessories_launcher", policy)
         self.assertIn("compiler launcher disabled", policy)
+        self.assertIn("foreach(_target IN ITEMS", policy)
+        for target in (
+            "Diligent-GraphicsAccessories",
+            "Diligent-Common",
+            "Diligent-GraphicsEngineVk-static",
+            "SPIRV-Tools-static",
+            "SPIRV-Tools-opt",
+            "spirv-cross-core",
+            "spirv-cross-glsl",
+            "Diligent-ShaderTools",
+        ):
+            self.assertIn(target, policy)
+        self.assertIn("foreach(_language IN ITEMS C CXX)", policy)
         self.assertNotIn("set_property(TARGET Diligent-GraphicsAccessories", policy)
         standalone = cmake.split("if(HULK_NATIVE_EOR_VULKAN_ONLY)", 1)[1].split(
             "if(HULK_NATIVE_CORE_ONLY)", 1

@@ -54,6 +54,32 @@ function(hulk_configure_diligent_cpu_isa)
         endif()
         message(STATUS "DiligentCore subtree: compiler launcher disabled; direct clang-cl")
     endif()
+    # Check all native Diligent and SPIR-V compilation targets, not only
+    # GraphicsAccessories. A future upstream subproject or CMake refactor must
+    # not silently reintroduce a compiler launcher on any part of this graph.
+    foreach(_target IN ITEMS
+        Diligent-GraphicsAccessories
+        Diligent-Common
+        Diligent-GraphicsEngineVk-static
+        Diligent-Win32Platform
+        Diligent-BasicPlatform
+        SPIRV-Tools-static
+        SPIRV-Tools-opt
+        spirv-cross-core
+        spirv-cross-glsl
+        Diligent-ShaderTools)
+        if(TARGET ${_target})
+            foreach(_language IN ITEMS C CXX)
+                get_target_property(_diligent_launcher
+                    ${_target} ${_language}_COMPILER_LAUNCHER)
+                if(NOT "${_diligent_launcher}" STREQUAL "" AND
+                   NOT "${_diligent_launcher}" MATCHES "NOTFOUND$")
+                    message(FATAL_ERROR
+                        "Diligent target ${_target} inherited ${_language} compiler launcher: ${_diligent_launcher}")
+                endif()
+            endforeach()
+        endif()
+    endforeach()
     get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
     if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
         # Diligent stores its Release switches inside a generator expression,
