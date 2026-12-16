@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prepare the exact standalone Diligent Vulkan dependency for Hulk.
-Preserve the already reviewed Vulkan fixes; do not add a renderer or upscaler.
+Preserve the reviewed Vulkan fixes and the clang-cl build-compatibility patch; do not add a renderer or upscaler.
 """
 import hashlib
 from pathlib import Path
@@ -39,7 +39,7 @@ def main():
     if git(root, "rev-parse", "HEAD") != PIN:
         raise SystemExit("Incorrect standalone DiligentCore source pin")
     patches = sorted(PATCHES.glob("*.patch"))
-    if len(patches) != 13:
+    if len(patches) != 14:
         raise SystemExit("Incomplete reviewed Vulkan patch series")
     series = series_digest(patches)
     stamp = Path(git(root, "rev-parse", "--absolute-git-dir")) / "hulk-vulkan-patches.stamp"
@@ -53,13 +53,14 @@ def main():
             return
         # Upgrade only exact previously stamped reviewed series.
         # Never reverse or overwrite somebody's unreviewed modifications.
-        if [p.name for p in patches[-4:]] != [
+        if [p.name for p in patches[-5:-1]] != [
                 "0013-Hulk-verify-native-acquire-and-present-result.patch",
                 "0014-Hulk-enable-native-clip-distances.patch",
                 "0015-Hulk-exact-absolute-depth-bias.patch",
-                "0016-Hulk-bound-vulkan-image-acquire.patch"]:
-            raise SystemExit("Unexpected Vulkan patch series tail")
-        for old_count in (12, 11, 10, 9):
+                "0016-Hulk-bound-vulkan-image-acquire.patch"] or patches[-1].name != (
+                "0017-Hulk-clang-cl-avoid-duplicated-clang-warning-flags.patch"):
+            raise SystemExit("Unexpected reviewed Diligent patch series tail")
+        for old_count in (13, 12, 11, 10, 9):
             if recorded == series_digest(patches[:old_count]) + "\n" + diff:
                 pending = patches[old_count:]
                 break
