@@ -175,7 +175,7 @@ void OnNativeWindow(void* native_window) {
         const auto cache=CacheDirectory();
         const auto assets=app::ExeDir()/L"assets";
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(assets);
-        const auto source=app::ExeDir()/L"eor_source";
+        const auto source=app::ExeDir()/L"eor_offline";
         if(!hulk::StartNativeEorHost(std::move(services),cache,source))
             FailStartup(hwnd,L"Original EoR Vulkan renderer startup failed. The game will not fall back to the XEX GPU backend.");
         g_started.store(true,std::memory_order_release);

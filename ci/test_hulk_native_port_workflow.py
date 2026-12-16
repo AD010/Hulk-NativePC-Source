@@ -301,7 +301,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertIn(required, job)
         self.assertIn("NATIVEPC-MANIFEST.json", package)
         self.assertIn("'assets/'", package)
-        self.assertIn("'eor_source/'", package)
+        self.assertIn("'eor_offline/'", package)
         self.assertIn("Hulk-NativePC-XEXRecomp-Runtime", job)
         self.assertIn("Hulk-NativePC-Standalone-Candidate", job)
         self.assertIn("foreach ($candidate in $candidates)", job)
@@ -345,9 +345,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("USA_INDEX_SHA256", extractor)
         self.assertIn("$ExpectedIndex", builder)
         self.assertIn('const auto assets=app::ExeDir()/L"assets";', host)
-        self.assertIn('const auto source=app::ExeDir()/L"eor_source";', host)
+        self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
         self.assertIn("'assets/'", package)
-        self.assertIn("'eor_source/'", package)
+        self.assertIn("'eor_offline/'", package)
         self.assertNotIn("default.xex", package)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
