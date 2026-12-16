@@ -263,8 +263,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("NATIVEPC-MANIFEST.json", package)
         self.assertIn("('data/', 'assets/')", package)
         self.assertIn("eor_offline/", package)
-        self.assertIn("Hulk-NativePC-XEXRecomp-Runtime", job)
-        self.assertIn("Hulk-NativePC-Standalone-Candidate", job)
+        self.assertIn("Hulk-EoR-Offline-USA.zip", job)
+        self.assertIn("Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\\.zip", job)
         self.assertIn("--check-pack", job)
         self.assertIn("--recover-from-release", job)
         delivery = job.split("      - name: Deliver verified NativePC ZIP", 1)[1].split(
@@ -306,7 +306,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("USA_INDEX_SHA256", package)
         self.assertNotIn("$ExpectedIndex", builder)
         self.assertIn("default.xex", builder)
-        self.assertIn("build-only compiler input", builder)
+        self.assertIn("private build-time PPC translation input", builder)
         self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
 
     def test_nativepc_release_inventory_and_import_gate_reject_xenos_gpu(self):
