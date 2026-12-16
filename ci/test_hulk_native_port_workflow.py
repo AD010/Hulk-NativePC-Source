@@ -39,6 +39,26 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("without sccache", builder)
         self.assertIn("Direct clang-cl replay succeeded", builder)
 
+    def test_confirmed_diligent_sccache_failure_is_bypassed_only_for_graphics_accessories(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        policy = cmake.split(
+            "function(hulk_configure_diligent_cpu_isa)", 1
+        )[1].split("endfunction()", 1)[0]
+        self.assertIn('if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")', policy)
+        self.assertIn("set_property(TARGET Diligent-GraphicsAccessories", policy)
+        self.assertIn('PROPERTY CXX_COMPILER_LAUNCHER "")', policy)
+        self.assertIn("Pinned Diligent GraphicsAccessories target is missing", policy)
+        self.assertIn("Diligent GraphicsAccessories must compile directly with clang-cl", policy)
+        self.assertIn("sccache bypass scoped to this target", policy)
+        # Do not disable CMake's launcher globally or for other Diligent targets.
+        self.assertNotIn("set(CMAKE_CXX_COMPILER_LAUNCHER", policy)
+        self.assertNotIn("set(CMAKE_CXX_COMPILER_LAUNCHER", cmake)
+        standalone = cmake.split("if(HULK_NATIVE_EOR_VULKAN_ONLY)", 1)[1].split(
+            "if(HULK_NATIVE_CORE_ONLY)", 1
+        )[0]
+        self.assertLess(standalone.index("add_subdirectory("),
+                        standalone.index("hulk_configure_diligent_cpu_isa()"))
+
     def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         target = "hulk_cloud_vulkan_pixel_test"
