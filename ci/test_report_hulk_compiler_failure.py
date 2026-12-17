@@ -306,6 +306,18 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("ppc_recomp", out)
         self.assertNotIn("D:\\a", out)
 
+    def test_generic_linker_object_basename_keeps_xex_named_public_cpp(self):
+        raw = (
+            r"lld-link: error: duplicate symbol: hulk::eor::GuestCapture()" + "\n"
+            r">>> defined at D:\runner\temp\eor_xex_host_bridge.cpp.obj" + "\n"
+            r">>> defined at D:\runner\temp\eor_xdk_guest_memory.cpp.obj"
+        )
+        out = "\n".join(duplicate_linker_detail_report(raw))
+        self.assertIn("hulk::eor::GuestCapture()", out)
+        self.assertIn("object:eor_xex_host_bridge.cpp.obj", out)
+        self.assertIn("object:eor_xdk_guest_memory.cpp.obj", out)
+        self.assertNotIn("D:\\runner", out)
+        self.assertNotIn("GuestCapture", out.split("symbol=",1)[1].split(" objects=",1)[0] if "<private/generated-symbol>" in out else "")
     def test_duplicate_report_ignores_nonduplicate_errors_and_hides_absolute_objects(self):
         raw = (
             r"foo.cpp.obj : error LNK2019: unresolved external symbol private_symbol" + "\n"

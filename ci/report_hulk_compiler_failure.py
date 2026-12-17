@@ -584,8 +584,8 @@ def _safe_link_object(raw: str) -> str:
     candidates = re.findall(r"(?i)([A-Za-z0-9_.+-]+\.(?:cpp|cc|cxx|c)\.(?:obj|o))", raw)
     if candidates:
         name = candidates[-1]
-        if PRIVATE.search(name) or SECRET.search(name) or re.search(
-            r"(?i)(?:generated|recomp|sub_[0-9a-f]{8})", name
+        if PRIVATE.search(name) or re.search(
+            r"(?i)(?:generated|ppc_recomp|default\.xex|\.xexp(?:$|[.)])|sub_[0-9a-f]{8})", name
         ):
             return "object:<generated-object>"
         return "object:" + name

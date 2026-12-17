@@ -299,7 +299,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         push = workflow.split("\n  push:", 1)[1].split("\n  workflow_dispatch:", 1)[0]
         self.assertIn("ci/report_hulk_compiler_failure.py", push)
         # The production reporter is a build input; its Python unit test is not.
-        self.assertNotIn("ci/test_report_hulk_compiler_failure.py", push)
+        self.assertIn("ci/test_report_hulk_compiler_failure.py", push)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", push)
 
     def test_legacy_native_x_profile_test_uses_relocated_profile(self):
@@ -518,9 +518,8 @@ class NativePortWorkflowTests(unittest.TestCase):
             "'native_port/recompiler/**'",
         ):
             self.assertIn(required, push)
-        # Keep the push gate bounded. Two narrowly scoped architecture guards
-        # are explicit inputs because they protect the direct-XEX/CMake ownership
-        # contract and must run when either guard changes.
+        # Keep the push gate bounded. Three narrowly scoped regression guards
+        # protect XEX/EoR source ownership and private compiler diagnostics.
         for required_gate_test in (
             "ci/test_hulk_xex_context_bridge.py",
             "ci/test_hulk_xex_eor_bridge_source_ownership.py",
