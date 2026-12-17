@@ -190,10 +190,14 @@ CMAKE_LINK_OPTIONS_OLD = "    target_link_options(${target} PRIVATE -fuse-ld=lld
 CMAKE_LINK_OPTIONS_NEW = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/opt:noicf)"
 CMAKE_RUNTIME_GLOB_OLD = "file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)"
 CMAKE_RUNTIME_GLOB_NEW = """file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)
-# NativePC has one graphics owner: the independent EoR Diligent/Vulkan host.
-# No XEXRecomp SDK GPU implementation is linked into the direct executable.
+# The EoR Diligent/Vulkan host is the only renderer. Retain only the SDK's
+# CPU-side shader translator and Xenos format metadata used by source capture.
 list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX
     "/runtime/gpu/.*\\.cpp$")
+list(APPEND XEX_RUNTIME_SOURCES
+    "${XEX_SDK_DIR}/runtime/gpu/shader_object.cpp"
+    "${XEX_SDK_DIR}/runtime/gpu/shaders.cpp"
+    "${XEX_SDK_DIR}/runtime/gpu/xenos_format.cpp")
 """
 SETTINGS_GPU_INCLUDE_OLD = '#include "gpu/backend.h"\n'
 SETTINGS_DEFAULT_RENDERER_OLD = """Renderer DefaultRenderer() {
@@ -380,6 +384,9 @@ def patch_cmake(source: str) -> str:
             "add_dependencies(${target} recompile_${target})",
             'list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX',
             '"/runtime/gpu/.*\\.cpp$"',
+            '"/runtime/gpu/shader_object.cpp"',
+            '"/runtime/gpu/shaders.cpp"',
+            '"/runtime/gpu/xenos_format.cpp"',
         )
         executable_start = source.find("    add_executable(${target} WIN32")
         executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
