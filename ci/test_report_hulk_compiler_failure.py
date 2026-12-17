@@ -131,6 +131,22 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("exceptions disabled", out)
         self.assertNotIn("hulk_recomp", out)
 
+    def test_recompiler_source_errors_are_classified_without_generated_guest_paths(self):
+        raw = (
+            r"D:/a/repo/native_port/recompiler/src/common/hulk_native_eor_host.cpp:88:9: error: no member named private_value" + "\\n"
+            r"D:/a/repo/native_port/recompiler/src/common/hulk_native_eor_host.cpp:99:3: error: unresolved external symbol private_symbol" + "\\n"
+            r"D:/a/repo/native_port/recompiler/generated/game/ppc_recomp.13.cpp:101:9: error: private guest code" + "\\n"
+        )
+        locations = "\\n".join(public_error_locations(raw))
+        context = "\\n".join(safe_public_compiler_context(raw))
+        self.assertIn("hulk_native_eor_host.cpp:88", locations)
+        self.assertIn("hulk_native_eor_host.cpp:99", locations)
+        self.assertIn("hulk_native_eor_host.cpp:88:compiler_type_or_member_lookup", context)
+        self.assertIn("hulk_native_eor_host.cpp:99:linker_unresolved_symbol", context)
+        self.assertNotIn("ppc_recomp", locations + context)
+        self.assertNotIn("private_value", context)
+        self.assertNotIn("private_symbol", context)
+
     def test_cpu_rejection_report_is_relative_and_hides_private_paths(self):
         raw = (
             "[HULK/CPU-REJECT] native_port/src/eor_native_frame.cpp /arch:AVX2\n"
