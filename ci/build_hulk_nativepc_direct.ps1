@@ -209,13 +209,13 @@ try {
 
     # Generated USA code must exist before the host link starts. The target
     # also rechecks the content-addressed override inventory and scanner stamp.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_HulkXexNative','--parallel','2')
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_incredible_hulk','--parallel','2')
 
     # The SDK-internal target name remains stable for generated symbols; its
     # single product executable is named incredible_hulk.exe. The final host
     # build now consumes already completed ABI, scanner, recompiler and codegen
     # stages instead of scheduling the entire dependency graph at once.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','HulkXexNative','--parallel','2')
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Unified direct runtime did not link incredible_hulk.exe.'
