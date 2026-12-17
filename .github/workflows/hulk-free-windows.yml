@@ -624,7 +624,7 @@ jobs:
           $short = $env:GITHUB_SHA.Substring(0,12)
           $zip = Join-Path $env:RUNNER_TEMP "Hulk-NativePC-Diagnostics-$short-$env:GITHUB_RUN_ID.zip"
           Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
-          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { Write-Warning 'NativePC diagnostic upload failed.' }
 
   pc2008_asi:
