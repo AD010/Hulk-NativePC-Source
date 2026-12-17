@@ -158,15 +158,20 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
 
-    # Run the production EoR Vulkan readback test before compiling the full guest.
-    # If the four-way Ninja compile loses a clang-cl worker on the hosted Windows
-    # runner, retry only this target serially. Completed objects remain in place
-    # and in sccache; the retry therefore isolates process/PDB contention without
-    # throwing away the successful dependency compilation.
+    # Follow the previously used staged build order: validate the ABI first,
+    # complete the XDK scanner, compile the PPC recompiler, generate the USA
+    # translation units, and only then compile/link the final host executable.
+    # Keeping these Ninja phases separate prevents the final host target from
+    # launching the scanner, recompiler and thousands of generated units in one
+    # unconstrained dependency wave.
+    #
+    # The production EoR Vulkan readback is still a hard gate before packaging.
+    # Use two compiler workers for the heavy dependency graph; retry only the
+    # pixel-test target serially if the hosted Windows runner loses a worker.
     try {
-        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')
+        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','2')
     } catch {
-        Write-Warning '[HULK/DILIGENT] Parallel Vulkan pixel-test build failed; retrying the same target with one compiler process.'
+        Write-Warning '[HULK/DILIGENT] Two-worker Vulkan pixel-test build failed; retrying the same target with one compiler process.'
         try {
             Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
             Write-Host '[HULK/DILIGENT] Serial Vulkan pixel-test compile retry succeeded.'
@@ -189,13 +194,28 @@ try {
         '--log',$rectLog
     )
 
-    # These XEX ABI fixtures run with assertions enabled in Release.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','4')
+    # ABI tests precede every scanner/codegen action and keep assertions active
+    # in Release. Do not fold these into the final host build.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
     Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
 
+    # The USA scanner must finish before PPC recompilation. The custom target
+    # performs the pinned symbol scan and verifies the original USA profile.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_scan','--parallel','2')
+
+    # Compile the pinned PPC-to-C++ recompiler as its own stage. A failure here
+    # is now distinct from generated-source or final host compile/link failures.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','xex_recomp','--parallel','2')
+
+    # Generated USA code must exist before the host link starts. The target
+    # also rechecks the content-addressed override inventory and scanner stamp.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_HulkXexNative','--parallel','2')
+
     # The SDK-internal target name remains stable for generated symbols; its
-    # single product output is named incredible_hulk.exe.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','HulkXexNative','--parallel','4')
+    # single product executable is named incredible_hulk.exe. The final host
+    # build now consumes already completed ABI, scanner, recompiler and codegen
+    # stages instead of scheduling the entire dependency graph at once.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','HulkXexNative','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Unified direct runtime did not link incredible_hulk.exe.'
