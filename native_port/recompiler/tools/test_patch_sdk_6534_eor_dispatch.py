@@ -147,6 +147,15 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertNotIn("gpu::NoRenderer(", BACKEND_NEW)
         self.assertNotIn("Backend()->Present(", SWAP_NEW)
 
+    def test_xenos_shader_translation_and_metadata_are_cpu_only(self):
+        from patch_sdk_6534 import SHADER_METADATA_NEW, SNAPSHOT_BACKEND_NEW
+        self.assertIn("gpu::NewShader(", SHADER_METADATA_NEW)
+        self.assertNotIn("Backend()->CreateShader(", SHADER_METADATA_NEW)
+        self.assertIn("const gpu::ShaderInfo& info = vs.shader->info;", SHADER_METADATA_NEW)
+        self.assertNotIn("Backend()", SNAPSHOT_BACKEND_NEW)
+        self.assertIn("r.state.vs->info", SNAPSHOT_BACKEND_NEW)
+        self.assertIn("r.state.ps->info", SNAPSHOT_BACKEND_NEW)
+
     def test_render_target_setters_keep_original_cpu_state_execution(self):
         from patch_sdk_6534 import STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW
 
