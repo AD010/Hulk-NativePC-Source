@@ -21,6 +21,7 @@ on:
       - 'ci/run_hulk_rectlist_gpu_preflight.py'
       - 'ci/stage_hulk_private_eor_pack.py'
       - 'ci/audit_hulk_runtime_imports.py'
+      - 'ci/test_hulk_xex_eor_bridge_source_ownership.py'
       - 'ci/*.cpp'
   workflow_dispatch:
     inputs:
