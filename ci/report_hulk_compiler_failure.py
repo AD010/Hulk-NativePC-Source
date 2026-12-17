@@ -520,6 +520,49 @@ def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     return ["safe_build_detail=" + item for item in list(dict.fromkeys(findings))[:cap]]
 
 
+
+PRIVATE_DIAGNOSTIC_CLASSES = (
+    (r"(?i)internal compiler error|clang frontend command failed", "compiler_internal_failure"),
+    (r"(?i)out of memory|not enough memory|memory allocation failed", "compiler_out_of_memory"),
+    (r"(?i)CreateProcess failed|failed to launch|cannot execute", "compiler_process_launch_failure"),
+    (r"(?i)unknown argument|unsupported option|invalid argument", "compiler_option_rejected"),
+    (r"(?i)no such file or directory|cannot open (?:include )?file|file not found|C1083", "compiler_input_missing"),
+    (r"(?i)access is denied|permission denied|sharing violation", "compiler_file_access_denied"),
+    (r"(?i)no member named|no type named|no template named|unknown type name", "compiler_type_or_member_lookup"),
+    (r"(?i)use of undeclared identifier|undeclared identifier|was not declared in this scope", "compiler_undeclared_identifier"),
+    (r"(?i)no matching function|no viable conversion|candidate function", "compiler_overload_or_conversion"),
+    (r"(?i)expected|extraneous|unterminated", "compiler_syntax_error"),
+    (r"(?i)deleted function|attempting to reference a deleted", "compiler_deleted_operation"),
+    (r"(?i)invalid operands|no viable overloaded", "compiler_operator_overload"),
+    (r"(?i)unresolved external symbol|undefined reference|undefined symbol", "linker_unresolved_symbol"),
+    (r"(?i)duplicate symbol|multiple definition", "linker_duplicate_symbol"),
+    (r"(?i)cannot open output file", "linker_output_file"),
+    (r"(?i)requires|concept|consteval|constexpr|C\\+\\+17|C\\+\\+20|C\\+\\+23", "compiler_language_feature_or_standard"),
+)
+
+def private_diagnostic_class_report(log: str, cap: int = 16) -> list[str]:
+    """Classify private/generated compiler diagnostics without exposing guest paths or text."""
+    findings = Counter()
+    for line in log.splitlines():
+        if not ERROR.search(line):
+            continue
+        codes = MSVC.findall(line)
+        code = codes[-1].upper() if codes else None
+        body_match = re.search(r"(?i)\\b(?:fatal )?error(?: C\\d{4}| LNK\\d{4})?:\\s*(.*)$", line)
+        body = body_match.group(1) if body_match else line
+        category = next((name for pattern, name in PRIVATE_DIAGNOSTIC_CLASSES
+                         if re.search(pattern, body)), None)
+        if code:
+            findings["compiler_code_" + code] += 1
+        if category:
+            findings[category] += 1
+        elif not code:
+            findings["unclassified_compiler_diagnostic"] += 1
+    if not findings:
+        return ["private_diagnostic_classes=none-identified"]
+    return ["private_diagnostic_class=" + name + f" count={count}"
+            for name, count in findings.most_common(cap)]
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
@@ -528,7 +571,7 @@ def main() -> int:
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
                  safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
-                 safe_public_compiler_context(log) + cpu_baseline_rejections(log) +
+                 safe_public_compiler_context(log) + private_diagnostic_class_report(log) + cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
