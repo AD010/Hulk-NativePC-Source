@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(HulkXexNative LANGUAGES C CXX)
+project(incredible_hulk LANGUAGES C CXX)
 if(WIN32)
     enable_language(RC)
 endif()
@@ -318,15 +318,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Invalid or ambiguous game.toml partition count")
     endif()
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
-    add_xex_image(HulkXexNative default.xex game.toml ${GAME_PARTITIONS} game)
-    # Keep the SDK's internal target name for generated symbols, but expose
-    # the one product executable under the established NativePC filename.
-    # No second executable or post-build rename is created.
-    set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)
-    get_target_property(_hulk_nativepc_exe_name HulkXexNative OUTPUT_NAME)
-    if(NOT _hulk_nativepc_exe_name STREQUAL "incredible_hulk")
-        message(FATAL_ERROR "Direct XEX NativePC product must be incredible_hulk.exe")
-    endif()
+    # Attach the USA recompilation to the established NativePC executable
+    # name. The application, product filename and CMake target stay aligned.
+    add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)
     # Normalize the authenticated USA guest image once at build time. The
     # retail executable receives its loaded address-space image and typed
     # loader metadata as a PE resource; it never opens default.xex at launch.
@@ -362,10 +356,10 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     file(WRITE "${HULK_XEX_BUILTIN_RC}"
         "101 \"HULK_PC_GUEST_IMAGE\" \"${HULK_XEX_BUILTIN_RC_PATH}\"\n")
     set_source_files_properties("${HULK_XEX_BUILTIN_RC}" PROPERTIES GENERATED TRUE)
-    target_sources(HulkXexNative PRIVATE "${HULK_XEX_BUILTIN_RC}")
-    target_include_directories(HulkXexNative PRIVATE
+    target_sources(incredible_hulk PRIVATE "${HULK_XEX_BUILTIN_RC}")
+    target_include_directories(incredible_hulk PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
-    add_dependencies(HulkXexNative hulk_xex_builtin_image)
+    add_dependencies(incredible_hulk hulk_xex_builtin_image)
     # The pinned SDK's host tools and Win32 runtime use TOML++ parse_error
     # and C++ try/catch. clang-cl defaults to exceptions disabled unless
     # /EHsc is explicit. Keep this local to host/tool targets: generated PPC
@@ -375,16 +369,16 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # of CMake's separate MSVC boolean classification.
     target_compile_options(xex_symbols PRIVATE /EHsc)
     target_compile_options(xex_recomp PRIVATE /EHsc)
-    target_compile_options(HulkXexNative PRIVATE /EHsc)
+    target_compile_options(incredible_hulk PRIVATE /EHsc)
     # add_xex_image() is supplied by the pinned upstream SDK and does not
     # assign a language standard to its host executable. Do not rely on the
     # directory default: the Windows STL's <concepts> requires C++20 and
     # clang-cl otherwise parses it as C++14 (missing *_v/common_*_t traits).
-    set_target_properties(HulkXexNative PROPERTIES
+    set_target_properties(incredible_hulk PROPERTIES
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
-    target_link_libraries(HulkXexNative PRIVATE shell32 ole32 uuid)
+    target_link_libraries(incredible_hulk PRIVATE shell32 ole32 uuid)
 
     # XEXRecomp owns the guest CPU/kernel; NativePort EoR Vulkan owns graphics.
     # One linked executable, with no ReX/Xenos runtime in this direct path.
@@ -407,7 +401,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # instantiate Diligent::ThrowIf<true>, which contains std::runtime_error.
     # clang-cl disables C++ exceptions by default. Apply /EHsc through the
     # Diligent-only interface target so every dependent DiligentCore module
-    # gets exception support; generated PPC and HulkXexNative keep their own
+    # gets exception support; generated PPC and incredible_hulk keep their own
     # upstream exception policy because they do not consume this interface.
     if(MSVC)
         if(NOT TARGET Diligent-BuildSettings OR NOT TARGET Diligent-Common)
@@ -462,14 +456,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         ../src/eor_xex_host_bridge.cpp
         PROPERTIES COMPILE_OPTIONS "/EHsc")
     target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)
-    target_include_directories(HulkXexNative BEFORE PRIVATE
+    target_include_directories(incredible_hulk BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src")
-    target_compile_definitions(HulkXexNative PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
-    target_link_libraries(HulkXexNative PRIVATE hulk_xex_eor_bridge)
+    target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
+    target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)
     # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
-    target_sources(HulkXexNative PRIVATE ../src/eor_guest_memory.cpp)
-    target_include_directories(HulkXexNative PRIVATE ../src)
+    target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)
+    target_include_directories(incredible_hulk PRIVATE ../src)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
     # Pinned upstream FindOverrides scans all title src files and the optional
@@ -478,9 +472,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/game/codegen.stamp"
         APPEND DEPENDS "${HULK_XEX_OVERRIDE_STAMP}" hulk_xex_override_inventory
           "${HULK_XEX_SCAN_STAMP}")
-    add_dependencies(recompile_HulkXexNative hulk_xex_scan hulk_xex_override_inventory)
+    add_dependencies(recompile_incredible_hulk hulk_xex_scan hulk_xex_override_inventory)
     add_custom_target(hulk_xex_codegen)
-    add_dependencies(hulk_xex_codegen recompile_HulkXexNative)
+    add_dependencies(hulk_xex_codegen recompile_incredible_hulk)
 endif()
 # Portable USA 6534 ABI regressions belong to the direct XEX runtime path.
 # Build and run them explicitly before scanner/codegen; assertions remain active in Release.
