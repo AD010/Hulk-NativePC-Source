@@ -56,10 +56,7 @@ REXCVAR_DEFINE_BOOL(hulk_native_mnk_force, true, "Hulk",
 // ReXGlue's existing F4 Settings overlay exposes these configurable PC bindings.
 REXCVAR_DEFINE_DOUBLE(hulk_mouse_sensitivity, 4.0, "Hulk/PC Controls",
                       "Mouse look sensitivity (right stick fallback)").range(0.1, 20.0);
-REXCVAR_DEFINE_BOOL(hulk_mouse_invert_y, false, "Hulk/PC Controls",
-                    "Invert vertical mouse motion");
-REXCVAR_DEFINE_BOOL(hulk_mouse_invert_x, false, "Hulk/PC Controls",
-                    "Invert horizontal mouse motion");
+
 REXCVAR_DEFINE_DOUBLE(hulk_mouse_horizontal_multiplier, 1.0, "Hulk/PC Controls",
                     "Horizontal mouse sensitivity multiplier (also for direct camera)").range(0.25, 4.0);
 REXCVAR_DEFINE_DOUBLE(hulk_mouse_vertical_multiplier, 1.0, "Hulk/PC Controls",
@@ -499,57 +496,6 @@ void NativeInputRawMouse(int dx, int dy) {
   g_raw_messages.fetch_add(1, std::memory_order_relaxed);
   g_raw_abs_x.fetch_add(static_cast<uint64_t>(std::abs(x)), std::memory_order_relaxed);
   g_raw_abs_y.fetch_add(static_cast<uint64_t>(std::abs(y)), std::memory_order_relaxed);
-#endif
-}
-// The original page may initialize before the first keyboard/gamepad poll.
-// Restore once per original guest lifetime, using the same lock and state
-// as the input bridge. Never overwrite a subsequent original menu change.
-void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept {
-#ifdef _WIN32
-  if(!base)return;
-  try {
-    std::lock_guard lock(inversion_mutex);
-    if(inversion_base!=base) {
-      inversion_base=base;previous_inversion.reset();
-    }
-    if(previous_inversion)return;
-    const auto original=camera::ReadGameLookInversion(base);
-    if(!original)return;
-    const camera::OriginalLookInversion desired{
-        REXCVAR_GET(hulk_mouse_invert_x),REXCVAR_GET(hulk_mouse_invert_y)};
-    if(desired==*original || camera::WriteGameLookInversion(base,*original,desired))
-      previous_inversion=desired;
-  } catch (...) {}
-#else
-  (void)base;
-#endif
-}
-// The original pause UI callback has already changed its own genuine
-// game option. Persist that one axis without waiting for XInput polling,
-// preserving the independent host setting on the other axis.
-void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept {
-#ifdef _WIN32
-  try {
-    std::lock_guard lock(inversion_mutex);
-    const auto original=camera::ReadGameLookInversion(base);
-    if(!original || (yaw?original->yaw:original->pitch)!=value)return;
-    if(inversion_base!=base) {
-      inversion_base=base;previous_inversion.reset();
-    }
-    if(yaw)REXCVAR_SET(hulk_mouse_invert_x,value);
-    else REXCVAR_SET(hulk_mouse_invert_y,value);
-    const bool saved=options::SaveOriginalLookInversion(
-        yaw?std::optional<bool>{value}:std::nullopt,
-        yaw?std::nullopt:std::optional<bool>{value});
-    if(!previous_inversion)previous_inversion=*original;
-    // On failure retain the changed axis as pending for the next poll.
-    // The current original guest value is never undone by this mirror.
-    if(yaw)previous_inversion->yaw=saved?value:!value;
-    else previous_inversion->pitch=saved?value:!value;
-    if(!saved)REXLOG_WARN("[HULK/INPUT] Original EoR menu option applied; PC TOML save failed");
-  } catch (...) {}
-#else
-  (void)yaw;(void)value;(void)base;
 #endif
 }
 // Called after the real Xam pad read; returns true when a virtual pad was supplied.

@@ -22,6 +22,7 @@
 #include "eor_original_notification.h"
 #include "eor_frontend_pointer_navigation.h"
 #include "launcher/native_input_map.h"
+#include "launcher/native_camera_direct.h"
 #include "launcher/native_menu_press_latch.h"
 #include "eor_original_item_draw_owner.h"
 #include "native_pc_options_store.h"
@@ -143,6 +144,10 @@ REXCVAR_DEFINE_INT32(hulk_original_sfx_volume,-1,"Hulk/Original Settings",
                     "Original EoR effects volume, -1 inherits game").range(-1,100);
 REXCVAR_DEFINE_INT32(hulk_original_dialog_volume,-1,"Hulk/Original Settings",
                     "Original EoR dialogue volume, -1 inherits game").range(-1,100);
+REXCVAR_DEFINE_BOOL(hulk_mouse_invert_x,false,"Hulk/PC Controls",
+                    "Invert horizontal mouse motion");
+REXCVAR_DEFINE_BOOL(hulk_mouse_invert_y,false,"Hulk/PC Controls",
+                    "Invert vertical mouse motion");
 namespace hulk::xexrecomp {
 bool ApplyNativePcOption(std::string_view key,std::string_view value) noexcept;
 }
@@ -159,8 +164,58 @@ uint32_t NativeInputPcMenuMouseHeld();
 std::string GameWindowNextResolution(std::string_view current,bool forward);
 bool GameWindowQueueResolution(std::string_view value);
 bool GameWindowResolutionPending(std::string_view value);
-void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept;
-void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept;
+
+namespace {
+std::mutex g_camera_menu_option_mutex;
+uint8_t* g_camera_menu_option_base=nullptr;
+std::optional<camera::OriginalLookInversion> g_camera_menu_option_previous;
+}
+void RestoreOriginalCameraMenuOptions(uint8_t* base) noexcept {
+#ifdef _WIN32
+  if(!base)return;
+  try {
+    std::lock_guard lock(g_camera_menu_option_mutex);
+    if(g_camera_menu_option_base!=base) {
+      g_camera_menu_option_base=base;
+      g_camera_menu_option_previous.reset();
+    }
+    if(g_camera_menu_option_previous)return;
+    const auto original=camera::ReadGameLookInversion(base);
+    if(!original)return;
+    const camera::OriginalLookInversion desired{
+        REXCVAR_GET(hulk_mouse_invert_x),REXCVAR_GET(hulk_mouse_invert_y)};
+    if(desired==*original || camera::WriteGameLookInversion(base,*original,desired))
+      g_camera_menu_option_previous=desired;
+  } catch (...) {}
+#else
+  (void)base;
+#endif
+}
+void CommitOriginalCameraMenuOption(bool yaw,bool value,uint8_t* base) noexcept {
+#ifdef _WIN32
+  if(!base)return;
+  try {
+    std::lock_guard lock(g_camera_menu_option_mutex);
+    const auto original=camera::ReadGameLookInversion(base);
+    if(!original || (yaw?original->yaw:original->pitch)!=value)return;
+    if(g_camera_menu_option_base!=base) {
+      g_camera_menu_option_base=base;
+      g_camera_menu_option_previous.reset();
+    }
+    if(yaw)REXCVAR_SET(hulk_mouse_invert_x,value);
+    else REXCVAR_SET(hulk_mouse_invert_y,value);
+    const bool saved=options::SaveOriginalLookInversion(
+        yaw?std::optional<bool>{value}:std::nullopt,
+        yaw?std::nullopt:std::optional<bool>{value});
+    if(!g_camera_menu_option_previous)g_camera_menu_option_previous=*original;
+    if(yaw)g_camera_menu_option_previous->yaw=saved?value:!value;
+    else g_camera_menu_option_previous->pitch=saved?value:!value;
+    if(!saved)REXLOG_WARN("[HULK/INPUT] Original EoR camera menu option applied; PC TOML save failed");
+  } catch (...) {}
+#else
+  (void)yaw;(void)value;(void)base;
+#endif
+}
 }
 namespace hulk::eor::xdk {
 namespace {
