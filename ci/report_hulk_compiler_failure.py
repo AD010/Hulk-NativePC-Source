@@ -186,7 +186,7 @@ def summarize(text: str, cap: int = 16) -> list[str]:
 # Only locations in checked-in public native_port/src or ci files. Never
 # publish generated PPC paths, source text, diagnostic message or arguments.
 PUBLIC_LOCATION = re.compile(
-    r"(?i)(?:^|[\\/])(?:native_port[\\/]src|ci)[\\/]"
+    r"(?i)(?:^|[\\/])(?:native_port[\\/]src[\\/]|ci[\\/])"
     # Permit tracked nested source folders, while exposing only a basename.
     r"(?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py))"
     r"(?::(\d{1,6})(?::\d{1,6})?|\((\d{1,6})(?:,\d{1,6})?\))"
