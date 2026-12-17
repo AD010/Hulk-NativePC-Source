@@ -551,7 +551,7 @@ DUPLICATE_LINK_LINE = re.compile(
     r"(?i)\b(?:error\s+LNK2005|duplicate symbol|multiple definition of)\b"
 )
 UNRESOLVED_LINK_LINE = re.compile(
-    r"(?i)\b(?:error\s+LNK(?:2001|2019)|unresolved external symbol|undefined reference to|undefined symbol)\b"
+    r"(?i)(?:\berror\s+LNK(?:2001|2019)\b|\bundefined reference to\s*['\x60]|\bundefined symbol\s*:)"
 )
 
 
