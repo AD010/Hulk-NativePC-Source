@@ -181,6 +181,7 @@ XEX_CMAKE = """add_custom_target(compiler_files ALL
     COMMAND copy-tool
     VERBATIM)
 
+file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)
 function(add_xex_image target xex config partitions game_dir)
     set(GEN ${CMAKE_CURRENT_SOURCE_DIR}/generated/${game_dir})
     add_custom_command(
@@ -308,6 +309,94 @@ class StaticDispatchPatchTests(unittest.TestCase):
             source,
         )
         self.assertIn("add_dependencies(${target} recompile_${target})", source)
+        self.assertIn('list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX', source)
+        self.assertIn('/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp
+        self.assertNotIn("ENABLE_EXPORTS ON", source)
+        self.assertNotIn("delayimp", source)
+        self.assertNotIn("/delayload:", source)
+        self.assertNotIn("${GEN}/code.lib", source)
+        self.assertNotIn("add_library(${target}_code SHARED", source)
+        self.assertEqual(patch_cmake(source), source)
+
+    def test_direct_product_uses_the_established_nativepc_target_name(self):
+        source = (PROJECT_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("project(incredible_hulk LANGUAGES C CXX)", source)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", source)
+        self.assertNotIn("HulkXexNative", source)
+        self.assertNotIn("OUTPUT_NAME incredible_hulk", source)
+        self.assertNotIn("add_executable(incredible_hulk", source)
+
+    def test_rejects_unrecognised_upstream_anchors(self):
+        for function, invalid in (
+            (patch_header, "namespace dispatch { void Init(); }\n"),
+            (patch_dispatch, "namespace dispatch { void Init(); }\n"),
+            (patch_ppc_ops, "namespace ppc { }\n"),
+            (patch_game_code, "bool PrepareGameCode() { return true; }\n"),
+            (patch_boot, "bool Boot() { return true; }\n"),
+            (patch_cmake, "function(add_xex_image target)\nendfunction()\n"),
+        ):
+            with self.subTest(function=function.__name__):
+                with self.assertRaises(ValueError):
+                    function(invalid)
+
+    def test_pinned_sdk_static_patch_is_idempotent(self):
+        if SDK_ROOT is None:
+            self.skipTest("CMake SDK root argument not provided")
+        paths = (
+            SDK_ROOT / "runtime/cpu/dispatch.cpp",
+            SDK_ROOT / "runtime/cpu/dispatch.h",
+            SDK_ROOT / "runtime/cpu/ppc_ops.h",
+            SDK_ROOT / "runtime/app/game_code.cpp",
+            SDK_ROOT / "runtime/app/game_files.cpp",
+            SDK_ROOT / "runtime/kernel/boot.cpp",
+            SDK_ROOT / "cmake/XexRecomp.cmake",
+        )
+        before = {path: path.read_text(encoding="utf-8") for path in paths}
+        patch_sdk(SDK_ROOT)
+        after = {path: path.read_text(encoding="utf-8") for path in paths}
+        self.assertEqual(before, after)
+        self.assertIn("g_image_lo = PPCImageBase;", after[paths[0]])
+        self.assertIn("g_image_hi = PPCImageEnd;", after[paths[0]])
+        self.assertIn("bool LoadBuiltin()", after[paths[0]])
+        self.assertIn("dispatch::LoadBuiltin()", after[paths[3]])
+        self.assertNotIn("Sha1(game.xex)", after[paths[3]].split("#else", 1)[0])
+        self.assertIn("USA guest image is embedded in this executable", after[paths[4]])
+        self.assertIn("dispatch::ImageEnd()", after[paths[5]])
+        self.assertNotIn("add_library(${target}_code SHARED", after[paths[5]])
+        self.assertNotIn("/delayload:${target}.dll", after[paths[5]])
+
+    def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = {
+                root / "runtime/cpu/dispatch.cpp": DISPATCH,
+                root / "runtime/cpu/dispatch.h": HEADER,
+                root / "runtime/cpu/ppc_ops.h": PPC_OPS,
+                root / "runtime/app/game_code.cpp": GAME_CODE,
+                root / "runtime/app/game_files.cpp": GAME_FILES,
+                root / "runtime/kernel/boot.cpp": BOOT,
+                root / "cmake/XexRecomp.cmake": XEX_CMAKE,
+            }
+            for path, content in files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            patch_sdk(root)
+            patched = {path: path.read_text(encoding="utf-8") for path in files}
+            self.assertIn("bool LoadBuiltin();", patched[root / "runtime/cpu/dispatch.h"])
+            self.assertIn("dispatch::LoadBuiltin()", patched[root / "runtime/app/game_code.cpp"])
+            self.assertNotIn("Sha1(game.xex)", patched[root / "runtime/app/game_code.cpp"].split("#else", 1)[0])
+            self.assertIn("USA guest image is embedded in this executable", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn("LoadBuiltinGuestImage(g_image, err)", patched[root / "runtime/kernel/boot.cpp"])
+            self.assertIn("dispatch::ImageEnd()", patched[root / "runtime/kernel/boot.cpp"])
+            self.assertIn("${GEN_SOURCES}", patched[root / "cmake/XexRecomp.cmake"])
+            patch_sdk(root)
+            for path in files:
+                self.assertEqual(path.read_text(encoding="utf-8"), patched[path])
+
+
+if __name__ == "__main__":
+    unittest.main()
+, source)
         self.assertNotIn("compiler_files ALL", source)
         self.assertNotIn("ENABLE_EXPORTS ON", source)
         self.assertNotIn("delayimp", source)
