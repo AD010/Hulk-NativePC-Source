@@ -14,10 +14,10 @@ $ProgressPreference = 'SilentlyContinue'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $XexProject = Join-Path $RepoRoot 'native_port/recompiler'
 $XexAssets = Join-Path $XexProject 'assets'
-$BuildDir = Join-Path $XexProject 'out/build/win-amd64-release'
+$BuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-build'
 $EorSource = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-eor-source'
 $DiligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
-$DiligentRoot = Join-Path $RepoRoot 'native_port/out/direct-nativepc-deps/diligent-core'
+$DiligentRoot = Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
 $ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
 $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
 $StagedProjectAssets = $false
@@ -46,6 +46,26 @@ try {
         if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
             throw ("Required Windows build tool is missing: " + $command)
         }
+    }
+
+    if (-not $env:RUNNER_TEMP) {
+        throw 'RUNNER_TEMP is unavailable; a short Windows build workspace is required.'
+    }
+    # Ninja's MSVC /showIncludes dependency scanner rejected a 285-character
+    # Diligent include path in the previous repository-local build tree.
+    # Check the raw (not normalized) paths that appear in Ninja diagnostics
+    # before downloading dependencies or starting the expensive compilation.
+    $PathBudget = 240
+    $PathWitnesses = [ordered]@{
+        'Diligent include dependency' = $DiligentRoot + '\Graphics\GraphicsAccessories\interface\../../../Common/interface\../../Graphics/GraphicsEngine/interface\../../../Common/interface\../../Primitives/interface/DefineInterfaceHelperMacros.h'
+        'Diligent object output' = $BuildDir + '\hulk_native_eor\hulk_native_eor_diligent\Graphics\GraphicsAccessories\CMakeFiles\Diligent-GraphicsAccessories.dir\src\ColorConversion.cpp.obj'
+        'Diligent PDB output' = $BuildDir + '\hulk_native_eor\hulk_native_eor_diligent\Graphics\GraphicsAccessories\CMakeFiles\Diligent-GraphicsAccessories.dir\Diligent-GraphicsAccessories.pdb'
+    }
+    foreach ($entry in $PathWitnesses.GetEnumerator()) {
+        if ($entry.Value.Length -ge $PathBudget) {
+            throw ("Windows path budget exceeded for " + $entry.Key + ": " + $entry.Value.Length + " >= " + $PathBudget)
+        }
+        Write-Host ("[HULK/DIRECT-PATHS] " + $entry.Key + ": " + $entry.Value.Length + "/" + $PathBudget)
     }
 
     if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
@@ -129,6 +149,7 @@ try {
     }
     # Audit the actual generated commands, not just CMake source or properties.
     Invoke-Checked 'python' @('ci/replay_diligent_compile.py',$compileDb,'--audit-launcher-only')
+    Invoke-Checked 'python' @('ci/test_hulk_nativepc_direct_paths.py')
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
