@@ -108,14 +108,35 @@ SHADER_CACHE_OLD = "    auto it = g_shaders.find(object);\n    if (it != g_shade
 SHADER_CACHE_NEW = "    auto it = g_shaders.find(object);\n    if (it != g_shaders.end() && it->second.shader && it->second.vertex == vertex &&\n        it->second.code == code) return &it->second;\n    ShaderEntry e;\n    e.serial = ++g_shader_serial;\n    e.code = code;\n    e.vertex = vertex;\n    uint32_t container = object + (vertex ? kVsContainer : kPsContainer);\n    if (!ReadContainer(container, code, vertex, e)) {\n        // Object construction or streaming may not have published all\n        // pages yet. Do not cache failure as a permanent missing shader.\n        if (it != g_shaders.end()) g_shaders.erase(it);\n        static uint64_t rejected = 0; // protected by g_shader_lock\n        if (++rejected <= 8u || (rejected & 1023u) == 0)\n            LOGR(\"d3d: %s shader object %08X not understood (retryable)\", vertex ? \"vertex\" : \"pixel\", object);\n        return nullptr;\n    }\n    ShaderEntry& kept = g_shaders[object] = std::move(e);\n    return &kept;"
 SHADER_FIND_STAGE_OLD = "    return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;"
 SHADER_FIND_STAGE_NEW = "    return it != g_shaders.end() && it->second.shader && it->second.vertex == vertex ? &it->second : nullptr;"
+BACKEND_OLD = """gpu::Backend* Backend() {
+    if (g_backend) return g_backend.get();
+    RequireLayout();
+    g_backend = gpu::Threaded(app::Get().renderer);
+    if (!g_backend->Init(kTitleWidth, kTitleHeight)) gpu::NoRenderer();
+    // device creation (3215 825E2370) loads an identity ramp until the title sets its own
+    std::array<uint16_t, kRampEntries> identity;
+    for (uint32_t i = 0; i < kRampEntries; i++) identity[i] = uint16_t((i % 256 * 0x3FF / 0xFF) << 6);
+    SendRamp(g_backend.get(), identity);
+    return g_backend.get();
+}"""
+BACKEND_NEW = """[[noreturn]] void NativeEorCaptureRequired() noexcept {
+    // A missing source-call owner is a renderer contract violation. Do not
+    // initialize, fall back to, or present through the SDK's threaded GPU.
+    ::RaiseFailFastException(nullptr, nullptr, 0);
+    ::TerminateProcess(::GetCurrentProcess(), ERROR_UNHANDLED_EXCEPTION);
+    for (;;) {}
+}
+
+gpu::Backend* Backend() {
+    NativeEorCaptureRequired();
+}"""
 
 def _eor_dispatch_guard(address):
     return (
         "    const int32_t eor_dispatch = ::hulk::xex6534::DispatchSourceCall(\n"
         f"        {address}, ctx, mem::Base());\n"
         "    if (eor_dispatch == HULK_XEX_BRIDGE_OK) return 0;\n"
-        "    if (eor_dispatch != HULK_XEX_BRIDGE_CAPTURE_DISABLED &&\n"
-        "        eor_dispatch != HULK_XEX_BRIDGE_UNHANDLED) gpu::NoRenderer();\n"
+        "    NativeEorCaptureRequired();\n"
     )
 
 def _with_eor_source_dispatch_at_entry(body, function, address):
@@ -166,8 +187,7 @@ PPC_FUNC(GUEST(D3DDevice_SetRenderTarget)) {
     GUEST_ORIG(D3DDevice_SetRenderTarget)(ctx, base);
     const int32_t status = ::hulk::xex6534::DispatchSourceCall(
         HULK_XEX_D3DDEVICE_SET_RENDER_TARGET, original, base);
-    if (status != HULK_XEX_BRIDGE_OK &&
-        status != HULK_XEX_BRIDGE_CAPTURE_DISABLED) gpu::NoRenderer();
+    if (status != HULK_XEX_BRIDGE_OK) NativeEorCaptureRequired();
 }
 #endif
 
@@ -178,8 +198,7 @@ PPC_FUNC(GUEST(D3DDevice_SetDepthStencilSurface)) {
     GUEST_ORIG(D3DDevice_SetDepthStencilSurface)(ctx, base);
     const int32_t status = ::hulk::xex6534::DispatchSourceCall(
         HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE, original, base);
-    if (status != HULK_XEX_BRIDGE_OK &&
-        status != HULK_XEX_BRIDGE_CAPTURE_DISABLED) gpu::NoRenderer();
+    if (status != HULK_XEX_BRIDGE_OK) NativeEorCaptureRequired();
 }
 #endif
 
@@ -255,52 +274,27 @@ HLE_FUNC(D3DDevice_Swap) {
 SWAP_NEW = r'''// (device, front buffer texture, parameters)
 PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_Swap));
 PPC_FUNC(GUEST(D3DDevice_Swap)) {
-    const uint32_t dev = uint32_t(ctx.r[3]);
-    const uint32_t front_texture = uint32_t(ctx.r[4]);
-    if (!::hulk::xex6534::g_host_services.Enabled()) {
-        // Legacy standalone XEXRecomp mode retains its original renderer.
-        app::WaitWhileUnfocused();
-        app::SplashFirstFrame();
-        app::HandoverSwap();
-        {
-            std::lock_guard lock(g_lock);
-            if (VerticesEnded(dev)) FlushVertices(dev);
-            UseCpuFences(dev);
-            if (front_texture) {
-                uint32_t front[6];
-                for (uint32_t i = 0; i < 6; i++)
-                    front[i] = R32(front_texture + XDK_Texture_FetchConstant + i * 4);
-                front[1] = mem::PhysicalFromVirtual(front[1] & 0xFFFFF000) | (front[1] & 0xFFF);
-                Backend()->Present(front);
-            }
-        }
-        app::Pace();
-        ctx.r[3] = 0;
-        return;
-    }
+    if (!::hulk::xex6534::g_host_services.Enabled())
+        NativeEorCaptureRequired();
 
-    // In direct mode, preserve the real USA PPC Swap body (flip state,
-    // interrupt/queue transitions and guest fence ordering). It runs before
-    // the one EoR Present callback; the XEX backend is never asked to Present.
+    const uint32_t dev = uint32_t(ctx.r[3]);
     PPCContext original = ctx;
     app::WaitWhileUnfocused();
     app::SplashFirstFrame();
     app::HandoverSwap();
+
+    // Preserve original USA flip/interrupt/fence state, but never present
+    // through the SDK renderer. EoR Vulkan is the sole physical presenter.
     GUEST_ORIG(D3DDevice_Swap)(ctx, base);
 
-    // Every completed BeginVertices allocation must already have been
-    // consumed by its successful EndVertices EoR hook. A surviving pending
-    // record means capture was missed or the draw belongs to an unsupported
-    // command-buffer path; reject before publishing a native Present.
     const int32_t pending = ::HulkXexConsumePendingVerticesV1(dev, 0);
-    if (pending != HULK_XEX_BRIDGE_OK) gpu::NoRenderer();
+    if (pending != HULK_XEX_BRIDGE_OK) NativeEorCaptureRequired();
 
     const int32_t status = ::hulk::xex6534::DispatchSourceCall(
         HULK_XEX_D3DDEVICE_SWAP, original, base);
-    if (status != HULK_XEX_BRIDGE_OK) gpu::NoRenderer();
+    if (status != HULK_XEX_BRIDGE_OK) NativeEorCaptureRequired();
     app::Pace();
 }'''
-
 EOR_DISPATCH_ENTRY_PREVIOUS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_EOR_ENTRY_PREVIOUS),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
@@ -318,7 +312,7 @@ EOR_DISPATCH_PAIRS = (
 
 
 # Normalize these dependent edits before the base event patch.
-OCCLUSION_PAIRS = [["std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life","::hulk::xex6534::OcclusionSlots<gpu::kQuerySlots> g_queries;"],["    if (flags & 2) {\n        uint32_t slot = g_queries.try_emplace(query, uint32_t(g_queries.size())).first->second;\n        backend->BeginQuery(slot);\n    }\n    auto it = g_queries.find(query);\n    if (flags & 1 && it != g_queries.end()) backend->EndQuery(it->second);","    if (flags & 2) {\n        const auto lease = g_queries.Begin(query);\n        if (!lease) {\n            LOGE(\"Hulk: no free native occlusion slot\");\n            gpu::NoRenderer();\n        }\n        backend->BeginQuery(lease->slot);\n    }\n    if (flags & 1) {\n        const auto lease = g_queries.End(query);\n        if (lease) backend->EndQuery(lease->slot);\n    }"],["    auto it = g_queries.find(query);\n    uint32_t samples = 0;\n    bool done = it == g_queries.end() || Backend()->QueryResult(it->second, samples);","    const auto lease = g_queries.Find(query);\n    uint32_t samples = 0;\n    bool done = !lease || Backend()->QueryResult(lease->slot, samples);"],["    ::hulk::xex6534::EventTable::Ticket ticket;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n    }","    ::hulk::xex6534::EventTable::Ticket ticket;\n    std::optional<decltype(g_queries)::Lease> occlusion;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n        occlusion = g_queries.Find(query);\n    }"],["    if (!uint32_t(ctx.r[3]) && ticket) {\n        std::lock_guard lock(g_lock);\n        g_events.Release(query, ticket);\n    }","    if (!uint32_t(ctx.r[3])) {\n        std::lock_guard lock(g_lock);\n        if (ticket) g_events.Release(query, ticket);\n        if (occlusion) {\n            const auto released = g_queries.Release(query, *occlusion);\n            // Close a still-open native query before allowing this slot\n            // to be reused. The render FIFO keeps End before the next Begin.\n            if (released && released->open) Backend()->EndQuery(released->slot);\n        }\n    }"]]
+OCCLUSION_PAIRS = [["std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life","::hulk::xex6534::OcclusionSlots<gpu::kQuerySlots> g_queries;"],["    if (flags & 2) {\n        uint32_t slot = g_queries.try_emplace(query, uint32_t(g_queries.size())).first->second;\n        backend->BeginQuery(slot);\n    }\n    auto it = g_queries.find(query);\n    if (flags & 1 && it != g_queries.end()) backend->EndQuery(it->second);","    if (flags & 2) {\n        const auto lease = g_queries.Begin(query);\n        if (!lease) {\n            LOGE(\"Hulk: no free native occlusion slot\");\n            NativeEorCaptureRequired();\n        }\n        backend->BeginQuery(lease->slot);\n    }\n    if (flags & 1) {\n        const auto lease = g_queries.End(query);\n        if (lease) backend->EndQuery(lease->slot);\n    }"],["    auto it = g_queries.find(query);\n    uint32_t samples = 0;\n    bool done = it == g_queries.end() || Backend()->QueryResult(it->second, samples);","    const auto lease = g_queries.Find(query);\n    uint32_t samples = 0;\n    bool done = !lease || Backend()->QueryResult(lease->slot, samples);"],["    ::hulk::xex6534::EventTable::Ticket ticket;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n    }","    ::hulk::xex6534::EventTable::Ticket ticket;\n    std::optional<decltype(g_queries)::Lease> occlusion;\n    {\n        std::lock_guard lock(g_lock);\n        ticket = g_events.Find(query);\n        occlusion = g_queries.Find(query);\n    }"],["    if (!uint32_t(ctx.r[3]) && ticket) {\n        std::lock_guard lock(g_lock);\n        g_events.Release(query, ticket);\n    }","    if (!uint32_t(ctx.r[3])) {\n        std::lock_guard lock(g_lock);\n        if (ticket) g_events.Release(query, ticket);\n        if (occlusion) {\n            const auto released = g_queries.Release(query, *occlusion);\n            // Close a still-open native query before allowing this slot\n            // to be reused. The render FIFO keeps End before the next Begin.\n            if (released && released->open) Backend()->EndQuery(released->slot);\n        }\n    }"]]
 
 def blob_hash(source):
     raw = source.encode("utf-8")
@@ -401,6 +395,7 @@ def patch(source):
              (SHADER_CTOR_STAGE_OLD, SHADER_CTOR_STAGE_NEW),
              (SHADER_CACHE_OLD, SHADER_CACHE_NEW),
              (SHADER_FIND_STAGE_OLD, SHADER_FIND_STAGE_NEW),
+             (BACKEND_OLD, BACKEND_NEW),
              (STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW),
              (PENDING_DISCARD_OLD, PENDING_DISCARD_NEW),
              (PENDING_EXPORT_OLD, PENDING_EXPORT_NEW),

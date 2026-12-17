@@ -65,12 +65,13 @@ class EorHleDispatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             patch_eor_dispatch(duplicate)
 
-    def test_routes_fail_closed_after_an_active_bridge_error(self):
+    def test_routes_fail_closed_without_an_sdk_renderer_fallback(self):
         for _, after in EOR_DISPATCH_PAIRS:
             self.assertIn("HULK_XEX_BRIDGE_OK", after)
-            self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", after)
-            self.assertIn("HULK_XEX_BRIDGE_UNHANDLED", after)
-            self.assertIn("gpu::NoRenderer()", after)
+            self.assertIn("NativeEorCaptureRequired();", after)
+            self.assertNotIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", after)
+            self.assertNotIn("HULK_XEX_BRIDGE_UNHANDLED", after)
+            self.assertNotIn("gpu::NoRenderer()", after)
             self.assertIn("mem::Base()", after)
 
     def test_gpu_dispatch_does_not_bypass_guest_argument_validation(self):
@@ -133,10 +134,18 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertLess(guest_body, pending_guard)
         self.assertLess(pending_guard, present_dispatch)
         direct = SWAP_NEW[SWAP_NEW.index("PPCContext original = ctx;"):]
-        self.assertNotIn("Backend()->Present(front)", direct)
+        self.assertNotIn("Backend()->Present(front)", SWAP_NEW)
+        self.assertNotIn("Backend()->", SWAP_NEW)
         self.assertIn("g_host_services.Enabled()", SWAP_NEW)
-        self.assertIn("Backend()->Present(front)", SWAP_NEW[:SWAP_NEW.index("PPCContext original = ctx;")])
+        self.assertIn("NativeEorCaptureRequired();", SWAP_NEW[:SWAP_NEW.index("PPCContext original = ctx;")])
         self.assertEqual(SWAP_NEW.count("GUEST_ORIG(D3DDevice_Swap)(ctx, base);"), 1)
+
+    def test_sdk_backend_is_unavailable_and_cannot_construct_threaded_renderer(self):
+        from patch_sdk_6534 import BACKEND_NEW
+        self.assertIn("NativeEorCaptureRequired();", BACKEND_NEW)
+        self.assertNotIn("gpu::Threaded(", BACKEND_NEW)
+        self.assertNotIn("gpu::NoRenderer(", BACKEND_NEW)
+        self.assertNotIn("Backend()->Present(", SWAP_NEW)
 
     def test_render_target_setters_keep_original_cpu_state_execution(self):
         from patch_sdk_6534 import STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW
@@ -156,8 +165,9 @@ class EorHleDispatchTests(unittest.TestCase):
             dispatch_call = wrapper.index(f"{call_id}, original, base")
             self.assertLess(wrapper.index("PPCContext original = ctx;"), original_call)
             self.assertLess(original_call, dispatch_call)
-            self.assertIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", wrapper)
-            self.assertIn("gpu::NoRenderer();", wrapper)
+            self.assertIn("NativeEorCaptureRequired();", wrapper)
+            self.assertNotIn("HULK_XEX_BRIDGE_CAPTURE_DISABLED", wrapper)
+            self.assertNotIn("gpu::NoRenderer();", wrapper)
             self.assertNotIn("ctx = original", wrapper)
             self.assertNotIn("ctx.r[3] =", wrapper)
 
