@@ -335,7 +335,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64-v2", source)
         self.assertIn("list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX", source)
-        self.assertIn('/runtime/gpu/.*\\\\.cpp$', source)
+        self.assertIn('/runtime/gpu/.*\\.cpp$', source)
         self.assertNotIn('/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)', source)
         self.assertIn(
             'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
@@ -431,7 +431,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
             self.assertIn("dispatch::ImageEnd()", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("${GEN_SOURCES}", patched[root / "cmake/XexRecomp.cmake"])
             self.assertIn("list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX", patched[root / "cmake/XexRecomp.cmake"])
-            self.assertIn('/runtime/gpu/.*\\\\.cpp$', patched[root / "cmake/XexRecomp.cmake"])
+            self.assertIn('/runtime/gpu/.*\\.cpp$', patched[root / "cmake/XexRecomp.cmake"])
             self.assertNotIn('/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)',
                              patched[root / "cmake/XexRecomp.cmake"])
             patch_sdk(root)
