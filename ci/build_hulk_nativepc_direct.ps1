@@ -211,10 +211,9 @@ try {
     # also rechecks the content-addressed override inventory and scanner stamp.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_incredible_hulk','--parallel','2')
 
-    # The SDK-internal target name remains stable for generated symbols; its
-    # single product executable is named incredible_hulk.exe. The final host
-    # build now consumes already completed ABI, scanner, recompiler and codegen
-    # stages instead of scheduling the entire dependency graph at once.
+    # The canonical NativePC target and sole product executable are both
+    # incredible_hulk / incredible_hulk.exe. The final host build consumes the
+    # completed ABI, scanner, recompiler and codegen stages.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
