@@ -289,14 +289,14 @@ class RedactionTests(unittest.TestCase):
 
     def test_lld_duplicate_symbols_report_both_targets_and_redact_guest_symbols(self):
         raw = (
-            "lld-link: error: duplicate symbol: hulk::eor::RegisterCapture()\\n"
-            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\hulk_native_core.dir\\\\src\\\\eor_xex_runtime_mode.cpp.obj\\n"
-            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\hulk_eor_native_resources.dir\\\\src\\\\eor_xex_runtime_mode.cpp.obj\\n"
-            "lld-link: error: duplicate symbol: sub_824C1234\\n"
-            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\incredible_hulk.dir\\\\generated\\\\game\\\\ppc_recomp.12.cpp.obj\\n"
-            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\incredible_hulk.dir\\\\generated\\\\game\\\\ppc_recomp.13.cpp.obj\\n"
+            r"lld-link: error: duplicate symbol: hulk::eor::RegisterCapture()" + "\n"
+            r">>> defined at D:\a\repo\out\CMakeFiles\hulk_native_core.dir\src\eor_xex_runtime_mode.cpp.obj" + "\n"
+            r">>> defined at D:\a\repo\out\CMakeFiles\hulk_eor_native_resources.dir\src\eor_xex_runtime_mode.cpp.obj" + "\n"
+            r"lld-link: error: duplicate symbol: sub_824C1234" + "\n"
+            r">>> defined at D:\a\repo\out\CMakeFiles\incredible_hulk.dir\generated\game\ppc_recomp.12.cpp.obj" + "\n"
+            r">>> defined at D:\a\repo\out\CMakeFiles\incredible_hulk.dir\generated\game\ppc_recomp.13.cpp.obj"
         )
-        out = "\\n".join(duplicate_linker_detail_report(raw))
+        out = "\n".join(duplicate_linker_detail_report(raw))
         self.assertIn("linker_duplicate_records=2", out)
         self.assertIn("hulk::eor::RegisterCapture()", out)
         self.assertIn("hulk_native_core:src/eor_xex_runtime_mode.cpp.obj", out)
@@ -304,18 +304,17 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("<private/generated-symbol>", out)
         self.assertNotIn("824C1234", out)
         self.assertNotIn("ppc_recomp", out)
-        self.assertNotIn("D:\\\\a", out)
+        self.assertNotIn("D:\\a", out)
 
     def test_duplicate_report_ignores_nonduplicate_errors_and_hides_absolute_objects(self):
         raw = (
-            "foo.cpp.obj : error LNK2019: unresolved external symbol private_symbol\\n"
-            "note: C:\\\\private\\\\repo\\\\foo.cpp.obj\\n"
-            "error: no matching function for call to std::invoke\\n"
+            r"foo.cpp.obj : error LNK2019: unresolved external symbol private_symbol" + "\n"
+            r"note: C:\private\repo\foo.cpp.obj" + "\n"
+            r"error: no matching function for call to std::invoke"
         )
         out = " ".join(duplicate_linker_detail_report(raw))
         self.assertEqual(out, "linker_duplicate_details=none-identified")
         self.assertNotIn("private", out)
-
     def test_error_group_count_limit(self):
 
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))

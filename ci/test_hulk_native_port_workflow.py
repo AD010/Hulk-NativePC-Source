@@ -524,6 +524,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         for required_gate_test in (
             "ci/test_hulk_xex_context_bridge.py",
             "ci/test_hulk_xex_eor_bridge_source_ownership.py",
+            "ci/test_report_hulk_compiler_failure.py",
         ):
             self.assertIn(f"'{required_gate_test}'", push)
         # General tests and this workflow's own test must not trigger a second

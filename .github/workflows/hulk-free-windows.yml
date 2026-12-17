@@ -24,6 +24,7 @@ on:
       # Only the two XEX/EoR architecture guards are admitted as Python push gates.
       - 'ci/test_hulk_xex_eor_bridge_source_ownership.py'
       - 'ci/test_hulk_xex_context_bridge.py'
+      - 'ci/test_report_hulk_compiler_failure.py'
       - 'ci/*.cpp'
   workflow_dispatch:
     inputs:
