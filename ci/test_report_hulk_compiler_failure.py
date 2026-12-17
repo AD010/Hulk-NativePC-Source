@@ -4,7 +4,7 @@ import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
-    diligent_replay_report, safe_public_compiler_context,
+    diligent_replay_report, safe_public_compiler_context, private_diagnostic_class_report,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -251,6 +251,24 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("diligent_replay=not-reached-or-no-allowlisted-output", details)
         self.assertNotIn("private", details)
         self.assertNotIn("secret", details)
+
+    def test_private_generated_diagnostics_are_classified_without_paths_or_messages(self):
+        raw = (
+            r"D:\\a\\private\\generated\\ppc_recomp.12.cpp(44): error C2065: undeclared identifier private_symbol" + "\\n"
+            r"D:\\a\\private\\generated\\ppc_recomp.13.cpp(45): error C2664: no matching function private_symbol" + "\\n"
+            r"D:\\a\\private\\generated\\ppc_recomp.14.cpp(46): error LNK2019: unresolved external symbol private_symbol" + "\\n"
+        )
+        out = " ".join(private_diagnostic_class_report(raw))
+        self.assertIn("compiler_code_C2065 count=1", out)
+        self.assertIn("compiler_code_C2664 count=1", out)
+        self.assertIn("compiler_code_LNK2019 count=1", out)
+        self.assertIn("compiler_undeclared_identifier count=1", out)
+        self.assertIn("compiler_overload_or_conversion count=1", out)
+        self.assertIn("linker_unresolved_symbol count=1", out)
+        self.assertNotIn("ppc_recomp", out)
+        self.assertNotIn("private_symbol", out)
+        self.assertNotIn("D:\\\\a", out)
+
 
     def test_error_group_count_limit(self):
 
