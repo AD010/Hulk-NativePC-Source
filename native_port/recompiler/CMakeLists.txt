@@ -305,10 +305,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Incomplete 6534 profile: see profile_check output; no runtime candidate will be packaged.")
     endif()
     file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/common/*.cpp)
-    # Reuse the reviewed, pure Hulk keyboard-to-XInput mapper in the
-    # standalone runtime; the Raw Input/window bridge remains host-specific.
-    list(APPEND XEX_HOST_SOURCES
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/launcher/native_input_map.cpp")
+    # native_input_map.cpp is owned by native_port's hulk_native_core.
+    # The direct executable receives that library transitively through the
+    # EoR bridge/GPU/resource chain; do not compile the same TU into the EXE.
     # Same partition source as the pinned upstream template. The CMake
     # list of generated translation units must not diverge from game.toml.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -465,8 +464,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
     target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)
-    # ReX-free Win32 guest-memory provider shared with the NativePC source bridge.
-    target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)
+    # eor_guest_memory.cpp is already owned by hulk_native_core, which
+    # reaches this executable through the EoR bridge/GPU/resource libraries.
+    # Keep one object definition in the final link.
     target_include_directories(incredible_hulk PRIVATE ../src)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.
