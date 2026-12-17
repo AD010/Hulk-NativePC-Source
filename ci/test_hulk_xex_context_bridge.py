@@ -128,7 +128,25 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("ResidentGuestPagesReadable", source)
         self.assertIn("return guest_memory::Read(state,address,output,length);", wrappers)
         self.assertIn("src/eor_guest_memory.cpp", native_cmake)
-        self.assertIn("target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)", xex_cmake)
+        core_start = native_cmake.index("add_library(hulk_native_core STATIC")
+        core_end = native_cmake.index("\\n)", core_start)
+        self.assertIn("src/eor_guest_memory.cpp", native_cmake[core_start:core_end])
+        self.assertNotIn(
+            "target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)",
+            xex_cmake,
+        )
+        self.assertIn(
+            "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)",
+            native_cmake,
+        )
+        self.assertIn(
+            "target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)",
+            xex_cmake,
+        )
+        self.assertIn(
+            "target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)",
+            xex_cmake,
+        )
         self.assertIn('"${CMAKE_CURRENT_SOURCE_DIR}/.."', xex_cmake)
         memory_test = (ROOT / "ci/eor_native_guest_memory_test.cpp").read_text()
         self.assertIn("0xA0010000ull", memory_test)
