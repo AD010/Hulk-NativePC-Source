@@ -17,7 +17,7 @@ ERROR = re.compile(
     r"error MSB\d{4}|error:|CMake Error|ValueError:|"
     r"AssertionError:|ModuleNotFoundError:|Exception:|"
     r"Command failed with exit code|FAILED:|ninja: (?:error|build stopped)|"
-    r"undefined reference)"
+    r"undefined reference|unresolved external symbol|duplicate symbol|cannot open output file)"
 )
 MSVC = re.compile(r"(?i)\b(?:fatal )?error (C\d{4}|LNK\d{4}|MSB\d{4})\b")
 STAGE = re.compile(r"(?i)(?:^|\s)RUN:\s*(.*)")
@@ -27,7 +27,7 @@ SOURCE = re.compile(
 EXTRA = re.compile(
     r"(?i)\b(?:ValueError|AssertionError|ModuleNotFoundError|Exception|"
     r"CMake Error|ninja: error|ninja: build stopped|undefined reference|"
-    r"fatal error|error:|FAILED:|Command failed with exit code)"
+    r"fatal error|error:|FAILED:|Command failed with exit code|unresolved external symbol|duplicate symbol|cannot open output file)"
 )
 # A function named sub_XXXXXXXX or a generated guest-source filename must not
 # accidentally be published in CI. The standard errors keep only the class,
@@ -123,7 +123,7 @@ def stage_report(log: str, cap: int = 8) -> list[str]:
             allowed_targets = {
                 "hulk_cloud_vulkan_pixel_test",
                 "hulk_xex_abi_tests",
-                "HulkXexNative",
+                "incredible_hulk",
             }
             if target and target.group(1) in allowed_targets:
                 label += " target=" + target.group(1)
@@ -186,14 +186,14 @@ def summarize(text: str, cap: int = 16) -> list[str]:
 # Only locations in checked-in public native_port/src or ci files. Never
 # publish generated PPC paths, source text, diagnostic message or arguments.
 PUBLIC_LOCATION = re.compile(
-    r"(?i)(?:^|[\\/])(?:native_port[\\/]src[\\/]|ci[\\/])"
+    r"(?i)(?:^|[\\/])(?:native_port[\\/]src[\\/]|native_port[\\/]recompiler[\\/](?:src|tools|tests)[\\/]|ci[\\/])"
     # Permit tracked nested source folders, while exposing only a basename.
     r"(?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py))"
     r"(?::(\d{1,6})(?::\d{1,6})?|\((\d{1,6})(?:,\d{1,6})?\))"
 )
 
 PUBLIC_TRACEBACK_FRAME = re.compile(
-    r"""(?i)\bFile\s+["'](?:[^"']*[\\/])?(?:native_port[\\/](?:src)|ci)[\\/](?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py))["'],\s*line\s+(\d+)\b"""
+    r"""(?i)\bFile\s+["'](?:[^"']*[\\/])?(?:native_port[\\/](?:src|recompiler[\\/](?:src|tools|tests))|ci)[\\/](?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py))["'],\s*line\s+(\d+)\b"""
 )
 
 
@@ -243,6 +243,9 @@ PUBLIC_COMPILER_DIAGNOSTICS = (
     (r"(?i)expected|extraneous|unterminated", "compiler_syntax_error"),
     (r"(?i)deleted function|attempting to reference a deleted", "compiler_deleted_operation"),
     (r"(?i)invalid operands to binary expression|no viable overloaded", "compiler_operator_overload"),
+    (r"(?i)undefined reference|unresolved external symbol|undefined symbol", "linker_unresolved_symbol"),
+    (r"(?i)duplicate symbol|multiple definition", "linker_duplicate_symbol"),
+    (r"(?i)cannot open output file|permission denied", "linker_output_file"),
 )
 
 
@@ -511,7 +514,7 @@ def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
         findings.append("ninja_subcommand_failed")
     # These are fixed source-controlled build target names, not arbitrary
     # filenames or compiler arguments from the private log.
-    for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "HulkXexNative"):
+    for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "incredible_hulk"):
         if re.search(r"(?i)--target\s+" + re.escape(target) + r"(?:\s|$)", log):
             findings.append("attempted_target=" + target)
     return ["safe_build_detail=" + item for item in list(dict.fromkeys(findings))[:cap]]
