@@ -120,14 +120,14 @@ class RedactionTests(unittest.TestCase):
 
     def test_public_compiler_errors_are_classified_without_echoing_private_paths(self):
         raw = (
-            r"D:\\a\\repo\\native_port\\src\\eor_effect_catalog.h:30:9: error: cannot use 'throw' with exceptions disabled" + "\\n"
-            r"D:\\a\\repo\\native_port\\src\\eor_runtime_pixel_image.h(394,5): error C4530: C++ exception handler used, but unwind semantics are not enabled" + "\\n"
-            r"D:\\a\\repo\\generated\\hulk_recomp.13.cpp:12: error: private source" + "\\n"
+            r"D:/a/repo/native_port/src/eor_effect_catalog.h:30:9: error: cannot use 'throw' with exceptions disabled" + "\n"
+            r"D:/a/repo/native_port/src/eor_runtime_pixel_image.h(394,5): error C4530: C++ exception handler used, but unwind semantics are not enabled" + "\n"
+            r"D:/a/repo/generated/hulk_recomp.13.cpp:12: error: private source" + "\n"
         )
-        out = "\\n".join(safe_public_compiler_context(raw))
+        out = "\n".join(safe_public_compiler_context(raw))
         self.assertIn("eor_effect_catalog.h:30:exceptions_not_enabled", out)
         self.assertIn("eor_runtime_pixel_image.h:394:exceptions_not_enabled", out)
-        self.assertNotIn("D:" + chr(92), out)
+        self.assertNotIn("D:/a", out)
         self.assertNotIn("exceptions disabled", out)
         self.assertNotIn("hulk_recomp", out)
 

@@ -258,7 +258,7 @@ def safe_public_compiler_context(log: str, cap: int = 16) -> list[str]:
         name, clang_line, msvc_line = location.groups()
         if PRIVATE.search(name) or SECRET.search(name):
             continue
-        message = re.search(r"(?i)\\b(?:fatal )?error(?: C\\d{4})?:\\s*(.*)$", line)
+        message = re.search(r"(?i)\b(?:fatal )?error(?: C\d{4})?:\s*(.*)$", line)
         if not message:
             continue
         body = message.group(1)
