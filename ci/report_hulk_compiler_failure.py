@@ -548,7 +548,7 @@ def private_diagnostic_class_report(log: str, cap: int = 16) -> list[str]:
             continue
         codes = MSVC.findall(line)
         code = codes[-1].upper() if codes else None
-        body_match = re.search(r"(?i)\\b(?:fatal )?error(?: C\\d{4}| LNK\\d{4})?:\\s*(.*)$", line)
+        body_match = re.search(r"(?i)\b(?:fatal )?error(?: C\d{4}| LNK\d{4})?:\s*(.*)$", line)
         body = body_match.group(1) if body_match else line
         category = next((name for pattern, name in PRIVATE_DIAGNOSTIC_CLASSES
                          if re.search(pattern, body)), None)
