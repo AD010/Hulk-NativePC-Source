@@ -186,6 +186,14 @@ CMAKE_DEFINES_NEW = "    target_compile_definitions(${target} PRIVATE UNICODE _U
 CMAKE_CODELIB_LINK = "    target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)"
 CMAKE_LINK_OPTIONS_OLD = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)"
 CMAKE_LINK_OPTIONS_NEW = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/opt:noicf)"
+CMAKE_RUNTIME_GLOB_OLD = "file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)"
+CMAKE_RUNTIME_GLOB_NEW = """file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)
+# NativePC's production renderer is the existing Edge of Reality Vulkan host.
+# The XEXRecomp SDK D3D11/D3D12 renderer and runtime HLSL compiler are not
+# alternate backends for this title and must not enter the executable.
+list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX
+    "/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp$")
+"""
 CMAKE_DLL_BLOCK_MARKER = "    # without a C runtime: the executable passes on what the code calls."
 
 def _replace_once(source: str, old: str, new: str, label: str) -> str:
@@ -354,6 +362,8 @@ def patch_cmake(source: str) -> str:
             "-mllvm;-inline-threshold=500",
             'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"\n        COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN',
             "add_dependencies(${target} recompile_${target})",
+            'list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX',
+            '"/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp$"',
         )
         if (all(token in source for token in required) and
             "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)" not in source and
@@ -367,6 +377,8 @@ def patch_cmake(source: str) -> str:
         raise ValueError("A partial or conflicting XexRecomp.cmake static-link patch already exists")
     if source.count("function(add_xex_image target xex config partitions game_dir)") != 1:
         raise ValueError("Pinned XexRecomp.cmake add_xex_image anchor mismatch")
+    source = _replace_once(source, CMAKE_RUNTIME_GLOB_OLD, CMAKE_RUNTIME_GLOB_NEW,
+                           "NativePC EoR-only runtime source selection")
     source = _replace_once(source, CMAKE_COMPILER_ALL_OLD, CMAKE_COMPILER_ALL_NEW, "compiler_files target")
     source = _replace_once(source, CMAKE_BYPRODUCTS_OLD, CMAKE_BYPRODUCTS_NEW, "code.lib byproduct")
     source = _replace_once(source, CMAKE_CODELIB_COMMAND, "", "code.lib import-library command")
