@@ -164,8 +164,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("'-DHULK_XEX_BUILD_RUNTIME=ON'", build)
         self.assertIn("'-DHULK_XEX_BUILD_CERTIFIED=OFF'", build)
         self.assertIn('"CMAKE_CXX_COMPILER": "clang-cl"', preset)
+        self.assertIn("project(incredible_hulk LANGUAGES C CXX)", cmake)
         self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", cmake)
-        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", cmake)
+        self.assertNotIn("HulkXexNative", cmake)
         self.assertIn("if (Test-Path -LiteralPath (Join-Path $BuildDir 'HulkXexNative.exe'))", build)
 
     def test_transitional_rex_native_port_target_requires_explicit_developer_opt_in(self):
