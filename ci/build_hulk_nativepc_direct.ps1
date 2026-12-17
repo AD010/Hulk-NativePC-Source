@@ -154,6 +154,10 @@ try {
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
     Invoke-Checked 'python' @('ci/test_replay_diligent_compile.py')
+    # Keep the Windows guest-memory boundary tied to the canonical
+    # incredible_hulk target; stale pre-rename target expectations must fail
+    # before the expensive Vulkan/XEX build stages start.
+    Invoke-Checked 'python' @('ci/test_hulk_xex_context_bridge.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_static_dispatch.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
