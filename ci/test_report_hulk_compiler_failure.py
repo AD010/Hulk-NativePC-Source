@@ -5,6 +5,7 @@ from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
     diligent_replay_report, safe_public_compiler_context, private_diagnostic_class_report,
+    duplicate_linker_detail_report,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -269,6 +270,51 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("private_symbol", out)
         self.assertNotIn("D:\\\\a", out)
 
+
+    def test_msvc_duplicate_symbols_report_source_object_ownership(self):
+        raw = (
+            r"D:\a\repo\out\CMakeFiles\incredible_hulk.dir\__\src\eor_guest_memory.cpp.obj : error LNK2005: "
+            r'"bool __cdecl hulk::eor::ReadGuestMemory(void)" (?ReadGuestMemory@@YA_NXZ) '
+            r"already defined in D:\a\repo\out\CMakeFiles\hulk_native_core.dir\src\eor_guest_memory.cpp.obj"
+            + "\n"
+        )
+        out = "\n".join(duplicate_linker_detail_report(raw))
+        self.assertIn("linker_duplicate_records=1", out)
+        self.assertIn("LNK2005", out)
+        self.assertIn("hulk::eor::ReadGuestMemory(void)", out)
+        self.assertIn("incredible_hulk:src/eor_guest_memory.cpp.obj", out)
+        self.assertIn("hulk_native_core:src/eor_guest_memory.cpp.obj", out)
+        self.assertNotIn("D:\\a", out)
+        self.assertNotIn("repo", out)
+
+    def test_lld_duplicate_symbols_report_both_targets_and_redact_guest_symbols(self):
+        raw = (
+            "lld-link: error: duplicate symbol: hulk::eor::RegisterCapture()\\n"
+            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\hulk_native_core.dir\\\\src\\\\eor_xex_runtime_mode.cpp.obj\\n"
+            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\hulk_eor_native_resources.dir\\\\src\\\\eor_xex_runtime_mode.cpp.obj\\n"
+            "lld-link: error: duplicate symbol: sub_824C1234\\n"
+            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\incredible_hulk.dir\\\\generated\\\\game\\\\ppc_recomp.12.cpp.obj\\n"
+            ">>> defined at D:\\\\a\\\\repo\\\\out\\\\CMakeFiles\\\\incredible_hulk.dir\\\\generated\\\\game\\\\ppc_recomp.13.cpp.obj\\n"
+        )
+        out = "\\n".join(duplicate_linker_detail_report(raw))
+        self.assertIn("linker_duplicate_records=2", out)
+        self.assertIn("hulk::eor::RegisterCapture()", out)
+        self.assertIn("hulk_native_core:src/eor_xex_runtime_mode.cpp.obj", out)
+        self.assertIn("hulk_eor_native_resources:src/eor_xex_runtime_mode.cpp.obj", out)
+        self.assertIn("<private/generated-symbol>", out)
+        self.assertNotIn("824C1234", out)
+        self.assertNotIn("ppc_recomp", out)
+        self.assertNotIn("D:\\\\a", out)
+
+    def test_duplicate_report_ignores_nonduplicate_errors_and_hides_absolute_objects(self):
+        raw = (
+            "foo.cpp.obj : error LNK2019: unresolved external symbol private_symbol\\n"
+            "note: C:\\\\private\\\\repo\\\\foo.cpp.obj\\n"
+            "error: no matching function for call to std::invoke\\n"
+        )
+        out = " ".join(duplicate_linker_detail_report(raw))
+        self.assertEqual(out, "linker_duplicate_details=none-identified")
+        self.assertNotIn("private", out)
 
     def test_error_group_count_limit(self):
 

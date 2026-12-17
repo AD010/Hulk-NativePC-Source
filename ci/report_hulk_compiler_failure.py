@@ -540,6 +540,127 @@ PRIVATE_DIAGNOSTIC_CLASSES = (
     (r"(?i)requires|concept|consteval|constexpr|C\\+\\+17|C\\+\\+20|C\\+\\+23", "compiler_language_feature_or_standard"),
 )
 
+CMAKE_OBJECT = re.compile(
+    r"(?i)CMakeFiles[\\/](?P<target>[A-Za-z0-9_.+-]+)\.dir[\\/]"
+    r"(?P<source>[^\s\"'<>|]*?\.(?:cpp|cc|cxx|c)\.(?:obj|o))"
+)
+LIBRARY_OBJECT = re.compile(
+    r"(?i)(?P<library>[A-Za-z0-9_.+-]+)\.lib\((?P<object>[^()\s]+\.obj)\)"
+)
+DUPLICATE_LINK_LINE = re.compile(
+    r"(?i)\b(?:error\s+LNK2005|duplicate symbol|multiple definition of)\b"
+)
+
+
+def _safe_link_object(raw: str) -> str:
+    """Return only a CMake target and source-relative object path, never a runner path."""
+    match = CMAKE_OBJECT.search(raw)
+    if match:
+        target = match.group("target")
+        source = match.group("source").replace("\\", "/")
+        while source.startswith("../") or source.startswith("__/"):
+            source = source[3:]
+        if "generated/" in source.lower() or re.search(
+            r"(?i)(?:ppc_recomp|xex|xexp|default\.xex|sub_[0-9a-f]{8})", source
+        ):
+            source = "<generated-object>"
+        else:
+            source_parts = [part for part in source.split("/") if part not in ("", ".", "..", "__")]
+            source = "/".join(source_parts)
+            if not source or not re.search(r"(?i)\.(?:cpp|cc|cxx|c)\.(?:obj|o)$", source):
+                source = "<source-unavailable>"
+        return f"{target}:{source}"
+
+    library = LIBRARY_OBJECT.search(raw)
+    if library:
+        object_name = library.group("object")
+        if PRIVATE.search(object_name) or SECRET.search(object_name) or re.search(
+            r"(?i)(?:generated|recomp|sub_[0-9a-f]{8})", object_name
+        ):
+            object_name = "<generated-object>"
+        return f"{library.group('library')}.lib({object_name})"
+
+    # A basename is still useful when the linker omits CMake's object path.
+    candidates = re.findall(r"(?i)([A-Za-z0-9_.+-]+\.(?:cpp|cc|cxx|c)\.(?:obj|o))", raw)
+    if candidates:
+        name = candidates[-1]
+        if PRIVATE.search(name) or SECRET.search(name) or re.search(
+            r"(?i)(?:generated|recomp|sub_[0-9a-f]{8})", name
+        ):
+            return "object:<generated-object>"
+        return "object:" + name
+    return "object:<unavailable>"
+
+
+def _safe_link_symbol(raw: str) -> str:
+    """Keep ordinary public C++ symbol spelling; redact generated/guest identities."""
+    quoted = re.search(r'"([^"]{1,240})"', raw)
+    candidate = quoted.group(1) if quoted else raw.strip()
+    candidate = re.sub(r"\s+", " ", candidate).strip()
+    if (not candidate or len(candidate) > 180 or PRIVATE.search(candidate)
+            or SECRET.search(candidate)
+            or re.search(r"(?i)(?:sub_[0-9a-f]{8}|0x[0-9a-f]{6,}|ppc_recomp|guest[_:])", candidate)
+            or "/" in candidate or "\\" in candidate
+            or not re.fullmatch(r"[A-Za-z0-9_:~<>,*&()\[\] .?=+\-]+", candidate)):
+        return "<private/generated-symbol>"
+    return candidate
+
+
+def duplicate_linker_detail_report(log: str, cap: int = 24) -> list[str]:
+    """Expose exact duplicate public object ownership without private paths or guest symbols."""
+    lines = log.splitlines()
+    findings: list[str] = []
+    duplicate_count = 0
+    for index, line in enumerate(lines):
+        if not DUPLICATE_LINK_LINE.search(line):
+            continue
+        duplicate_count += 1
+        code_match = re.search(r"(?i)\b(LNK2005|duplicate symbol|multiple definition of)\b", line)
+        code = code_match.group(1).upper() if code_match else "duplicate-symbol"
+        symbol_match = re.search(
+            r"(?i)error\s+LNK2005\s*:\s*(.*?)\s+already defined in\b", line
+        )
+        if not symbol_match:
+            symbol_match = re.search(r"(?i)duplicate symbol\s*:\s*(.+)$", line)
+        if not symbol_match:
+            symbol_match = re.search(r"(?i)multiple definition of\s+(.+?)(?:\s*\(|$)", line)
+        symbol = _safe_link_symbol(symbol_match.group(1)) if symbol_match else "<symbol-unavailable>"
+
+        block = [line]
+        for following in lines[index + 1:min(len(lines), index + 10)]:
+            if DUPLICATE_LINK_LINE.search(following):
+                break
+            if re.search(r"(?i)\b(?:error\s+LNK\d{4}|ninja: build stopped)\b", following):
+                break
+            block.append(following)
+
+        objects: list[str] = []
+        for entry in block:
+            for match in CMAKE_OBJECT.finditer(entry):
+                obj = _safe_link_object(match.group(0))
+                if obj not in objects:
+                    objects.append(obj)
+            for match in LIBRARY_OBJECT.finditer(entry):
+                obj = _safe_link_object(match.group(0))
+                if obj not in objects:
+                    objects.append(obj)
+            if not CMAKE_OBJECT.search(entry) and not LIBRARY_OBJECT.search(entry):
+                for obj_match in re.finditer(
+                    r"(?i)([A-Za-z0-9_.+-]+\.(?:cpp|cc|cxx|c)\.(?:obj|o))", entry
+                ):
+                    obj = _safe_link_object(obj_match.group(1))
+                    if obj not in objects:
+                        objects.append(obj)
+        object_text = ",".join(objects[:4]) if objects else "<object-unavailable>"
+        findings.append(f"linker_duplicate={code} symbol={symbol} objects={object_text}")
+        if len(findings) >= cap:
+            break
+
+    if duplicate_count == 0:
+        return ["linker_duplicate_details=none-identified"]
+    return [f"linker_duplicate_records={duplicate_count}"] + findings
+
+
 def private_diagnostic_class_report(log: str, cap: int = 16) -> list[str]:
     """Classify private/generated compiler diagnostics without exposing guest paths or text."""
     findings = Counter()
@@ -572,7 +693,8 @@ def main() -> int:
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
                  safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
                  safe_public_compiler_context(log) + private_diagnostic_class_report(log) + cpu_baseline_rejections(log) +
-                 failed_source_tests(log) + public_error_locations(log)):
+                 failed_source_tests(log) + public_error_locations(log) +
+                 duplicate_linker_detail_report(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
 
