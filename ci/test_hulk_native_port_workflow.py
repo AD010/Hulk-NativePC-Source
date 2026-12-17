@@ -86,11 +86,26 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_diligent_pixel_target_retries_serially_after_parallel_failure(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         target = "hulk_cloud_vulkan_pixel_test"
-        first = builder.index("Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','4')")
+        first = builder.index("Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','2')")
         retry = builder.index("Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')", first)
         self.assertLess(first, retry)
         self.assertIn("retrying the same target with one compiler process", builder)
         self.assertIn("Serial Vulkan pixel-test compile retry succeeded.", builder)
+
+    def test_direct_guest_build_is_staged_before_final_host_link(self):
+        builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        phases = (
+            "'--target','hulk_xex_abi_tests'",
+            "'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')",
+            "'--target','hulk_xex_scan'",
+            "'--target','xex_recomp'",
+            "'--target','recompile_HulkXexNative'",
+            "'--target','HulkXexNative'",
+        )
+        positions = [builder.index(phase) for phase in phases]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("The USA scanner must finish before PPC recompilation.", builder)
+        self.assertIn("Generated USA code must exist before the host link starts.", builder)
 
     def test_incremental_compiler_cache_is_persisted_after_failed_builds(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -126,8 +141,16 @@ class NativePortWorkflowTests(unittest.TestCase):
         build = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertNotIn("cancel-in-progress: true", workflow)
-        for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "HulkXexNative"):
-            command = f"'--build',$BuildDir,'--target','{target}','--parallel','4'"
+        parallel_targets = {
+            "hulk_cloud_vulkan_pixel_test": 2,
+            "hulk_xex_abi_tests": 2,
+            "hulk_xex_scan": 2,
+            "xex_recomp": 2,
+            "recompile_HulkXexNative": 2,
+            "HulkXexNative": 2,
+        }
+        for target, workers in parallel_targets.items():
+            command = f"'--build',$BuildDir,'--target','{target}','--parallel','{workers}'"
             self.assertIn(command, build)
         self.assertNotIn("native_port/BUILD_WINDOWS.ps1 -GameRoot $gameRoot -EorNative", workflow)
 
