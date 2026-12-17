@@ -384,9 +384,9 @@ def patch_cmake(source: str) -> str:
             "add_dependencies(${target} recompile_${target})",
             'list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX',
             '"/runtime/gpu/.*\\.cpp$"',
-            '"/runtime/gpu/shader_object.cpp"',
-            '"/runtime/gpu/shaders.cpp"',
-            '"/runtime/gpu/xenos_format.cpp"',
+            'runtime/gpu/shader_object.cpp',
+            'runtime/gpu/shaders.cpp',
+            'runtime/gpu/xenos_format.cpp',
         )
         executable_start = source.find("    add_executable(${target} WIN32")
         executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
