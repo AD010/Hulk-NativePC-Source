@@ -1,0 +1,74 @@
+"""Regression guard for Windows Ninja MAX_PATH in the standalone Diligent build.
+
+The previous workspace layout produced raw /showIncludes dependency paths longer
+than the legacy Windows path limit. Ninja's MSVC dependency scanner then failed
+with the literal error "path too long", although replaying clang-cl directly
+succeeded. Keep the compiler input and build trees under RUNNER_TEMP.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+RUNNER_TEMP = r"D:\a\_temp"
+DILIGENT_ROOT = RUNNER_TEMP + r"\hulk-diligent-core"
+BUILD_DIR = RUNNER_TEMP + r"\hulk-nativepc-build"
+
+INCLUDE_WITNESS = (
+    r"\Graphics\GraphicsAccessories\interface"
+    r"\../../../Common/interface"
+    r"\../../Graphics/GraphicsEngine/interface"
+    r"\../../../Common/interface"
+    r"\../../Primitives/interface/DefineInterfaceHelperMacros.h"
+)
+OBJECT_WITNESS = (
+    r"\hulk_native_eor\hulk_native_eor_diligent"
+    r"\Graphics\GraphicsAccessories\CMakeFiles"
+    r"\Diligent-GraphicsAccessories.dir\src\ColorConversion.cpp.obj"
+)
+PDB_WITNESS = (
+    r"\hulk_native_eor\hulk_native_eor_diligent"
+    r"\Graphics\GraphicsAccessories\CMakeFiles"
+    r"\Diligent-GraphicsAccessories.dir\Diligent-GraphicsAccessories.pdb"
+)
+PATH_BUDGET = 240
+
+
+def main() -> int:
+    builder = (Path(__file__).with_name("build_hulk_nativepc_direct.ps1")).read_text(
+        encoding="utf-8"
+    )
+    required = (
+        "$BuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-build'",
+        "$DiligentRoot = Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'",
+    )
+    for line in required:
+        if line not in builder:
+            raise SystemExit(f"direct build path policy missing: {line}")
+
+    measured = {
+        "Diligent include dependency": DILIGENT_ROOT + INCLUDE_WITNESS,
+        "Diligent object output": BUILD_DIR + OBJECT_WITNESS,
+        "Diligent PDB output": BUILD_DIR + PDB_WITNESS,
+    }
+    for label, value in measured.items():
+        if len(value) >= PATH_BUDGET:
+            raise SystemExit(
+                f"{label} exceeds safe Windows path budget: {len(value)} >= {PATH_BUDGET}"
+            )
+        print(f"[HULK/DIRECT-PATHS] {label}: {len(value)}/{PATH_BUDGET}")
+
+    old_diligent = (
+        r"D:\a\Hulk-NativePC-Source\Hulk-NativePC-Source"
+        r"\native_port\out\direct-nativepc-deps\diligent-core"
+    )
+    old_path = old_diligent + INCLUDE_WITNESS
+    if len(old_path) <= 260:
+        raise SystemExit(
+            f"regression fixture no longer reproduces old overlong path: {len(old_path)}"
+        )
+    print(f"[HULK/DIRECT-PATHS] prior layout reproduced: {len(old_path)} characters")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
