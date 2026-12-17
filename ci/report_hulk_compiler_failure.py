@@ -232,6 +232,49 @@ def public_error_locations(log: str, cap: int = 16) -> list[str]:
     return ["public_error_location=" + name + f" count={n}"
             for name, n in locations.most_common(cap)]
 
+
+
+PUBLIC_COMPILER_DIAGNOSTICS = (
+    (r"(?i)C4530|exception.*(?:disabled|unwind)|unwind semantics|cannot use.*(?:throw|try|catch).*exceptions", "exceptions_not_enabled"),
+    (r"(?i)no member named|no type named|no template named|unknown type name", "compiler_type_or_member_lookup"),
+    (r"(?i)use of undeclared identifier|undeclared identifier|was not declared in this scope", "compiler_undeclared_identifier"),
+    (r"(?i)no matching function|no viable conversion|candidate function", "compiler_overload_or_conversion"),
+    (r"(?i)no such file or directory|cannot open (?:include )?file|file not found|C1083", "compiler_input_missing"),
+    (r"(?i)expected|extraneous|unterminated", "compiler_syntax_error"),
+    (r"(?i)deleted function|attempting to reference a deleted", "compiler_deleted_operation"),
+    (r"(?i)invalid operands to binary expression|no viable overloaded", "compiler_operator_overload"),
+)
+
+
+def safe_public_compiler_context(log: str, cap: int = 16) -> list[str]:
+    """Classify compiler errors at checked-in public source locations without echoing code or paths."""
+    findings = Counter()
+    for line in log.splitlines():
+        if not ERROR.search(line):
+            continue
+        location = PUBLIC_LOCATION.search(line)
+        if not location:
+            continue
+        name, clang_line, msvc_line = location.groups()
+        if PRIVATE.search(name) or SECRET.search(name):
+            continue
+        message = re.search(r"(?i)\\b(?:fatal )?error(?: C\\d{4})?:\\s*(.*)$", line)
+        if not message:
+            continue
+        body = message.group(1)
+        category = next(
+            (label for pattern, label in PUBLIC_COMPILER_DIAGNOSTICS
+             if re.search(pattern, body)),
+            None,
+        )
+        if category:
+            line_number = clang_line or msvc_line
+            findings[f"{name}:{line_number}:{category}"] += 1
+    return [
+        "safe_public_compile_error=" + item + f" count={count}"
+        for item, count in findings.most_common(cap)
+    ]
+
 CPU_REJECT = re.compile(
     r"^\[HULK/CPU-REJECT\] ([A-Za-z0-9_./-]{1,240}) ([-A-Za-z0-9_./+:=]+)$"
 )
@@ -482,7 +525,7 @@ def main() -> int:
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
                  safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
-                 cpu_baseline_rejections(log) +
+                 safe_public_compiler_context(log) + cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0

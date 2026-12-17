@@ -75,6 +75,7 @@ if(HULK_DILIGENT_CORE)
     target_include_directories(hulk_original_ui_vulkan_test PRIVATE ../src)
     target_link_libraries(hulk_original_ui_vulkan_test PRIVATE
         Diligent-GraphicsEngineVk-static Diligent-GraphicsEngineVkInterface Diligent-Common volk::volk Vulkan::Headers)
+    hulk_enable_native_host_exceptions(hulk_original_ui_vulkan_test)
     add_test(NAME original_mixed_targets_vulkan COMMAND hulk_original_ui_vulkan_test --mixed-targets)
     add_executable(hulk_original_pipeline_key_test eor_original_pipeline_key_test.cpp)
     target_compile_features(hulk_original_pipeline_key_test PRIVATE cxx_std_20)

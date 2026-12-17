@@ -4,7 +4,7 @@ import unittest
 from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
-    diligent_replay_report,
+    diligent_replay_report, safe_public_compiler_context,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -117,6 +117,19 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(r"D:\a", out)
         self.assertNotIn("private_xex_blob", out)
         self.assertNotIn("private source bytes", out)
+
+    def test_public_compiler_errors_are_classified_without_echoing_private_paths(self):
+        raw = (
+            r"D:\\a\\repo\\native_port\\src\\eor_effect_catalog.h:30:9: error: cannot use 'throw' with exceptions disabled" + "\\n"
+            r"D:\\a\\repo\\native_port\\src\\eor_runtime_pixel_image.h(394,5): error C4530: C++ exception handler used, but unwind semantics are not enabled" + "\\n"
+            r"D:\\a\\repo\\generated\\hulk_recomp.13.cpp:12: error: private source" + "\\n"
+        )
+        out = "\\n".join(safe_public_compiler_context(raw))
+        self.assertIn("eor_effect_catalog.h:30:exceptions_not_enabled", out)
+        self.assertIn("eor_runtime_pixel_image.h:394:exceptions_not_enabled", out)
+        self.assertNotIn("D:" + chr(92), out)
+        self.assertNotIn("exceptions disabled", out)
+        self.assertNotIn("hulk_recomp", out)
 
     def test_cpu_rejection_report_is_relative_and_hides_private_paths(self):
         raw = (
