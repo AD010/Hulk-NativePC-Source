@@ -561,7 +561,7 @@ def _safe_link_object(raw: str) -> str:
         while source.startswith("../") or source.startswith("__/"):
             source = source[3:]
         if "generated/" in source.lower() or re.search(
-            r"(?i)(?:ppc_recomp|xex|xexp|default\.xex|sub_[0-9a-f]{8})", source
+            r"(?i)(?:ppc_recomp|default\.xex|\.xexp(?:$|[.)])|sub_[0-9a-f]{8})", source
         ):
             source = "<generated-object>"
         else:
@@ -574,8 +574,8 @@ def _safe_link_object(raw: str) -> str:
     library = LIBRARY_OBJECT.search(raw)
     if library:
         object_name = library.group("object")
-        if PRIVATE.search(object_name) or SECRET.search(object_name) or re.search(
-            r"(?i)(?:generated|recomp|sub_[0-9a-f]{8})", object_name
+        if PRIVATE.search(object_name) or re.search(
+            r"(?i)(?:generated|ppc_recomp|default\.xex|\.xexp(?:$|[.)])|sub_[0-9a-f]{8})", object_name
         ):
             object_name = "<generated-object>"
         return f"{library.group('library')}.lib({object_name})"
@@ -598,7 +598,7 @@ def _safe_link_symbol(raw: str) -> str:
     candidate = quoted.group(1) if quoted else raw.strip()
     candidate = re.sub(r"\s+", " ", candidate).strip()
     if (not candidate or len(candidate) > 180 or PRIVATE.search(candidate)
-            or SECRET.search(candidate)
+            or re.search(r"(?i)(?:default\.xex|\.xexp\b|password|secret|token)", candidate)
             or re.search(r"(?i)(?:sub_[0-9a-f]{8}|0x[0-9a-f]{6,}|ppc_recomp|guest[_:])", candidate)
             or "/" in candidate or "\\" in candidate
             or not re.fullmatch(r"[A-Za-z0-9_:~<>,*&()\[\] .?=+\-]+", candidate)):
