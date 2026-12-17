@@ -687,17 +687,29 @@ if(HULK_WITH_NATIVE_X)
             "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
         hulk_configure_diligent_cpu_isa()
         target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1)
-        target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)
+        # In the direct XEX build, eor_win32_startup.cpp is owned by the
+        # C++23 hulk_xex_eor_bridge library. Compiling it here as well creates
+        # duplicate external definitions in the final executable.
+        if(NOT HULK_XEX_DIRECT_BRIDGE_OWNS_EOR_SOURCES)
+            target_sources(incredible_hulk PRIVATE src/eor_win32_startup.cpp)
+        endif()
         message(STATUS "Hulk Windows: independent EoR Vulkan; compatibility renderer not linked")
     else()
         add_subdirectory("${HULK_NATIVE_X_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_x_renderer")
         target_sources(incredible_hulk PRIVATE dev/legacy_native_x/native_x_hulk_profile.cpp dev/legacy_native_x/native_x_renderer_hulk.cpp)
     endif()
-    target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
-        src/eor_xdk_guest_memory.cpp
-        src/eor_xdk_fmod_bridge.cpp
-        src/eor_xex_host_bridge.cpp
-        "${_hulk_hooks}")
+    if(HULK_XEX_DIRECT_BRIDGE_OWNS_EOR_SOURCES)
+        # These four bridge translation units are already compiled exactly
+        # once by the C++23 hulk_xex_eor_bridge static library. Only the
+        # generated PPC hook table remains an executable-owned source.
+        target_sources(incredible_hulk PRIVATE "${_hulk_hooks}")
+    else()
+        target_sources(incredible_hulk PRIVATE src/eor_xdk_hook_bridge.cpp
+            src/eor_xdk_guest_memory.cpp
+            src/eor_xdk_fmod_bridge.cpp
+            src/eor_xex_host_bridge.cpp
+            "${_hulk_hooks}")
+    endif()
     if(HULK_NATIVE_GPU_HOOK_PROBE)
         target_sources(incredible_hulk PRIVATE dev/diagnostics/native_gpu_hook_probe.cpp)
         target_compile_definitions(incredible_hulk PRIVATE HULK_NATIVE_GPU_HOOK_PROBE=1)
