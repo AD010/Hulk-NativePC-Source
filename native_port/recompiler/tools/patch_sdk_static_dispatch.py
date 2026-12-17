@@ -168,8 +168,10 @@ CMAKE_CODELIB_COMMAND = """        COMMAND ${XEX_LLVM_BIN}/lld-link.exe /lib /ma
 """
 CMAKE_EXE_OLD = """    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES} ${XEX_IMGUI_SOURCES}
         ${GEN}/image_sha1.cpp ${GEN}/host_bodies.cpp)"""
-CMAKE_EXE_NEW = """    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES} ${XEX_IMGUI_SOURCES}
-        ${GEN_SOURCES} ${GEN}/image_sha1.cpp ${GEN}/host_bodies.cpp)"""
+CMAKE_EXE_NEW = """    # Static guest functions are defined by GEN_SOURCES. host_bodies.cpp contains
+    # DLL-mode __imp__sub_* trampolines and would define every body a second time.
+    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES} ${XEX_IMGUI_SOURCES}
+        ${GEN_SOURCES} ${GEN}/image_sha1.cpp)"""
 CMAKE_GENERATED_OLD = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp PROPERTIES GENERATED TRUE)"""
 CMAKE_GENERATED_NEW = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp ${GEN_SOURCES} PROPERTIES GENERATED TRUE)
     # The original PPC translation units are compiled into the host EXE using
@@ -365,7 +367,13 @@ def patch_cmake(source: str) -> str:
             'list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX',
             '"/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp$"',
         )
+        executable_start = source.find("    add_executable(${target} WIN32")
+        executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
+        executable_sources = source[executable_start:executable_end] if executable_start >= 0 and executable_end > executable_start else ""
         if (all(token in source for token in required) and
+            "${GEN_SOURCES}" in executable_sources and
+            "${GEN}/image_sha1.cpp" in executable_sources and
+            "${GEN}/host_bodies.cpp" not in executable_sources and
             "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)" not in source and
             "compiler_files ALL" not in source and
             "ENABLE_EXPORTS ON" not in source and

@@ -297,6 +297,16 @@ class StaticDispatchPatchTests(unittest.TestCase):
     def test_cmake_links_generated_guest_sources_into_one_executable(self):
         source = patch_cmake(XEX_CMAKE)
         self.assertIn("${GEN_SOURCES} ${GEN}/image_sha1.cpp", source)
+        exe_start = source.index("add_executable(${target} WIN32")
+        exe_end = source.index("\n    add_dependencies(${target} recompile_${target})", exe_start)
+        exe_sources = source[exe_start:exe_end]
+        self.assertIn("${GEN_SOURCES}", exe_sources)
+        self.assertIn("${GEN}/image_sha1.cpp", exe_sources)
+        self.assertNotIn("${GEN}/host_bodies.cpp", exe_sources)
+        # The pinned SDK still produces this byproduct, but static NativePC
+        # must never compile the old DLL trampoline definitions into its EXE.
+        byproducts = source.split("BYPRODUCTS ", 1)[1].split("\n        COMMAND ", 1)[0]
+        self.assertIn("${GEN}/host_bodies.cpp", byproducts)
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64-v2", source)
