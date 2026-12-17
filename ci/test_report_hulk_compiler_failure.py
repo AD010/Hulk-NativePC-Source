@@ -254,9 +254,9 @@ class RedactionTests(unittest.TestCase):
 
     def test_private_generated_diagnostics_are_classified_without_paths_or_messages(self):
         raw = (
-            r"D:\\a\\private\\generated\\ppc_recomp.12.cpp(44): error C2065: undeclared identifier private_symbol" + "\\n"
-            r"D:\\a\\private\\generated\\ppc_recomp.13.cpp(45): error C2664: no matching function private_symbol" + "\\n"
-            r"D:\\a\\private\\generated\\ppc_recomp.14.cpp(46): error LNK2019: unresolved external symbol private_symbol" + "\\n"
+            r"D:\\a\\private\\generated\\ppc_recomp.12.cpp(44): error C2065: undeclared identifier private_symbol" + "\n"
+            r"D:\\a\\private\\generated\\ppc_recomp.13.cpp(45): error C2664: no matching function private_symbol" + "\n"
+            r"D:\\a\\private\\generated\\ppc_recomp.14.cpp(46): error LNK2019: unresolved external symbol private_symbol" + "\n"
         )
         out = " ".join(private_diagnostic_class_report(raw))
         self.assertIn("compiler_code_C2065 count=1", out)
