@@ -395,6 +395,10 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # Override reused CMake cache values to preserve the portable baseline.
     set(HULK_NATIVE_AVX2 OFF CACHE BOOL
         "Keep NativePC Vulkan on the portable x64 baseline" FORCE)
+    # The direct XEX target is created by add_xex_image() above. The EoR
+    # bridge is compiled once as hulk_xex_eor_bridge below; tell native_port
+    # not to attach the same bridge translation units to incredible_hulk too.
+    set(HULK_XEX_DIRECT_BRIDGE_OWNS_EOR_SOURCES ON)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
     # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine
