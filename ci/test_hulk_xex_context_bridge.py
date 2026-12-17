@@ -129,7 +129,7 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("return guest_memory::Read(state,address,output,length);", wrappers)
         self.assertIn("src/eor_guest_memory.cpp", native_cmake)
         core_start = native_cmake.index("add_library(hulk_native_core STATIC")
-        core_end = native_cmake.index("\\n)", core_start)
+        core_end = native_cmake.index("\n)", core_start)
         self.assertIn("src/eor_guest_memory.cpp", native_cmake[core_start:core_end])
         self.assertNotIn(
             "target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)",
