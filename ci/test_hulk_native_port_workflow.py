@@ -518,10 +518,17 @@ class NativePortWorkflowTests(unittest.TestCase):
             "'native_port/recompiler/**'",
         ):
             self.assertIn(required, push)
-        # Python test edits run in validation, but must not start another
-        # full Windows game build. Production scripts remain explicit inputs.
-        for test_only in (
+        # Keep the push gate bounded. Two narrowly scoped architecture guards
+        # are explicit inputs because they protect the direct-XEX/CMake ownership
+        # contract and must run when either guard changes.
+        for required_gate_test in (
             "ci/test_hulk_xex_context_bridge.py",
+            "ci/test_hulk_xex_eor_bridge_source_ownership.py",
+        ):
+            self.assertIn(f"'{required_gate_test}'", push)
+        # General tests and this workflow's own test must not trigger a second
+        # full Windows game build merely because a test file was edited.
+        for test_only in (
             "ci/test_hulk_rectlist_gpu_preflight.py",
             "ci/test_hulk_native_port_workflow.py",
         ):
