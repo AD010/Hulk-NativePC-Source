@@ -190,12 +190,26 @@ CMAKE_LINK_OPTIONS_OLD = "    target_link_options(${target} PRIVATE -fuse-ld=lld
 CMAKE_LINK_OPTIONS_NEW = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/opt:noicf)"
 CMAKE_RUNTIME_GLOB_OLD = "file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)"
 CMAKE_RUNTIME_GLOB_NEW = """file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)
-# NativePC's production renderer is the existing Edge of Reality Vulkan host.
-# The XEXRecomp SDK D3D11/D3D12 renderer and runtime HLSL compiler are not
-# alternate backends for this title and must not enter the executable.
+# NativePC has one graphics owner: the independent EoR Diligent/Vulkan host.
+# No XEXRecomp SDK GPU implementation is linked into the direct executable.
 list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX
-    "/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp$")
+    "/runtime/gpu/.*\\.cpp$")
 """
+SETTINGS_GPU_INCLUDE_OLD = '#include "gpu/backend.h"\n'
+SETTINGS_DEFAULT_RENDERER_OLD = """Renderer DefaultRenderer() {
+    if (OnWine() && gpu::Supported(Renderer::Vulkan)) return Renderer::Vulkan;
+    return gpu::Supported(Renderer::D3D12) ? Renderer::D3D12 : Renderer::D3D11;
+}"""
+SETTINGS_DEFAULT_RENDERER_NEW = """Renderer DefaultRenderer() {
+    // Direct NativePC uses the independent EoR host as its only renderer.
+    return Renderer::Vulkan;
+}"""
+SETTINGS_LOAD_RENDERER_OLD = """    std::string renderer = t["renderer"].value_or(std::string(kRenderers[uint32_t(s.renderer)]));
+    for (uint32_t i = 0; i < 3; i++)
+        if (renderer == kRenderers[i]) s.renderer = Renderer(i);"""
+SETTINGS_LOAD_RENDERER_NEW = """    // Ignore legacy renderer selections; only the native EoR Vulkan host is linked.
+    s.renderer = Renderer::Vulkan;"""
+
 CMAKE_DLL_BLOCK_MARKER = "    # without a C runtime: the executable passes on what the code calls."
 
 def _replace_once(source: str, old: str, new: str, label: str) -> str:
@@ -365,7 +379,7 @@ def patch_cmake(source: str) -> str:
             'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"\n        COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN',
             "add_dependencies(${target} recompile_${target})",
             'list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX',
-            '"/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)\\.cpp$"',
+            '"/runtime/gpu/.*\\.cpp$"',
         )
         executable_start = source.find("    add_executable(${target} WIN32")
         executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
@@ -406,6 +420,23 @@ def patch_cmake(source: str) -> str:
         raise ValueError("XexRecomp.cmake still contains a generated game-code DLL target")
     return source
 
+def patch_settings(source: str) -> str:
+    if "s.renderer = Renderer::Vulkan;" in source:
+        if ('#include "gpu/backend.h"' not in source and
+            "gpu::Supported(" not in source and
+            "return Renderer::Vulkan;" in source):
+            return source
+        raise ValueError("A partial or conflicting NativePC Vulkan-only settings patch already exists")
+    source = _replace_once(
+        source, SETTINGS_GPU_INCLUDE_OLD, "", "app/settings.cpp SDK GPU include")
+    source = _replace_once(
+        source, SETTINGS_DEFAULT_RENDERER_OLD, SETTINGS_DEFAULT_RENDERER_NEW,
+        "app/settings.cpp NativePC renderer default")
+    return _replace_once(
+        source, SETTINGS_LOAD_RENDERER_OLD, SETTINGS_LOAD_RENDERER_NEW,
+        "app/settings.cpp NativePC renderer selection")
+
+
 def patch_sdk(root: Path) -> None:
     paths = {
         "dispatch.cpp": root / "runtime" / "cpu" / "dispatch.cpp",
@@ -414,6 +445,7 @@ def patch_sdk(root: Path) -> None:
         "game_code.cpp": root / "runtime" / "app" / "game_code.cpp",
         "boot.cpp": root / "runtime" / "kernel" / "boot.cpp",
         "game_files.cpp": root / "runtime" / "app" / "game_files.cpp",
+        "settings.cpp": root / "runtime" / "app" / "settings.cpp",
         "XexRecomp.cmake": root / "cmake" / "XexRecomp.cmake",
     }
     for name, path in paths.items():
@@ -427,6 +459,7 @@ def patch_sdk(root: Path) -> None:
         "game_code.cpp": patch_game_code(old["game_code.cpp"]),
         "boot.cpp": patch_boot(old["boot.cpp"]),
         "game_files.cpp": patch_game_files(old["game_files.cpp"]),
+        "settings.cpp": patch_settings(old["settings.cpp"]),
         "XexRecomp.cmake": patch_cmake(old["XexRecomp.cmake"]),
     }
     for name, path in paths.items():
