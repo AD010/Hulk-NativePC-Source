@@ -618,7 +618,8 @@ jobs:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           if (-not $env:GH_TOKEN) { exit 0 }
-          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log','native_port/out/hulk-nativepc-direct-private.log') |
+          $directLog = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-direct-private.log'
+          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log','native_port/out/hulk-nativepc-direct-private.log',$directLog) |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
           if ($files.Count -eq 0) { Write-Host '[HULK/NATIVE_PORT] No private build log was produced.'; exit 0 }
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
