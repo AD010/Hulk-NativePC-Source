@@ -99,8 +99,8 @@ class NativePortWorkflowTests(unittest.TestCase):
             "'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')",
             "'--target','hulk_xex_scan'",
             "'--target','xex_recomp'",
-            "'--target','recompile_HulkXexNative'",
-            "'--target','HulkXexNative'",
+            "'--target','recompile_incredible_hulk'",
+            "'--target','incredible_hulk'",
         )
         positions = [builder.index(phase) for phase in phases]
         self.assertEqual(positions, sorted(positions))
@@ -146,8 +146,8 @@ class NativePortWorkflowTests(unittest.TestCase):
             "hulk_xex_abi_tests": 2,
             "hulk_xex_scan": 2,
             "xex_recomp": 2,
-            "recompile_HulkXexNative": 2,
-            "HulkXexNative": 2,
+            "recompile_incredible_hulk": 2,
+            "incredible_hulk": 2,
         }
         for target, workers in parallel_targets.items():
             command = f"'--build',$BuildDir,'--target','{target}','--parallel','{workers}'"
@@ -164,8 +164,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("'-DHULK_XEX_BUILD_RUNTIME=ON'", build)
         self.assertIn("'-DHULK_XEX_BUILD_CERTIFIED=OFF'", build)
         self.assertIn('"CMAKE_CXX_COMPILER": "clang-cl"', preset)
-        self.assertIn("add_xex_image(HulkXexNative default.xex game.toml", cmake)
-        self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", cmake)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", cmake)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", cmake)
         self.assertIn("if (Test-Path -LiteralPath (Join-Path $BuildDir 'HulkXexNative.exe'))", build)
 
     def test_transitional_rex_native_port_target_requires_explicit_developer_opt_in(self):
@@ -234,7 +234,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertIn(f"hulk_enable_native_host_exceptions({target})", cmake)
         self.assertIn("target_compile_options(${target} PRIVATE /EHsc)", cmake)
         self.assertIn("target_compile_options(${target} PRIVATE -fexceptions)", cmake)
-        self.assertNotIn("hulk_enable_native_host_exceptions(HulkXexNative)", cmake)
+        self.assertNotIn("hulk_enable_native_host_exceptions(incredible_hulk)", cmake)
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -538,7 +538,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", text)
         self.assertNotIn("-Avx2", text)
         xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", xex_cmake)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", xex_cmake)
         self.assertNotIn("HulkXexNative.exe", text)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'", text)
 
