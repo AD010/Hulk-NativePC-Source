@@ -157,6 +157,8 @@ jobs:
           Write-Host '[HULK/ER-TEXTURE-OWNER] Particle2 wrapper publication before/after original call and live XDK owner revalidation passed.'
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
+          python ci/test_hulk_xex_eor_bridge_source_ownership.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR bridge duplicate-source ownership regression failed.' }
           $xexModeTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_xex_runtime_mode_test.cpp'
           $xexModeRuntimeSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_xex_runtime_mode.cpp'
           $xexModeTestExe = Join-Path $env:RUNNER_TEMP 'eor-xex-runtime-mode-test.exe'
