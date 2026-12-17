@@ -316,11 +316,12 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("add_library(${target}_code SHARED", source)
         self.assertEqual(patch_cmake(source), source)
 
-    def test_direct_product_keeps_sdk_target_but_has_one_nativepc_filename(self):
+    def test_direct_product_uses_the_established_nativepc_target_name(self):
         source = (PROJECT_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("add_xex_image(HulkXexNative default.xex game.toml", source)
-        self.assertIn("set_target_properties(HulkXexNative PROPERTIES OUTPUT_NAME incredible_hulk)", source)
-        self.assertIn("Direct XEX NativePC product must be incredible_hulk.exe", source)
+        self.assertIn("project(incredible_hulk LANGUAGES C CXX)", source)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml", source)
+        self.assertNotIn("HulkXexNative", source)
+        self.assertNotIn("OUTPUT_NAME incredible_hulk", source)
         self.assertNotIn("add_executable(incredible_hulk", source)
 
     def test_rejects_unrecognised_upstream_anchors(self):
