@@ -550,6 +550,9 @@ LIBRARY_OBJECT = re.compile(
 DUPLICATE_LINK_LINE = re.compile(
     r"(?i)\b(?:error\s+LNK2005|duplicate symbol|multiple definition of)\b"
 )
+UNRESOLVED_LINK_LINE = re.compile(
+    r"(?i)\b(?:error\s+LNK(?:2001|2019)|unresolved external symbol|undefined reference to|undefined symbol)\b"
+)
 
 
 def _safe_link_object(raw: str) -> str:
@@ -661,6 +664,53 @@ def duplicate_linker_detail_report(log: str, cap: int = 24) -> list[str]:
     return [f"linker_duplicate_records={duplicate_count}"] + findings
 
 
+def unresolved_linker_detail_report(log: str, cap: int = 24) -> list[str]:
+    """Expose safe unresolved symbols and their object owners, not runner paths or guest addresses."""
+    lines = log.splitlines()
+    findings: list[str] = []
+    unresolved_count = 0
+    for index, line in enumerate(lines):
+        if not UNRESOLVED_LINK_LINE.search(line):
+            continue
+        unresolved_count += 1
+        code_match = re.search(r"(?i)\b(LNK2001|LNK2019)\b", line)
+        code = code_match.group(1).upper() if code_match else "undefined-symbol"
+        symbol_match = re.search(
+            r"(?i)unresolved external symbol\s+(.*?)(?:\s+referenced in function\b|$)", line
+        )
+        if not symbol_match:
+            symbol_match = re.search(r"(?i)undefined reference to\s*['\x60](.+?)['\x60]", line)
+        if not symbol_match:
+            symbol_match = re.search(r"(?i)undefined symbol\s*:\s*(.+)$", line)
+        symbol = _safe_link_symbol(symbol_match.group(1)) if symbol_match else "<symbol-unavailable>"
+        owners: list[str] = []
+        # MSVC puts the requesting object on the diagnostic line; lld/LLVM
+        # generally put it in one or more following "referenced by" records.
+        for entry in lines[index:index + 10]:
+            for match in CMAKE_OBJECT.finditer(entry):
+                owner = _safe_link_object(match.group(0))
+                if owner not in owners:
+                    owners.append(owner)
+            for match in LIBRARY_OBJECT.finditer(entry):
+                owner = _safe_link_object(match.group(0))
+                if owner not in owners:
+                    owners.append(owner)
+            if not CMAKE_OBJECT.search(entry) and not LIBRARY_OBJECT.search(entry):
+                for obj_match in re.finditer(
+                    r"(?i)([A-Za-z0-9_.+-]+\.(?:cpp|cc|cxx|c)\.(?:obj|o))", entry
+                ):
+                    owner = _safe_link_object(obj_match.group(1))
+                    if owner not in owners:
+                        owners.append(owner)
+        owner_text = ",".join(owners[:4]) if owners else "<object-unavailable>"
+        findings.append(f"linker_unresolved={code} symbol={symbol} owners={owner_text}")
+        if len(findings) >= cap:
+            break
+    if unresolved_count == 0:
+        return ["linker_unresolved_details=none-identified"]
+    return [f"linker_unresolved_records={unresolved_count}"] + findings
+
+
 def private_diagnostic_class_report(log: str, cap: int = 16) -> list[str]:
     """Classify private/generated compiler diagnostics without exposing guest paths or text."""
     findings = Counter()
@@ -694,7 +744,7 @@ def main() -> int:
                  safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
                  safe_public_compiler_context(log) + private_diagnostic_class_report(log) + cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log) +
-                 duplicate_linker_detail_report(log)):
+                 duplicate_linker_detail_report(log) + unresolved_linker_detail_report(log)):
         print("[HULK/PRIVATE-COMPILER/REDACTED]", item)
     return 0
 

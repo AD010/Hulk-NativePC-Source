@@ -5,7 +5,7 @@ from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
     diligent_replay_report, safe_public_compiler_context, private_diagnostic_class_report,
-    duplicate_linker_detail_report,
+    duplicate_linker_detail_report, unresolved_linker_detail_report,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -327,6 +327,40 @@ class RedactionTests(unittest.TestCase):
         out = " ".join(duplicate_linker_detail_report(raw))
         self.assertEqual(out, "linker_duplicate_details=none-identified")
         self.assertNotIn("private", out)
+    def test_msvc_unresolved_symbols_report_safe_symbol_and_object_owner(self):
+        raw = (
+            r"D:\a\repo\out\CMakeFiles\incredible_hulk.dir\src\main.cpp.obj : error LNK2019: unresolved external symbol "
+            r'"bool __cdecl hulk::eor::StartGpu(void)" (?StartGpu@@YA_NXZ) referenced in function "main"'
+            + "\n"
+        )
+        out = "\n".join(unresolved_linker_detail_report(raw))
+        self.assertIn("linker_unresolved_records=1", out)
+        self.assertIn("LNK2019", out)
+        self.assertIn("hulk::eor::StartGpu(void)", out)
+        self.assertIn("incredible_hulk:src/main.cpp.obj", out)
+        self.assertNotIn("D:\\a", out)
+        self.assertNotIn("StartGpu@@", out)
+
+    def test_lld_unresolved_generated_guest_symbol_and_object_are_redacted(self):
+        raw = (
+            "lld-link: error: undefined symbol: __imp__sub_824C1234\n"
+            r">>> referenced by D:\a\repo\out\CMakeFiles\incredible_hulk.dir\generated\game\ppc_recomp.13.cpp.obj"
+        )
+        out = "\n".join(unresolved_linker_detail_report(raw))
+        self.assertIn("linker_unresolved_records=1", out)
+        self.assertIn("undefined-symbol", out)
+        self.assertIn("<private/generated-symbol>", out)
+        self.assertIn("incredible_hulk:<generated-object>", out)
+        self.assertNotIn("824C1234", out)
+        self.assertNotIn("ppc_recomp", out)
+        self.assertNotIn("D:\\a", out)
+
+    def test_unresolved_report_ignores_non_linker_errors(self):
+        raw = "error C2065: unresolved external symbol text used in a syntax test\n"
+        out = " ".join(unresolved_linker_detail_report(raw))
+        self.assertEqual(out, "linker_unresolved_details=none-identified")
+
+
     def test_error_group_count_limit(self):
 
         raw = '\n'.join(f'file{i}.cpp: error C{i+1000}: private token' for i in range(50))
