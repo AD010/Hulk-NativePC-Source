@@ -117,6 +117,16 @@ static void TestStreamAwareFrameExtractionRejectsUnavailableContinuation() {
   assert(!Xma2PacketReader::WriteDecoderFramePacket(
       block, 0u, 16380u, output));
   for (const auto value : output) assert(value == std::byte{0x7B});
+
+  // A frame cannot start exactly after the current physical packet. Do not
+  // reinterpret the next stream packet's 4-byte header as a frame-length field.
+  WriteHeader(std::span<std::byte>(block).subspan(0u, n), 1u, 16352u, 1u, 0u);
+  WriteHeader(std::span<std::byte>(block).subspan(n, n), 1u, 0u, 1u, 0u);
+  assert(!Xma2PacketReader::DescribeFrame(block, 0u, 16384u));
+  output.fill(std::byte{0x7B});
+  assert(!Xma2PacketReader::WriteDecoderFramePacket(
+      block, 0u, 16384u, output));
+  for (const auto value : output) assert(value == std::byte{0x7B});
 }
 
 int main() {
