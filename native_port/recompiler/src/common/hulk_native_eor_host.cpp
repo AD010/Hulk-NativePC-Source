@@ -50,9 +50,23 @@ std::deque<std::function<void()>> g_dispatch_queue;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_stopping{false};
 
+std::wstring WidenStartupMessage(std::string_view message) noexcept {
+    try {
+        if(message.empty() || message.size()>4096u)return {};
+        const int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
+            message.data(),static_cast<int>(message.size()),nullptr,0);
+        if(count<=0)return {};
+        std::wstring result(static_cast<size_t>(count),L'\\0');
+        if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
+            message.data(),static_cast<int>(message.size()),result.data(),count)!=count)
+            return {};
+        return result;
+    } catch(...) {return {};}
+}
+
 [[noreturn]] void FailStartup(HWND hwnd,const wchar_t* reason) noexcept {
     OutputDebugStringW(reason);
-    OutputDebugStringW(L"\n");
+    OutputDebugStringW(L"\\n");
     if(hwnd)MessageBoxW(hwnd,reason,L"The Incredible Hulk — Native Renderer",MB_OK|MB_ICONERROR);
     (void)HulkXexRuntimeDisableHostServicesV1();
     (void)HulkNativeDisableXexHostServicesV1();
@@ -264,6 +278,7 @@ void OnNativeWindow(void* native_window) {
         FailStartup(hwnd,L"Unable to install the XEX-to-EoR host service table.");
 
     try {
+        std::string startup_failure;
         NativeEorStartupServices services{
             [] {
                 if(HulkNativeEnableXexHostServicesV1()!=HULK_XEX_BRIDGE_OK)
@@ -278,10 +293,14 @@ void OnNativeWindow(void* native_window) {
             &PostToWindow,
             [](void* window) { hulk::GameWindowRegisterNativeWindow(window); },
             [](void* window) { hulk::GameWindowUnregisterNativeWindow(window); },
-            [](bool error,const char* message) {
+            [&startup_failure](bool error,const char* message) {
                 if(!message)return;
-                if(error)LOGE("[HULK/EOR-XEX] %s",message);
-                else LOGR("[HULK/EOR-XEX] %s",message);
+                if(error) {
+                    try {startup_failure=message;} catch(...) {}
+                    LOGE("[HULK/EOR-XEX] %s",message);
+                } else {
+                    LOGR("[HULK/EOR-XEX] %s",message);
+                }
             },
             [] {
                 (void)HulkXexRuntimeDisableHostServicesV1();
@@ -294,8 +313,12 @@ void OnNativeWindow(void* native_window) {
             FailStartup(hwnd,L"Original USA game data was not found or could not be verified. Select the original USA index and keep its matching MODELS.ARC/TEXTURES.ARC files together.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
         const auto source=app::ExeDir()/L"eor_offline";
-        if(!hulk::StartNativeEorHost(std::move(services),cache,source))
-            FailStartup(hwnd,L"Original EoR Vulkan renderer startup failed. The game will not fall back to the XEX GPU backend.");
+        if(!hulk::StartNativeEorHost(std::move(services),cache,source)) {
+            auto detail=WidenStartupMessage(startup_failure);
+            if(detail.empty())
+                detail=L"Original EoR Vulkan startup failed without a detailed diagnostic. The game will not fall back to the XEX GPU backend.";
+            FailStartup(hwnd,detail.c_str());
+        }
         g_started.store(true,std::memory_order_release);
         LOGR("[HULK/EOR-XEX] standalone EoR Vulkan host owns the Win32 window before USA guest boot");
     } catch(const std::exception& e) {
