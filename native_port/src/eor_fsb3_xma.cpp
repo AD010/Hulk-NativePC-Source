@@ -45,6 +45,7 @@ constexpr std::uint32_t kWmaExtraBytes=18u;
 constexpr std::uint32_t kDecodeFlagsOffset=14u;
 constexpr std::uint16_t kDecodeFlags=0x10D6u;
 constexpr std::uint32_t kXmaFlag=0x01000000u;
+constexpr std::uint32_t kFsbDuplicateFlag=0x00008000u;
 constexpr std::uint32_t kOtherCodecFlags=
     0x00000200u|0x00400000u|0x00800000u|0x02000000u|
     0x04000000u|0x08000000u|0x10000000u;
@@ -120,7 +121,7 @@ struct Session final {
     context=api->avcodec_alloc_context3(codec);
     packet=api->av_packet_alloc();frame=api->av_frame_alloc();
     if(!context||!packet||!frame)return false;
-    context->sample_rate=static_cast<int>(s.rate);
+    context->sample_rate=static_cast<int>(DecodeRate(s.rate));
     context->block_align=static_cast<int>(kWmaPacketBytes);
     api->av_channel_layout_default(&context->ch_layout,
         static_cast<int>(s.channels));
@@ -166,7 +167,7 @@ struct Session final {
     if(xma.stream_index!=0u||xma.bit_count<=15u||
        xma.bit_count>OriginalXmaPacketStream::kMaxFrameBits||
        xma.bits.size()!=(static_cast<std::size_t>(xma.bit_count)+7u)/8u||
-       static_cast<std::uint64_t>(kWmaHeaderBits)+xma.bit_count-1u>kWmaPacketBits)
+       static_cast<std::uint64_t>(kWmaHeaderBits)+xma.bit_count>kWmaPacketBits)
       return false;
     const auto before=pcm.size();
     api->av_packet_unref(packet);
@@ -197,11 +198,16 @@ struct Session final {
     return pcm.size()<=kMaxNativePcmSamples;
   }
 };
+std::uint32_t DecodeRate(std::uint32_t rate) noexcept {
+  if(rate>44100u)return 48000u;
+  if(rate>32000u)return 44100u;
+  if(rate>24000u)return 32000u;
+  return 24000u;
+}
 bool ValidInput(const Fsb3Sample& s) noexcept {
-  constexpr std::array<std::uint32_t,4> rates{24000u,32000u,44100u,48000u};
   if((s.mode&kXmaFlag)==0u||(s.mode&kOtherCodecFlags)!=0u||
-     (s.channels!=1u&&s.channels!=2u)||!s.frames||
-     std::find(rates.begin(),rates.end(),s.rate)==rates.end()||
+     (s.mode&kFsbDuplicateFlag)!=0u||
+     (s.channels!=1u&&s.channels!=2u)||!s.frames||s.rate<4000u||s.rate>96000u||
      s.payload.empty()||s.payload.size()>(64u<<20u)||
      s.payload.size()%kOriginalXmaPacketBytes!=0u)return false;
   return static_cast<std::uint64_t>(s.frames)*s.channels<=kMaxNativePcmSamples;
