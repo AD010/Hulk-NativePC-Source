@@ -227,6 +227,12 @@ if(HULK_XEX_BUILD_RUNTIME)
     endif()
 endif()
 include("${SDK}/cmake/XexRecomp.cmake")
+# NativePC translates Xenos shader code on the CPU and renders through its
+# independent Vulkan host. Never compile/link the legacy DXC/D3D compiler
+# or the old renderer selector into the direct executable.
+list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX
+    "/runtime/gpu/(compiler|renderer)\\.cpp$")
+
 # Hash only original-code override identities, not C++ implementation bodies.
 # This lightweight check runs each build; Ninja restat preserves all unchanged
 # generated outputs and object files. The actual SDK generator remains pinned.
@@ -492,6 +498,7 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         fence_delivery_test
         query_samples_test
         test_tu1_semantics
+        gpu_hash_test
         eor_guest_bridge_state_test
         cvar_compat_test)
         set(_target "hulk_xex_${_test}")
@@ -502,6 +509,10 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         target_include_directories(${_target} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../src"
             "${CMAKE_CURRENT_SOURCE_DIR}/compat")
+        if(_test STREQUAL "gpu_hash_test")
+            target_sources(${_target} PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_xex_gpu_hash.cpp")
+        endif()
         if(MSVC)
             target_compile_options(${_target} PRIVATE /UNDEBUG)
         else()

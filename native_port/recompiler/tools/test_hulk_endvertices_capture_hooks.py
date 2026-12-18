@@ -8,6 +8,7 @@ SIGNATURES = tomllib.loads((ROOT / "profile" / "6534" / "signatures.toml").read_
 HOOK_SOURCE = (ROOT / "src" / "game" / "tu1_hooks.cpp").read_text(encoding="utf-8")
 NATIVE_BRIDGE = (ROOT.parent / "src" / "eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
 API = (ROOT.parent / "src" / "xex_guest_runtime_api.h").read_text(encoding="utf-8")
+CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 
 HELPER = 0x8288D8F8
 POST_CALLS = {0x82676344, 0x82676518}
@@ -39,7 +40,14 @@ class EndVerticesCaptureFunctionTests(unittest.TestCase):
         self.assertEqual(wrapper.count(capture), 1)
         self.assertLess(wrapper.index(original), wrapper.index(capture))
 
-    def test_capture_keeps_existing_eor_bridge_and_fail_closed_behavior(self):
+    def test_capture_keeps_existing_eor_bridge_and_native_fail_closed_behavior(self):
+        self.assertNotIn('#include "gpu/backend.h"', HOOK_SOURCE)
+        self.assertNotIn("gpu::NoRenderer()", HOOK_SOURCE)
+        self.assertIn("HulkNativeDisableXexHostServicesV1()", HOOK_SOURCE)
+        self.assertIn("::hulk::GameWindowRequestClose()", HOOK_SOURCE)
+        self.assertIn("kernel::Shutdown(1);", HOOK_SOURCE)
+        self.assertIn(r'"/runtime/gpu/(compiler|renderer)\\.cpp$"', CMAKE)
+        self.assertIn("list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX", CMAKE)
         self.assertIn("static void HulkCaptureEndVerticesAfterOriginal(PPCContext& ctx, uint8_t* base)", HOOK_SOURCE)
         self.assertIn("DispatchSourceCall(\n        HULK_XEX_D3DDEVICE_END_VERTICES, ctx, base)", HOOK_SOURCE)
         self.assertIn("HulkXexConsumePendingVerticesV1(", HOOK_SOURCE)

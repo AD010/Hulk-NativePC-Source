@@ -1,7 +1,6 @@
 // Native XEXRecomp instruction hooks. Correspond to the four original
 // verified USA patches in ci/patch_hulk_tu1_*.py, not a PAL XEXP install.
 #include "cpu/ppc_ops.h"
-#include "gpu/backend.h"
 #include "sdk/hulk_eor_guest_bridge.h"
 #include "eor_guest_memory.h"
 #include "eor_original_item_draw_owner.h"
@@ -10,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include "tu1_semantics.h"
+
+namespace hulk { bool GameWindowRequestClose(); }
 
 namespace fix = hulk::xex::tu1;
 
@@ -56,8 +57,12 @@ static void HulkCaptureEndVerticesAfterOriginal(PPCContext& ctx, uint8_t* base) 
     // can submit a duplicate draw to the legacy renderer.
     const int32_t pending = ::HulkXexConsumePendingVerticesV1(
         uint32_t(ctx.r[3]), status == HULK_XEX_BRIDGE_OK ? 1 : 0);
-    if (status != HULK_XEX_BRIDGE_OK || pending != HULK_XEX_BRIDGE_OK)
-        gpu::NoRenderer();
+    if (status != HULK_XEX_BRIDGE_OK || pending != HULK_XEX_BRIDGE_OK) {
+        // Native EoR failure path: never import the retired SDK renderer.
+        (void)HulkNativeDisableXexHostServicesV1();
+        (void)::hulk::GameWindowRequestClose();
+        kernel::Shutdown(1);
+    }
 }
 
 PPC_EXTERN_FUNC(__imp__sub_8288D8F8);
