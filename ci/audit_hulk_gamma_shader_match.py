@@ -24,7 +24,6 @@ import json
 import re
 import struct
 import sys
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -172,7 +171,7 @@ def scan_manifest(manifest_path: Path, target_hash: int = GAMMA_PIXEL_SHADER_HAS
                 "microcode_be_sha256": hashlib.sha256(code_be).hexdigest(),
                 "stage": stage,
                 "microcode_bytes": len(code_be),
-                "xxh3_64_host_dwords": f"0x{observed_hash:016X}",
+                "xxh3_64_guest_be_microcode": f"0x{observed_hash:016X}",
                 "effect": row.get("effect"),
                 "relative_offset": row.get("relative_offset"),
             }
