@@ -116,7 +116,7 @@ class Xma2PacketReader final {
         return absolute;
       }
       frames_before = frame_end;
-      const std::size_t step = static_cast<std::size_t>(header->packet_skip_count) + 1u;
+      const std::size_t step = NextPacketStep(*header);
       if (packet_index > std::numeric_limits<std::size_t>::max() - step)
         return std::nullopt;
       packet_index += step;
@@ -136,7 +136,7 @@ class Xma2PacketReader final {
       const std::size_t packet_offset = packet_index * kPacketBytes;
       const auto header = ReadPacketHeader(block.subspan(packet_offset, kPacketBytes));
       if (!header || !header->HasMetadata()) return std::nullopt;
-      last_step = static_cast<std::size_t>(header->packet_skip_count) + 1u;
+      last_step = NextPacketStep(*header);
       if (last_step > packet_count - packet_index - 1u) break;
       packet_index += last_step;
     }
@@ -200,6 +200,16 @@ class Xma2PacketReader final {
   }
 
  private:
+  // XMA2 0xFF is a full-packet-skip marker, not a literal skip count.
+  // Xenia's XmaContextNew advances to the next sequential packet for this
+  // sentinel; ordinary values still mean PacketSkipCount + 1.
+  static constexpr std::size_t NextPacketStep(
+      const Xma2PacketHeader& header) noexcept {
+    return header.packet_skip_count == 0xFFu
+               ? 1u
+               : static_cast<std::size_t>(header.packet_skip_count) + 1u;
+  }
+
   static std::uint32_t ReadBe32(std::span<const std::byte> bytes,
                                 std::size_t offset) noexcept {
     return (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset])) << 24u) |
