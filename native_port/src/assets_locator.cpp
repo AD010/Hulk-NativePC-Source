@@ -170,7 +170,8 @@ std::filesystem::path ToFolder(std::filesystem::path path) {
 
 // TOML basic string with forward slashes instead of Windows '\\' escapes.
 #if defined(_WIN32)
-std::optional<std::filesystem::path> SelectUsaIndex() {
+std::optional<std::filesystem::path> SelectUsaIndex(
+    const std::function<bool(const std::filesystem::path&)>& validate_data_root) {
   std::array<wchar_t, 32768> result{};
   OPENFILENAMEW request{};
   request.lStructSize = sizeof(request);
@@ -198,6 +199,12 @@ std::optional<std::filesystem::path> SelectUsaIndex() {
                 L"Hulk NativePC", MB_OK | MB_ICONWARNING);
     return std::nullopt;
   }
+  if (validate_data_root && !validate_data_root(folder)) {
+    MessageBoxW(nullptr,
+        L"The USA INDEX.IND is valid, but this folder does not contain the required original game resources. Keep MODELS.ARC and TEXTURES.ARC with the USA data and select its INDEX.IND.",
+        L"Hulk NativePC — Incomplete Game Data", MB_OK | MB_ICONWARNING);
+    return std::nullopt;
+  }
   return folder;
 }
 #endif
@@ -223,20 +230,29 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
     const std::filesystem::path& config_toml,
     const AssetDiscoveryServices& services) {
   if(!services.set_option || !services.report)return std::nullopt;
+  const auto acceptable=[&](const std::filesystem::path& folder) {
+    if(!ContainsUsaIndex(folder))return false;
+    if(!services.validate_data_root)return true;
+    try {return services.validate_data_root(folder);}
+    catch(...) {return false;}
+  };
   // Honor the already loaded user configuration before portable discovery.
+  // A valid global USA index is not enough for callers that also need the
+  // original graphics archives: keep searching rather than accepting an
+  // incomplete folder and failing later during Vulkan startup.
   if (!configured.empty()) {
     const auto candidate = ToFolder(configured);
-    if (ContainsUsaIndex(candidate)) {
+    if (acceptable(candidate)) {
 #if defined(_WIN32)
       AuditUsIndex(candidate,services);
 #endif
       return candidate;
     }
-    services.report(true,"[HULK/US] Data root absent or USA INDEX.IND does not match the pinned SHA256: "+
+    services.report(true,"[HULK/US] Configured USA data root is invalid or lacks required original resources: "+
                     Utf8Generic(candidate));
   }
   const auto preferred_dir = ToFolder(preferred);
-  if (ContainsUsaIndex(preferred_dir)) {
+  if (acceptable(preferred_dir)) {
 #if defined(_WIN32)
     AuditUsIndex(preferred_dir,services);
 #endif
@@ -247,7 +263,7 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   const std::array<std::filesystem::path, 4> candidates = {
       exe / "game", exe, exe.parent_path() / "game", exe.parent_path()};
   if(!exe.empty())for (const auto& candidate : candidates) {
-    if (ContainsUsaIndex(candidate)) {
+    if (acceptable(candidate)) {
 #if defined(_WIN32)
       AuditUsIndex(candidate,services);
 #endif
@@ -256,7 +272,7 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
   }
 
 #if defined(_WIN32)
-  const auto selected = SelectUsaIndex();
+  const auto selected = SelectUsaIndex(services.validate_data_root);
   if (!selected) return std::nullopt;
   const auto folder = std::filesystem::absolute(*selected);
   AuditUsIndex(folder,services);
