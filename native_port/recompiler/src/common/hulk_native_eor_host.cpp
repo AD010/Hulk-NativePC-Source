@@ -56,7 +56,7 @@ std::wstring WidenStartupMessage(std::string_view message) noexcept {
         const int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
             message.data(),static_cast<int>(message.size()),nullptr,0);
         if(count<=0)return {};
-        std::wstring result(static_cast<size_t>(count),L'\\0');
+        std::wstring result(static_cast<size_t>(count),L'\0');
         if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,
             message.data(),static_cast<int>(message.size()),result.data(),count)!=count)
             return {};
@@ -66,7 +66,7 @@ std::wstring WidenStartupMessage(std::string_view message) noexcept {
 
 [[noreturn]] void FailStartup(HWND hwnd,const wchar_t* reason) noexcept {
     OutputDebugStringW(reason);
-    OutputDebugStringW(L"\\n");
+    OutputDebugStringW(L"\n");
     if(hwnd)MessageBoxW(hwnd,reason,L"The Incredible Hulk — Native Renderer",MB_OK|MB_ICONERROR);
     (void)HulkXexRuntimeDisableHostServicesV1();
     (void)HulkNativeDisableXexHostServicesV1();
