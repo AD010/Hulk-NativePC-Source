@@ -87,13 +87,20 @@ int main() {
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
-    std::vector<std::byte> b(2u*n);
-    WriteHeader(std::span<std::byte>(b).subspan(0,n),0,0,1,0xFF);
-    WriteHeader(std::span<std::byte>(b).subspan(n,n),1,0,1,0);
-    const auto first=Xma2PacketReader::FindFrameBitPosition(b,0,0);
+    std::vector<std::byte> b(257u*n);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,1,0xFF);
+    WriteHeader(std::span<std::byte>(b).subspan(256u*n,n),1,0,1,0);
+    const auto second=Xma2PacketReader::FindFrameBitPosition(b,0,1);
     const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
-    assert(first&&*first==n*8u+32u);
-    assert(last&&*last==n*8u+32u);
+    assert(second&&*second==256u*n*8u+32u);
+    assert(last&&*last==256u*n*8u+32u);
+  }
+  {
+    constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
+    std::vector<std::byte> b(2u*n);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,1,0xFF);
+    assert(!Xma2PacketReader::FindFrameBitPosition(b,0,1));
+    assert(!Xma2PacketReader::FindLastFrameBitPosition(b,0));
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
