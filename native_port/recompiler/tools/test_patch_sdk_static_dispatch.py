@@ -12,6 +12,7 @@ from patch_sdk_static_dispatch import (
     patch_dispatch,
     patch_game_code,
     patch_game_files,
+    patch_main,
     patch_header,
     patch_ppc_ops,
     patch_sdk,
@@ -193,7 +194,18 @@ void Load() {
 """
 
 
-XEX_CMAKE = """add_custom_target(compiler_files ALL
+XEX_CMAKE = """FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.0 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(tomlplusplus imgui SDL3 ffmpeg vulkan_headers dxc)
+set(XEX_IMGUI_SOURCES
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+add_custom_target(compiler_files ALL
     COMMAND copy-tool
     VERBATIM)
 
@@ -215,6 +227,7 @@ function(add_xex_image target xex config partitions game_dir)
         ${GEN}/image_sha1.cpp ${GEN}/host_bodies.cpp)
     add_dependencies(${target} recompile_${target} compiler_files)
     set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XEX_COMPILER_DIR})
+    target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XEX_SDK_DIR}/runtime ${GEN})
     target_compile_options(${target} PRIVATE -fno-strict-aliasing)
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
@@ -225,6 +238,35 @@ function(add_xex_image target xex config partitions game_dir)
     set_source_files_properties(${GEN_SOURCES} PROPERTIES GENERATED TRUE)
     add_dependencies(${target}_code recompile_${target})
 endfunction()
+"""
+
+
+MAIN = """#include <windows.h>
+#include <imgui.h>
+#include <backends/imgui_impl_win32.h>
+#include "app/app.h"
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+std::recursive_mutex& UiLock() { static std::recursive_mutex m; return m; }
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    {
+        std::lock_guard lock(UiLock());
+        if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
+    }
+    input::NoteKey(msg, wp, lp);
+    if (intptr_t result = 0; kGame.message && kGame.message(hwnd, msg, wp, lp, &result)) return result;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    ImGui_ImplWin32_Init(app::g_hwnd);
+    input::Init();
+    if (app::kGame.window) app::kGame.window(app::g_hwnd);
+    return 0;
+}
 """
 
 
@@ -318,6 +360,23 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("s.renderer = Renderer::Vulkan;", source)
         self.assertEqual(patch_settings(source), source)
 
+    def test_native_window_runtime_has_no_imgui_or_imgui_input_backend(self):
+        source = patch_main(MAIN)
+        self.assertNotIn("imgui", source.lower())
+        self.assertIn("input::NoteKey(msg, wp, lp);", source)
+        self.assertIn("kGame.message", source)
+        self.assertIn("kGame.window", source)
+        self.assertIn("input::Init();", source)
+        self.assertIn("std::recursive_mutex& UiLock()", source)
+        self.assertEqual(patch_main(source), source)
+
+    def test_cmake_does_not_fetch_compile_or_link_imgui(self):
+        source = patch_cmake(XEX_CMAKE)
+        self.assertNotIn("imgui", source.lower())
+        self.assertIn("set(XEX_IMGUI_SOURCES)", source)
+        self.assertIn("add_executable(${target} WIN32", source)
+        self.assertEqual(patch_cmake(source), source)
+
     def test_cmake_links_generated_guest_sources_into_one_executable(self):
         source = patch_cmake(XEX_CMAKE)
         self.assertIn("${GEN_SOURCES} ${GEN}/image_sha1.cpp", source)
@@ -340,6 +399,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn('runtime/gpu/shaders.cpp', source)
         self.assertIn('runtime/gpu/xenos_format.cpp', source)
         self.assertNotIn('/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)', source)
+        self.assertNotIn("imgui", source.lower())
+        self.assertIn("set(XEX_IMGUI_SOURCES)", source)
         self.assertIn(
             'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
             source,
@@ -371,6 +432,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
             (patch_dispatch, "namespace dispatch { void Init(); }\n"),
             (patch_ppc_ops, "namespace ppc { }\n"),
             (patch_game_code, "bool PrepareGameCode() { return true; }\n"),
+            (patch_main, "int main() { return 0; }\n"),
             (patch_boot, "bool Boot() { return true; }\n"),
             (patch_cmake, "function(add_xex_image target)\nendfunction()\n"),
         ):
@@ -388,6 +450,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
             SDK_ROOT / "runtime/app/game_code.cpp",
             SDK_ROOT / "runtime/app/game_files.cpp",
             SDK_ROOT / "runtime/app/settings.cpp",
+            SDK_ROOT / "runtime/app/main.cpp",
             SDK_ROOT / "runtime/kernel/boot.cpp",
             SDK_ROOT / "cmake/XexRecomp.cmake",
         )
@@ -402,9 +465,10 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("Sha1(game.xex)", after[paths[3]].split("#else", 1)[0])
         self.assertIn("USA guest image is embedded in this executable", after[paths[4]])
         self.assertIn("s.renderer = Renderer::Vulkan;", after[paths[5]])
-        self.assertIn("dispatch::ImageEnd()", after[paths[6]])
+        self.assertNotIn("imgui", after[paths[6]].lower())
+        self.assertIn("dispatch::ImageEnd()", after[paths[7]])
         self.assertNotIn("add_library(${target}_code SHARED", after[paths[6]])
-        self.assertNotIn("/delayload:${target}.dll", after[paths[6]])
+        self.assertNotIn("/delayload:${target}.dll", after[paths[7]])
 
     def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
@@ -416,6 +480,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
                 root / "runtime/app/game_code.cpp": GAME_CODE,
                 root / "runtime/app/game_files.cpp": GAME_FILES,
                 root / "runtime/app/settings.cpp": SETTINGS,
+                root / "runtime/app/main.cpp": MAIN,
                 root / "runtime/kernel/boot.cpp": BOOT,
                 root / "cmake/XexRecomp.cmake": XEX_CMAKE,
             }
@@ -430,6 +495,9 @@ class StaticDispatchPatchTests(unittest.TestCase):
             self.assertIn("USA guest image is embedded in this executable", patched[root / "runtime/app/game_files.cpp"])
             self.assertIn("s.renderer = Renderer::Vulkan;", patched[root / "runtime/app/settings.cpp"])
             self.assertNotIn("gpu::Supported(", patched[root / "runtime/app/settings.cpp"])
+            self.assertNotIn("imgui", patched[root / "runtime/app/main.cpp"].lower())
+            self.assertIn("input::NoteKey(msg, wp, lp);", patched[root / "runtime/app/main.cpp"])
+            self.assertIn("kGame.window", patched[root / "runtime/app/main.cpp"])
             self.assertIn("LoadBuiltinGuestImage(g_image, err)", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("dispatch::ImageEnd()", patched[root / "runtime/kernel/boot.cpp"])
             self.assertIn("${GEN_SOURCES}", patched[root / "cmake/XexRecomp.cmake"])
