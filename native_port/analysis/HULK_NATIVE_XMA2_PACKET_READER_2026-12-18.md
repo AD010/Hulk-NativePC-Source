@@ -48,7 +48,7 @@ The USA packet scheduler also advances the per-stream packet index by \`PacketSk
 3. Preserve \`0x7FFF\` as the invalid-final-frame marker; callers reject it when an ordinary preceding-frame length is required.
 4. Locate a frame by following the selected stream's packet-skip chain and accumulating frames across packets.
 5. Read an MSB-first 15-bit field at arbitrary bit alignment from a caller-supplied logical byte span. The frame indexer itself refuses to read through the next physically adjacent packet because that packet may belong to another interleaved stream.
-6. Find the final seekable frame when the final packet for a stream is empty (\`FrameCount == 0\`).
+6. Find the final seekable frame by retaining the last non-empty packet actually reached in the stream chain; do not infer a reverse step from the final packet's forward skip count.
 7. Map a decoded sample to an XMA block using a big-endian cumulative seek table; exact cumulative boundaries select the next block.
 8. Map the sample to a 512-sample frame and one of its 128-sample subframes.
 
@@ -104,7 +104,7 @@ The FSB4 parser explicitly rejects XMA rather than treating compressed bytes as 
 
 ## Cross-check against Xenia's current decoder and FFmpeg fork
 
-The Xenia Canary implementation confirms one sentinel case that must not be treated as an ordinary skip count: packet byte 3 equal to \`0xFF\` is a full-packet-skip marker. Xenia advances to the next sequential 2 KB packet for this value; normal values use \`PacketSkipCount + 1\`. The parser implements this distinction in \`NextPacketStep\`, with tests covering both frame lookup and last-frame lookup across a \`0xFF\` packet.
+The Xenia Canary decoder has an internal special case for byte 3 equal to \`0xFF\`: it treats this as a full-packet-skip marker and advances to the next sequential 2 KB packet. That is a decoder-side Xenia behavior, not the arithmetic recovered in Hulk's own USA caller. The USA function at \`0x827A9EA0\`–\`0x827A9EB0\` extracts byte 3, adds one, and updates the per-resource stream slot without a visible \`0xFF\` special case. This NativePC file-level indexer therefore preserves the game's recovered \`PacketSkipCount + 1\` arithmetic, including \`0xFF\` advancing by 256 slots. Do not silently replace the game's call-site behavior with Xenia's decoder heuristic; a future decoder adapter may need to model the two layers separately.
 
 Xenia Canary's current \`XmaContextNew\` uses a frame-oriented decoder rather than passing a complete source packet to a generic XMA2 decoder:
 
