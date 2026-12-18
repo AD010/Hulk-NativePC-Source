@@ -101,6 +101,24 @@ The current NativePC audio code already has:
 
 The FSB4 parser explicitly rejects XMA rather than treating compressed bytes as PCM. The missing item is a compatible XMA production route, not a replacement mixer.
 
+## Cross-check against Xenia's current decoder and FFmpeg fork
+
+The Xenia Canary implementation confirms one sentinel case that must not be treated as an ordinary skip count: packet byte 3 equal to \`0xFF\` is a full-packet-skip marker. Xenia advances to the next sequential 2 KB packet for this value; normal values use \`PacketSkipCount + 1\`. The parser implements this distinction in \`NextPacketStep\`, with tests covering both frame lookup and last-frame lookup across a \`0xFF\` packet.
+
+Xenia Canary's current \`XmaContextNew\` uses a frame-oriented decoder rather than passing a complete source packet to a generic XMA2 decoder:
+
+- it scans packet metadata and the 15-bit frame headers, including headers and frame bodies split across packet boundaries;
+- it assembles the compressed frame bits and records start/end bit padding in a one-byte wrapper;
+- it sends one frame packet to \`AV_CODEC_ID_XMAFRAMES\`;
+- it converts decoded float planes into interleaved signed 16-bit PCM;
+- it exposes decoded 512-sample frames through a 256-byte-block output ring, consumed in 128-sample subframes, with loop and seek-position handling.
+
+The Xenia submodule points at \`has207/FFmpeg\` commit \`d980192e175e6ff95bcd287af77e16fcb6597974\`. Its \`libavcodec/wmaprodec.c\` contains the \`AV_CODEC_ID_XMAFRAMES\` decoder. That codec expects each input packet to contain one complete raw XMA frame preceded by the byte carrying start/end padding counts. The pinned commit also explicitly sets \`skip_frame = 0\`: dropping the first frame is appropriate for streaming overlap warmup but wrong when every XMAFRAMES packet is individually decodable.
+
+This is the strongest decoder lead found so far. It is **not** a production dependency in this branch. Before adopting it, the Hulk source bytes must prove that the recovered frame boundaries, padding and stream layout agree, then the exact FFmpeg fork/commit, build options, license notices and output PCM must be reviewed. Ordinary FFmpeg \`AV_CODEC_ID_XMA2\` and the custom \`AV_CODEC_ID_XMAFRAMES\` input contracts are not interchangeable.
+
+The 320-context array, XMA MMIO registers, guest 64-byte context layout, physical-address translation, kernel entrypoints, guest worker thread and context locks in Xenia are specifically excluded. The NativePC implementation should ultimately keep only a file/resource-level stream reader, a bounded native decoder producer and the existing XAudio2 consumer.
+
 ## Required next evidence before production integration
 
 1. Recover the complete USA per-resource XMA state machine: input-buffer ownership, 2 KB packet ring or block boundaries, per-stream slot indices, cursor updates, valid-bit transitions, output-buffer ring ownership and the point where PCM becomes visible to the game's software mixer.
