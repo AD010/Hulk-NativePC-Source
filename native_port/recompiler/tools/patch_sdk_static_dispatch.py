@@ -340,8 +340,10 @@ def patch_game_files(source: str) -> str:
         required = (
             "#ifdef HULK_XEX_STATIC_BUILTIN",
             '#include "assets_locator.h"',
+            '#include "eor_native_archive_source.h"',
             'hulk::assets::LocateOrSelectGameData(',
             'rex::cvar::Query<std::string>("game_data_root")',
+            'FindGraphicsArchives(candidate).has_value()',
             'app::ExeDir() / kGame.settings',
             "game = {*game_root, {}, {}, nullptr};",
             "incredible_hulk.exe",
@@ -351,7 +353,7 @@ def patch_game_files(source: str) -> str:
         raise ValueError("A partial or conflicting game_files.cpp USA data-root locator patch already exists")
     source = _replace_once(
         source, '#include "app/app.h"\n',
-        '#include "assets_locator.h"\n#include <rex/cvar.h>\n#include "app/app.h"\n',
+        '#include "assets_locator.h"\n#include "eor_native_archive_source.h"\n#include <rex/cvar.h>\n#include "app/app.h"\n',
         "app/game_files.cpp authenticated NativePC asset locator dependencies")
     signature = "bool FindGame(GameFiles& game) {"
     end_marker = "\n}\n\n}  // namespace app"
@@ -375,6 +377,9 @@ def patch_game_files(source: str) -> str:
                 const int size = static_cast<int>(message.size());
                 if (warning) LOGW("[HULK/ASSETS] %.*s", size, message.data());
                 else LOGR("[HULK/ASSETS] %.*s", size, message.data());
+            },
+            [](const fs::path& candidate) {
+                return hulk::eor::source::FindGraphicsArchives(candidate).has_value();
             }});
     if (!game_root) {
         LOGE("Game: original USA data root was not verified or selected");

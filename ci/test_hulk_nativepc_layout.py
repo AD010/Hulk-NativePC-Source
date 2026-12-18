@@ -14,6 +14,8 @@ class NativePcFolderLayoutTests(unittest.TestCase):
         image = (ROOT / "native_port/recompiler/src/common/hulk_builtin_guest_image.cpp").read_text(encoding="utf-8")
         self.assertIn('hulk::assets::LocateOrSelectGameData(', patch)
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', patch)
+        self.assertIn('#include "eor_native_archive_source.h"', patch)
+        self.assertIn("FindGraphicsArchives(candidate).has_value()", patch)
         self.assertIn('FindFolder("assets")', patch)
         self.assertIn('game = {*game_root, {}, {}, nullptr};', patch)
         self.assertNotIn('fs::path assets = FindFolder("assets");', patch)
