@@ -371,13 +371,56 @@ void TestFindBlockContainingSampleRejectsMalformedTables() {
       std::span<const std::byte>(non_monotonic).first(0), 0u).has_value());
 }
 
+
+void TestInputBuffer0ValidTransitionsPreserveAdjacentFields() {
+  std::array<std::byte, 64> context{};
+  WriteWord(context, 0, 0xA0023456u);
+  CHECK(hulk::xma::ContextFields::SetInputBuffer0Valid(context, true));
+  CHECK(ReadWord(context, 0) == 0xA0123456u);
+  CHECK(*hulk::xma::ContextFields::IsInputBuffer0Valid(context));
+  CHECK(!*hulk::xma::ContextFields::IsInputBuffer1Valid(context));
+
+  CHECK(hulk::xma::ContextFields::SetInputBuffer1Valid(context));
+  CHECK(ReadWord(context, 0) == 0xA0323456u);
+  CHECK(hulk::xma::ContextFields::SetInputBuffer0Valid(context, false));
+  CHECK(ReadWord(context, 0) == 0xA0223456u);
+  CHECK(!*hulk::xma::ContextFields::IsInputBuffer0Valid(context));
+  CHECK(*hulk::xma::ContextFields::IsInputBuffer1Valid(context));
+}
+
+void TestOutputValidAndReadCursorTransitionsPreserveAdjacentFields() {
+  std::array<std::byte, 64> context{};
+  WriteWord(context, 4, 0x7FFFFFFFu);
+  CHECK(hulk::xma::ContextFields::SetOutputBufferValid(context, true));
+  CHECK(ReadWord(context, 4) == 0xFFFFFFFFu);
+  CHECK(*hulk::xma::ContextFields::IsOutputBufferValid(context));
+  CHECK(hulk::xma::ContextFields::SetOutputBufferValid(context, false));
+  CHECK(ReadWord(context, 4) == 0x7FFFFFFFu);
+  CHECK(!*hulk::xma::ContextFields::IsOutputBufferValid(context));
+
+  WriteWord(context, 36, 0xABCDE015u);
+  CHECK(hulk::xma::ContextFields::WriteOutputBufferReadOffset(context, 0x0Bu));
+  CHECK(ReadWord(context, 36) == 0xABCDE00Bu);
+  CHECK(*hulk::xma::ContextFields::ReadOutputBufferReadOffset(context) == 0x0Bu);
+  const auto before = context;
+  CHECK(!hulk::xma::ContextFields::WriteOutputBufferReadOffset(context, 0x20u));
+  CHECK(context == before);
+}
+
 void TestXmaFieldReadersRejectShortContexts() {
   std::array<std::byte, 64> context{};
   const auto short_view = std::span<const std::byte>(context).first(63);
+  CHECK(!hulk::xma::ContextFields::IsInputBuffer0Valid(short_view).has_value());
   CHECK(!hulk::xma::ContextFields::IsInputBuffer1Valid(short_view).has_value());
   CHECK(!hulk::xma::ContextFields::ReadOutputBufferWriteOffset(short_view).has_value());
   CHECK(!hulk::xma::ContextFields::ReadOutputBufferReadOffset(short_view).has_value());
   CHECK(!hulk::xma::ContextFields::IsOutputBufferValid(short_view).has_value());
+  CHECK(!hulk::xma::ContextFields::SetInputBuffer0Valid(
+      std::span<std::byte>(context).first(63), true));
+  CHECK(!hulk::xma::ContextFields::WriteOutputBufferReadOffset(
+      std::span<std::byte>(context).first(63), 0u));
+  CHECK(!hulk::xma::ContextFields::SetOutputBufferValid(
+      std::span<std::byte>(context).first(63), true));
   CHECK(!hulk::xma::ContextFields::SetInputBuffer1Valid(
       std::span<std::byte>(context).first(63)));
 }
@@ -404,6 +447,8 @@ int main() {
   TestBoundaryValues();
   TestRejectsShortContextAndOverflowWithoutMutation();
   TestXmaResourceCursorAndOutputStateFields();
+  TestInputBuffer0ValidTransitionsPreserveAdjacentFields();
+  TestOutputValidAndReadCursorTransitionsPreserveAdjacentFields();
   TestXma2PacketHeaderFieldsAndFirstFrameOffset();
   TestPacketSkipAdvancesAndClearsConsumedHeaderByte();
   TestPacketSkipRejectsOverflowWithoutClearingHeader();

@@ -51,6 +51,7 @@ class ContextFields final {
   static constexpr std::size_t kXma2PacketHeaderBytes = 4;
   static constexpr std::uint32_t kXma2PacketHeaderBits = 32;
   static constexpr std::uint32_t kXma2FirstFrameOffsetMask = 0x7FFFu;
+  static constexpr std::uint32_t kInputBuffer0ValidMask = 1u << 20u;
   static constexpr std::uint32_t kInputBuffer1ValidMask = 1u << 21u;
   static constexpr std::uint32_t kOutputBufferValidMask = 1u << 31u;
   static constexpr std::uint32_t kOutputBufferWriteOffsetMask = 0x1Fu << 27u;
@@ -346,6 +347,15 @@ class ContextFields final {
     return XmaDecodePosition{*bit_offset, subframe};
   }
 
+  [[nodiscard]] static std::optional<bool> IsInputBuffer0Valid(
+      std::span<const std::byte> context) noexcept {
+    if (context.size() < kContextBytes) {
+      return std::nullopt;
+    }
+    return (ReadBigEndianWord(context, kInputAndOutputStateWordByteOffset) &
+            kInputBuffer0ValidMask) != 0u;
+  }
+
   [[nodiscard]] static std::optional<bool> IsInputBuffer1Valid(
       std::span<const std::byte> context) noexcept {
     if (context.size() < kContextBytes) {
@@ -353,6 +363,22 @@ class ContextFields final {
     }
     return (ReadBigEndianWord(context, kInputAndOutputStateWordByteOffset) &
             kInputBuffer1ValidMask) != 0u;
+  }
+
+  // Set or clear only input-buffer-0 validity, preserving all other DWORD 0
+  // fields, including input-buffer-1 validity and output write state.
+  [[nodiscard]] static bool SetInputBuffer0Valid(
+      std::span<std::byte> context, bool valid) noexcept {
+    if (context.size() < kContextBytes) {
+      return false;
+    }
+    const std::uint32_t old_word =
+        ReadBigEndianWord(context, kInputAndOutputStateWordByteOffset);
+    const std::uint32_t new_word = valid
+        ? (old_word | kInputBuffer0ValidMask)
+        : (old_word & ~kInputBuffer0ValidMask);
+    WriteBigEndianWord(context, kInputAndOutputStateWordByteOffset, new_word);
+    return true;
   }
 
   // This mirrors the XMASetInputBuffer1Valid import: set only the valid bit;
@@ -387,6 +413,20 @@ class ContextFields final {
            kOutputBufferReadOffsetMask;
   }
 
+  [[nodiscard]] static bool WriteOutputBufferReadOffset(
+      std::span<std::byte> context, std::uint32_t offset) noexcept {
+    if (context.size() < kContextBytes ||
+        offset > kOutputBufferReadOffsetMask) {
+      return false;
+    }
+    const std::uint32_t old_word =
+        ReadBigEndianWord(context, kOutputBufferReadOffsetByteOffset);
+    const std::uint32_t new_word =
+        (old_word & ~kOutputBufferReadOffsetMask) | offset;
+    WriteBigEndianWord(context, kOutputBufferReadOffsetByteOffset, new_word);
+    return true;
+  }
+
   [[nodiscard]] static std::optional<bool> IsOutputBufferValid(
       std::span<const std::byte> context) noexcept {
     if (context.size() < kContextBytes) {
@@ -394,6 +434,21 @@ class ContextFields final {
     }
     return (ReadBigEndianWord(context, kOutputStateWordByteOffset) &
             kOutputBufferValidMask) != 0u;
+  }
+
+  // Set or clear only the output-valid flag in DWORD 1.
+  [[nodiscard]] static bool SetOutputBufferValid(
+      std::span<std::byte> context, bool valid) noexcept {
+    if (context.size() < kContextBytes) {
+      return false;
+    }
+    const std::uint32_t old_word =
+        ReadBigEndianWord(context, kOutputStateWordByteOffset);
+    const std::uint32_t new_word = valid
+        ? (old_word | kOutputBufferValidMask)
+        : (old_word & ~kOutputBufferValidMask);
+    WriteBigEndianWord(context, kOutputStateWordByteOffset, new_word);
+    return true;
   }
 
   // Preserve the six high status/error bits exactly. Reject out-of-range
