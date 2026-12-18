@@ -80,8 +80,7 @@ class OriginalXmaPacketStream final {
         });
     if (owner == streams_.end() ||
         packets_seen_ >
-            std::numeric_limits<std::uint64_t>::max() - 1u - *skip ||
-        completed.size() > completed.max_size() - kMaxFramesPerPacket) {
+            std::numeric_limits<std::uint64_t>::max() - 1u - *skip) {
       return false;
     }
 

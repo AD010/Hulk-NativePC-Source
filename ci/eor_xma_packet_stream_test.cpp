@@ -131,7 +131,7 @@ void TestRejectedPacketDoesNotCommitPartialFramesOrSchedulerState() {
   // ownership before returning false for the 65th.
   auto malformed = Packet(1);
   for (std::uint32_t bit = 32u; bit + 16u <= kPacketBits; bit += 16u) {
-    PutBits(malformed, bit, 16u, 16u, 15u);
+    PutBits(malformed, bit, 16u, 15u);
     PutBit(malformed, bit + 15u, 1u);
   }
 
