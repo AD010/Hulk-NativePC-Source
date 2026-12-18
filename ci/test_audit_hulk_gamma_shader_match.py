@@ -41,6 +41,10 @@ def make_container(code_words: tuple[int, ...], *, pixel: bool = True, field_c: 
 
 
 class GammaShaderCrosswalkTests(unittest.TestCase):
+    def test_xxh3_standard_known_answer_vectors(self):
+        self.assertEqual(xxhash.xxh3_64_intdigest(b""), 0x2D06800538D394C2)
+        self.assertEqual(xxhash.xxh3_64_intdigest(b"abc"), 0x78AF5F94892F3950)
+
     def _make_private_manifest(self, root: Path, containers: list[tuple[bytes, str, int]]) -> Path:
         shader_dir = root / "Xenos"
         shader_dir.mkdir()
@@ -93,7 +97,7 @@ class GammaShaderCrosswalkTests(unittest.TestCase):
         self.assertEqual(result["unique_matching_microcode"], 1)
         self.assertEqual(result["matches"][0]["stage"], "PS")
         self.assertEqual(result["matches"][0]["relative_offset"], 0x120)
-        self.assertEqual(result["matches"][0]["xxh3_64_host_dwords"], f"0x{target:016X}")
+        self.assertEqual(result["matches"][0]["xxh3_64_guest_be_microcode"], f"0x{target:016X}")
         self.assertEqual(result["runtime_patch_admission"], "not_authorized_by_this_offline_match")
 
     def test_different_virtual_metadata_does_not_change_ucode_hash(self):
