@@ -341,26 +341,26 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("dispatch::Load(CodeDll(image))", source)
         self.assertEqual(patch_game_code(source), source)
 
-    def test_static_game_discovery_uses_embedded_xex_and_persistent_data_root_picker(self):
+    def test_static_game_discovery_uses_embedded_xex_and_authenticated_asset_locator(self):
         source = patch_game_files(GAME_FILES)
         static_path = source.split("#else", 1)[0]
-        self.assertIn("USA guest image is embedded in this executable", static_path)
+        self.assertIn("USA guest image is embedded in incredible_hulk.exe", static_path)
         self.assertIn("incredible_hulk.exe", static_path)
         self.assertNotIn("HulkXexNative.exe", static_path)
-        self.assertIn('fs::path assets = FindFolder("assets");', static_path)
+        self.assertIn('#include "assets_locator.h"', source)
+        self.assertIn('hulk::assets::LocateOrSelectGameData(', static_path)
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', static_path)
-        self.assertIn("SHBrowseForFolderW(&browse)", static_path)
-        self.assertIn("SHGetPathFromIDListW(item, selected)", static_path)
-        self.assertIn('rex::cvar::SetFlagByName("game_data_root", encoded)', static_path)
-        self.assertIn("Save();", static_path)
-        self.assertIn("game = {assets, {}, {}, nullptr};", static_path)
-        self.assertNotIn("MessageBoxW(nullptr", static_path)
+        self.assertIn('app::ExeDir() / kGame.settings', static_path)
+        self.assertIn("AssetDiscoveryServices{", static_path)
+        self.assertIn("game = {*game_root, {}, {}, nullptr};", static_path)
+        self.assertNotIn("SHBrowseForFolderW", static_path)
         self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
         self.assertIn("ReadHostFile(assets / IMAGE_XEX", source.split("#else", 1)[1])
+        self.assertIn("}  // namespace app", source)
         self.assertEqual(patch_game_files(source), source)
         crlf = patch_game_files(GAME_FILES.replace("\n", "\r\n"))
         self.assertNotIn("\r", crlf)
-        self.assertIn("SHBrowseForFolderW(&browse)", crlf)
+        self.assertIn("LocateOrSelectGameData(", crlf)
         self.assertEqual(patch_game_files(crlf), crlf)
 
     def test_native_settings_cannot_select_an_sdk_renderer(self):
@@ -446,6 +446,10 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("HulkXexNative", source)
         self.assertNotIn("OUTPUT_NAME incredible_hulk", source)
         self.assertNotIn("add_executable(incredible_hulk", source)
+        native_port_cmake = (PROJECT_ROOT.parent / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("src/assets_locator.cpp", native_port_cmake)
+        self.assertIn("hulk_eor_native_resources hulk_native_core", native_port_cmake)
+        self.assertIn("target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)", source)
 
     def test_rejects_unrecognised_upstream_anchors(self):
         for function, invalid in (
@@ -513,8 +517,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
             self.assertIn("bool LoadBuiltin();", patched[root / "runtime/cpu/dispatch.h"])
             self.assertIn("dispatch::LoadBuiltin()", patched[root / "runtime/app/game_code.cpp"])
             self.assertNotIn("Sha1(game.xex)", patched[root / "runtime/app/game_code.cpp"].split("#else", 1)[0])
-            self.assertIn("USA guest image is embedded in this executable", patched[root / "runtime/app/game_files.cpp"])
-            self.assertIn("SHBrowseForFolderW(&browse)", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn("LocateOrSelectGameData(", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn('#include "assets_locator.h"', patched[root / "runtime/app/game_files.cpp"])
             self.assertIn('rex::cvar::Query<std::string>("game_data_root")',
                           patched[root / "runtime/app/game_files.cpp"])
             self.assertIn("s.renderer = Renderer::Vulkan;", patched[root / "runtime/app/settings.cpp"])
