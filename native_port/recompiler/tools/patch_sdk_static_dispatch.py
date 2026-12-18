@@ -292,16 +292,19 @@ def patch_dispatch(source: str) -> str:
 def patch_boot(source: str) -> str:
     if BOOT_IMAGE_ALREADY in source:
         required = (
+            '#include "xex/package.h"\n#ifdef HULK_XEX_STATIC_BUILTIN\n#include "hulk_builtin_guest_image.h"\n#endif',
+            '#ifdef HULK_XEX_STATIC_BUILTIN\n    if (!update.empty()) {',
+            'boot: static USA image does not accept a runtime XEXP update',
+            "hulk::xexrecomp::LoadBuiltinGuestImage(g_image, err)",
+            '#else\n    if (!g_image.Load(xex, err)) {',
+            '#endif\n    const xex::Image& img = g_image;',
+            "const uint64_t image_end = uint64_t(img.base) + img.memory.size();",
             "img.memory.empty()",
             "image_end > 0xFFFFFFFFull",
             "dispatch::ImageBase()",
             "dispatch::ImageEnd()",
             "uint32_t(image_end) != dispatch::ImageEnd()",
-            "#ifdef HULK_XEX_STATIC_BUILTIN",
-            "#include <shlobj.h>",
-            "#include <rex/cvar.h>",
-            "hulk::xexrecomp::LoadBuiltinGuestImage(g_image, err)",
-            '#include "hulk_builtin_guest_image.h"',
+            "boot: %s image range",
         )
         if all(token in source for token in required):
             return source
