@@ -47,7 +47,7 @@ The USA packet scheduler also advances the per-stream packet index by \`PacketSk
 2. Read a 15-bit MSB-first frame-length field at any bit alignment.
 3. Preserve \`0x7FFF\` as the invalid-final-frame marker; callers reject it when an ordinary preceding-frame length is required.
 4. Locate a frame by following the selected stream's packet-skip chain and accumulating frames across packets.
-5. Read frame-length bits across a 2048-byte packet boundary by viewing the remaining contiguous block bytes.
+5. Read an MSB-first 15-bit field at arbitrary bit alignment from a caller-supplied logical byte span. The frame indexer itself refuses to read through the next physically adjacent packet because that packet may belong to another interleaved stream.
 6. Find the final seekable frame when the final packet for a stream is empty (\`FrameCount == 0\`).
 7. Map a decoded sample to an XMA block using a big-endian cumulative seek table; exact cumulative boundaries select the next block.
 8. Map the sample to a 512-sample frame and one of its 128-sample subframes.
@@ -59,9 +59,10 @@ The canonical format example \`0x30107902\` is checked as 12 frames, first-frame
 The standalone test validates:
 
 - packet header field extraction and truncated-header rejection;
-- an independent reference extraction of every 15-bit field alignment in a deterministic 128-byte buffer;
+- an independent reference extraction of every 15-bit field alignment in a deterministic buffer;
 - multi-stream packet skipping and sample-to-frame/subframe conversion;
-- frame-length reads crossing a 2048-byte packet boundary;
+- frame-position lookup across stream-linked packet transitions;
+- rejection of frame advancement that would cross the current physical packet boundary;
 - final-frame search with a trailing empty packet;
 - rejection of a terminal packet with invalid metadata;
 - big-endian cumulative seek-table boundaries and non-monotonic-table rejection.
@@ -118,6 +119,10 @@ The Xenia submodule points at \`has207/FFmpeg\` commit \`d980192e175e6ff95bcd287
 This is the strongest decoder lead found so far. It is **not** a production dependency in this branch. Before adopting it, the Hulk source bytes must prove that the recovered frame boundaries, padding and stream layout agree, then the exact FFmpeg fork/commit, build options, license notices and output PCM must be reviewed. Ordinary FFmpeg \`AV_CODEC_ID_XMA2\` and the custom \`AV_CODEC_ID_XMAFRAMES\` input contracts are not interchangeable.
 
 The 320-context array, XMA MMIO registers, guest 64-byte context layout, physical-address translation, kernel entrypoints, guest worker thread and context locks in Xenia are specifically excluded. The NativePC implementation should ultimately keep only a file/resource-level stream reader, a bounded native decoder producer and the existing XAudio2 consumer.
+
+## Explicit parser limitation
+
+The current frame-position indexer deliberately handles only frames whose preceding frame length and start position remain within the same 2 KB physical packet. XMA can split frame headers and frame bodies across packet boundaries; in an interleaved stream, the continuation is in the next packet selected by that stream's skip chain, not necessarily the next physical packet in the file. The indexer now returns `nullopt` instead of reading bytes from an unrelated stream. A correct split-frame assembler must concatenate the current packet's payload with the next packet in the same stream (excluding both four-byte packet headers), carry the bit offset through that logical stream, and return a physical packet-plus-bit position. That work remains open and is required before parsing all Hulk XMA streams.
 
 ## Required next evidence before production integration
 
