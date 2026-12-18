@@ -203,8 +203,10 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
             self.assertIn("AuditUsIndex(candidate,services);", candidate)
             self.assertLess(candidate.index("AuditUsIndex(candidate,services);"),
                             candidate.index("return candidate;"))
-        guard = source.split("bool ContainsUsaIndex(", 1)[1].split("\n}", 1)[0]
-        self.assertIn("MatchesSha256(index, kPinnedUsaIndexSha256)", guard)
+        verifier = source.split("bool VerifyPinnedUsaIndex(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("MatchesSha256(index, kPinnedUsaIndexSha256)", verifier)
+        contains = source.split("bool ContainsUsaIndex(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("layout::ContainsPinnedUsaIndex(folder,VerifyPinnedUsaIndex)", contains)
         self.assertIn("const auto acceptable=", source)
         self.assertIn("services.validate_data_root(folder)", source)
         self.assertIn("SelectUsaIndex(services.validate_data_root)", source)
