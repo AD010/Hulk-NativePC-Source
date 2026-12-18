@@ -373,7 +373,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
     def test_cmake_does_not_fetch_compile_or_link_imgui(self):
         source = patch_cmake(XEX_CMAKE)
         self.assertNotIn("imgui", source.lower())
-        self.assertIn("set(XEX_IMGUI_SOURCES)", source)
+        self.assertNotIn("XEX_IMGUI_SOURCES", source)
         self.assertIn("add_executable(${target} WIN32", source)
         self.assertEqual(patch_cmake(source), source)
 
@@ -400,7 +400,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn('runtime/gpu/xenos_format.cpp', source)
         self.assertNotIn('/runtime/gpu/(d3d11|d3d12|backend_common|renderer|compiler)', source)
         self.assertNotIn("imgui", source.lower())
-        self.assertIn("set(XEX_IMGUI_SOURCES)", source)
+        self.assertNotIn("XEX_IMGUI_SOURCES", source)
         self.assertIn(
             'set_source_files_properties(${GEN_SOURCES} PROPERTIES\n        INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"',
             source,
@@ -467,8 +467,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("s.renderer = Renderer::Vulkan;", after[paths[5]])
         self.assertNotIn("imgui", after[paths[6]].lower())
         self.assertIn("dispatch::ImageEnd()", after[paths[7]])
-        self.assertNotIn("add_library(${target}_code SHARED", after[paths[6]])
-        self.assertNotIn("/delayload:${target}.dll", after[paths[7]])
+        self.assertNotIn("add_library(${target}_code SHARED", after[paths[8]])
+        self.assertNotIn("/delayload:${target}.dll", after[paths[8]])
 
     def test_patch_sdk_updates_all_pinned_boundaries_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as td:
