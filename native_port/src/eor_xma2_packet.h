@@ -78,9 +78,11 @@ class Xma2PacketReader final {
     return length == kFinalFrameMarker;
   }
 
-  // First packet for stream N is packet N; subsequent packets are found by
-  // following PacketSkipCount + 1. The 0xFF sentinel advances one physical
-  // packet. This indexer only resolves frame starts whose preceding frame
+  // First packet for stream N is packet N; subsequent packets follow the
+  // target game's recovered PacketSkipCount + 1 operation (including 0xFF,
+  // which advances 256 packet slots). This is intentionally distinct from
+  // Xenia's decoder-internal 0xFF full-packet-skip heuristic. The indexer
+  // only resolves frame starts whose preceding frame
   // headers/bodies end within the same 2 KB packet; split-frame assembly is a
   // separate operation and must use the next packet in this stream, not the
   // next physically adjacent packet in the file.
@@ -101,34 +103,30 @@ class Xma2PacketReader final {
       const auto header = ReadPacketHeader(packet);
       if (!header) return std::nullopt;
 
-      // A full-packet skip is a control marker, not a data packet. Xenia's
-      // decoder advances by one physical packet for this sentinel.
-      if (header->packet_skip_count != 0xFFu) {
-        if (!header->HasMetadata()) return std::nullopt;
-        const std::uint64_t frame_end = frames_before + header->frame_count;
-        if (desired_frame < frame_end) {
-          const std::uint64_t relative_frame =
-              static_cast<std::uint64_t>(desired_frame) - frames_before;
-          std::uint32_t bit_offset = header->FirstFrameBitOffset();
-          if (bit_offset >= kPacketBits) return std::nullopt;
-          for (std::uint64_t i = 0; i < relative_frame; ++i) {
-            // Do not read through the next physical packet: that packet may
-            // belong to another interleaved stream. Split headers require a
-            // stream-aware assembler and are rejected here rather than read
-            // from unrelated packet bytes.
-            if (bit_offset > kPacketBits - 15u) return std::nullopt;
-            const auto length = ReadFrameLengthBits(packet, bit_offset);
-            if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
-                *length > kPacketBits - bit_offset)
-              return std::nullopt;
-            bit_offset += *length;
-          }
-          const std::size_t absolute = packet_index * kPacketBits + bit_offset;
-          if (absolute >= block.size() * 8u) return std::nullopt;
-          return absolute;
+      if (!header->HasMetadata()) return std::nullopt;
+      const std::uint64_t frame_end = frames_before + header->frame_count;
+      if (desired_frame < frame_end) {
+        const std::uint64_t relative_frame =
+            static_cast<std::uint64_t>(desired_frame) - frames_before;
+        std::uint32_t bit_offset = header->FirstFrameBitOffset();
+        if (bit_offset >= kPacketBits) return std::nullopt;
+        for (std::uint64_t i = 0; i < relative_frame; ++i) {
+          // Do not read through the next physical packet: that packet may
+          // belong to another interleaved stream. Split headers require a
+          // stream-aware assembler and are rejected here rather than read
+          // from unrelated packet bytes.
+          if (bit_offset > kPacketBits - 15u) return std::nullopt;
+          const auto length = ReadFrameLengthBits(packet, bit_offset);
+          if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
+              *length > kPacketBits - bit_offset)
+            return std::nullopt;
+          bit_offset += *length;
         }
-        frames_before = frame_end;
+        const std::size_t absolute = packet_index * kPacketBits + bit_offset;
+        if (absolute >= block.size() * 8u) return std::nullopt;
+        return absolute;
       }
+      frames_before = frame_end;
 
       const std::size_t step = NextPacketStep(*header);
       if (step > packet_count - packet_index - 1u) return std::nullopt;
@@ -155,21 +153,19 @@ class Xma2PacketReader final {
       const auto header = ReadPacketHeader(packet);
       if (!header) return std::nullopt;
 
-      if (header->packet_skip_count != 0xFFu) {
-        if (!header->HasMetadata()) return std::nullopt;
-        if (header->frame_count != 0u) {
-          std::uint32_t bit_offset = header->FirstFrameBitOffset();
-          if (bit_offset >= kPacketBits) return std::nullopt;
-          for (std::uint32_t frame = 1u; frame < header->frame_count; ++frame) {
-            if (bit_offset > kPacketBits - 15u) return std::nullopt;
-            const auto length = ReadFrameLengthBits(packet, bit_offset);
-            if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
-                *length > kPacketBits - bit_offset)
-              return std::nullopt;
-            bit_offset += *length;
-          }
-          last_frame = packet_index * kPacketBits + bit_offset;
+      if (!header->HasMetadata()) return std::nullopt;
+      if (header->frame_count != 0u) {
+        std::uint32_t bit_offset = header->FirstFrameBitOffset();
+        if (bit_offset >= kPacketBits) return std::nullopt;
+        for (std::uint32_t frame = 1u; frame < header->frame_count; ++frame) {
+          if (bit_offset > kPacketBits - 15u) return std::nullopt;
+          const auto length = ReadFrameLengthBits(packet, bit_offset);
+          if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
+              *length > kPacketBits - bit_offset)
+            return std::nullopt;
+          bit_offset += *length;
         }
+        last_frame = packet_index * kPacketBits + bit_offset;
       }
 
       const std::size_t step = NextPacketStep(*header);
@@ -219,9 +215,7 @@ class Xma2PacketReader final {
   // sentinel; ordinary values still mean PacketSkipCount + 1.
   static constexpr std::size_t NextPacketStep(
       const Xma2PacketHeader& header) noexcept {
-    return header.packet_skip_count == 0xFFu
-               ? 1u
-               : static_cast<std::size_t>(header.packet_skip_count) + 1u;
+    return static_cast<std::size_t>(header.packet_skip_count) + 1u;
   }
 
   static std::uint32_t ReadBe32(std::span<const std::byte> bytes,
