@@ -341,17 +341,27 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("dispatch::Load(CodeDll(image))", source)
         self.assertEqual(patch_game_code(source), source)
 
-    def test_static_game_discovery_requires_assets_but_not_default_xex(self):
+    def test_static_game_discovery_uses_embedded_xex_and_persistent_data_root_picker(self):
         source = patch_game_files(GAME_FILES)
         static_path = source.split("#else", 1)[0]
         self.assertIn("USA guest image is embedded in this executable", static_path)
         self.assertIn("incredible_hulk.exe", static_path)
         self.assertNotIn("HulkXexNative.exe", static_path)
         self.assertIn('fs::path assets = FindFolder("assets");', static_path)
+        self.assertIn('rex::cvar::Query<std::string>("game_data_root")', static_path)
+        self.assertIn("SHBrowseForFolderW(&browse)", static_path)
+        self.assertIn("SHGetPathFromIDListW(item, selected)", static_path)
+        self.assertIn('rex::cvar::SetFlagByName("game_data_root", encoded)', static_path)
+        self.assertIn("Save();", static_path)
         self.assertIn("game = {assets, {}, {}, nullptr};", static_path)
+        self.assertNotIn("MessageBoxW(nullptr", static_path)
         self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
         self.assertIn("ReadHostFile(assets / IMAGE_XEX", source.split("#else", 1)[1])
         self.assertEqual(patch_game_files(source), source)
+        crlf = patch_game_files(GAME_FILES.replace("\\n", "\\r\\n"))
+        self.assertNotIn("\\r", crlf)
+        self.assertIn("SHBrowseForFolderW(&browse)", crlf)
+        self.assertEqual(patch_game_files(crlf), crlf)
 
     def test_native_settings_cannot_select_an_sdk_renderer(self):
         source = patch_settings(SETTINGS)
@@ -504,6 +514,9 @@ class StaticDispatchPatchTests(unittest.TestCase):
             self.assertIn("dispatch::LoadBuiltin()", patched[root / "runtime/app/game_code.cpp"])
             self.assertNotIn("Sha1(game.xex)", patched[root / "runtime/app/game_code.cpp"].split("#else", 1)[0])
             self.assertIn("USA guest image is embedded in this executable", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn("SHBrowseForFolderW(&browse)", patched[root / "runtime/app/game_files.cpp"])
+            self.assertIn('rex::cvar::Query<std::string>("game_data_root")',
+                          patched[root / "runtime/app/game_files.cpp"])
             self.assertIn("s.renderer = Renderer::Vulkan;", patched[root / "runtime/app/settings.cpp"])
             self.assertNotIn("gpu::Supported(", patched[root / "runtime/app/settings.cpp"])
             self.assertNotIn("imgui", patched[root / "runtime/app/main.cpp"].lower())

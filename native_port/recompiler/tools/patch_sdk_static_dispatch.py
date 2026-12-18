@@ -329,21 +329,25 @@ def patch_boot(source: str) -> str:
                          "kernel/boot.cpp compiled image range")
 
 def patch_game_files(source: str) -> str:
-    marker = "USA guest image is embedded in this executable"
+    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    marker = "Select the extracted original USA game data folder"
     if marker in source:
         required = (
             "#ifdef HULK_XEX_STATIC_BUILTIN",
             'fs::path assets = FindFolder("assets");',
+            'rex::cvar::Query<std::string>("game_data_root")',
+            "SHBrowseForFolderW(&browse)",
+            "SHGetPathFromIDListW(item, selected)",
+            'rex::cvar::SetFlagByName("game_data_root", encoded)',
             "game = {assets, {}, {}, nullptr};",
             "incredible_hulk.exe",
-            "return true;",
         )
         if all(token in source for token in required):
             return source
-        raise ValueError("A partial or conflicting game_files.cpp embedded-image patch already exists")
+        raise ValueError("A partial or conflicting game_files.cpp data-root picker patch already exists")
     signature = "bool FindGame(GameFiles& game) {"
+    end_marker = "\\n}\\n\\n}  // namespace app"
     start = source.find(signature)
-    end_marker = "\n}\n\n}  // namespace app"
     end = source.find(end_marker, start)
     if start < 0 or end < 0 or source.count(signature) != 1:
         raise ValueError("Pinned game_files.cpp FindGame anchor mismatch")
@@ -353,21 +357,67 @@ def patch_game_files(source: str) -> str:
 #ifdef HULK_XEX_STATIC_BUILTIN
     std::error_code ec;
     fs::path assets = FindFolder("assets");
+    // The embedded USA image replaces a loose default.xex, not the game's
+    // actual DATA/ARC/IND resources. Prefer the established portable assets
+    // folder; otherwise honour the persisted NativePC game_data_root.
     if (assets.empty() || !fs::is_directory(assets, ec) || ec) {
-        MessageBoxW(nullptr,
-            L"Extract the original USA game data into the assets folder. "
-            L"The USA guest image is embedded in incredible_hulk.exe; no default.xex is required.",
-            kGame.short_title, MB_ICONERROR);
-        return false;
+        ec.clear();
+        const std::string configured_root =
+            rex::cvar::Query<std::string>("game_data_root");
+        if (!configured_root.empty()) {
+            assets = fs::u8path(configured_root);
+            if (!fs::is_directory(assets, ec) || ec) assets.clear();
+        }
+    }
+    // First launch: ask for the extracted USA game-data root instead of
+    // showing the misleading fatal "missing default.xex" message. The XEX
+    // itself is already authenticated and embedded in this executable.
+    if (assets.empty()) {
+        BROWSEINFOW browse{};
+        browse.lpszTitle =
+            L"Select the extracted original USA game-data folder "
+            L"(the root containing the game's DATA/ARC/IND resources).";
+        browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        PIDLIST_ABSOLUTE item = SHBrowseForFolderW(&browse);
+        if (!item) {
+            LOGW("Game: original USA game-data folder selection cancelled");
+            return false;
+        }
+        wchar_t selected[MAX_PATH]{};
+        const bool selected_ok = SHGetPathFromIDListW(item, selected) != FALSE;
+        CoTaskMemFree(item);
+        if (!selected_ok) {
+            LOGE("Game: Windows could not resolve the selected game-data folder");
+            return false;
+        }
+        assets = fs::path(selected);
+        ec.clear();
+        if (!fs::is_directory(assets, ec) || ec) {
+            LOGE("Game: selected USA game-data path is not a directory");
+            return false;
+        }
+        const auto utf8_path = assets.u8string();
+        const std::string encoded(
+            reinterpret_cast<const char*>(utf8_path.data()), utf8_path.size());
+        if (!rex::cvar::SetFlagByName("game_data_root", encoded)) {
+            LOGE("Game: unable to persist the selected USA game-data folder");
+            return false;
+        }
+        Save();
+        LOGR("Game: saved USA game-data root to incredible_hulk.toml");
     }
     game = {assets, {}, {}, nullptr};
-    LOGR("Game: USA guest image is embedded in this executable; assets from %s",
+    LOGR("Game: USA guest image is embedded in incredible_hulk.exe; game data from %s",
          assets.string().c_str());
     return true;
 #else
 """ + body + """
 #endif
 }"""
+    source = _replace_once(
+        source, '#include "app/app.h"\\n',
+        '#include <shlobj.h>\\n#include <rex/cvar.h>\\n#include "app/app.h"\\n',
+        "app/game_files.cpp NativePC game-data folder dependencies")
     return source[:start] + static + source[end + 2:]
 
 def patch_ppc_ops(source: str) -> str:
