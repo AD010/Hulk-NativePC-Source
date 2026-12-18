@@ -79,8 +79,11 @@ class Xma2PacketReader final {
   }
 
   // First packet for stream N is packet N; subsequent packets are found by
-  // adding PacketSkipCount + 1. Frame-length fields are MSB-first and may
-  // cross a 2048-byte boundary, so the reader sees the remaining block bytes.
+  // following PacketSkipCount + 1. The 0xFF sentinel advances one physical
+  // packet. This indexer only resolves frame starts whose preceding frame
+  // headers/bodies end within the same 2 KB packet; split-frame assembly is a
+  // separate operation and must use the next packet in this stream, not the
+  // next physically adjacent packet in the file.
   [[nodiscard]] static std::optional<std::size_t> FindFrameBitPosition(
       std::span<const std::byte> block, std::uint32_t stream_index,
       std::uint32_t desired_frame) noexcept {
@@ -93,32 +96,42 @@ class Xma2PacketReader final {
 
     std::uint64_t frames_before = 0;
     for (;;) {
-      if (packet_index >= packet_count) return std::nullopt;
       const std::size_t packet_offset = packet_index * kPacketBytes;
       const auto packet = block.subspan(packet_offset, kPacketBytes);
       const auto header = ReadPacketHeader(packet);
-      if (!header || !header->HasMetadata()) return std::nullopt;
-      const std::uint64_t frame_end = frames_before + header->frame_count;
-      if (desired_frame < frame_end) {
-        if (desired_frame < frames_before) return std::nullopt;
-        std::uint32_t bit_offset = header->FirstFrameBitOffset();
-        if (bit_offset > kPacketBits) return std::nullopt;
-        const auto preceding = static_cast<std::uint32_t>(
-            static_cast<std::uint64_t>(desired_frame) - frames_before);
-        for (std::uint32_t i = 0; i < preceding; ++i) {
-          const auto length = ReadFrameLengthBits(block.subspan(packet_offset), bit_offset);
-          if (!length || IsFinalFrameMarker(*length) || *length == 0u)
-            return std::nullopt;
-          bit_offset += *length;
+      if (!header) return std::nullopt;
+
+      // A full-packet skip is a control marker, not a data packet. Xenia's
+      // decoder advances by one physical packet for this sentinel.
+      if (header->packet_skip_count != 0xFFu) {
+        if (!header->HasMetadata()) return std::nullopt;
+        const std::uint64_t frame_end = frames_before + header->frame_count;
+        if (desired_frame < frame_end) {
+          const std::uint64_t relative_frame =
+              static_cast<std::uint64_t>(desired_frame) - frames_before;
+          std::uint32_t bit_offset = header->FirstFrameBitOffset();
+          if (bit_offset >= kPacketBits) return std::nullopt;
+          for (std::uint64_t i = 0; i < relative_frame; ++i) {
+            // Do not read through the next physical packet: that packet may
+            // belong to another interleaved stream. Split headers require a
+            // stream-aware assembler and are rejected here rather than read
+            // from unrelated packet bytes.
+            if (bit_offset > kPacketBits - 15u) return std::nullopt;
+            const auto length = ReadFrameLengthBits(packet, bit_offset);
+            if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
+                *length > kPacketBits - bit_offset)
+              return std::nullopt;
+            bit_offset += *length;
+          }
+          const std::size_t absolute = packet_index * kPacketBits + bit_offset;
+          if (absolute >= block.size() * 8u) return std::nullopt;
+          return absolute;
         }
-        const std::size_t absolute = packet_index * kPacketBits + bit_offset;
-        if (absolute >= block.size() * 8u) return std::nullopt;
-        return absolute;
+        frames_before = frame_end;
       }
-      frames_before = frame_end;
+
       const std::size_t step = NextPacketStep(*header);
-      if (packet_index > std::numeric_limits<std::size_t>::max() - step)
-        return std::nullopt;
+      if (step > packet_count - packet_index - 1u) return std::nullopt;
       packet_index += step;
     }
   }
@@ -131,38 +144,39 @@ class Xma2PacketReader final {
     const std::size_t packet_count = block.size() / kPacketBytes;
     std::size_t packet_index = stream_index;
     if (packet_index >= packet_count) return std::nullopt;
-    std::size_t last_step = 0;
+
+    // Keep the last actual frame position encountered in this stream. A
+    // trailing empty/full-skip packet does not encode the reverse distance to
+    // the previous stream packet; its own skip field points forward.
+    std::optional<std::size_t> last_frame;
     for (;;) {
       const std::size_t packet_offset = packet_index * kPacketBytes;
-      const auto header = ReadPacketHeader(block.subspan(packet_offset, kPacketBytes));
-      if (!header || !header->HasMetadata()) return std::nullopt;
-      last_step = NextPacketStep(*header);
-      if (last_step > packet_count - packet_index - 1u) break;
-      packet_index += last_step;
+      const auto packet = block.subspan(packet_offset, kPacketBytes);
+      const auto header = ReadPacketHeader(packet);
+      if (!header) return std::nullopt;
+
+      if (header->packet_skip_count != 0xFFu) {
+        if (!header->HasMetadata()) return std::nullopt;
+        if (header->frame_count != 0u) {
+          std::uint32_t bit_offset = header->FirstFrameBitOffset();
+          if (bit_offset >= kPacketBits) return std::nullopt;
+          for (std::uint32_t frame = 1u; frame < header->frame_count; ++frame) {
+            if (bit_offset > kPacketBits - 15u) return std::nullopt;
+            const auto length = ReadFrameLengthBits(packet, bit_offset);
+            if (!length || IsFinalFrameMarker(*length) || *length == 0u ||
+                *length > kPacketBits - bit_offset)
+              return std::nullopt;
+            bit_offset += *length;
+          }
+          last_frame = packet_index * kPacketBits + bit_offset;
+        }
+      }
+
+      const std::size_t step = NextPacketStep(*header);
+      if (step > packet_count - packet_index - 1u) break;
+      packet_index += step;
     }
-    std::size_t packet_offset = packet_index * kPacketBytes;
-    auto header = ReadPacketHeader(block.subspan(packet_offset, kPacketBytes));
-    if (!header || !header->HasMetadata()) return std::nullopt;
-    if (header->frame_count == 0u) {
-      if (last_step > packet_index || packet_index - last_step < stream_index)
-        return std::nullopt;
-      packet_index -= last_step;
-      packet_offset = packet_index * kPacketBytes;
-      header = ReadPacketHeader(block.subspan(packet_offset, kPacketBytes));
-      if (!header || !header->HasMetadata() || header->frame_count == 0u)
-        return std::nullopt;
-    }
-    std::uint32_t bit_offset = header->FirstFrameBitOffset();
-    if (bit_offset >= kPacketBits) return std::nullopt;
-    for (std::uint32_t frame = 1u; frame < header->frame_count; ++frame) {
-      const auto length = ReadFrameLengthBits(block.subspan(packet_offset), bit_offset);
-      if (!length || IsFinalFrameMarker(*length) || *length == 0u)
-        return std::nullopt;
-      bit_offset += *length;
-    }
-    const std::size_t absolute = packet_index * kPacketBits + bit_offset;
-    if (absolute >= block.size() * 8u) return std::nullopt;
-    return absolute;
+    return last_frame;
   }
 
   // Seek-table entries are BE cumulative decoded sample totals; exact equality
