@@ -128,6 +128,14 @@ Every executable and plugin gets its own architecture-tagged dependency manifest
 
 Those x64 DLLs are not to be deleted by appearance or filename. DXC is tied to the current shader pipeline; FFmpeg is tied to the XMA/audio routes; VC runtime files close the built executable's import graph. Each can be reduced only after a measured replacement (for example, precompiled internal shaders or a different supported audio decoder), a clean rebuild, static **and dynamic** dependency audit, and the full relevant regression set. Conversely, any library with no reachable import/load path and no required runtime feature should be removed from the allowlist and tested absent. Never copy x86 ASI dependencies into NativePC or x64 DLLs into the Classic process.
 
+
+
+### Current dependency-audit evidence boundary
+
+The current `ci/audit_hulk_runtime_imports.py` is a PE import/dependent-DLL audit based on `dumpbin /dependents`. It catches normal and delay-load import names, but it does **not** independently discover arbitrary runtime `LoadLibraryEx` calls or prove that every packaged dynamic module is reachable. The next dependency-audit revision must add a source-derived dynamic-load inventory and verify transitive PE imports for each dynamically loaded module before any DLL is removed.
+
+Source inspection confirms that `native_port/src/eor_fsb3_xma.cpp::Api::Load` constructs and loads `avcodec-<major>.dll` and `avutil-<major>.dll` with `LoadLibraryExW`, then resolves the required API through `GetProcAddress`. The package builder currently requires exactly one `avcodec-*.dll`, one `avutil-*.dll` and one `swresample-*.dll`. The directly observed loader above proves the first two dynamic edges; the `swresample` edge still needs to be located in the dependency/import closure. Do not remove it on the basis that this one source file does not load it directly. Likewise, keep `dxcompiler.dll` and `dxil.dll` until the Diligent shader path has a measured no-DXC replacement and a clean regression/audit result.
+
 ## 6. What the saved work already supplies — and what it does not
 
 Reuse these checkpoints and their exact source identities. Do not repeat the extraction or re-count a historical matching pass.
