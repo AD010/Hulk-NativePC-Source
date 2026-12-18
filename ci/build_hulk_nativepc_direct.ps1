@@ -155,6 +155,7 @@ try {
     # CTest registration block, so keep this gate explicit here.
     Invoke-Checked 'python' @('ci/test_hulk_game_data_root_layout.py')
     Invoke-Checked 'python' @('ci/test_hulk_xma2_context.py')
+    Invoke-Checked 'python' @('ci/test_hulk_xma_packet_stream.py')
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')

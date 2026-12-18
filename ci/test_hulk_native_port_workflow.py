@@ -527,6 +527,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             "ci/test_report_hulk_compiler_failure.py",
             "ci/test_hulk_native_port_workflow.py",
             "ci/test_hulk_xma2_context.py",
+            "ci/test_hulk_xma_packet_stream.py",
         ):
             self.assertIn(f"'{required_gate_test}'", push)
         # Broad diagnostic suites stay excluded from the full Windows build.

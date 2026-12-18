@@ -24,6 +24,7 @@ on:
       # NativePC architecture and source-recovered subsystem tests are push gates.
       - 'ci/test_hulk_us_gpu_defaults.py'
       - 'ci/test_hulk_xma2_context.py'
+      - 'ci/test_hulk_xma_packet_stream.py'
       - 'ci/test_hulk_nativepc_layout.py'
       - 'ci/test_hulk_native_port_workflow.py'
       - 'ci/test_hulk_xex_eor_bridge_source_ownership.py'

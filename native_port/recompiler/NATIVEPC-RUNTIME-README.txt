@@ -18,10 +18,11 @@ Only the following non-OS runtime DLL groups are packaged:
 * dxcompiler.dll and dxil.dll: Microsoft's DXC compiler used by the Diligent
   EoR Vulkan shader pipeline. The Vulkan loader and GPU driver are supplied
   by the player's installed graphics driver; vulkan-1.dll is not bundled.
-* avcodec-62.dll, avutil-60.dll and swresample-6.dll: the pinned upstream
-  XEXRecomp LGPL FFmpeg shared build. Its libavcodec WMA Pro/WMA v2 decoder
-  is used by the XDK XMA audio path. Removing this group requires replacing
-  and validating that decoder, not merely deleting files.
+* avcodec-62.dll, avutil-60.dll and swresample-6.dll: the pinned LGPL FFmpeg
+  shared build. The translated XDK compatibility path still uses its WMA Pro/
+  WMA v2 decoder; the independent NativeXAudio2 path now also uses WMA Pro
+  decoding for original FSB3 XMA samples. Removing these DLLs requires
+  replacing and validating both codec paths, not merely deleting the files.
 * The four app-local VC143 runtime DLLs are the exact MSVC runtime group
   required by this Windows build, including msvcp140_atomic_wait.dll for
   the MSVC standard-library atomic-wait implementation.
