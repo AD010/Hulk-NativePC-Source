@@ -21,9 +21,11 @@ on:
       - 'ci/run_hulk_rectlist_gpu_preflight.py'
       - 'ci/stage_hulk_private_eor_pack.py'
       - 'ci/audit_hulk_runtime_imports.py'
-      # Only the two XEX/EoR architecture guards are admitted as Python push gates.
+      # NativePC architecture and source-recovered subsystem tests are push gates.
       - 'ci/test_hulk_us_gpu_defaults.py'
+      - 'ci/test_hulk_xma2_context.py'
       - 'ci/test_hulk_nativepc_layout.py'
+      - 'ci/test_hulk_native_port_workflow.py'
       - 'ci/test_hulk_xex_eor_bridge_source_ownership.py'
       - 'ci/test_hulk_xex_context_bridge.py'
       - 'ci/test_report_hulk_compiler_failure.py'
