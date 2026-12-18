@@ -115,6 +115,20 @@ class GammaShaderCrosswalkTests(unittest.TestCase):
         self.assertEqual(result["unique_matching_microcode"], 1)
         self.assertEqual(result["matching_container_records"], 2)
 
+    def test_same_container_referenced_by_two_effects_preserves_both_records(self):
+        words = (0xABCDEF01, 0x10203040, 0x55667788)
+        code_guest = b"".join(struct.pack(">I", x) for x in words)
+        target = xxhash.xxh3_64_intdigest(code_guest)
+        container = make_container(words)
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = self._make_private_manifest(
+                Path(temp), [(container, "effect-a", 0x10), (container, "effect-b", 0x20)]
+            )
+            result = scan_manifest(manifest, target)
+        self.assertEqual(result["matching_container_records"], 2)
+        self.assertEqual(result["unique_matching_microcode"], 1)
+        self.assertEqual({m["effect"] for m in result["matches"]}, {"effect-a", "effect-b"})
+
     def test_same_hash_with_distinct_microcode_is_rejected_as_ambiguous(self):
         first = make_container((0x11223344, 0xAABBCCDD, 0x01020304), field_c=0)
         second = make_container((0xCAFEBABE, 0x87654321, 0x0BADF00D), field_c=1)
