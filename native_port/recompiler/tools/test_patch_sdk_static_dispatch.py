@@ -358,8 +358,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
         self.assertIn("ReadHostFile(assets / IMAGE_XEX", source.split("#else", 1)[1])
         self.assertEqual(patch_game_files(source), source)
-        crlf = patch_game_files(GAME_FILES.replace("\\n", "\\r\\n"))
-        self.assertNotIn("\\r", crlf)
+        crlf = patch_game_files(GAME_FILES.replace("\n", "\r\n"))
+        self.assertNotIn("\r", crlf)
         self.assertIn("SHBrowseForFolderW(&browse)", crlf)
         self.assertEqual(patch_game_files(crlf), crlf)
 

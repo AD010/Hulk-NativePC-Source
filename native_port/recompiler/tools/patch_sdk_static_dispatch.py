@@ -329,7 +329,7 @@ def patch_boot(source: str) -> str:
                          "kernel/boot.cpp compiled image range")
 
 def patch_game_files(source: str) -> str:
-    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     marker = "Select the extracted original USA game data folder"
     if marker in source:
         required = (
@@ -346,7 +346,7 @@ def patch_game_files(source: str) -> str:
             return source
         raise ValueError("A partial or conflicting game_files.cpp data-root picker patch already exists")
     signature = "bool FindGame(GameFiles& game) {"
-    end_marker = "\\n}\\n\\n}  // namespace app"
+    end_marker = "\n}\n\n}  // namespace app"
     start = source.find(signature)
     end = source.find(end_marker, start)
     if start < 0 or end < 0 or source.count(signature) != 1:
@@ -415,8 +415,8 @@ def patch_game_files(source: str) -> str:
 #endif
 }"""
     source = _replace_once(
-        source, '#include "app/app.h"\\n',
-        '#include <shlobj.h>\\n#include <rex/cvar.h>\\n#include "app/app.h"\\n',
+        source, '#include "app/app.h"\n',
+        '#include <shlobj.h>\n#include <rex/cvar.h>\n#include "app/app.h"\n',
         "app/game_files.cpp NativePC game-data folder dependencies")
     return source[:start] + static + source[end + 2:]
 
