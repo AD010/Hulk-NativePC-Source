@@ -11,6 +11,27 @@ It does NOT contain the original Xbox DATA/ARC/IND game-data tree,
 default.xex, XEX/XBE loaders, ISO/XISO images, Xenia, Xenos GPU plug-ins,
 generated C++ sources, compiler tools, or the private build workspace.
 
+WINDOWS RUNTIME DEPENDENCY INVENTORY
+------------------------------------
+Only the following non-OS runtime DLL groups are packaged:
+
+* dxcompiler.dll and dxil.dll: Microsoft's DXC compiler used by the Diligent
+  EoR Vulkan shader pipeline. The Vulkan loader and GPU driver are supplied
+  by the player's installed graphics driver; vulkan-1.dll is not bundled.
+* avcodec-62.dll, avutil-60.dll and swresample-6.dll: the pinned upstream
+  XEXRecomp LGPL FFmpeg shared build. Its libavcodec WMA Pro/WMA v2 decoder
+  is used by the XDK XMA audio path. Removing this group requires replacing
+  and validating that decoder, not merely deleting files.
+* The four app-local VC143 runtime DLLs are the exact MSVC runtime group
+  required by this Windows build, including msvcp140_atomic_wait.dll for
+  the MSVC standard-library atomic-wait implementation.
+
+Windows inbox imports (for example bcryptprimitives.dll, d2d1.dll,
+dnsapi.dll, dwrite.dll, iphlpapi.dll, msimg32.dll and usp10.dll) are never
+copied into the ZIP. The strict PE audit classifies them as Windows system
+libraries. SDL3 is linked statically in this target, so no SDL3.dll is shipped.
+The system Vulkan loader/driver and Windows XAudio2 APIs are also not bundled.
+
 BUILD-TIME INPUT BOUNDARY
 -------------------------
 The integrated guest recompiler still consumes the authenticated USA

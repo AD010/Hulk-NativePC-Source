@@ -26,7 +26,7 @@ SYSTEM_DLLS = frozenset({
     "ntdll.dll", "ole32.dll", "oleaut32.dll", "powrprof.dll",
     "psapi.dll", "rpcrt4.dll", "sechost.dll", "secur32.dll",
     "setupapi.dll", "shell32.dll", "shcore.dll", "shlwapi.dll",
-    "uxtheme.dll", "ucrtbase.dll", "user32.dll", "userenv.dll",
+    "uxtheme.dll", "ucrtbase.dll", "user32.dll", "userenv.dll", "msimg32.dll", "usp10.dll",
     "version.dll", "winhttp.dll", "wininet.dll", "winmm.dll",
     "ws2_32.dll", "xinput1_4.dll", "xaudio2_9.dll", "mfreadwrite.dll", "windowscodecs.dll",
     "avrt.dll", "mmdevapi.dll", "audioses.dll", "hid.dll", "normaliz.dll",

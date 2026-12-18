@@ -198,6 +198,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Actions target regression failed.' }
           python native_port/recompiler/tools/test_package_runtime.py
           if ($LASTEXITCODE -ne 0) { throw 'Retained PPC migration-source package utility regression failed.' }
+          python ci/test_audit_hulk_runtime_imports.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Windows PE import classification regression failed.' }
           python native_port/recompiler/tools/test_patch_sdk_static_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp static executable regression failed.' }
           if ($LASTEXITCODE -ne 0) { throw 'Direct NativePC USA asset recovery regression failed.' }

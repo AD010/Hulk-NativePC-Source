@@ -404,6 +404,7 @@ def patch_game_code(source: str) -> str:
     return source[:start] + new_function + source[end + 2:]
 
 def patch_cmake(source: str) -> str:
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "HULK_XEX_STATIC_BUILTIN" in source:
         required = (
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
@@ -482,14 +483,20 @@ def patch_settings(source: str) -> str:
 
 
 def patch_main(source: str) -> str:
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "ImGui" not in source and "imgui" not in source:
         if "input::NoteKey(msg, wp, lp);" in source and "kGame.message" in source and "kGame.window" in source:
             return source
         raise ValueError("Native Win32 message/input path is incomplete after ImGui removal")
-    for token in (MAIN_IMGUI_INCLUDES_OLD, MAIN_IMGUI_EXTERN_OLD,
-                  MAIN_IMGUI_WNDPROC_OLD, MAIN_IMGUI_INIT_OLD):
-        if source.count(token) != 1:
-            raise ValueError("Pinned app/main.cpp ImGui removal anchor mismatch")
+    anchors = (
+        ("ImGui includes", MAIN_IMGUI_INCLUDES_OLD),
+        ("ImGui WndProc declaration", MAIN_IMGUI_EXTERN_OLD),
+        ("ImGui WndProc dispatch", MAIN_IMGUI_WNDPROC_OLD),
+        ("ImGui context startup", MAIN_IMGUI_INIT_OLD),
+    )
+    mismatches = [name for name, token in anchors if source.count(token) != 1]
+    if mismatches:
+        raise ValueError("Pinned app/main.cpp anchor mismatch: " + ", ".join(mismatches))
     source = _replace_once(source, MAIN_IMGUI_INCLUDES_OLD, "", "app/main.cpp ImGui includes")
     source = _replace_once(source, MAIN_IMGUI_EXTERN_OLD, "", "app/main.cpp ImGui WndProc declaration")
     source = _replace_once(source, MAIN_IMGUI_WNDPROC_OLD, "", "app/main.cpp ImGui WndProc dispatch")

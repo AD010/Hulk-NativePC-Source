@@ -370,6 +370,11 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("input::Init();", source)
         self.assertIn("std::recursive_mutex& UiLock()", source)
         self.assertEqual(patch_main(source), source)
+        crlf = patch_main(MAIN.replace("\n", "\r\n"))
+        self.assertNotIn("\r", crlf)
+        self.assertNotIn("imgui", crlf.lower())
+        self.assertIn("input::NoteKey(msg, wp, lp);", crlf)
+        self.assertEqual(patch_main(crlf), crlf)
 
     def test_cmake_does_not_fetch_compile_or_link_imgui(self):
         source = patch_cmake(XEX_CMAKE)
@@ -377,6 +382,11 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertNotIn("XEX_IMGUI_SOURCES", source)
         self.assertIn("add_executable(${target} WIN32", source)
         self.assertEqual(patch_cmake(source), source)
+        crlf = patch_cmake(XEX_CMAKE.replace("\n", "\r\n"))
+        self.assertNotIn("\r", crlf)
+        self.assertNotIn("imgui", crlf.lower())
+        self.assertIn("add_executable(${target} WIN32", crlf)
+        self.assertEqual(patch_cmake(crlf), crlf)
 
     def test_cmake_links_generated_guest_sources_into_one_executable(self):
         source = patch_cmake(XEX_CMAKE)
