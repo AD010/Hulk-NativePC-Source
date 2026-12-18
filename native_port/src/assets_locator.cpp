@@ -199,11 +199,15 @@ std::optional<std::filesystem::path> SelectUsaIndex(
                 L"Hulk NativePC", MB_OK | MB_ICONWARNING);
     return std::nullopt;
   }
-  if (validate_data_root && !validate_data_root(folder)) {
-    MessageBoxW(nullptr,
-        L"The USA INDEX.IND is valid, but this folder does not contain the required original game resources. Keep MODELS.ARC and TEXTURES.ARC with the USA data and select its INDEX.IND.",
-        L"Hulk NativePC — Incomplete Game Data", MB_OK | MB_ICONWARNING);
-    return std::nullopt;
+  if (validate_data_root) {
+    bool accepted=false;
+    try {accepted=validate_data_root(folder);} catch(...) {accepted=false;}
+    if(!accepted) {
+      MessageBoxW(nullptr,
+          L"The USA INDEX.IND is valid, but this folder does not contain the required original game resources. Keep MODELS.ARC and TEXTURES.ARC with the USA data and select its INDEX.IND.",
+          L"Hulk NativePC — Incomplete Game Data", MB_OK | MB_ICONWARNING);
+      return std::nullopt;
+    }
   }
   return folder;
 }
