@@ -15,6 +15,15 @@ struct InsertNode {
 struct InsertTable {
   InsertNode* head=nullptr;
   InsertNode* root=nullptr;
+
+  // USA helper 826B1838: four PPC instructions write zero to the two
+  // 32-bit table anchors at +0 and +4, then return. This initializes only
+  // the anchors; it does not traverse or release nodes already linked here.
+  void Initialize() noexcept {
+    head=nullptr;
+    root=nullptr;
+  }
+
   // Original USA 826B09A0: return exact key or last visited tree node.
   InsertNode* SearchHint(uint32_t key) const noexcept {
     InsertNode* last=nullptr;

@@ -5,8 +5,20 @@
 #include <cstdint>
 #include <cstddef>
 
+inline void TestOriginalOrderedTableInitialize() {
+  using namespace hulk::eor::ordered_table;
+  InsertTable table;
+  InsertNode list_anchor{}, tree_anchor{};
+  table.head=&list_anchor;
+  table.root=&tree_anchor;
+  table.Initialize();
+  assert(table.head==nullptr);
+  assert(table.root==nullptr);
+}
+
 inline void TestOriginalOrderedTableInsert() {
   using namespace hulk::eor::ordered_table;
+  TestOriginalOrderedTableInitialize();
   // The oracle checks list ordering, duplicate placement and tree invariants
   // after each transition. Full original-instruction differential is private.
   for(unsigned trial=0;trial<80;++trial){
