@@ -7,13 +7,14 @@ it never writes or prints game microcode, shader binaries, guest pointers or
 private source files.
 
 Hash contract recovered from Xenia/ReXGlue:
-  PipelineCache::LoadShader(host_address, dword_count) hashes
-  XXH3_64bits(host_address, dword_count * sizeof(uint32_t)).
-  ShaderContainer stores instruction words as big-endian be<uint32_t>.
+  PipelineCache::LoadShader(host_address, dword_count) hashes the bytes at
+  host_address directly with XXH3_64bits. D3D12Shader defaults
+  ucode_source_endian to std::endian::big and only then swaps the words into
+  host-native form inside Shader. ShaderStorageWriter also writes the original
+  guest-endian bytes and ReadShaderEntries validates XXH3 over those bytes.
   Shader::physicalOffset and Shader::size identify the physical microcode
-  range. The input is therefore converted word-by-word to host little-endian
-  before XXH3-64 is calculated. The virtual header and other container
-  metadata are deliberately excluded.
+  range. Therefore the hash input is the original big-endian dword byte stream;
+  the virtual header and other container metadata are deliberately excluded.
 """
 from __future__ import annotations
 
@@ -46,8 +47,8 @@ def _xxh3_64(data: bytes) -> int:
     return int(xxhash.xxh3_64_intdigest(data))
 
 
-def decode_container(container: bytes) -> tuple[str, bytes, bytes]:
-    """Return stage, original BE microcode bytes, and host-native LE dword bytes."""
+def decode_container(container: bytes) -> tuple[str, bytes]:
+    """Return stage and original guest-endian BE microcode bytes."""
     if len(container) < 36:
         raise AuditError("truncated ShaderContainer header")
 
@@ -92,14 +93,10 @@ def decode_container(container: bytes) -> tuple[str, bytes, bytes]:
     if len(code_be) != code_size:
         raise AuditError("truncated physical shader microcode")
 
-    # Xenia keeps ucode_dwords in host-native form. On the supported Windows
-    # NativePC host this is little-endian; the Xenos container stores BE words.
-    code_host = bytearray(code_size)
-    for offset in range(0, code_size, 4):
-        code_host[offset : offset + 4] = code_be[offset : offset + 4][::-1]
-
+    # Preserve the BE byte stream: Xenia hashes host_address before the
+    # D3D12Shader constructor swaps from std::endian::big to host-native.
     stage = "VS" if (flags & 1) else "PS"
-    return stage, code_be, bytes(code_host)
+    return stage, code_be
 
 
 def load_manifest(manifest_path: Path) -> tuple[Path, list[dict[str, Any]]]:
@@ -156,12 +153,12 @@ def scan_manifest(manifest_path: Path, target_hash: int = GAMMA_PIXEL_SHADER_HAS
         if hashlib.sha256(container).hexdigest() != source_sha:
             raise AuditError(f"source SHA-256 mismatch for {source_sha}")
 
-        stage, code_be, code_host = decode_container(container)
+        stage, code_be = decode_container(container)
         if stage != stage_claim:
             raise AuditError(f"stage mismatch for {source_sha}: manifest={stage_claim} container={stage}")
 
         scanned += 1
-        observed_hash = _xxh3_64(code_host)
+        observed_hash = _xxh3_64(code_be)
         if observed_hash != target_hash:
             continue
 
@@ -199,8 +196,8 @@ def scan_manifest(manifest_path: Path, target_hash: int = GAMMA_PIXEL_SHADER_HAS
         "target_xxh3_64": f"0x{target_hash:016X}",
         "hash_algorithm": "XXH3-64, seed=0",
         "hash_input": (
-            "physical shader instruction bytes only; BE Xenos dwords converted "
-            "to host-native LE uint32 dwords; excludes ShaderContainer virtual header"
+            "physical shader instruction bytes only; original guest-endian BE dwords "
+            "hashed before D3D12Shader host-endian conversion; excludes virtual header"
         ),
         "scanned_shader_containers": scanned,
         "matching_container_records": len(matches),
