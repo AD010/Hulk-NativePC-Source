@@ -197,6 +197,8 @@ class Xma2PacketReader final {
   [[nodiscard]] static std::optional<Xma2FrameDescriptor> DescribeFrame(
       std::span<const std::byte> block, std::size_t packet_index,
       std::uint32_t frame_bit_offset) noexcept {
+    if (frame_bit_offset < 32u || frame_bit_offset >= kPacketBits)
+      return std::nullopt;
     const auto frame_length =
         ReadStreamFrameLength(block, packet_index, frame_bit_offset);
     if (!frame_length || *frame_length == 0u ||
@@ -373,8 +375,7 @@ class Xma2PacketReader final {
     return ReadFrameLengthBits(packed, 0u);
   }
 
-  // Match the recovered Hulk USA caller:
- byte 3 is added to the current
+  // Match the recovered Hulk USA caller: byte 3 is added to the current
   // per-stream slot, then incremented. Do not substitute Xenia's separate
   // decoder-internal 0xFF packet heuristic for this game-level operation.
   static constexpr std::size_t NextPacketStep(
