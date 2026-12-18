@@ -80,18 +80,36 @@ class OriginalXmaPacketStream final {
         });
     if (owner == streams_.end() ||
         packets_seen_ >
-            std::numeric_limits<std::uint64_t>::max() - 1u - *skip) {
+            std::numeric_limits<std::uint64_t>::max() - 1u - *skip ||
+        completed.size() > completed.max_size() - kMaxFramesPerPacket) {
       return false;
     }
 
     const auto stream_index =
         static_cast<std::uint32_t>(owner - streams_.begin());
-    owner->next_packet = packets_seen_ + 1u + *skip;
-    ++packets_seen_;
+    const std::uint64_t next_packet = packets_seen_ + 1u + *skip;
 
-    const std::size_t before = completed.size();
-    return WalkPacket(*owner, stream_index, packet, *continued, completed,
-                      before);
+    // Parse against a private snapshot. A malformed packet, frame-limit
+    // violation or allocation failure must not partially advance the stream
+    // scheduler or append frames to the caller's output.
+    StreamState candidate = *owner;
+    std::vector<OriginalXmaFrame> emitted;
+    emitted.reserve(kMaxFramesPerPacket);
+    if (!WalkPacket(candidate, stream_index, packet, *continued, emitted, 0u)) {
+      return false;
+    }
+    if (emitted.size() > completed.max_size() - completed.size()) {
+      return false;
+    }
+    completed.reserve(completed.size() + emitted.size());
+
+    candidate.next_packet = next_packet;
+    *owner = std::move(candidate);
+    ++packets_seen_;
+    for (auto& frame : emitted) {
+      completed.push_back(std::move(frame));
+    }
+    return true;
   }
 
  private:

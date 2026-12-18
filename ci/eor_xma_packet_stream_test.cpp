@@ -121,6 +121,43 @@ void TestInterleavedPacketOwnership() {
   assert(frames[2].stream_index==0);
 }
 
+
+void TestRejectedPacketDoesNotCommitPartialFramesOrSchedulerState() {
+  OriginalXmaPacketStream stream(4);
+  std::vector<OriginalXmaFrame> frames;
+
+  // Force WalkPacket to emit more than its per-packet limit. The old
+  // implementation appended the first 64 frames and advanced packet
+  // ownership before returning false for the 65th.
+  auto malformed = Packet(1);
+  for (std::uint32_t bit = 32u; bit + 16u <= kPacketBits; bit += 16u) {
+    PutBits(malformed, bit, 16u, 16u, 15u);
+    PutBit(malformed, bit + 15u, 1u);
+  }
+
+  OriginalXmaFrame sentinel;
+  sentinel.stream_index = 99u;
+  sentinel.bit_count = 8u;
+  sentinel.bits = {0xA5u};
+  frames.push_back(sentinel);
+
+  assert(stream.valid());
+  assert(!stream.PushPacket(malformed, frames));
+  assert(frames.size() == 1u);
+  assert(frames[0].stream_index == 99u);
+  assert(frames[0].bit_count == 8u);
+  assert(frames[0].bits.size() == 1u && frames[0].bits[0] == 0xA5u);
+
+  // The rejected packet's skip count must not move stream 0 behind stream 1.
+  frames.clear();
+  auto follow_up = Packet();
+  PutBits(follow_up, 32u, 16u, 15u);
+  PutBit(follow_up, 47u, 1u);
+  assert(stream.PushPacket(follow_up, frames));
+  assert(frames.size() == 1u);
+  assert(frames[0].stream_index == 0u);
+}
+
 void TestRejectInvalidInput() {
   OriginalXmaPacketStream zero_channels(0);
   OriginalXmaPacketStream valid(1);
@@ -139,6 +176,7 @@ int main() {
   TestSinglePacketFrame();
   TestFrameContinuesAcrossPacketBoundary();
   TestInterleavedPacketOwnership();
+  TestRejectedPacketDoesNotCommitPartialFramesOrSchedulerState();
   TestRejectInvalidInput();
   return 0;
 }
