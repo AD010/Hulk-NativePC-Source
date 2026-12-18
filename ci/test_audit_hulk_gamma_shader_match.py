@@ -7,7 +7,9 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import audit_hulk_gamma_shader_match as audit
 import xxhash
 
 from audit_hulk_gamma_shader_match import (
@@ -107,20 +109,19 @@ class GammaShaderCrosswalkTests(unittest.TestCase):
         self.assertEqual(result["matching_container_records"], 2)
 
     def test_same_hash_with_distinct_microcode_is_rejected_as_ambiguous(self):
-        words = (0x11223344, 0xAABBCCDD, 0x01020304)
-        container = make_container(words)
-        stage, code_be, _ = decode_container(container)
-        # A deterministic injected target makes this a collision-path test,
-        # without pretending that a real XXH3 collision is easy to construct.
+        first = make_container((0x11223344, 0xAABBCCDD, 0x01020304), field_c=0)
+        second = make_container((0xCAFEBABE, 0x87654321, 0x0BADF00D), field_c=1)
         with tempfile.TemporaryDirectory() as temp:
             manifest = self._make_private_manifest(
-                Path(temp), [(container, "effect-a", 0x40)]
+                Path(temp), [(first, "effect-a", 0x40), (second, "effect-b", 0x80)]
             )
-            result = scan_manifest(manifest, 0)
-            self.assertEqual(result["status"], "no_match")
-
-        self.assertEqual(stage, "PS")
-        self.assertEqual(len(code_be), 12)
+            # Force the same synthetic hash for two distinct microcodes to
+            # exercise collision handling deterministically.
+            with patch.object(audit, "_xxh3_64", return_value=0x123456789ABCDEF0):
+                result = scan_manifest(manifest, 0x123456789ABCDEF0)
+        self.assertEqual(result["status"], "xxh3_collision_or_ambiguous_microcode")
+        self.assertEqual(result["unique_matching_microcode"], 2)
+        self.assertEqual(result["matching_container_records"], 2)
 
     def test_rejects_invalid_physical_range(self):
         broken = bytearray(make_container((1, 2, 3)))
