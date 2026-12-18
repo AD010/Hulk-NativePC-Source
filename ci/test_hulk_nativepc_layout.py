@@ -8,17 +8,20 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePcFolderLayoutTests(unittest.TestCase):
-    def test_direct_runtime_discovers_embedded_guest_and_assets_folders(self):
+    def test_direct_runtime_discovers_embedded_guest_and_authenticated_usa_data_root(self):
         patch = (ROOT / "native_port/recompiler/tools/patch_sdk_static_dispatch.py").read_text(encoding="utf-8")
         host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
         image = (ROOT / "native_port/recompiler/src/common/hulk_builtin_guest_image.cpp").read_text(encoding="utf-8")
         self.assertIn('fs::path assets = FindFolder("assets");', patch)
         self.assertIn('game = {assets, {}, {}, nullptr};', patch)
         self.assertIn("incredible_hulk.exe", patch)
-        self.assertIn('const auto assets=app::ExeDir()/L"assets";', host)
+        self.assertIn("ResolveOriginalEorAssetRoot(hwnd)", host)
+        self.assertIn('rex::cvar::Query<std::string>("game_data_root")', host)
+        self.assertIn("hulk::eor::source::FindGraphicsArchives(candidate)", host)
+        self.assertIn("GetOpenFileNameW(&request)", host)
         self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
         game_info = (ROOT / "native_port/recompiler/src/common/game_info.cpp").read_text(encoding="utf-8")
-        self.assertIn("assets folder beside incredible_hulk.exe", game_info)
+        self.assertIn("Select a matching original USA INDEX.IND or indexXBOX360.ind", game_info)
         self.assertNotIn("assets folder beside HulkXexNative.exe", game_info)
         self.assertIn("HULK_PC_GUEST_IMAGE", image)
         self.assertIn("authenticated USA image resource", image)
