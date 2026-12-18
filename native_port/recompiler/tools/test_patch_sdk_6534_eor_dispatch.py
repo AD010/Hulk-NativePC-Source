@@ -151,10 +151,10 @@ class EorHleDispatchTests(unittest.TestCase):
         from patch_sdk_6534 import SHADER_METADATA_NEW, SNAPSHOT_BACKEND_NEW
         self.assertIn("gpu::NewShader(", SHADER_METADATA_NEW)
         self.assertNotIn("Backend()->CreateShader(", SHADER_METADATA_NEW)
-        self.assertIn("const gpu::ShaderInfo& info = vs.shader->info;", SHADER_METADATA_NEW)
+        self.assertNotIn("const gpu::ShaderInfo& info = vs.shader->info;", SHADER_METADATA_NEW)
         self.assertNotIn("Backend()", SNAPSHOT_BACKEND_NEW)
-        self.assertIn("r.state.vs->info", SNAPSHOT_BACKEND_NEW)
-        self.assertIn("r.state.ps->info", SNAPSHOT_BACKEND_NEW)
+        self.assertIn("const gpu::ShaderInfo& vs_info = r.state.vs->info;", SNAPSHOT_BACKEND_NEW)
+        self.assertIn("const gpu::ShaderInfo& ps_info = r.state.ps->info;", SNAPSHOT_BACKEND_NEW)
 
     def test_render_target_setters_keep_original_cpu_state_execution(self):
         from patch_sdk_6534 import STATE_SETTER_HOOKS_OLD, STATE_SETTER_HOOKS_NEW
