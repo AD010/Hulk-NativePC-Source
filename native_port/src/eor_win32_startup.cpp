@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 
 #if !defined(HULK_EOR_ONLY)
@@ -16,7 +17,10 @@ bool StartNativeEorHost(NativeEorStartupServices services,
     const std::filesystem::path& source_root) {
   if(!services.enable_capture || !services.disable_capture || !services.acquire_window ||
      !services.relinquish_previous_graphics || !services.post ||
-     !services.register_window || !services.unregister_window || !services.report) return false;
+     !services.register_window || !services.unregister_window || !services.report) {
+    if(services.report)services.report(true,"[HULK/EOR-WIN32] startup failed: native EoR host service table is incomplete");
+    return false;
+  }
   using namespace eor::xdk;
   if(CompiledSourceCall(0x82880778u)!=OriginalSourceCall::Present ||
      CompiledSourceCall(0x82888C40u)!=OriginalSourceCall::ClearF ||
@@ -39,10 +43,21 @@ bool StartNativeEorHost(NativeEorStartupServices services,
   }
   auto host=std::make_unique<eor::gpu::EorWin32VulkanHost>();
   if(!host->Create(hwnd)) {
-    services.report(true,"[HULK/EOR-WIN32] startup failed: independent Vulkan device or swapchain creation");
+    const std::string reason=host->FailureReason();
+    const std::string message="[HULK/EOR-WIN32] startup failed: "+
+        (reason.empty()?std::string("independent Vulkan host creation failed without a diagnostic"):
+                        reason);
+    services.report(true,message.c_str());
     return false; // previous presenter still owns the window
   }
-  if(!StartExclusiveEorFrames(std::move(host),std::move(services.post)))return false;
+  std::string session_failure;
+  if(!StartExclusiveEorFrames(std::move(host),std::move(services.post),&session_failure)) {
+    const std::string message="[HULK/EOR-WIN32] startup failed: "+
+        (session_failure.empty()?std::string("exclusive original EoR frame session rejected"):
+                                 session_failure);
+    services.report(true,message.c_str());
+    return false;
+  }
   // Do not enable per-call guest capture until the native Vulkan session owns
   // the window. A failed HWND/provider/swapchain/session setup must leave the
   // previous guest presenter untouched and must not leak capture overhead.
