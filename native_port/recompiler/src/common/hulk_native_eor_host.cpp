@@ -178,6 +178,11 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
             const int size=static_cast<int>(message.size());
             if(warning)LOGW("[HULK/ASSETS] %.*s",size,message.data());
             else LOGR("[HULK/ASSETS] %.*s",size,message.data());
+        },
+        [](const std::filesystem::path& candidate) {
+            // Continue discovery/picking until this SAME USA root also has
+            // the pinned original graphics archive family required by EoR.
+            return hulk::eor::source::FindGraphicsArchives(candidate).has_value();
         }};
     const auto located=hulk::assets::LocateOrSelectGameData(
         configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
