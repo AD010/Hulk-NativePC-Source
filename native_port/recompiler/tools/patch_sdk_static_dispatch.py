@@ -170,7 +170,7 @@ CMAKE_EXE_OLD = """    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${X
         ${GEN}/image_sha1.cpp ${GEN}/host_bodies.cpp)"""
 CMAKE_EXE_NEW = """    # Static guest functions are defined by GEN_SOURCES. host_bodies.cpp contains
     # DLL-mode __imp__sub_* trampolines and would define every body a second time.
-    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES} ${XEX_IMGUI_SOURCES}
+    add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES}
         ${GEN_SOURCES} ${GEN}/image_sha1.cpp)"""
 CMAKE_GENERATED_OLD = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp PROPERTIES GENERATED TRUE)"""
 CMAKE_GENERATED_NEW = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp ${GEN_SOURCES} PROPERTIES GENERATED TRUE)
@@ -416,7 +416,6 @@ def patch_cmake(source: str) -> str:
             'runtime/gpu/shader_object.cpp',
             'runtime/gpu/shaders.cpp',
             'runtime/gpu/xenos_format.cpp',
-            'set(XEX_IMGUI_SOURCES)',
         )
         executable_start = source.find("    add_executable(${target} WIN32")
         executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
@@ -425,6 +424,7 @@ def patch_cmake(source: str) -> str:
             "${GEN_SOURCES}" in executable_sources and
             "${GEN}/image_sha1.cpp" in executable_sources and
             "${GEN}/host_bodies.cpp" not in executable_sources and
+            "${XEX_IMGUI_SOURCES}" not in executable_sources and
             "target_include_directories(${target} SYSTEM PRIVATE ${XEX_SDK_DIR}/runtime/cpu/freestanding)" not in source and
             "compiler_files ALL" not in source and
             "ENABLE_EXPORTS ON" not in source and
@@ -441,8 +441,7 @@ def patch_cmake(source: str) -> str:
     source = _replace_once(source, CMAKE_IMGUI_AVAILABLE_OLD,
                            "FetchContent_MakeAvailable(tomlplusplus SDL3 ffmpeg vulkan_headers dxc)",
                            "ImGui FetchContent population")
-    source = _replace_once(source, CMAKE_IMGUI_SOURCES_OLD,
-                           "set(XEX_IMGUI_SOURCES)", "ImGui source list")
+    source = _replace_once(source, CMAKE_IMGUI_SOURCES_OLD, "", "ImGui source list")
     source = _replace_once(source, CMAKE_IMGUI_INCLUDE_OLD, "", "ImGui include directory")
     source = _replace_once(source, CMAKE_RUNTIME_GLOB_OLD, CMAKE_RUNTIME_GLOB_NEW,
                            "NativePC EoR-only runtime source selection")
