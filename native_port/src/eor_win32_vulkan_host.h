@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include "eor_native_present_contract.h"
 
 namespace Diligent {
@@ -43,6 +44,7 @@ class EorWin32VulkanHost final {
   bool CompositeOriginalColor(Diligent::ITextureView* source,native::Rect rect,
                               native::Size physical,bool vsync) noexcept;
   void Shutdown() noexcept;
+  const std::string& FailureReason() const noexcept { return failure_reason_; }
 
   Diligent::IRenderDevice* Device() const noexcept;
   Diligent::IDeviceContext* Context() const noexcept;
@@ -50,6 +52,7 @@ class EorWin32VulkanHost final {
  private:
   struct State;
   std::unique_ptr<State> state_;
+  std::string failure_reason_;
 };
 // The same signature accepted by DiligentEorDirectBackend::CompositeOutput.
 // Source-validated EoR Draw output reaches the native Win32 host without a
