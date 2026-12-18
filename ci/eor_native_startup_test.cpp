@@ -57,9 +57,13 @@ void InstallOriginalEorMaterialCandidateIndexPath(const std::filesystem::path& p
   Check(path==std::filesystem::path("source")/"HEORCND1.bin");steps.push_back(Material);
 }
 bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
-    std::function<bool(std::function<void()>)> post) noexcept {
+    std::function<bool(std::function<void()>)> post,std::string* failure_reason) noexcept {
   Check(bool(host));steps.push_back(Start);
-  return start_ok && post([]{});
+  if(!start_ok) {
+    if(failure_reason)*failure_reason="test exclusive EoR session rejection";
+    return false;
+  }
+  return post([]{});
 }
 void StopExclusiveEorFrames() noexcept { steps.push_back(Stop); }
 }
@@ -102,13 +106,14 @@ int main() {
         steps[steps.size()-2]==Disable && steps.back()==Error);
   Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[6]==Create);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
-  Reset();start_ok=false;Check(!Run());Check(steps.back()==Start);
+  Reset();start_ok=false;Check(!Run());
+  Check(steps[steps.size()-2]==Start && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();pack_ok=load_ok=false;Check(Run());Check(steps[5]==Identity);
   Reset();auto missing=Services();missing.post={};
-  Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps.empty());
+  Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps==std::vector<Step>{Error});
   Reset();auto no_rollback=Services();no_rollback.disable_capture={};
-  Check(!hulk::StartNativeEorHost(std::move(no_rollback),{},"source"));Check(steps.empty());
+  Check(!hulk::StartNativeEorHost(std::move(no_rollback),{},"source"));Check(steps==std::vector<Step>{Error});
   Reset();auto no_unregister=Services();no_unregister.unregister_window={};
-  Check(!hulk::StartNativeEorHost(std::move(no_unregister),{},"source"));Check(steps.empty());
+  Check(!hulk::StartNativeEorHost(std::move(no_unregister),{},"source"));Check(steps==std::vector<Step>{Error});
 }
