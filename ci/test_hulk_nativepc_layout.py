@@ -26,7 +26,7 @@ class NativePcFolderLayoutTests(unittest.TestCase):
         self.assertNotIn("GetOpenFileNameW(&request)", host)
         self.assertIn('const auto source=app::ExeDir()/L"eor_offline";', host)
         game_info = (ROOT / "native_port/recompiler/src/common/game_info.cpp").read_text(encoding="utf-8")
-        self.assertIn("Select a matching original USA INDEX.IND or indexXBOX360.ind", game_info)
+        self.assertIn("Select the original USA INDEX.IND", game_info)
         self.assertNotIn("assets folder beside HulkXexNative.exe", game_info)
         self.assertIn("HULK_PC_GUEST_IMAGE", image)
         self.assertIn("authenticated USA image resource", image)
