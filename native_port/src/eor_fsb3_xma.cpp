@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -69,7 +70,7 @@ struct Api final {
   template<class T> static bool Get(HMODULE module,const char* name,T& out) noexcept {
     out=reinterpret_cast<T>(GetProcAddress(module,name));return out!=nullptr;
   }
-  bool Load() noexcept {
+  bool Load() {
     const std::wstring c=L"avcodec-"+std::to_wstring(LIBAVCODEC_VERSION_MAJOR)+L".dll";
     const std::wstring u=L"avutil-"+std::to_wstring(LIBAVUTIL_VERSION_MAJOR)+L".dll";
     constexpr DWORD flags=LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32;
@@ -96,7 +97,7 @@ struct Api final {
     return ok;
   }
 };
-const Api* Ffmpeg() noexcept {
+const Api* Ffmpeg() {
   static Api api;static std::once_flag once;static bool loaded=false;
   std::call_once(once,[]{loaded=api.Load();});
   return loaded?&api:nullptr;
@@ -134,7 +135,8 @@ struct Session final {
   }
   bool Append(std::vector<int16_t>& pcm,std::uint16_t channels){
     if(frame->format!=AV_SAMPLE_FMT_FLTP||frame->nb_samples<=0||
-       frame->ch_layout.nb_channels<=0||!frame->extended_data)return false;
+       frame->ch_layout.nb_channels<=0||!frame->extended_data||
+       pcm.size()>kMaxNativePcmSamples)return false;
     const auto n=static_cast<std::size_t>(frame->nb_samples);
     if(n>(kMaxNativePcmSamples-pcm.size())/channels)return false;
     const int plane_count=frame->ch_layout.nb_channels;
@@ -144,6 +146,7 @@ struct Session final {
         const int plane=(std::min)(static_cast<int>(ch),plane_count-1);
         if(!frame->extended_data[plane])return false;
         const auto* f=reinterpret_cast<const float*>(frame->extended_data[plane]);
+        if(!std::isfinite(f[i]))return false;
         pcm[start+static_cast<std::size_t>(i)*channels+ch]=
             static_cast<std::int16_t>((std::clamp)(f[i],-1.0f,1.0f)*32767.0f);
       }
