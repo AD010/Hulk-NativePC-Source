@@ -567,5 +567,41 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("if(live_texture_header_verified && !admitted)", bridge)
 
 
+    def test_direct_nativepc_resolves_authenticated_game_data_root_before_eor_startup(self):
+        host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
+        self.assertIn('rex::cvar::Query<std::string>("game_data_root")', host)
+        self.assertIn("hulk::eor::source::FindGraphicsArchives(candidate)", host)
+        self.assertIn("GetOpenFileNameW(&request)", host)
+        self.assertIn("hulk::assets::config::SaveGameDataRoot(config,root)", host)
+        self.assertIn("InstallOriginalEorGameAssetRoot(*assets)", host)
+        self.assertNotIn('const auto assets=app::ExeDir()/L"assets";', host)
+        help_source = (ROOT / "native_port/recompiler/src/common/game_info.cpp").read_text(encoding="utf-8")
+        self.assertIn("Select a matching original USA INDEX.IND or indexXBOX360.ind", help_source)
+
+    def test_exclusive_eor_startup_preserves_exact_failure_reason_without_xex_gpu_fallback(self):
+        host_header = (ROOT / "native_port/src/eor_win32_vulkan_host.h").read_text(encoding="utf-8")
+        host = (ROOT / "native_port/src/eor_win32_vulkan_host.cpp").read_text(encoding="utf-8")
+        startup = (ROOT / "native_port/src/eor_win32_startup.cpp").read_text(encoding="utf-8")
+        bridge = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        self.assertIn("FailureReason() const noexcept", host_header)
+        for failure in (
+            "Diligent Vulkan engine factory is unavailable",
+            "Vulkan physical-device/device/context creation failed",
+            "Win32 Vulkan surface/swapchain creation failed",
+            "native Vulkan color-transfer initialization failed",
+        ):
+            self.assertIn(failure, host)
+        self.assertIn("host->FailureReason()", startup)
+        self.assertIn("StartExclusiveEorFrames(std::move(host),std::move(services.post),&session_failure)", startup)
+        for failure in (
+            "the original USA game-data root is empty",
+            "no authenticated original USA graphics archive family was found",
+            "the original USA shader identity catalog was not installed",
+            "the original USA ShaderEffects/effect-pass catalog was not installed",
+        ):
+            self.assertIn(failure, bridge)
+        self.assertNotIn("rexgpu-xenos", host_header + host + startup)
+        self.assertNotIn("GPU_PLUGINS xenos", startup)
+
 if __name__ == "__main__":
     unittest.main()
