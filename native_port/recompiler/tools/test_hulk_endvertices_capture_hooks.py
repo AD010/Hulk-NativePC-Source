@@ -55,7 +55,7 @@ class EndVerticesCaptureFunctionTests(unittest.TestCase):
                         HOOK_SOURCE.index("HulkXexConsumePendingVerticesV1("))
         self.assertIn("status == HULK_XEX_BRIDGE_CAPTURE_DISABLED", HOOK_SOURCE)
         self.assertIn("status == HULK_XEX_BRIDGE_OK ? 1 : 0", HOOK_SOURCE)
-        self.assertIn("gpu::NoRenderer();", HOOK_SOURCE)
+        self.assertNotIn("gpu::NoRenderer();", HOOK_SOURCE)
         self.assertIn("case HULK_XEX_D3DDEVICE_END_VERTICES:", NATIVE_BRIDGE)
         self.assertIn("CapturePpcDrawWithContext(Kind::EndVertices,function,context,base)", NATIVE_BRIDGE)
 
