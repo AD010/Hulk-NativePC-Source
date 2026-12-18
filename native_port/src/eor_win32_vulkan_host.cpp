@@ -21,6 +21,7 @@
 #include "Texture.h"
 #include "TextureView.h"
 #include <memory>
+#include <exception>
 #include <utility>
 #include <chrono>
 #include <filesystem>
