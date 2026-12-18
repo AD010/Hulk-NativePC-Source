@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace hulk::eor::gpu { class EorWin32VulkanHost; }
 namespace hulk::eor::xdk {
@@ -25,7 +26,8 @@ void InstallOriginalEorMaterialCandidateIndexPath(
     const std::filesystem::path& private_source_index);
 // The post callback must enqueue work on the actual window thread.
 bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
-    std::function<bool(std::function<void()>)> post) noexcept;
+    std::function<bool(std::function<void()>)> post,
+    std::string* failure_reason=nullptr) noexcept;
 void StopExclusiveEorFrames() noexcept;
 }
 
