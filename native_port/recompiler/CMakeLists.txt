@@ -406,6 +406,15 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(HULK_XEX_DIRECT_BRIDGE_OWNS_EOR_SOURCES ON)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
+    # The independent NativeXAudio2 route decodes original FSB3 XMA with
+    # the pinned LGPL FFmpeg shared runtime. Keep FFmpeg private to this
+    # native core target; no guest-facing ABI or static import is introduced.
+    if(NOT TARGET hulk_native_core OR
+       NOT EXISTS "${ffmpeg_SOURCE_DIR}/include/libavcodec/avcodec.h")
+        message(FATAL_ERROR "Native FSB3 XMA requires the pinned FFmpeg headers and hulk_native_core.")
+    endif()
+    target_include_directories(hulk_native_core PRIVATE "${ffmpeg_SOURCE_DIR}/include")
+    target_compile_definitions(hulk_native_core PRIVATE HULK_NATIVE_FFMPEG_AVAILABLE=1)
     # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine
     # instantiate Diligent::ThrowIf<true>, which contains std::runtime_error.
     # clang-cl disables C++ exceptions by default. Apply /EHsc through the

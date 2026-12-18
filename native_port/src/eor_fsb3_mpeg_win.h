@@ -7,6 +7,7 @@
 #include "eor_native_audio_xaudio2.h"
 #include "eor_fsb3_ima.h"
 #include "eor_fsb3_mpeg.h"
+#include "eor_fsb3_xma.h"
 #include <algorithm>
 #include <objbase.h>
 #include <mfapi.h>
@@ -141,6 +142,7 @@ inline std::optional<std::vector<int16_t>> DecodeOriginalMpegMft(const Fsb3Sampl
 inline std::optional<std::vector<int16_t>> DecodeOriginalFsb3Sample(const Fsb3Sample& sample) {
   if(sample.mode&0x00400000u)return DecodeOriginalIma(sample);
   if(sample.mode&0x200u)return DecodeOriginalMpegMft(sample);
+  if(sample.mode&0x01000000u)return DecodeOriginalFsb3Xma(sample);
   return {};
 }
 } // namespace

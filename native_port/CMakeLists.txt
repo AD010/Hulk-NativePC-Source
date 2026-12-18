@@ -200,6 +200,7 @@ add_library(hulk_native_core STATIC
     src/eor_archive.cpp
     src/eor_fmod_project.cpp
     src/eor_fmod_catalog.cpp
+    src/eor_fsb3_xma.cpp
     src/eor_havok_packfile.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
@@ -441,6 +442,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_fsb4_pcm_test
         eor_fsb3_bank_test
         eor_fsb3_codec_test
+        eor_xma_packet_stream_test
         eor_fev_waveform_test
         eor_fev_event_table_test
         eor_fev_event_effect_test

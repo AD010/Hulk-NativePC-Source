@@ -121,8 +121,8 @@ struct Session final {
     if(!context||!packet||!frame)return false;
     context->sample_rate=static_cast<int>(s.rate);
     context->block_align=static_cast<int>(kWmaPacketBytes);
-    if(api->av_channel_layout_default(&context->ch_layout,
-        static_cast<int>(s.channels))<0)return false;
+    api->av_channel_layout_default(&context->ch_layout,
+        static_cast<int>(s.channels));
     context->extradata=static_cast<std::uint8_t*>(
         api->av_mallocz(kWmaExtraBytes+AV_INPUT_BUFFER_PADDING_SIZE));
     if(!context->extradata)return false;
