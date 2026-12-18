@@ -336,6 +336,57 @@ int main() {
         if(mode==41u)expected_color[0]=.875f;
         assert(p.uniform_color.size()==1u && p.uniform_color.at(next)==expected_color);
       }
+      if(mode==39u) {
+        // Run the complete production planner on #406's logged transition,
+        // including eight real-shape Draw snapshots and the terminal Resolve.
+        // This verifies that the imported source Clear actually initializes
+        // the new native color owner before the replay Resolve gate.
+        auto production=f;
+        production.sequence=1u;
+        for(auto& event:production.commands) {
+          if(event.draw_ordinal!=UINT32_MAX) {
+            assert(event.draw_ordinal<production.calls.size());
+            const auto& draw=production.calls[event.draw_ordinal];
+            event.function=draw.function;
+            event.lr=draw.lr;
+            event.gpr=draw.gpr;
+            continue;
+          }
+          switch(event.kind) {
+            case CommandKind::SetRenderTarget:event.function=0x8287F2C0u;break;
+            case CommandKind::SetDepthStencilSurface:event.function=0x8287F628u;break;
+            case CommandKind::ClearF:event.function=0x82888C40u;break;
+            case CommandKind::Resolve:event.function=0x828897F8u;break;
+            case CommandKind::Present:event.function=0x82880778u;break;
+            default:assert(false);break;
+          }
+        }
+        // The planner requires the actual captured RB_COLOR_CONTROL word;
+        // the fixture's depth/blend state is otherwise the exact #406 witness.
+        for(auto& draw:production.calls) {
+          assert(draw.observed_shader_constants &&
+                 draw.observed_shader_constants->fixed_graphics_state);
+          auto registers=std::make_shared<OriginalShaderRegisters>(
+              *draw.observed_shader_constants);
+          registers->fixed_graphics_state->original_register_values[16u+21u+5u+2u]=0u;
+          draw.observed_shader_constants=std::move(registers);
+        }
+        const char* rejection=nullptr;
+        gpu::OriginalTargetFailureWitness witness{};
+        const auto complete=gpu::PlanOriginalNativeTargets(
+            production,1280u,720u,&rejection,nullptr,&witness);
+        if(!complete)
+          std::cerr<<"#406 production target planner rejected: "
+                   <<(rejection?rejection:"unknown")<<" phase="<<witness.phase
+                   <<" command="<<witness.command<<" rt0=0x"<<std::hex<<witness.rt0
+                   <<" depth=0x"<<witness.depth<<std::dec<<"\\n";
+        assert(complete);
+        const auto& graph=complete->format.original_graph;
+        assert(graph.color_sample_relayouts.contains(next));
+        assert(graph.color_sample_relayouts.at(next)==old);
+        assert(graph.uniform_color_relayouts.contains(next));
+        assert(graph.uniform_color_relayouts.at(next)==clear_rgba);
+      }
       if(mode==0u) {
         std::map<uint32_t,uint32_t> existing{{99u,old}};
         const auto before=existing;
