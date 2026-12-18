@@ -579,7 +579,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("InstallOriginalEorGameAssetRoot(*assets)", host)
         self.assertNotIn('const auto assets=app::ExeDir()/L"assets";', host)
         help_source = (ROOT / "native_port/recompiler/src/common/game_info.cpp").read_text(encoding="utf-8")
-        self.assertIn("Select a matching original USA INDEX.IND or indexXBOX360.ind", help_source)
+        self.assertIn("Select the original USA INDEX.IND", help_source)
 
     def test_exclusive_eor_startup_preserves_exact_failure_reason_without_xex_gpu_fallback(self):
         host_header = (ROOT / "native_port/src/eor_win32_vulkan_host.h").read_text(encoding="utf-8")
