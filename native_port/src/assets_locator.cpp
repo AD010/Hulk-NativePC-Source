@@ -4,6 +4,7 @@
 #include "eor_original_archive_layout.h"
 #include "native_game_data_root_store.h"
 #include "native_flat_asset_path.h"
+#include "native_game_data_root_layout.h"
 
 #include <array>
 #include <fstream>
@@ -48,11 +49,8 @@ std::filesystem::path ExecutableFolder() {
 }
 
 constexpr auto kPinnedUsaIndexSha256 = hulk::eor::kUsaGlobalIndexSha256;
-std::array<std::filesystem::path, 5> UsaIndexCandidates(const std::filesystem::path& root) {
-  return {root / "Data" / "INDEX.IND", root / "Assets" / "INDEX.IND",
-          root / "DATA" / "XENON" / "INDEX.IND",
-          root / "DATA" / "XENON" / "USENGLISH" / "INDEX.IND",
-          root / "DATA" / "XENON" / "UKENGLISH" / "INDEX.IND"};
+auto UsaIndexCandidates(const std::filesystem::path& root) {
+  return hulk::assets::layout::UsaIndexCandidates(root);
 }
 
 #if defined(_WIN32)
@@ -136,36 +134,21 @@ void AuditUsIndex(const std::filesystem::path& root,const AssetDiscoveryServices
 }
 #endif
 
-bool ContainsUsaIndex(const std::filesystem::path& folder) {
-  if (folder.empty()) return false;
-  for (const auto& index : UsaIndexCandidates(folder)) {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(index, ec) || ec) continue;
+bool VerifyPinnedUsaIndex(const std::filesystem::path& index) {
 #if defined(_WIN32)
-    if (MatchesSha256(index, kPinnedUsaIndexSha256)) return true;
+  return MatchesSha256(index, kPinnedUsaIndexSha256);
 #else
-    return true; // non-Windows development builds lack the BCrypt verifier
+  (void)index;
+  return true; // non-Windows development builds lack the BCrypt verifier
 #endif
-  }
-  return false;
+}
+bool ContainsUsaIndex(const std::filesystem::path& folder) {
+  return hulk::assets::layout::ContainsPinnedUsaIndex(folder,VerifyPinnedUsaIndex);
 }
 
 std::filesystem::path ToFolder(std::filesystem::path path) {
-#if defined(_WIN32)
-  const bool is_index = _wcsicmp(path.filename().c_str(), L"INDEX.IND") == 0;
-#else
-  const bool is_index = path.filename() == "INDEX.IND" || path.filename() == "index.ind";
-#endif
-  if (is_index) {
-    auto root = path.parent_path();
-    for (int depth = 0; depth < 5 && !root.empty(); ++depth) {
-      if (ContainsUsaIndex(root)) return root;
-      const auto parent = root.parent_path();
-      if (parent == root) break;
-      root = parent;
-    }
-  }
-  return path;
+  return hulk::assets::layout::NormalizeGameRoot(
+      std::move(path),VerifyPinnedUsaIndex);
 }
 
 // TOML basic string with forward slashes instead of Windows '\\' escapes.

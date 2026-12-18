@@ -471,6 +471,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_spirv_bank_test
         eor_native_pipeline_cache_file_test
         eor_original_archive_layout_test
+        eor_game_data_root_layout_test
         eor_snapshot_budget_test
         eor_guest_memory_range_test
         eor_native_guest_signal_service_test
