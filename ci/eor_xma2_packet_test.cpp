@@ -119,17 +119,16 @@ int main() {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
     std::vector<std::byte> b(4u*n);
     WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,1,2); // next stream packet is #3
-    WriteHeader(std::span<std::byte>(b).subspan(3*n,n),0,0,0,0xFF); // trailing sentinel
+    WriteHeader(std::span<std::byte>(b).subspan(3*n,n),0,0,1,0); // trailing empty packet
     const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
     assert(last&&*last==32u);
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
-    std::vector<std::byte> b(2u*n);
-    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,0,0xFF); // skip sentinel ignores metadata/data
-    WriteHeader(std::span<std::byte>(b).subspan(n,n),1,40,1,0);
-    const auto first=Xma2PacketReader::FindFrameBitPosition(b,0,0);
-    assert(first&&*first==n*8u+72u);
+    std::vector<std::byte> b(n);
+    WriteHeader(b,1,0,0,0xFF); // invalid XMA2 metadata is still rejected
+    assert(!Xma2PacketReader::FindFrameBitPosition(b,0,0));
+    assert(!Xma2PacketReader::FindLastFrameBitPosition(b,0));
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
