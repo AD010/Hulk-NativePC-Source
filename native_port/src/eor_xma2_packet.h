@@ -5,6 +5,8 @@
 // guest pointers and APU scheduling. It only parses authenticated file bytes.
 
 #include <cstddef>
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -34,6 +36,20 @@ struct Xma2BlockLocation final {
 struct Xma2DecodePosition final {
   std::size_t bit_offset = 0;
   std::uint32_t subframe = 0;
+};
+
+struct Xma2StreamPosition final {
+  std::size_t packet_index = 0;
+  std::uint32_t bit_offset = 0;
+};
+
+struct Xma2FrameDescriptor final {
+  std::uint16_t frame_length_bits = 0;
+  std::uint8_t padding_start_bits = 0;
+  std::uint8_t padding_end_bits = 0;
+  std::size_t decoder_packet_bytes = 0;
+  std::size_t end_packet_index = 0;
+  std::uint32_t end_bit_offset = 0;
 };
 
 class Xma2PacketReader final {
@@ -175,6 +191,61 @@ class Xma2PacketReader final {
     return last_frame;
   }
 
+  // Describe one XMA frame at a physical packet/bit position. Frame-length
+  // fields and frame payloads may cross packet boundaries; continuation data
+  // is read from the next packet in the same stream, after its 4-byte header.
+  [[nodiscard]] static std::optional<Xma2FrameDescriptor> DescribeFrame(
+      std::span<const std::byte> block, std::size_t packet_index,
+      std::uint32_t frame_bit_offset) noexcept {
+    const auto frame_length =
+        ReadStreamFrameLength(block, packet_index, frame_bit_offset);
+    if (!frame_length || *frame_length == 0u ||
+        IsFinalFrameMarker(*frame_length)) {
+      return std::nullopt;
+    }
+
+    const std::uint8_t padding_start =
+        static_cast<std::uint8_t>(frame_bit_offset & 7u);
+    const std::uint32_t padded_frame_bits =
+        static_cast<std::uint32_t>(padding_start) + *frame_length;
+    const std::uint8_t padding_end =
+        static_cast<std::uint8_t>((8u - (padded_frame_bits & 7u)) & 7u);
+    const std::size_t packet_bytes =
+        1u + static_cast<std::size_t>((padded_frame_bits + 7u) / 8u);
+
+    const auto end = AdvanceStreamBits(
+        block, packet_index, frame_bit_offset, *frame_length);
+    if (!end) return std::nullopt;
+
+    return Xma2FrameDescriptor{
+        *frame_length, padding_start, padding_end, packet_bytes,
+        end->packet_index, end->bit_offset};
+  }
+
+  // Construct the one-byte-padding + raw XMA frame packet expected by
+  // frame-oriented decoders such as AV_CODEC_ID_XMAFRAMES. The caller owns
+  // storage and can keep allocation/decoding off the XAudio2 callback.
+  [[nodiscard]] static bool WriteDecoderFramePacket(
+      std::span<const std::byte> block, std::size_t packet_index,
+      std::uint32_t frame_bit_offset,
+      std::span<std::byte> decoder_packet) noexcept {
+    const auto descriptor =
+        DescribeFrame(block, packet_index, frame_bit_offset);
+    if (!descriptor || decoder_packet.size() < descriptor->decoder_packet_bytes)
+      return false;
+
+    auto output = decoder_packet.first(descriptor->decoder_packet_bytes);
+    std::fill(output.begin(), output.end(), std::byte{0});
+    output[0] = std::byte(
+        (static_cast<std::uint32_t>(descriptor->padding_start_bits) << 5u) |
+        (static_cast<std::uint32_t>(descriptor->padding_end_bits) << 2u));
+
+    return CopyStreamBits(
+        block, packet_index, frame_bit_offset, descriptor->frame_length_bits,
+        output.subspan(1u),
+        descriptor->padding_start_bits);
+  }
+
   // Seek-table entries are BE cumulative decoded sample totals; exact equality
   // selects the next block because each block covers [previous,total).
   [[nodiscard]] static std::optional<Xma2BlockLocation> FindBlockContainingSample(
@@ -210,7 +281,100 @@ class Xma2PacketReader final {
   }
 
  private:
-  // Match the recovered Hulk USA caller: byte 3 is added to the current
+  [[nodiscard]] static std::optional<Xma2StreamPosition> AdvanceStreamBits(
+      std::span<const std::byte> block, std::size_t packet_index,
+      std::uint32_t bit_offset, std::uint32_t bit_count) noexcept {
+    if (block.empty() || block.size() % kPacketBytes != 0u ||
+        block.size() > std::numeric_limits<std::size_t>::max() / 8u ||
+        bit_offset < 32u || bit_offset > kPacketBits) {
+      return std::nullopt;
+    }
+    const std::size_t packet_count = block.size() / kPacketBytes;
+    if (packet_index >= packet_count) return std::nullopt;
+
+    std::uint32_t remaining = bit_count;
+    for (;;) {
+      const auto packet = block.subspan(packet_index * kPacketBytes,
+                                         kPacketBytes);
+      const auto header = ReadPacketHeader(packet);
+      if (!header || !header->HasMetadata()) return std::nullopt;
+
+      const std::uint32_t available = kPacketBits - bit_offset;
+      if (remaining <= available) {
+        return Xma2StreamPosition{packet_index, bit_offset + remaining};
+      }
+      remaining -= available;
+
+      const std::size_t step =
+          static_cast<std::size_t>(header->packet_skip_count) + 1u;
+      if (step > packet_count - packet_index - 1u) return std::nullopt;
+      packet_index += step;
+      bit_offset = 32u;
+    }
+  }
+
+  [[nodiscard]] static bool CopyStreamBits(
+      std::span<const std::byte> block, std::size_t packet_index,
+      std::uint32_t bit_offset, std::uint32_t bit_count,
+      std::span<std::byte> destination,
+      std::uint32_t destination_bit_offset) noexcept {
+    const std::uint64_t destination_end =
+        static_cast<std::uint64_t>(destination_bit_offset) + bit_count;
+    if (destination_end >
+        static_cast<std::uint64_t>(destination.size()) * 8u ||
+        !AdvanceStreamBits(block, packet_index, bit_offset, bit_count)) {
+      return false;
+    }
+
+    for (std::uint32_t i = 0; i < bit_count; ++i) {
+      if (bit_offset == kPacketBits) {
+        const auto packet = block.subspan(packet_index * kPacketBytes,
+                                          kPacketBytes);
+        const auto header = ReadPacketHeader(packet);
+        if (!header || !header->HasMetadata()) return false;
+        const std::size_t step =
+            static_cast<std::size_t>(header->packet_skip_count) + 1u;
+        const std::size_t packet_count = block.size() / kPacketBytes;
+        if (step > packet_count - packet_index - 1u) return false;
+        packet_index += step;
+        bit_offset = 32u;
+      }
+
+      const std::size_t source_byte =
+          packet_index * kPacketBytes + (bit_offset >> 3u);
+      const std::uint32_t source_shift = 7u - (bit_offset & 7u);
+      const std::uint32_t bit =
+          (std::to_integer<std::uint8_t>(block[source_byte]) >> source_shift) &
+          1u;
+
+      const std::uint32_t target_position = destination_bit_offset + i;
+      const std::size_t target_byte = target_position >> 3u;
+      const std::uint32_t target_shift = 7u - (target_position & 7u);
+      const std::uint8_t old_value =
+          std::to_integer<std::uint8_t>(destination[target_byte]);
+      const std::uint8_t mask =
+          static_cast<std::uint8_t>(1u << target_shift);
+      destination[target_byte] =
+          std::byte(bit ? static_cast<std::uint8_t>(old_value | mask)
+                        : static_cast<std::uint8_t>(old_value & ~mask));
+      ++bit_offset;
+    }
+    return true;
+  }
+
+  [[nodiscard]] static std::optional<std::uint16_t> ReadStreamFrameLength(
+      std::span<const std::byte> block, std::size_t packet_index,
+      std::uint32_t frame_bit_offset) noexcept {
+    std::array<std::byte, 2> packed{};
+    if (!CopyStreamBits(block, packet_index, frame_bit_offset, 15u,
+                        packed, 0u)) {
+      return std::nullopt;
+    }
+    return ReadFrameLengthBits(packed, 0u);
+  }
+
+  // Match the recovered Hulk USA caller:
+ byte 3 is added to the current
   // per-stream slot, then incremented. Do not substitute Xenia's separate
   // decoder-internal 0xFF packet heuristic for this game-level operation.
   static constexpr std::size_t NextPacketStep(
