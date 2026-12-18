@@ -159,13 +159,15 @@ def verify_embedded_guest_image_resource(executable: bytes) -> None:
         raise ValueError('incredible_hulk.exe has no HULK_PC_GUEST_IMAGE resource ID 101')
 
     data_entry = None
-    for _, target in directory_entries(name_directory):
+    for language_name, target in directory_entries(name_directory):
+        if component_name(language_name) != 0:
+            continue
         if target & 0x80000000:
-            raise ValueError('HULK_PC_GUEST_IMAGE/101 language entry is unexpectedly nested')
+            raise ValueError('HULK_PC_GUEST_IMAGE/101 neutral-language entry is unexpectedly nested')
         data_entry = resource_span(target, 16)
         break
     if data_entry is None:
-        raise ValueError('HULK_PC_GUEST_IMAGE/101 has no language data entry')
+        raise ValueError('HULK_PC_GUEST_IMAGE/101 has no neutral-language data entry')
 
     data_rva, data_size, _, _ = struct.unpack_from('<IIII', image, data_entry)
     if data_size < 52 or data_size > (768 << 20):
