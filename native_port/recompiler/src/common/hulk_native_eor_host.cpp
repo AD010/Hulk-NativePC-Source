@@ -5,13 +5,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <commdlg.h>
 #include <shlobj.h>
 #include <objbase.h>
 
 #include "app/app.h"
 #include "core/log.h"
 #include "eor_native_startup.h"
+#include "assets_locator.h"
 #include "eor_native_archive_source.h"
 #include "native_game_data_root_store.h"
 #include "eor_xdk_hook_bridge.h"
@@ -155,37 +155,6 @@ std::string Utf8Path(const std::filesystem::path& path) {
     return std::string(reinterpret_cast<const char*>(value.data()),value.size());
 }
 
-std::optional<std::filesystem::path> VerifyOriginalEorAssetRoot(
-    std::filesystem::path candidate,const std::filesystem::path& exe) noexcept {
-    try {
-        if(candidate.empty())return {};
-        std::error_code error;
-        if(std::filesystem::is_regular_file(candidate,error) && !error)
-            candidate=candidate.parent_path();
-        if(candidate.is_relative())candidate=exe/candidate;
-        const auto absolute=std::filesystem::absolute(candidate,error);
-        if(!error)candidate=absolute.lexically_normal();
-        // This is the authoritative USA-family test: the source index digest,
-        // original Models/Textures resource census and physical ARC ranges all
-        // have to agree. A folder name or a bare INDEX.IND is not sufficient.
-        if(!hulk::eor::source::FindGraphicsArchives(candidate))return {};
-        return candidate;
-    } catch(...) {return {};}
-}
-
-void PersistOriginalEorAssetRoot(const std::filesystem::path& root) noexcept {
-    try {
-        const auto encoded=Utf8Path(root);
-        if(!rex::cvar::SetFlagByName("game_data_root",encoded))
-            LOGW("[HULK/EOR-ASSETS] live game_data_root CVar could not be updated");
-        const auto config=app::ExeDir()/L"incredible_hulk.toml";
-        if(!hulk::assets::config::SaveGameDataRoot(config,root))
-            LOGW("[HULK/EOR-ASSETS] selected USA graphics root is valid but could not be saved to incredible_hulk.toml");
-    } catch(...) {
-        LOGW("[HULK/EOR-ASSETS] selected USA graphics root is valid but its config update failed");
-    }
-}
-
 std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     const auto exe=app::ExeDir();
     std::filesystem::path configured;
@@ -196,69 +165,49 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     } catch(const std::exception& error) {
         LOGW("[HULK/EOR-ASSETS] could not read configured game_data_root: %s",error.what());
     }
-    const std::array candidates{
-        configured,
-        exe/L"assets",
-        exe/L"game",
-        exe
-    };
-    for(size_t i=0;i<candidates.size();++i) {
-        if(candidates[i].empty())continue;
-        if(auto verified=VerifyOriginalEorAssetRoot(candidates[i],exe)) {
-            const auto path=Utf8Path(*verified);
-            LOGR("[HULK/EOR-ASSETS] authenticated original USA graphics archives: %s",path.c_str());
-            PersistOriginalEorAssetRoot(*verified);
-            return verified;
-        }
-        if(i==0 && !configured.empty()) {
-            const auto path=Utf8Path(candidates[i]);
-            LOGW("[HULK/EOR-ASSETS] configured game_data_root has no matching USA graphics archive family: %s",
-                 path.c_str());
-        }
-    }
 
-    // Direct NativePC packages deliberately do not bundle DATA/ARC/IND.
-    // Ask for an actual original index and validate the complete archive family;
-    // do not assume that a directory called "assets" exists beside the EXE.
-    std::array<wchar_t,32768> selected{};
-    const wchar_t filter[]=L"Original USA index files (*.ind)\0*.ind\0All files (*.*)\0*.*\0\0";
-    OPENFILENAMEW request{};
-    request.lStructSize=sizeof(request);
-    request.hwndOwner=hwnd;
-    request.lpstrFilter=filter;
-    request.lpstrFile=selected.data();
-    request.nMaxFile=static_cast<DWORD>(selected.size());
-    request.lpstrTitle=L"Select the original USA EoR INDEX.IND or indexXBOX360.ind";
-    request.lpstrInitialDir=exe.c_str();
-    request.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
-    if(!GetOpenFileNameW(&request)) {
-        const DWORD error=CommDlgExtendedError();
-        if(error)LOGE("[HULK/EOR-ASSETS] Windows index-file picker failed: common-dialog error %lu",error);
-        else LOGW("[HULK/EOR-ASSETS] no original USA graphics archive index was selected");
+    // Use the SAME authoritative USA index selector as the later guest
+    // resource loader. It verifies the pinned global INDEX.IND SHA-256,
+    // writes game_data_root into the one TOML, and avoids selecting a
+    // different source-only Xbox archive index for the CPU-side loader.
+    const hulk::assets::AssetDiscoveryServices discovery{
+        [](std::string_view name,std::string_view value) {
+            return rex::cvar::SetFlagByName(name,value);
+        },
+        [](bool warning,std::string_view message) {
+            const int size=static_cast<int>(message.size());
+            if(warning)LOGW("[HULK/ASSETS] %.*s",size,message.data());
+            else LOGR("[HULK/ASSETS] %.*s",size,message.data());
+        }};
+    const auto located=hulk::assets::LocateOrSelectGameData(
+        configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
+    if(!located)return {};
+
+    std::error_code error;
+    auto root=std::filesystem::absolute(*located,error);
+    if(error) {
+        LOGE("[HULK/EOR-ASSETS] could not resolve the authenticated USA game-data path: %s",
+             Utf8Path(*located).c_str());
         return {};
     }
+    root=root.lexically_normal();
 
-    const std::filesystem::path selected_index(selected.data());
-    auto parent=selected_index.parent_path();
-    for(unsigned depth=0;depth<8u && !parent.empty();++depth) {
-        if(auto verified=VerifyOriginalEorAssetRoot(parent,exe)) {
-            const auto path=Utf8Path(*verified);
-            LOGR("[HULK/EOR-ASSETS] selected and authenticated original USA graphics archives: %s",
-                 path.c_str());
-            PersistOriginalEorAssetRoot(*verified);
-            return verified;
-        }
-        const auto next=parent.parent_path();
-        if(next==parent)break;
-        parent=next;
+    // The global USA index identity is necessary for guest resource lookup,
+    // but the independent renderer also needs the corresponding original
+    // Models/Textures archive family. Require both before registering Vulkan.
+    if(!hulk::eor::source::FindGraphicsArchives(root)) {
+        const auto path=Utf8Path(root);
+        LOGE("[HULK/EOR-ASSETS] pinned USA INDEX.IND is valid but its matching MODELS.ARC/TEXTURES.ARC graphics family is unavailable: %s",
+             path.c_str());
+        MessageBoxW(hwnd,
+            L"The USA INDEX.IND is valid, but its matching MODELS.ARC and TEXTURES.ARC files could not be found. Keep the original USA DATA/ARC files together and select that game's data folder.",
+            L"The Incredible Hulk — Original USA Game Data",MB_OK|MB_ICONERROR);
+        return {};
     }
-    const auto bad_path=Utf8Path(selected_index);
-    LOGE("[HULK/EOR-ASSETS] selected index has no matching authenticated MODELS.ARC/TEXTURES.ARC family: %s",
-         bad_path.c_str());
-    MessageBoxW(hwnd,
-        L"The selected index is not a supported original USA EoR index, or its matching MODELS.ARC and TEXTURES.ARC files are missing. Select an index from the original USA game-data family.",
-        L"The Incredible Hulk — Original USA Game Data",MB_OK|MB_ICONERROR);
-    return {};
+    const auto path=Utf8Path(root);
+    LOGR("[HULK/EOR-ASSETS] one authenticated USA game-data root accepted by both guest and original EoR renderer: %s",
+         path.c_str());
+    return root;
 }
 } // namespace
 
