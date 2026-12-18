@@ -184,10 +184,39 @@ CMAKE_DEPENDENCY_OLD = "    add_dependencies(${target} recompile_${target} compi
 CMAKE_DEPENDENCY_NEW = "    add_dependencies(${target} recompile_${target})"
 CMAKE_EXPORTS_OLD = "    set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XEX_COMPILER_DIR})"
 CMAKE_DEFINES_OLD = "    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)"
-CMAKE_DEFINES_NEW = "    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES HULK_XEX_STATIC_BUILTIN)"
+CMAKE_DEFINES_NEW = "    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS HULK_XEX_STATIC_BUILTIN)"
 CMAKE_CODELIB_LINK = "    target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)"
 CMAKE_LINK_OPTIONS_OLD = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)"
 CMAKE_LINK_OPTIONS_NEW = "    target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/opt:noicf)"
+CMAKE_IMGUI_DECLARE_OLD = "FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.0 GIT_SHALLOW TRUE)\n"
+CMAKE_IMGUI_AVAILABLE_OLD = "FetchContent_MakeAvailable(tomlplusplus imgui SDL3 ffmpeg vulkan_headers dxc)"
+CMAKE_IMGUI_SOURCES_OLD = """set(XEX_IMGUI_SOURCES
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)"""
+CMAKE_IMGUI_INCLUDE_OLD = "    target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})\n"
+
+MAIN_IMGUI_INCLUDES_OLD = "#include <imgui.h>\n#include <backends/imgui_impl_win32.h>\n"
+MAIN_IMGUI_EXTERN_OLD = "extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);\n"
+MAIN_IMGUI_WNDPROC_OLD = """    {
+        std::lock_guard lock(UiLock());
+        if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
+    }
+"""
+MAIN_IMGUI_INIT_OLD = """    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    ImGui_ImplWin32_Init(app::g_hwnd);
+
+"""
+
 CMAKE_RUNTIME_GLOB_OLD = "file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)"
 CMAKE_RUNTIME_GLOB_NEW = """file(GLOB XEX_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XEX_SDK_DIR}/runtime/*/*.cpp)
 # The EoR Diligent/Vulkan host is the only renderer. Retain only the SDK's
@@ -387,6 +416,7 @@ def patch_cmake(source: str) -> str:
             'runtime/gpu/shader_object.cpp',
             'runtime/gpu/shaders.cpp',
             'runtime/gpu/xenos_format.cpp',
+            'set(XEX_IMGUI_SOURCES)',
         )
         executable_start = source.find("    add_executable(${target} WIN32")
         executable_end = source.find("\n    add_dependencies(${target} recompile_${target})", executable_start)
@@ -401,11 +431,19 @@ def patch_cmake(source: str) -> str:
             "delayimp" not in source and
             "add_library(${target}_code SHARED" not in source and
             "${GEN}/code.lib" not in source and
-            "/delayload:${target}.dll" not in source):
+            "/delayload:${target}.dll" not in source and
+            "imgui" not in source.lower()):
             return source
         raise ValueError("A partial or conflicting XexRecomp.cmake static-link patch already exists")
     if source.count("function(add_xex_image target xex config partitions game_dir)") != 1:
         raise ValueError("Pinned XexRecomp.cmake add_xex_image anchor mismatch")
+    source = _replace_once(source, CMAKE_IMGUI_DECLARE_OLD, "", "ImGui FetchContent declaration")
+    source = _replace_once(source, CMAKE_IMGUI_AVAILABLE_OLD,
+                           "FetchContent_MakeAvailable(tomlplusplus SDL3 ffmpeg vulkan_headers dxc)",
+                           "ImGui FetchContent population")
+    source = _replace_once(source, CMAKE_IMGUI_SOURCES_OLD,
+                           "set(XEX_IMGUI_SOURCES)", "ImGui source list")
+    source = _replace_once(source, CMAKE_IMGUI_INCLUDE_OLD, "", "ImGui include directory")
     source = _replace_once(source, CMAKE_RUNTIME_GLOB_OLD, CMAKE_RUNTIME_GLOB_NEW,
                            "NativePC EoR-only runtime source selection")
     source = _replace_once(source, CMAKE_COMPILER_ALL_OLD, CMAKE_COMPILER_ALL_NEW, "compiler_files target")
@@ -444,6 +482,26 @@ def patch_settings(source: str) -> str:
         "app/settings.cpp NativePC renderer selection")
 
 
+def patch_main(source: str) -> str:
+    if "ImGui" not in source and "imgui" not in source:
+        if "input::NoteKey(msg, wp, lp);" in source and "kGame.message" in source and "kGame.window" in source:
+            return source
+        raise ValueError("Native Win32 message/input path is incomplete after ImGui removal")
+    for token in (MAIN_IMGUI_INCLUDES_OLD, MAIN_IMGUI_EXTERN_OLD,
+                  MAIN_IMGUI_WNDPROC_OLD, MAIN_IMGUI_INIT_OLD):
+        if source.count(token) != 1:
+            raise ValueError("Pinned app/main.cpp ImGui removal anchor mismatch")
+    source = _replace_once(source, MAIN_IMGUI_INCLUDES_OLD, "", "app/main.cpp ImGui includes")
+    source = _replace_once(source, MAIN_IMGUI_EXTERN_OLD, "", "app/main.cpp ImGui WndProc declaration")
+    source = _replace_once(source, MAIN_IMGUI_WNDPROC_OLD, "", "app/main.cpp ImGui WndProc dispatch")
+    source = _replace_once(source, MAIN_IMGUI_INIT_OLD, "", "app/main.cpp ImGui context startup")
+    if "ImGui" in source or "imgui" in source:
+        raise ValueError("app/main.cpp still references the removed ImGui runtime")
+    if "input::NoteKey(msg, wp, lp);" not in source or "kGame.message" not in source or "kGame.window" not in source:
+        raise ValueError("Native Win32 message/input path changed during ImGui removal")
+    return source
+
+
 def patch_sdk(root: Path) -> None:
     paths = {
         "dispatch.cpp": root / "runtime" / "cpu" / "dispatch.cpp",
@@ -453,6 +511,7 @@ def patch_sdk(root: Path) -> None:
         "boot.cpp": root / "runtime" / "kernel" / "boot.cpp",
         "game_files.cpp": root / "runtime" / "app" / "game_files.cpp",
         "settings.cpp": root / "runtime" / "app" / "settings.cpp",
+        "main.cpp": root / "runtime" / "app" / "main.cpp",
         "XexRecomp.cmake": root / "cmake" / "XexRecomp.cmake",
     }
     for name, path in paths.items():
@@ -467,6 +526,7 @@ def patch_sdk(root: Path) -> None:
         "boot.cpp": patch_boot(old["boot.cpp"]),
         "game_files.cpp": patch_game_files(old["game_files.cpp"]),
         "settings.cpp": patch_settings(old["settings.cpp"]),
+        "main.cpp": patch_main(old["main.cpp"]),
         "XexRecomp.cmake": patch_cmake(old["XexRecomp.cmake"]),
     }
     for name, path in paths.items():
