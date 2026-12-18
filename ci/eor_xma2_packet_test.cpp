@@ -100,7 +100,8 @@ int main() {
     std::vector<std::byte> b(2u*n);
     WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,1,0xFF);
     assert(!Xma2PacketReader::FindFrameBitPosition(b,0,1));
-    assert(!Xma2PacketReader::FindLastFrameBitPosition(b,0));
+    const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
+    assert(last&&*last==32u);
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
