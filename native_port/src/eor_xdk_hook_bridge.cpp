@@ -8000,8 +8000,18 @@ bool AdoptNewPrivateOriginalSpirvIfSafe(
 
 #ifdef _WIN32
 bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
-    std::function<bool(std::function<void()>)> post) noexcept {
-  if(!host || !host->Device() || !host->Context() || !host->SwapChain() || !post)return false;
+    std::function<bool(std::function<void()>)> post,
+    std::string* failure_reason) noexcept {
+  const auto reject=[failure_reason](const char* message) noexcept {
+    if(failure_reason)try {*failure_reason=message?message:"unknown exclusive EoR startup failure";} catch(...) {}
+    return false;
+  };
+  if(failure_reason)try {failure_reason->clear();} catch(...) {}
+  if(!host)return reject("exclusive EoR frame session received no Vulkan host");
+  if(!host->Device())return reject("exclusive EoR frame session has no Vulkan render device");
+  if(!host->Context())return reject("exclusive EoR frame session has no Vulkan device context");
+  if(!host->SwapChain())return reject("exclusive EoR frame session has no Win32 Vulkan swapchain");
+  if(!post)return reject("exclusive EoR frame session has no Win32 window-thread dispatcher");
   try {
     // Report the actual Windows hardware and Vulkan adapter, not XDK
     // guest capabilities. Never infer a supported feature from vendor ID.
@@ -8021,13 +8031,20 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     std::filesystem::path root,candidate;
     {
       std::lock_guard lock(g_mutex);
-      if(g_notify_exclusive_frame || !g_exclusive_session.expired() || !g_original_shader_capture_index ||
-         !g_original_effect_capture_catalog)return false;
+      if(g_notify_exclusive_frame || !g_exclusive_session.expired())
+        return reject("an exclusive EoR frame session is already registered");
+      if(!g_original_shader_capture_index)
+        return reject("the original USA shader identity catalog was not installed before Vulkan handoff");
+      if(!g_original_effect_capture_catalog)
+        return reject("the original USA ShaderEffects/effect-pass catalog was not installed before Vulkan handoff");
       root=g_original_game_asset_root;
       candidate=g_original_material_candidate_index;
     }
+    if(root.empty())
+      return reject("the original USA game-data root is empty; no graphics archives can be opened");
     const auto paths=FindGraphicsArchives(root);
-    if(!paths)return false;
+    if(!paths)
+      return reject("no authenticated original USA graphics archive family was found; INDEX.IND/indexXBOX360.ind must match the pinned USA Models and Textures tables and its MODELS.ARC/TEXTURES.ARC files must be present");
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);
     session->root=root;
@@ -8037,13 +8054,23 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     // Scene targets and the executor still require the complete target plan.
     session->post=std::move(post);
     std::lock_guard lock(g_mutex);
-    if(g_notify_exclusive_frame || !g_exclusive_session.expired())return false;
+    if(g_notify_exclusive_frame || !g_exclusive_session.expired())
+      return reject("another exclusive EoR session won the registration race");
     g_native_prefixes.Reset();
     g_notify_exclusive_frame=[session] {session->NotifyLocked();};
     g_exclusive_session=session;
     hulk::GameWindowPublishNativeViewport(0,0,0,0);
     return true;
-  } catch (...) {return false;}
+  } catch (const std::exception& error) {
+    try {
+      const std::string message=std::string("exception while preparing the exclusive EoR frame session: ")+error.what();
+      return reject(message.c_str());
+    } catch (...) {
+      return reject("exception while preparing the exclusive EoR frame session");
+    }
+  } catch (...) {
+    return reject("unknown exception while preparing the exclusive EoR frame session");
+  }
 }
 void StopExclusiveEorFrames() noexcept {
   // The window thread also owns Drain(). Unregister before disposing any
