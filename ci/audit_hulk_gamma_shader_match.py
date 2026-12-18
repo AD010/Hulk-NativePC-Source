@@ -114,7 +114,6 @@ def load_manifest(manifest_path: Path) -> tuple[Path, list[dict[str, Any]]]:
 def scan_manifest(manifest_path: Path, target_hash: int = GAMMA_PIXEL_SHADER_HASH) -> dict[str, Any]:
     root, rows = load_manifest(manifest_path)
     matches: list[dict[str, Any]] = []
-    seen_sources: set[tuple[str, str, int]] = set()
     scanned = 0
 
     for index, row in enumerate(rows):
@@ -161,10 +160,6 @@ def scan_manifest(manifest_path: Path, target_hash: int = GAMMA_PIXEL_SHADER_HAS
         if observed_hash != target_hash:
             continue
 
-        source_key = (source_sha, stage, observed_hash)
-        if source_key in seen_sources:
-            continue
-        seen_sources.add(source_key)
         matches.append(
             {
                 "source_container_sha256": source_sha,
