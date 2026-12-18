@@ -272,7 +272,10 @@ void OnNativeWindow(void* native_window) {
         LOGR("[HULK/EOR-XEX] standalone EoR Vulkan host owns the Win32 window before USA guest boot");
     } catch(const std::exception& e) {
         OutputDebugStringA(e.what());
-        FailStartup(hwnd,L"Native EoR Vulkan host initialization failed. See the game log.");
+        auto detail=WidenStartupMessage(e.what());
+        if(detail.empty())
+            detail=L"Native EoR Vulkan host initialization threw an exception before reporting a failure. See the game log.";
+        FailStartup(hwnd,detail.c_str());
     } catch(...) {
         FailStartup(hwnd,L"Native EoR Vulkan host initialization failed with an unknown exception.");
     }
