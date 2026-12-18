@@ -150,10 +150,10 @@ class EorHleDispatchTests(unittest.TestCase):
     def test_xenos_shader_translation_and_metadata_are_cpu_only(self):
         from patch_sdk_6534 import SHADER_METADATA_NEW, SNAPSHOT_BACKEND_NEW
         self.assertIn("gpu::NewShader(", SHADER_METADATA_NEW)
-        self.assertIn("std::string hlsl;\\n    e.shader = gpu::NewShader(", SHADER_METADATA_NEW)
-        self.assertIn("gpu::ShaderStage::Pixel,\\n                              code.data()", SHADER_METADATA_NEW)
-        self.assertNotIn(r"std::string hlsl;\\n", SHADER_METADATA_NEW)
-        self.assertNotIn(r"gpu::ShaderStage::Pixel,\\n", SHADER_METADATA_NEW)
+        self.assertIn("std::string hlsl;\n    e.shader = gpu::NewShader(", SHADER_METADATA_NEW)
+        self.assertIn("gpu::ShaderStage::Pixel,\n                              code.data()", SHADER_METADATA_NEW)
+        self.assertNotIn(r"std::string hlsl;\n", SHADER_METADATA_NEW)
+        self.assertNotIn(r"gpu::ShaderStage::Pixel,\n", SHADER_METADATA_NEW)
         self.assertNotIn("Backend()->CreateShader(", SHADER_METADATA_NEW)
         self.assertNotIn("const gpu::ShaderInfo& info = vs.shader->info;", SHADER_METADATA_NEW)
         self.assertNotIn("Backend()", SNAPSHOT_BACKEND_NEW)
