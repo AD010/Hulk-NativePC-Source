@@ -65,6 +65,20 @@ bool ContainsPinnedUsaIndex(const std::filesystem::path& root,Verify&& verify) {
 // USA index. Thus GameRoot, GameRoot\Data, GameRoot\Data\INDEX.IND and the
 // old GameRoot\DATA\XENON\USENGLISH selection all resolve consistently to
 // GameRoot. A missing or wrong-region index is never promoted to a valid root.
+// Probe the launch working directory before executable-relative fallbacks.
+// This covers shortcuts whose "Start in" directory is the original PC game
+// root, while preserving the historical .\\game and parent\\game layouts.
+inline std::array<std::filesystem::path,8> GameRootCandidates(
+    const std::filesystem::path& executable_dir,
+    const std::filesystem::path& working_dir) {
+  return {
+    working_dir/"game", working_dir,
+    working_dir.parent_path()/"game", working_dir.parent_path(),
+    executable_dir/"game", executable_dir,
+    executable_dir.parent_path()/"game", executable_dir.parent_path()
+  };
+}
+
 template<class Verify>
 std::filesystem::path NormalizeGameRoot(std::filesystem::path selected,
                                         Verify&& verify) {

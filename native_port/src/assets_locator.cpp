@@ -195,6 +195,29 @@ std::optional<std::filesystem::path> SelectUsaIndex(
   return folder;
 }
 #endif
+
+std::optional<std::filesystem::path> PublishGameDataRoot(
+    const std::filesystem::path& selected,
+    const std::filesystem::path& config_toml,
+    const AssetDiscoveryServices& services) {
+  std::error_code ec;
+  auto absolute=std::filesystem::absolute(selected,ec);
+  if(ec || absolute.empty()) {
+    services.report(true,"[HULK/ASSETS] Could not resolve discovered USA root to an absolute path");
+    return std::nullopt;
+  }
+  absolute=absolute.lexically_normal();
+  if(!services.set_option("game_data_root",Utf8Generic(absolute))) {
+    services.report(true,"[HULK/ASSETS] Could not publish the resolved USA root to the live game_data_root setting");
+    return std::nullopt;
+  }
+  if(!config_toml.empty() && !config::SaveGameDataRoot(config_toml,absolute)) {
+    services.report(true,"[HULK/ASSETS] Could not persist the resolved USA root in incredible_hulk.toml; this session retains the live path");
+  } else if(!config_toml.empty()) {
+    services.report(false,"[HULK/ASSETS] Resolved USA data root saved in incredible_hulk.toml");
+  }
+  return absolute;
+}
 }  // namespace
 
 bool IsPinnedUsaIndex(const std::filesystem::path& original_index) noexcept {
@@ -223,60 +246,58 @@ std::optional<std::filesystem::path> LocateOrSelectGameData(
     try {return services.validate_data_root(folder);}
     catch(...) {return false;}
   };
+  const auto finish=[&](const std::filesystem::path& candidate,
+                        bool require_publish)->std::optional<std::filesystem::path> {
+    auto published=PublishGameDataRoot(candidate,config_toml,services);
+    if(!published && require_publish)return std::nullopt;
+    const auto result=published?*published:candidate;
+#if defined(_WIN32)
+    AuditUsIndex(result,services);
+#endif
+    return result;
+  };
+
   // Honor the already loaded user configuration before portable discovery.
-  // A valid global USA index is not enough for callers that also need the
-  // original graphics archives: keep searching rather than accepting an
-  // incomplete folder and failing later during Vulkan startup.
-  if (!configured.empty()) {
-    const auto candidate = ToFolder(configured);
-    if (acceptable(candidate)) {
-#if defined(_WIN32)
-      AuditUsIndex(candidate,services);
-#endif
-      return candidate;
+  // Normalize old direct-Data/INDEX paths and persist the canonical game root.
+  if(!configured.empty()) {
+    const auto candidate=ToFolder(configured);
+    if(acceptable(candidate)) {
+      auto result=finish(candidate,false);
+      if(result)return result;
+    } else {
+      services.report(true,"[HULK/US] Configured USA data root is invalid or lacks required original resources: "+
+                      Utf8Generic(candidate));
     }
-    services.report(true,"[HULK/US] Configured USA data root is invalid or lacks required original resources: "+
-                    Utf8Generic(candidate));
   }
-  const auto preferred_dir = ToFolder(preferred);
-  if (acceptable(preferred_dir)) {
-#if defined(_WIN32)
-    AuditUsIndex(preferred_dir,services);
-#endif
-    return preferred_dir;
+
+  if(!preferred.empty()) {
+    const auto candidate=ToFolder(preferred);
+    if(acceptable(candidate)) {
+      if(auto result=finish(candidate,true))return result;
+      services.report(true,"[HULK/ASSETS] Preferred USA root was valid but could not be shared with the guest and Vulkan host");
+    }
   }
 
   const auto exe=ExecutableFolder();
-  const std::array<std::filesystem::path, 4> candidates = {
-      exe / "game", exe, exe.parent_path() / "game", exe.parent_path()};
-  if(!exe.empty())for (const auto& candidate : candidates) {
-    if (acceptable(candidate)) {
-#if defined(_WIN32)
-      AuditUsIndex(candidate,services);
-#endif
-      return candidate;
-    }
+  std::error_code cwd_error;
+  const auto cwd=std::filesystem::current_path(cwd_error);
+  const auto candidates=hulk::assets::layout::GameRootCandidates(
+      exe,cwd_error?std::filesystem::path{}:cwd);
+  for(const auto& raw:candidates) {
+    if(raw.empty())continue;
+    const auto candidate=ToFolder(raw);
+    if(!acceptable(candidate))continue;
+    if(auto result=finish(candidate,true))return result;
+    services.report(true,"[HULK/ASSETS] Discovered USA root could not be shared with the guest and Vulkan host: "+
+                    Utf8Generic(candidate));
   }
 
 #if defined(_WIN32)
-  const auto selected = SelectUsaIndex(services.validate_data_root);
-  if (!selected) return std::nullopt;
-  const auto folder = std::filesystem::absolute(*selected);
-  AuditUsIndex(folder,services);
-
-  // Save into the existing and ONLY TOML, never a sidecar or new script.
-  // Sync the live cvar too, so ReXGlue's F4 "Save" doesn't lose the path.
-  (void)services.set_option("game_data_root",Utf8Generic(folder));
-  if (!config::SaveGameDataRoot(config_toml, folder)) {
-    services.report(true,"[HULK/ASSETS] Could not save directory to "+Utf8Generic(config_toml));
-    MessageBoxW(nullptr,
-        L"The game will launch, but Windows could not save the asset path."
-        L" Please check write permissions for incredible_hulk.toml.",
-        L"Hulk NativePC", MB_OK | MB_ICONWARNING);
-  } else {
-    services.report(false,"[HULK/ASSETS] Saved game data root in incredible_hulk.toml");
-  }
-  return folder;
+  const auto selected=SelectUsaIndex(services.validate_data_root);
+  if(!selected)return std::nullopt;
+  const auto folder=ToFolder(*selected);
+  if(!acceptable(folder))return std::nullopt;
+  return finish(folder,true);
 #else
   (void)config_toml;
   return std::nullopt;
