@@ -69,7 +69,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package SHA-256 inventory mismatch')
         required = {'incredible_hulk.exe','incredible_hulk.toml','dxcompiler.dll','dxil.dll',
                     'FFmpeg-LICENSE.txt','LICENSE.upstream.txt','NATIVEPC-RUNTIME-README.txt',
-                    'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'}
+                    'msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll'}
         if not required.issubset(names):
             raise ValueError('Runtime package is missing required single-EXE dependencies')
         if FORBIDDEN_RUNTIME_NAMES.intersection(names):
@@ -126,7 +126,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         if len(matches) != 1:
             raise ValueError(f'Expected exactly one {pattern}')
         add(matches[0].name, matches[0])
-    for name in ('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'):
+    for name in ('msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll'):
         add(name, crt / name)
     add('LICENSE.upstream.txt', project / 'LICENSE.upstream.txt')
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')

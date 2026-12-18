@@ -38,6 +38,12 @@ Summary
         self.assertEqual(classify("vcruntime140_1.dll", bundled), "system_vc_redist")
         self.assertEqual(classify("msvcp140.dll", bundled), "system_vc_redist")
         self.assertEqual(classify("msvcp140_1.dll", bundled), "system_vc_redist")
+        self.assertEqual(classify("msvcp140_atomic_wait.dll", bundled), "system_vc_redist")
+        for dll in (
+            "bcryptprimitives.dll", "d2d1.dll", "dnsapi.dll", "dwrite.dll",
+            "iphlpapi.dll", "msimg32.dll", "usp10.dll",
+        ):
+            self.assertEqual(classify(dll, bundled), "windows_system")
         self.assertEqual(classify("vulkan-1.dll", bundled), "vulkan_loader_driver")
         self.assertEqual(classify("nvngx_dlss.dll", bundled), "unresolved_external")
         self.assertEqual(classify("libwinpthread-1.dll", bundled), "unresolved_external")

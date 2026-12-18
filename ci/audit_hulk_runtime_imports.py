@@ -18,10 +18,10 @@ from pathlib import Path
 DLL_LINE = re.compile(r"^\s*([A-Za-z0-9_.+\-]+\.dll)\s*$", re.IGNORECASE)
 # Windows 10/11 OS components, not app-local redistribution candidates.
 SYSTEM_DLLS = frozenset({
-    "advapi32.dll", "bcrypt.dll", "cfgmgr32.dll", "combase.dll",
-    "comctl32.dll", "comdlg32.dll", "crypt32.dll", "d3d11.dll",
+    "advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "combase.dll",
+    "comctl32.dll", "comdlg32.dll", "crypt32.dll", "d2d1.dll", "d3d11.dll",
     "d3d12.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll",
-    "dxgi.dll", "gdi32.dll", "imm32.dll", "kernel32.dll",
+    "dnsapi.dll", "dwrite.dll", "dxgi.dll", "gdi32.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll",
     "kernelbase.dll", "mf.dll", "mfplat.dll", "msvcrt.dll",
     "ntdll.dll", "ole32.dll", "oleaut32.dll", "powrprof.dll",
     "psapi.dll", "rpcrt4.dll", "sechost.dll", "secur32.dll",
@@ -32,7 +32,7 @@ SYSTEM_DLLS = frozenset({
     "avrt.dll", "mmdevapi.dll", "audioses.dll", "hid.dll", "normaliz.dll",
 })
 VC_RUNTIME = re.compile(
-    r"^(?:msvcp(?:140(?:_\d+)?|\d+)|vcruntime(?:140(?:_\d+)?)|"
+    r"^(?:msvcp(?:140(?:_(?:\d+|atomic_wait))?|\d+)|vcruntime(?:140(?:_\d+)?)|"
     r"concrt(?:140)?|vcomp(?:140)?|mfc140(?:[a-z])?|"
     r"api-ms-win-crt-[a-z0-9-]+)\.dll$", re.IGNORECASE,
 )

@@ -241,7 +241,7 @@ try {
         throw 'MSVC VCToolsRedistDir is unavailable for app-local CRT staging.'
     }
     $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
-    foreach ($name in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+    foreach ($name in @('msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $crt $name) -PathType Leaf)) {
             throw ("Required x64 VC143 CRT redistributable is missing: " + $name)
         }

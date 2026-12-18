@@ -41,7 +41,7 @@ class PackageTests(unittest.TestCase):
                 'avcodec-62.dll avutil-60.dll swresample-6.dll '
                 'generated/game/ppc_recomp.0.cpp compiler/clang.exe compiler/xex_recomp.exe'
             ))
-            put(crt, 'msvcp140.dll vcruntime140.dll vcruntime140_1.dll')
+            put(crt, 'msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll')
             put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
             native = root / 'native_port'
             native.mkdir(parents=True, exist_ok=True)
@@ -74,6 +74,7 @@ class PackageTests(unittest.TestCase):
                 self.assertIn('incredible_hulk.exe', names)
                 self.assertNotIn('HulkXexNative.exe', names)
                 self.assertNotIn('HulkXexNative.dll', names)
+                self.assertIn('msvcp140_atomic_wait.dll', names)
                 self.assertIn('incredible_hulk.toml', names)
                 self.assertIn('hulk_guest_swap_fps_cap = 0', archive.read('incredible_hulk.toml').decode('utf-8'))
                 self.assertNotIn('rexgpu-xenos.dll', names)
@@ -104,6 +105,10 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exactly one avcodec'):
                 package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_offline)
             (build / 'avcodec-99.dll').unlink()
+            (crt / 'msvcp140_atomic_wait.dll').unlink()
+            with self.assertRaises(ValueError):
+                package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_offline)
+            (crt / 'msvcp140_atomic_wait.dll').write_bytes(b'msvcp140_atomic_wait.dll')
             (crt / 'vcruntime140_1.dll').unlink()
             with self.assertRaises(ValueError):
                 package(build, crt, project, output, 'a' * 40, 'b' * 40, eor_offline)
