@@ -15,14 +15,23 @@ METADATA_PREFIX = r'''
 #include <set>
 #include <cassert>
 #include <iostream>
+#include <string>
 namespace gpu {enum class ShaderStage{Vertex,Pixel};struct Shader{};}
 struct ShaderEntry {gpu::Shader* shader=nullptr;std::vector<uint32_t> elements,outputs;int8_t vpos=-1;};
 std::map<uint32_t,uint32_t> words; std::set<uint32_t> pages; unsigned creates=0; bool vertex_created=false; std::vector<uint32_t> last_code;
+namespace gpu {
+Shader* NewShader(ShaderStage stage,const uint32_t* code,std::size_t count,std::string& hlsl) {
+    static Shader shaders[2];
+    ++::creates;
+    ::vertex_created=stage==ShaderStage::Vertex;
+    ::last_code.assign(code,code+count);
+    hlsl.clear();
+    return &shaders[stage==ShaderStage::Vertex?0:1];
+}
+}
 namespace mem{bool IsCommitted(uint32_t a){return pages.contains(a);}}
 uint32_t R32(uint32_t a){assert(pages.contains(a&~0xfffu));auto it=words.find(a);assert(it!=words.end());return it->second;}
 std::vector<uint32_t> ReadWords(uint32_t at,uint32_t n){std::vector<uint32_t> v(n);for(uint32_t i=0;i<n;i++)v[i]=R32(at+i*4);return v;}
-struct Host{gpu::Shader shader;gpu::Shader* CreateShader(gpu::ShaderStage stage,const uint32_t* p,size_t n){++creates;vertex_created=stage==gpu::ShaderStage::Vertex;last_code.assign(p,p+n);return &shader;}} host;
-Host* Backend(){return &host;}
 '''
 METADATA_SUFFIX = r'''
 constexpr uint32_t c=0x1000,desc=0x40,i=c+desc,code=0x3000;
