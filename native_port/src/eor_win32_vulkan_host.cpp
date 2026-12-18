@@ -170,17 +170,23 @@ struct EorWin32VulkanHost::State {
 EorWin32VulkanHost::EorWin32VulkanHost() noexcept=default;
 EorWin32VulkanHost::~EorWin32VulkanHost() noexcept {Shutdown();}
 bool EorWin32VulkanHost::Create(void* window) noexcept {
-  if(state_ || !window)return false;
+  const auto fail=[this](const char* message) noexcept {
+    try { failure_reason_=message?message:"unknown Vulkan host startup failure"; }
+    catch (...) {}
+    return false;
+  };
+  if(state_)return fail("Vulkan host Create called while an existing device is active");
+  if(!window)return fail("native Win32 game window handle is null");
   HWND hwnd=static_cast<HWND>(window);
   PhysicalClientPixels physical;
   RECT rect{};
   if(!IsWindow(hwnd) || !GetClientRect(hwnd,&rect) ||
      rect.right<=rect.left || rect.bottom<=rect.top ||
      rect.right-rect.left>16384 || rect.bottom-rect.top>16384)
-    return false;
+    return fail("native Win32 game window is invalid or has an unsupported client extent");
   try {
     auto* factory=Diligent::GetEngineFactoryVk();
-    if(!factory)return false;
+    if(!factory)return fail("Diligent Vulkan engine factory is unavailable; check the system Vulkan loader and GPU driver");
     auto state=std::make_unique<State>();
     state->hwnd=hwnd;
     Diligent::EngineVkCreateInfo ci{};
@@ -200,7 +206,8 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     Diligent::IDeviceContext* contexts[1]{};
     factory->CreateDeviceAndContextsVk(ci,&state->device,contexts);
     state->context.Attach(contexts[0]);
-    if(!state->device || !state->context)return false;
+    if(!state->device || !state->context)
+      return fail("Vulkan physical-device/device/context creation failed; inspect the preceding Diligent/Vulkan diagnostic for VkResult and adapter rejection");
     Diligent::SwapChainDesc desc{};
     desc.Width=static_cast<Diligent::Uint32>(rect.right-rect.left);
     desc.Height=static_cast<Diligent::Uint32>(rect.bottom-rect.top);
@@ -214,17 +221,26 @@ bool EorWin32VulkanHost::Create(void* window) noexcept {
     Diligent::Win32NativeWindow native{hwnd};
     factory->CreateSwapChainVk(
         state->device,state->context,desc,native,&state->swapchain);
-    if(!state->swapchain || !state->color_transfer.Initialize(state->device,state->context))return false;
+    if(!state->swapchain)
+      return fail("Win32 Vulkan surface/swapchain creation failed for the game HWND");
+    if(!state->color_transfer.Initialize(state->device,state->context))
+      return fail("native Vulkan color-transfer initialization failed: required Vulkan device entry points or RGBA/BGRA formats are unavailable");
 #ifdef HULK_DILIGENT_PRESENT_RESULT
     state->vulkan_swapchain=Diligent::RefCntAutoPtr<Diligent::ISwapChainVk>(
         state->swapchain.RawPtr(),Diligent::IID_SwapChainVk);
-    if(!state->vulkan_swapchain)return false;
+    if(!state->vulkan_swapchain)
+      return fail("Diligent Vulkan swapchain does not expose the required native Vk result interface");
 #endif
     state->capture.Configure();
     state_=std::move(state);
+    failure_reason_.clear();
     return true;
-  } catch (...) {
+  } catch (const std::exception& error) {
+    try { failure_reason_=std::string("Vulkan host initialization threw: ")+error.what(); }
+    catch (...) {}
     return false;
+  } catch (...) {
+    return fail("Vulkan host initialization threw an unknown exception");
   }
 }
 bool EorWin32VulkanHost::ResizeToClient() noexcept {
