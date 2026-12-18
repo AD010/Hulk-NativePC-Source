@@ -41,6 +41,84 @@ static std::uint16_t RefLength(std::span<const std::byte> p,std::uint32_t bit) {
                 std::to_integer<std::uint8_t>(p[at+2u]);
   return static_cast<std::uint16_t>((r>>(9u-shift))&0x7fffu);
 }
+static void TestStreamAwareFrameExtractionAcrossInterleavedPacketChain() {
+  constexpr std::size_t n = Xma2PacketReader::kPacketBytes;
+  constexpr std::uint32_t frame_start = 16380u;
+  std::vector<std::byte> block(3u * n);
+  auto packet0 = std::span<std::byte>(block).subspan(0u, n);
+  auto packet1 = std::span<std::byte>(block).subspan(n, n);
+  auto packet2 = std::span<std::byte>(block).subspan(2u * n, n);
+
+  std::fill(packet1.begin(), packet1.end(), std::byte{0xA5});
+  WriteHeader(packet0, 1u, 16348u, 1u, 1u);  // packet 0 -> stream packet 2
+  WriteHeader(packet1, 1u, 0u, 1u, 0u);      // interleaved, unrelated stream
+  WriteHeader(packet2, 1u, 508u, 1u, 0u);    // next frame begins at bit 540
+
+  std::array<std::byte, 64> expected{};
+  WriteBits(expected, 0u, 15u, 512u);
+  for (std::uint32_t bit = 15u; bit < 512u; ++bit) {
+    WriteBits(expected, bit, 1u, ((bit * 13u + 7u) >> 1u) & 1u);
+  }
+
+  const auto first_four = static_cast<std::uint32_t>(
+      (std::to_integer<std::uint8_t>(expected[0]) >> 4u) & 0x0Fu);
+  WriteBits(packet0, frame_start, 4u, first_four);
+  for (std::uint32_t bit = 4u; bit < 512u; ++bit) {
+    const auto source_byte = std::to_integer<std::uint8_t>(expected[bit >> 3u]);
+    const auto source_bit = (source_byte >> (7u - (bit & 7u))) & 1u;
+    WriteBits(packet2, 32u + bit - 4u, 1u, source_bit);
+  }
+
+  const auto descriptor =
+      Xma2PacketReader::DescribeFrame(block, 0u, frame_start);
+  assert(descriptor);
+  assert(descriptor->frame_length_bits == 512u);
+  assert(descriptor->padding_start_bits == 4u);
+  assert(descriptor->padding_end_bits == 4u);
+  assert(descriptor->decoder_packet_bytes == 66u);
+  assert(descriptor->end_packet_index == 2u);
+  assert(descriptor->end_bit_offset == 540u);
+
+  std::array<std::byte, 68> output{};
+  output.fill(std::byte{0xCC});
+  assert(Xma2PacketReader::WriteDecoderFramePacket(
+      block, 0u, frame_start, output));
+  assert(output[0] == std::byte{0x90});
+  for (std::uint32_t bit = 0; bit < 512u; ++bit) {
+    const auto expected_byte =
+        std::to_integer<std::uint8_t>(expected[bit >> 3u]);
+    const auto expected_bit =
+        (expected_byte >> (7u - (bit & 7u))) & 1u;
+    const std::uint32_t output_position = 8u + 4u + bit;
+    const auto output_byte =
+        std::to_integer<std::uint8_t>(output[output_position >> 3u]);
+    const auto output_bit =
+        (output_byte >> (7u - (output_position & 7u))) & 1u;
+    assert(output_bit == expected_bit);
+  }
+  assert(output[66] == std::byte{0xCC});
+  assert(output[67] == std::byte{0xCC});
+
+  std::array<std::byte, 65> too_small{};
+  too_small.fill(std::byte{0x5A});
+  assert(!Xma2PacketReader::WriteDecoderFramePacket(
+      block, 0u, frame_start, too_small));
+  for (const auto value : too_small) assert(value == std::byte{0x5A});
+}
+
+static void TestStreamAwareFrameExtractionRejectsUnavailableContinuation() {
+  constexpr std::size_t n = Xma2PacketReader::kPacketBytes;
+  std::vector<std::byte> block(2u * n);
+  WriteHeader(std::span<std::byte>(block).subspan(0u, n), 1u, 16348u, 1u, 1u);
+  // SkipCount + 1 points to packet 2, which is outside this two-packet block.
+  assert(!Xma2PacketReader::DescribeFrame(block, 0u, 16380u));
+  std::array<std::byte, 66> output{};
+  output.fill(std::byte{0x7B});
+  assert(!Xma2PacketReader::WriteDecoderFramePacket(
+      block, 0u, 16380u, output));
+  for (const auto value : output) assert(value == std::byte{0x7B});
+}
+
 int main() {
   {
     std::array<std::byte,4> p{std::byte{0x30},std::byte{0x10},std::byte{0x79},std::byte{0x02}};
@@ -148,5 +226,7 @@ int main() {
     assert(!Xma2PacketReader::FindBlockContainingSample(table,1536));
     WriteBe32(table,4,256);assert(!Xma2PacketReader::FindBlockContainingSample(table,100));
   }
+  TestStreamAwareFrameExtractionAcrossInterleavedPacketChain();
+  TestStreamAwareFrameExtractionRejectsUnavailableContinuation();
   std::cout<<"Hulk NativePC pure XMA2 packet-reader tests passed\n";
 }
