@@ -518,21 +518,19 @@ class NativePortWorkflowTests(unittest.TestCase):
             "'native_port/recompiler/**'",
         ):
             self.assertIn(required, push)
-        # Keep the push gate bounded. Three narrowly scoped regression guards
-        # protect XEX/EoR source ownership and private compiler diagnostics.
+        # Keep the push gate limited to source/build architecture guards and
+        # source-recovered subsystem regressions. These checks are intentionally
+        # runnable on their own source changes so broken contracts cannot hide.
         for required_gate_test in (
             "ci/test_hulk_xex_context_bridge.py",
             "ci/test_hulk_xex_eor_bridge_source_ownership.py",
             "ci/test_report_hulk_compiler_failure.py",
+            "ci/test_hulk_native_port_workflow.py",
+            "ci/test_hulk_xma2_context.py",
         ):
             self.assertIn(f"'{required_gate_test}'", push)
-        # General tests and this workflow's own test must not trigger a second
-        # full Windows game build merely because a test file was edited.
-        for test_only in (
-            "ci/test_hulk_rectlist_gpu_preflight.py",
-            "ci/test_hulk_native_port_workflow.py",
-        ):
-            self.assertNotIn(test_only, push)
+        # Broad diagnostic suites stay excluded from the full Windows build.
+        self.assertNotIn("ci/test_hulk_rectlist_gpu_preflight.py", push)
         self.assertIn("ci/report_hulk_compiler_failure.py", push)
         self.assertIn("native_port/tests/xenos_cube_gamma_curve_test.cpp", text)
         self.assertIn("default: native_port", text)
