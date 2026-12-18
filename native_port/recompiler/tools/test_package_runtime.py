@@ -1,5 +1,6 @@
 import hashlib
 import json
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,43 @@ from unittest.mock import patch
 import package_runtime
 from package_runtime import package, verify_archive
 
+
+
+
+def synthetic_pe_with_guest_image(resource_id=101, payload=None):
+    if payload is None:
+        payload = b'HULKPC01' + struct.pack('<I', 1) + b'a' * 40 + b'guest-image-payload'
+    image = bytearray(0x700)
+    image[:2] = b'MZ'
+    struct.pack_into('<I', image, 0x3C, 0x80)
+    image[0x80:0x84] = b'PE\0\0'
+    coff = 0x84
+    struct.pack_into('<HHIIIHH', image, coff, 0x8664, 1, 0, 0, 0, 0xF0, 0x22)
+    optional = coff + 20
+    struct.pack_into('<H', image, optional, 0x20B)
+    struct.pack_into('<I', image, optional + 56, 0x3000)
+    struct.pack_into('<I', image, optional + 60, 0x200)
+    struct.pack_into('<I', image, optional + 108, 16)
+    struct.pack_into('<II', image, optional + 112 + 2 * 8, 0x2000, 0x500)
+
+    section = optional + 0xF0
+    struct.pack_into('<8sIIIIIIHHI', image, section, b'.rsrc\0\0\0',
+                     0x500, 0x2000, 0x500, 0x200, 0, 0, 0, 0, 0x40000040)
+
+    root = 0x200
+    struct.pack_into('<IIHHHH', image, root, 0, 0, 0, 0, 1, 0)
+    struct.pack_into('<II', image, root + 16, 0x80000080, 0x80000020)
+    struct.pack_into('<IIHHHH', image, root + 0x20, 0, 0, 0, 0, 0, 1)
+    struct.pack_into('<II', image, root + 0x30, resource_id, 0x80000040)
+    struct.pack_into('<IIHHHH', image, root + 0x40, 0, 0, 0, 0, 0, 1)
+    struct.pack_into('<II', image, root + 0x50, 0, 0x60)
+    struct.pack_into('<IIII', image, root + 0x60, 0x2100, len(payload), 0, 0)
+
+    type_bytes = b'HULK_PC_GUEST_IMAGE'.decode('ascii').encode('utf-16le')
+    struct.pack_into('<H', image, root + 0x80, len(type_bytes) // 2)
+    image[root + 0x82:root + 0x82 + len(type_bytes)] = type_bytes
+    image[root + 0x100:root + 0x100 + len(payload)] = payload
+    return bytes(image)
 
 class PackageTests(unittest.TestCase):
     def test_static_single_executable_allowlist_and_forbidden_sidecars(self):
@@ -37,10 +75,22 @@ class PackageTests(unittest.TestCase):
                     path.write_bytes(name.encode())
 
             put(build, (
-                'incredible_hulk.exe dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
+                'dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt '
                 'avcodec-62.dll avutil-60.dll swresample-6.dll '
                 'generated/game/ppc_recomp.0.cpp compiler/clang.exe compiler/xex_recomp.exe'
             ))
+            executable = build / 'incredible_hulk.exe'
+            valid_executable = synthetic_pe_with_guest_image()
+            executable.write_bytes(valid_executable)
+            package_runtime.verify_embedded_guest_image_resource(valid_executable)
+            for invalid_executable in (
+                synthetic_pe_with_guest_image(resource_id=102),
+                synthetic_pe_with_guest_image(payload=b'not-a-guest-image'),
+            ):
+                executable.write_bytes(invalid_executable)
+                with self.assertRaises(ValueError):
+                    package_runtime.verify_embedded_guest_image_resource(invalid_executable)
+            executable.write_bytes(valid_executable)
             put(crt, 'msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll')
             put(project, 'LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt')
             native = root / 'native_port'

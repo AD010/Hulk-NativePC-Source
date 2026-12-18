@@ -8,9 +8,15 @@ namespace hulk::xexrecomp {
 bool LoadBuiltinGuestImage(xex::Image& image,std::string& error) noexcept {
   HMODULE module=GetModuleHandleW(nullptr);
   if(!module) {error="cannot locate the NativePC executable module";return false;}
-  const HRSRC resource=FindResourceW(module,
-      MAKEINTRESOURCEW(kBuiltinImageResourceId),L"HULK_PC_GUEST_IMAGE");
-  if(!resource) {error="authenticated USA image resource is absent from the executable";return false;}
+  const HRSRC resource=FindResourceExW(
+      module,L"HULK_PC_GUEST_IMAGE",MAKEINTRESOURCEW(kBuiltinImageResourceId),
+      MAKELANGID(LANG_NEUTRAL,SUBLANG_NEUTRAL));
+  if(!resource) {
+    const DWORD code=GetLastError();
+    error="authenticated USA image resource HULK_PC_GUEST_IMAGE/101 is absent from the executable (Win32 "+
+          std::to_string(code)+")";
+    return false;
+  }
   const DWORD size=SizeofResource(module,resource);
   if(!size||size>(768u<<20)) {error="embedded USA image resource has an invalid size";return false;}
   const HGLOBAL loaded=LoadResource(module,resource);

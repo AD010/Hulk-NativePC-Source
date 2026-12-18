@@ -356,15 +356,27 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.h"
         VERBATIM)
     add_custom_target(hulk_xex_builtin_image DEPENDS "${HULK_XEX_BUILTIN_IMAGE}")
-    set(HULK_XEX_BUILTIN_RC "${CMAKE_CURRENT_BINARY_DIR}/hulk_builtin_guest_image.rc")
-    file(TO_CMAKE_PATH "${HULK_XEX_BUILTIN_IMAGE}" HULK_XEX_BUILTIN_RC_PATH)
-    file(WRITE "${HULK_XEX_BUILTIN_RC}"
-        "101 \"HULK_PC_GUEST_IMAGE\" \"${HULK_XEX_BUILTIN_RC_PATH}\"\n")
-    set_source_files_properties("${HULK_XEX_BUILTIN_RC}" PROPERTIES GENERATED TRUE)
-    target_sources(incredible_hulk PRIVATE "${HULK_XEX_BUILTIN_RC}")
+    # Do not assume a generated .rc source was retained in the final PE.
+    # Write the authenticated guest image through the Win32 resource API after
+    # linking, then reopen the exact EXE and decode it before the target passes.
+    add_executable(hulk_embed_guest_image
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_guest_image.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.cpp")
+    target_include_directories(hulk_embed_guest_image PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/common" "${SDK}/runtime")
+    target_compile_definitions(hulk_embed_guest_image PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(hulk_embed_guest_image PRIVATE /EHsc)
+    set_target_properties(hulk_embed_guest_image PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_include_directories(incredible_hulk PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
-    add_dependencies(incredible_hulk hulk_xex_builtin_image)
+    add_dependencies(incredible_hulk hulk_xex_builtin_image hulk_embed_guest_image)
+    add_custom_command(TARGET incredible_hulk POST_BUILD
+        COMMAND "$<TARGET_FILE:hulk_embed_guest_image>"
+            "$<TARGET_FILE:incredible_hulk>"
+            "${HULK_XEX_BUILTIN_IMAGE}" "${HULK_XEX_BUILD_SHA1}"
+        COMMENT "Embedding and verifying authenticated USA guest image in final NativePC PE"
+        VERBATIM)
     # The pinned SDK's host tools and Win32 runtime use TOML++ parse_error
     # and C++ try/catch. clang-cl defaults to exceptions disabled unless
     # /EHsc is explicit. Keep this local to host/tool targets: generated PPC
