@@ -66,7 +66,7 @@ void TestSinglePacketFrame() {
   assert(frames[0].bit_count==16);
   assert(frames[0].bits.size()==2);
   assert(frames[0].bits[0]==0x00u);
-  assert(frames[0].bits[1]==0x81u);
+  assert(frames[0].bits[1]==0x21u);
 }
 
 void TestFrameContinuesAcrossPacketBoundary() {

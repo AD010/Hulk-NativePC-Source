@@ -33,7 +33,7 @@ class OriginalXmaPacketStream final {
   static constexpr std::uint32_t kMaxFrameBits = 1u << 15u;
   static constexpr std::size_t kMaxFramesPerPacket = 64;
 
-  explicit OriginalXmaPacketStream(std::uint16_t channels) noexcept {
+  explicit OriginalXmaPacketStream(std::uint16_t channels) {
     if (channels == 0u || channels > 64u) {
       return;
     }
