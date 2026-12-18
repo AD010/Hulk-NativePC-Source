@@ -192,11 +192,12 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         self.assertIn("ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d", archive)
         self.assertIn("hulk::eor::kUsaGlobalIndexSha256", source)
         self.assertIn("46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820", source)
-        # Both configured and automatically discovered roots must pass the
-        # SHA-pinned USA INDEX.IND gate before audit and return.
+        # Configured and automatically discovered roots must pass the
+        # pinned USA INDEX.IND check AND the caller's complete-resource
+        # predicate before audit/return. The picker applies the same predicate.
         import re
         candidates = re.findall(
-            r"if \(ContainsUsaIndex\(candidate\)\) \{(.*?)\n    \}", source, re.S)
+            r"if \(acceptable\(candidate\)\) \{(.*?)\n    \}", source, re.S)
         self.assertEqual(len(candidates), 2)
         for candidate in candidates:
             self.assertIn("AuditUsIndex(candidate,services);", candidate)
@@ -204,6 +205,10 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
                             candidate.index("return candidate;"))
         guard = source.split("bool ContainsUsaIndex(", 1)[1].split("\n}", 1)[0]
         self.assertIn("MatchesSha256(index, kPinnedUsaIndexSha256)", guard)
+        self.assertIn("const auto acceptable=", source)
+        self.assertIn("services.validate_data_root(folder)", source)
+        self.assertIn("SelectUsaIndex(services.validate_data_root)", source)
+        self.assertIn("The USA INDEX.IND is valid, but this folder does not contain the required original game resources", source)
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("comdlg32 bcrypt", cmake)
 
