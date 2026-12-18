@@ -67,6 +67,10 @@ int main() {
     WriteBits(b,2u*std::uint32_t(n*8u)+32u,15u,512u);
     const auto pos=Xma2PacketReader::FindFrameBitPosition(b,0,2);
     assert(pos&&*pos==2u*n*8u+544u);
+    const auto other_stream=Xma2PacketReader::FindFrameBitPosition(b,1,0);
+    assert(other_stream&&*other_stream==n*8u+32u);
+    const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
+    assert(last&&*last==2u*n*8u+544u);
     const auto sample=Xma2PacketReader::FindDecodePositionForSample(b,0,2u*512u+3u*128u+17u);
     assert(sample&&sample->bit_offset==*pos&&sample->subframe==3u);
     assert(!Xma2PacketReader::FindFrameBitPosition(b,3,0));
