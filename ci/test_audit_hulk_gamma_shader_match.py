@@ -64,22 +64,25 @@ class GammaShaderCrosswalkTests(unittest.TestCase):
         manifest.write_text(json.dumps({"shader_containers": records}), encoding="utf-8")
         return manifest
 
-    def test_decode_hashes_only_physical_dwords_in_host_order(self):
+    def test_decode_preserves_guest_big_endian_microcode_for_hash(self):
         words = (0x11223344, 0xAABBCCDD, 0x01020304)
         container = make_container(words)
-        stage, code_be, code_host = decode_container(container)
+        stage, code_be = decode_container(container)
         self.assertEqual(stage, "PS")
         self.assertEqual(code_be, b"".join(struct.pack(">I", x) for x in words))
-        self.assertEqual(code_host, b"".join(struct.pack("<I", x) for x in words))
         self.assertEqual(
-            xxhash.xxh3_64_intdigest(code_host),
+            xxhash.xxh3_64_intdigest(code_be),
+            xxhash.xxh3_64_intdigest(b"".join(struct.pack(">I", x) for x in words)),
+        )
+        self.assertNotEqual(
+            xxhash.xxh3_64_intdigest(code_be),
             xxhash.xxh3_64_intdigest(b"".join(struct.pack("<I", x) for x in words)),
         )
 
     def test_exact_pixel_shader_match(self):
         words = (0x11223344, 0xAABBCCDD, 0x01020304)
-        code_host = b"".join(struct.pack("<I", x) for x in words)
-        target = xxhash.xxh3_64_intdigest(code_host)
+        code_guest = b"".join(struct.pack(">I", x) for x in words)
+        target = xxhash.xxh3_64_intdigest(code_guest)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manifest = self._make_private_manifest(
@@ -95,8 +98,8 @@ class GammaShaderCrosswalkTests(unittest.TestCase):
 
     def test_different_virtual_metadata_does_not_change_ucode_hash(self):
         words = (0x12345678, 0x87654321, 0x0BADF00D)
-        code_host = b"".join(struct.pack("<I", x) for x in words)
-        target = xxhash.xxh3_64_intdigest(code_host)
+        code_guest = b"".join(struct.pack(">I", x) for x in words)
+        target = xxhash.xxh3_64_intdigest(code_guest)
         one = make_container(words, field_c=0)
         two = make_container(words, field_c=0xA5A5A5A5)
         with tempfile.TemporaryDirectory() as temp:
