@@ -150,6 +150,10 @@ try {
     # Audit the actual generated commands, not just CMake source or properties.
     Invoke-Checked 'python' @('ci/replay_diligent_compile.py',$compileDb,'--audit-launcher-only')
     Invoke-Checked 'python' @('ci/test_hulk_nativepc_direct_paths.py')
+    # Compile and execute the real C++ path-normalization regression on the
+    # Windows runner. The Vulkan-only CMake branch returns before the generic
+    # CTest registration block, so keep this gate explicit here.
+    Invoke-Checked 'python' @('ci/test_hulk_game_data_root_layout.py')
     Invoke-Checked 'python' @('ci/test_audit_hulk_cpu_baseline.py')
     Invoke-Checked 'python' @('ci/audit_hulk_cpu_baseline.py',$compileDb,$RepoRoot)
     Invoke-Checked 'python' @('ci/test_report_hulk_compiler_failure.py')
