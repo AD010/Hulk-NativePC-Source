@@ -64,7 +64,8 @@ def main():
 
     draw_methods = {0x82667648, 0x826676C0, 0x8268BF98}
     pass_and_material = {0x825F84C0, 0x825F8A50}
-    all_methods = shader_methods | item_methods | draw_methods | pass_and_material
+    end_vertices_helpers = {0x8288D8F8}
+    all_methods = shader_methods | item_methods | draw_methods | pass_and_material | end_vertices_helpers
 
     for address in shader_methods:
         body = wrapper_body(hooks, address)
@@ -81,6 +82,14 @@ def main():
         body = wrapper_body(hooks, address)
         if observer not in body:
             fail(f"sub_{address:08X} omits its source setter observer")
+
+    end_vertices_body = wrapper_body(hooks, 0x8288D8F8)
+    original_call = "__imp__sub_8288D8F8(ctx, base)"
+    capture_call = "HulkCaptureEndVerticesAfterOriginal(ctx, base)"
+    if end_vertices_body.count(original_call) != 1 or end_vertices_body.count(capture_call) != 1:
+        fail("EndVertices function override must call the original helper once and capture once")
+    if end_vertices_body.index(original_call) > end_vertices_body.index(capture_call):
+        fail("EndVertices capture must execute after the original guest helper body")
 
     # These are real generated-function overrides, not macro-generated
     # names: upstream FindOverrides scans literal PPC_FUNC(sub_XXXXXXXX).
@@ -125,7 +134,7 @@ def main():
 
     print(f"[HULK/XEX-EOR-SOURCE-SCOPES] {len(shader_methods)} shader methods, "
           f"{len(item_methods)} item methods, {len(draw_methods)} mesh/geometry entries, "
-          "and 2 material/pass setters have literal original call-through overrides.")
+          "2 material/pass setters, and 1 EndVertices helper have literal original call-through overrides.")
     return 0
 
 if __name__ == "__main__":

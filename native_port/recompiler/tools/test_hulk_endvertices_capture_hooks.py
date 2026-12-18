@@ -9,29 +9,38 @@ HOOK_SOURCE = (ROOT / "src" / "game" / "tu1_hooks.cpp").read_text(encoding="utf-
 NATIVE_BRIDGE = (ROOT.parent / "src" / "eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
 API = (ROOT.parent / "src" / "xex_guest_runtime_api.h").read_text(encoding="utf-8")
 
-EXPECTED_REGS = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r27", "r28", "r31", "lr"]
-EXPECTED_HOOKS = {0x82676344, 0x82676518}
+HELPER = 0x8288D8F8
+POST_CALLS = {0x82676344, 0x82676518}
 
-class EndVerticesCaptureHookTests(unittest.TestCase):
-    def test_helper_is_not_misdeclared_as_a_pdata_symbol(self):
+
+class EndVerticesCaptureFunctionTests(unittest.TestCase):
+    def test_helper_is_seeded_but_not_misdeclared_as_pdata_symbol(self):
+        function_entries = {item["at"] for item in CONFIG.get("function", [])}
+        self.assertIn(HELPER, function_entries)
         self.assertNotIn("D3DDevice_EndVertices", CONFIG.get("symbols", {}))
         self.assertNotIn("D3DDevice_EndVertices", SIGNATURES.get("symbols", {}))
         self.assertIn("HULK_XEX_D3DDEVICE_END_VERTICES UINT32_C(0x8288D8F8)", API)
 
-    def test_both_post_call_sites_are_hooked_once(self):
-        hooks = [h for h in CONFIG.get("hook", []) if h.get("call") == "HulkCaptureEndVertices"]
-        self.assertEqual(len(hooks), 2)
-        self.assertEqual({h["at"] for h in hooks}, EXPECTED_HOOKS)
-        for hook in hooks:
-            self.assertFalse(hook.get("after", False))
-            self.assertNotIn("on_true", hook)
-            self.assertNotIn("on_false", hook)
-            self.assertEqual(hook["regs"], EXPECTED_REGS)
+    def test_post_call_instruction_hooks_are_removed(self):
+        hooks = CONFIG.get("hook", [])
+        self.assertFalse(any(h.get("at") in POST_CALLS for h in hooks))
+        self.assertFalse(any(h.get("call") in {
+            "HulkCaptureEndVertices", "HulkCaptureEndVerticesAfterOriginal"
+        } for h in hooks))
 
-    def test_hook_runs_existing_capture_and_fails_closed(self):
-        self.assertIn("#include \"sdk/hulk_eor_guest_bridge.h\"", HOOK_SOURCE)
-        self.assertIn("#include \"gpu/backend.h\"", HOOK_SOURCE)
-        self.assertIn("PPC_HOST_API void HulkCaptureEndVertices(PPCContext& ctx, uint8_t* base)", HOOK_SOURCE)
+    def test_real_function_entry_calls_original_body_once_before_capture(self):
+        self.assertIn("PPC_EXTERN_FUNC(__imp__sub_8288D8F8);", HOOK_SOURCE)
+        start = HOOK_SOURCE.index("PPC_FUNC(sub_8288D8F8)")
+        end = HOOK_SOURCE.index("\n}", start)
+        wrapper = HOOK_SOURCE[start:end]
+        original = "__imp__sub_8288D8F8(ctx, base);"
+        capture = "HulkCaptureEndVerticesAfterOriginal(ctx, base);"
+        self.assertEqual(wrapper.count(original), 1)
+        self.assertEqual(wrapper.count(capture), 1)
+        self.assertLess(wrapper.index(original), wrapper.index(capture))
+
+    def test_capture_keeps_existing_eor_bridge_and_fail_closed_behavior(self):
+        self.assertIn("static void HulkCaptureEndVerticesAfterOriginal(PPCContext& ctx, uint8_t* base)", HOOK_SOURCE)
         self.assertIn("DispatchSourceCall(\n        HULK_XEX_D3DDEVICE_END_VERTICES, ctx, base)", HOOK_SOURCE)
         self.assertIn("HulkXexConsumePendingVerticesV1(", HOOK_SOURCE)
         self.assertLess(HOOK_SOURCE.index("DispatchSourceCall("),
@@ -42,10 +51,6 @@ class EndVerticesCaptureHookTests(unittest.TestCase):
         self.assertIn("case HULK_XEX_D3DDEVICE_END_VERTICES:", NATIVE_BRIDGE)
         self.assertIn("CapturePpcDrawWithContext(Kind::EndVertices,function,context,base)", NATIVE_BRIDGE)
 
-    def test_original_guest_helper_completes_before_the_host_hook(self):
-        self.assertIn("immediately after the original", HOOK_SOURCE)
-        self.assertIn("EndVertices helper returns", HOOK_SOURCE)
-        self.assertNotIn(0x8288D8F8, EXPECTED_HOOKS)
 
 if __name__ == "__main__":
     unittest.main()

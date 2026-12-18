@@ -43,10 +43,10 @@ PPC_HOST_API bool HulkTULedgeRegion(PPCContext& ctx, uint8_t*) {
     return fix::RejectLedge(ctx.f[30], ctx.f[29], ctx.f[28]);
 }
 
-// Called by verified instruction hooks immediately after the original
-// USA EndVertices helper returns. The helper itself remains guest PPC, so
-// its dynamic-ring/end-pointer write is never skipped or duplicated here.
-PPC_HOST_API void HulkCaptureEndVertices(PPCContext& ctx, uint8_t* base) {
+// Runs after the original three-instruction USA helper has completed.
+// The generated __imp__ body is called exactly once; the host capture is
+// layered after its guest-memory update, without instruction-site hooks.
+static void HulkCaptureEndVerticesAfterOriginal(PPCContext& ctx, uint8_t* base) {
     const int32_t status = ::hulk::xex6534::DispatchSourceCall(
         HULK_XEX_D3DDEVICE_END_VERTICES, ctx, base);
     if (status == HULK_XEX_BRIDGE_CAPTURE_DISABLED) return;
@@ -58,6 +58,12 @@ PPC_HOST_API void HulkCaptureEndVertices(PPCContext& ctx, uint8_t* base) {
         uint32_t(ctx.r[3]), status == HULK_XEX_BRIDGE_OK ? 1 : 0);
     if (status != HULK_XEX_BRIDGE_OK || pending != HULK_XEX_BRIDGE_OK)
         gpu::NoRenderer();
+}
+
+PPC_EXTERN_FUNC(__imp__sub_8288D8F8);
+PPC_FUNC(sub_8288D8F8) {
+    __imp__sub_8288D8F8(ctx, base);
+    HulkCaptureEndVerticesAfterOriginal(ctx, base);
 }
 
 
