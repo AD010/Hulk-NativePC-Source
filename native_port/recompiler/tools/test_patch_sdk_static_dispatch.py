@@ -488,7 +488,7 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("bool LoadBuiltin()", after[paths[0]])
         self.assertIn("dispatch::LoadBuiltin()", after[paths[3]])
         self.assertNotIn("Sha1(game.xex)", after[paths[3]].split("#else", 1)[0])
-        self.assertIn("USA guest image is embedded in this executable", after[paths[4]])
+        self.assertIn("USA guest image is embedded in incredible_hulk.exe", after[paths[4]])
         self.assertIn("s.renderer = Renderer::Vulkan;", after[paths[5]])
         self.assertNotIn("imgui", after[paths[6]].lower())
         self.assertIn("dispatch::ImageEnd()", after[paths[7]])
