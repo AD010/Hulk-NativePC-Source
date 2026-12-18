@@ -298,6 +298,8 @@ def patch_boot(source: str) -> str:
             "dispatch::ImageEnd()",
             "uint32_t(image_end) != dispatch::ImageEnd()",
             "#ifdef HULK_XEX_STATIC_BUILTIN",
+            "#include <shlobj.h>",
+            "#include <rex/cvar.h>",
             "hulk::xexrecomp::LoadBuiltinGuestImage(g_image, err)",
             '#include "hulk_builtin_guest_image.h"',
         )
@@ -345,6 +347,10 @@ def patch_game_files(source: str) -> str:
         if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting game_files.cpp data-root picker patch already exists")
+    source = _replace_once(
+        source, '#include "app/app.h"\n',
+        '#include <shlobj.h>\n#include <rex/cvar.h>\n#include "app/app.h"\n',
+        "app/game_files.cpp NativePC game-data folder dependencies")
     signature = "bool FindGame(GameFiles& game) {"
     end_marker = "\n}\n\n}  // namespace app"
     start = source.find(signature)
@@ -414,10 +420,6 @@ def patch_game_files(source: str) -> str:
 """ + body + """
 #endif
 }"""
-    source = _replace_once(
-        source, '#include "app/app.h"\n',
-        '#include <shlobj.h>\n#include <rex/cvar.h>\n#include "app/app.h"\n',
-        "app/game_files.cpp NativePC game-data folder dependencies")
     return source[:start] + static + source[end + 2:]
 
 def patch_ppc_ops(source: str) -> str:
