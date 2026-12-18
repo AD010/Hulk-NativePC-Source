@@ -78,11 +78,12 @@ int main() {
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
     std::vector<std::byte> b(2u*n);
-    auto p=std::span<std::byte>(b).first(n);
-    WriteHeader(p,2,15968,1,0);
-    WriteBits(b,16000,15,512);
-    const auto pos=Xma2PacketReader::FindFrameBitPosition(b,0,1);
-    assert(pos&&*pos==16512u);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,15968,1,0);
+    WriteHeader(std::span<std::byte>(b).subspan(n,n),1,40,1,0);
+    const auto first=Xma2PacketReader::FindFrameBitPosition(b,0,0);
+    const auto second=Xma2PacketReader::FindFrameBitPosition(b,0,1);
+    assert(first&&*first==16000u);
+    assert(second&&*second==n*8u+72u);
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
@@ -104,6 +105,29 @@ int main() {
     const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
     assert(last&&*last==544u);
     WriteHeader(std::span<std::byte>(b).subspan(2*n,n),0,0,0,1);
+    assert(!Xma2PacketReader::FindLastFrameBitPosition(b,0));
+  }
+  {
+    constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
+    std::vector<std::byte> b(4u*n);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,1,2); // next stream packet is #3
+    WriteHeader(std::span<std::byte>(b).subspan(3*n,n),0,0,0,0xFF); // trailing sentinel
+    const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
+    assert(last&&*last==32u);
+  }
+  {
+    constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
+    std::vector<std::byte> b(2u*n);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),1,0,0,0xFF); // skip sentinel ignores metadata/data
+    WriteHeader(std::span<std::byte>(b).subspan(n,n),1,40,1,0);
+    const auto first=Xma2PacketReader::FindFrameBitPosition(b,0,0);
+    assert(first&&*first==n*8u+72u);
+  }
+  {
+    constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
+    std::vector<std::byte> b(n);
+    WriteHeader(b,2,16352,1,0); // first frame offset would be exactly packet end
+    assert(!Xma2PacketReader::FindFrameBitPosition(b,0,0));
     assert(!Xma2PacketReader::FindLastFrameBitPosition(b,0));
   }
   {
