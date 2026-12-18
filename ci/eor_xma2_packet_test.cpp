@@ -82,6 +82,16 @@ int main() {
   }
   {
     constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
+    std::vector<std::byte> b(2u*n);
+    WriteHeader(std::span<std::byte>(b).subspan(0,n),0,0,1,0xFF);
+    WriteHeader(std::span<std::byte>(b).subspan(n,n),1,0,1,0);
+    const auto first=Xma2PacketReader::FindFrameBitPosition(b,0,0);
+    const auto last=Xma2PacketReader::FindLastFrameBitPosition(b,0);
+    assert(first&&*first==n*8u+32u);
+    assert(last&&*last==n*8u+32u);
+  }
+  {
+    constexpr std::size_t n=Xma2PacketReader::kPacketBytes;
     std::vector<std::byte> b(3u*n);
     WriteHeader(std::span<std::byte>(b).subspan(0,n),2,0,1,1);
     WriteHeader(std::span<std::byte>(b).subspan(n,n),2,0,1,1);
