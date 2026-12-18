@@ -196,13 +196,17 @@ class TestHulkUsGpuDefaults(unittest.TestCase):
         # pinned USA INDEX.IND check AND the caller's complete-resource
         # predicate before audit/return. The picker applies the same predicate.
         import re
-        candidates = re.findall(
-            r"if \(acceptable\(candidate\)\) \{(.*?)\n    \}", source, re.S)
-        self.assertEqual(len(candidates), 2)
-        for candidate in candidates:
-            self.assertIn("AuditUsIndex(candidate,services);", candidate)
-            self.assertLess(candidate.index("AuditUsIndex(candidate,services);"),
-                            candidate.index("return candidate;"))
+        # Both configured and preferred roots use the shared finish lambda.
+        # Audit is deliberately centralized there so every accepted candidate
+        # is logged after publication and before the single return path.
+        self.assertEqual(source.count("if(acceptable(candidate))"), 2)
+        self.assertIn("const auto finish=", source)
+        finish = source.split("const auto finish=", 1)[1].split("\n  };", 1)[0]
+        self.assertIn("AuditUsIndex(result,services);", finish)
+        self.assertLess(finish.index("AuditUsIndex(result,services);"),
+                        finish.index("return result;"))
+        self.assertIn("finish(candidate,false)", source)
+        self.assertIn("finish(candidate,true)", source)
         verifier = source.split("bool VerifyPinnedUsaIndex(", 1)[1].split("\n}", 1)[0]
         self.assertIn("MatchesSha256(index, kPinnedUsaIndexSha256)", verifier)
         contains = source.split("bool ContainsUsaIndex(", 1)[1].split("\n}", 1)[0]
