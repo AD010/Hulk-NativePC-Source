@@ -413,6 +413,50 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Direct NativePC build completed without its verified ZIP.' }
           Write-Host "[HULK/NATIVEPC-DIRECT] Candidate archive: $([IO.Path]::GetFileName($archive))"
+
+      - name: Report safe PE import blockers after a failed package audit
+        if: always() && steps.build_application.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $archive = Join-Path $env:GITHUB_WORKSPACE "artifacts/Hulk-NativePC-Vulkan-PresentFix-$shortSha.zip"
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            Write-Host '[HULK/PE-IMPORTS-SAFE] no candidate archive was produced; compile/package failure precedes PE audit.'
+            exit 0
+          }
+          $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-safe-pe-audit'
+          $reportPath = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-safe-pe-imports.json'
+          if (Test-Path -LiteralPath $auditRoot) { Remove-Item -LiteralPath $auditRoot -Recurse -Force }
+          if (Test-Path -LiteralPath $reportPath) { Remove-Item -LiteralPath $reportPath -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $auditRoot -Force
+          python ci/audit_hulk_runtime_imports.py $auditRoot --output $reportPath
+          $auditCode = $LASTEXITCODE
+          if (($auditCode -ne 0) -or -not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            Write-Host "[HULK/PE-IMPORTS-SAFE] dependency enumeration failed; audit exit=$auditCode."
+            exit 0
+          }
+          $data = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+          $unresolved = @(
+            foreach ($binary in $data.binaries.PSObject.Properties) {
+              foreach ($dll in $binary.Value.PSObject.Properties) {
+                if ($dll.Value -eq 'unresolved_external') {
+                  "$($dll.Name) -> $($binary.Name)"
+                }
+              }
+            }
+          )
+          if ($unresolved.Count -eq 0) {
+            Write-Host '[HULK/PE-IMPORTS-SAFE] no unresolved external DLL imports; inspect the private build log for the earlier failure.'
+          } else {
+            foreach ($entry in $unresolved | Select-Object -First 40) {
+              Write-Host "[HULK/PE-IMPORTS-SAFE] unresolved=$entry"
+            }
+          }
+          $vc = @($data.requires_system_vc_redist)
+          Write-Host "[HULK/PE-IMPORTS-SAFE] VC runtime imports=$($vc -join ',')"
+          exit 0
+
       - name: Persist changed private NativePC incremental caches
         if: always() && !cancelled() && steps.restore_private_cache.outcome == 'success' && steps.restore_private_cache.outputs.restored == 'true'
         continue-on-error: true
