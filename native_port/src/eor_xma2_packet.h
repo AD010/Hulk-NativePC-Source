@@ -210,9 +210,9 @@ class Xma2PacketReader final {
   }
 
  private:
-  // XMA2 0xFF is a full-packet-skip marker, not a literal skip count.
-  // Xenia's XmaContextNew advances to the next sequential packet for this
-  // sentinel; ordinary values still mean PacketSkipCount + 1.
+  // Match the recovered Hulk USA caller: byte 3 is added to the current
+  // per-stream slot, then incremented. Do not substitute Xenia's separate
+  // decoder-internal 0xFF packet heuristic for this game-level operation.
   static constexpr std::size_t NextPacketStep(
       const Xma2PacketHeader& header) noexcept {
     return static_cast<std::size_t>(header.packet_skip_count) + 1u;
