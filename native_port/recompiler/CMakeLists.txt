@@ -234,6 +234,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT xma_cursor_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned XMA input-cursor SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_lazy_device_roots.py"
+    RESULT_VARIABLE lazy_device_root_fixture_test_status)
+if(NOT lazy_device_root_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "Lazy virtual device-root filesystem fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_lazy_device_roots.py" "${SDK}"
+    RESULT_VARIABLE lazy_device_root_patch_status)
+if(NOT lazy_device_root_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEX lazy virtual device-root patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_lazy_device_roots.py" "${SDK}"
+    RESULT_VARIABLE lazy_device_root_sdk_test_status)
+if(NOT lazy_device_root_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEX lazy device-root SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
