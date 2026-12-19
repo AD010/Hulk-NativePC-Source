@@ -8,6 +8,8 @@
 #include "Sm3OriginalPcMaterial.h"
 #include "Sm3OriginalBoneDrawWitness.h"
 #include "Sm3GeometryCatalog.h"
+#include "Sm3GeometryUpload.h"
+#include "Sm3RigidGeometryGate.h"
 #include "Sm3OwnerGeneration.h"
 #include <set>
 #include <tuple>
@@ -16,6 +18,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <cstdio>
+#include <array>
+#include <vector>
+#include <limits>
 
 namespace hulkpc::sm3::originalowner {
 #if defined(_MSC_VER) && defined(_M_IX86)
@@ -23,6 +28,21 @@ inline std::atomic<bool> active{false};
 inline std::mutex mutex;
 inline OriginalSurfaceCrosswalk crosswalk;
 inline OriginalMeshCrosswalk meshCrosswalk;
+inline AuthoredMaterialCatalog rigidMaterials;
+inline GeometryArchive rigidArchive;
+inline bool rigidMaterialsReady=false;
+inline std::atomic<bool> rigidGeometryReady{false};
+struct RigidGeometryCacheEntry {
+    IDirect3DDevice9* device{};
+    OriginalMeshPair pair{};
+    GeometryIdentity identity{};
+    std::array<uint8_t,32> vertexShader{};
+    uint64_t lastUse{};
+    bool valid=false,reported=false;
+    NativeGeometry geometry;
+};
+inline std::array<RigidGeometryCacheEntry,32> rigidGeometryCache{};
+inline uint64_t rigidGeometryUseClock=0;
 inline std::unordered_set<uint64_t> reportedMeshes;
 inline bool pcRoutesVerified=false;
 inline bool pcBoneCodeVerified=false;
@@ -55,8 +75,31 @@ inline void Erase(uint32_t model) {
     }
     byModel.erase(found);
 }
+inline void ClearRigidGeometryCacheLocked() noexcept {
+    for(auto& entry:rigidGeometryCache) {
+        entry.geometry.Clear();entry.device=nullptr;entry.pair={};entry.identity={};
+        entry.vertexShader={};entry.lastUse=0;entry.valid=false;entry.reported=false;
+    }
+}
 inline void Disable()noexcept {
     active.store(false,std::memory_order_release);
+    rigidGeometryReady.store(false,std::memory_order_release);
+    try {
+        std::lock_guard lock(mutex);
+        ClearRigidGeometryCacheLocked();
+        rigidArchive.Close();
+        rigidMaterialsReady=false;
+    } catch(...) {}
+}
+inline void ReleaseDevice(IDirect3DDevice9* device) noexcept {
+    if(!device)return;
+    try {
+        std::lock_guard lock(mutex);
+        for(auto& entry:rigidGeometryCache)if(entry.valid&&entry.device==device) {
+            entry.geometry.Clear();entry.device=nullptr;entry.pair={};entry.identity={};
+            entry.vertexShader={};entry.lastUse=0;entry.valid=false;entry.reported=false;
+        }
+    } catch(...) { rigidGeometryReady.store(false,std::memory_order_release); }
 }
 inline void Forget(void* self)noexcept {
     if(!active.load(std::memory_order_acquire))return;
@@ -107,8 +150,17 @@ inline bool ReplaceSlot(uint32_t addr,void* expected,void* replacement)noexcept 
 // Only published before device creation, after the original image SHA gate.
 // If installation fails, any already-published callback still forwards to
 // the native implementation with capture disabled.
-inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
-    if(!ini||GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1)return false;
+inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root,
+                    bool requestRigidGeometry=false){
+    if(!ini||(!requestRigidGeometry&&
+       GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)!=1))return false;
+    rigidGeometryReady.store(false,std::memory_order_release);
+    rigidMaterialsReady=false;
+    {
+        std::lock_guard lock(mutex);
+        ClearRigidGeometryCacheLocked();
+        rigidArchive.Close();
+    }
     const bool redirected=GetPrivateProfileIntW(L"ResourceBridge",L"EnableResourceBridge",0,ini)==1;
     const auto direct=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
     if(direct&&(direct<10||direct>17))return false;
@@ -170,6 +222,8 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
                Hex(sha)!=(category==17?Destruction338MeshCrosswalkSha:category==16?Destruction336MeshCrosswalkSha:category==15?Destruction334MeshCrosswalkSha:category==14?Destruction326MeshCrosswalkSha:category==13?Destruction273MeshCrosswalkSha:category==12?Destruction258MeshCrosswalkSha:StagePairMeshCrosswalkSha)||
                !table.ParseBank(b,authored,category==17?10:category==16?9:category==15?8:category==14?7:category==13?6:category==12?5:4))return false;
             meshCrosswalk=std::move(table);
+            rigidMaterials=std::move(authored);
+            rigidMaterialsReady=true;
         }else{
             WorldMaterialCatalog materials;
             if(!ReadPrivate(sm3Root/L"HSM3WIR1.bin",238892,b)||!Digest(b,sha)||
@@ -193,7 +247,11 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
                 if(!loaded)
                     loaded=ReadPrivate(sm3Root/L"HSM3OWN2.bin",OriginalMeshCrosswalkBytes,b)&&Digest(b,sha)&&
                         Hex(sha)==OriginalMeshCrosswalkSha&&meshTable.ParseBank(b,authored);
-                if(loaded)meshCrosswalk=std::move(meshTable);
+                if(loaded) {
+                    meshCrosswalk=std::move(meshTable);
+                    rigidMaterials=std::move(authored);
+                    rigidMaterialsReady=true;
+                }
             }
         }
         if(!ReplaceSlot(0x007fd090u,reinterpret_cast<void*>(uintptr_t(dtor)),reinterpret_cast<void*>(&Destroy)))return false;
@@ -223,9 +281,217 @@ inline bool Install(const wchar_t* ini,const std::filesystem::path& sm3Root){
                 ReadPrivate(sm3Root/L"HSM3GIX1.bin",GeometryCatalogBytes,b)&&Digest(b,sha)&&
                 Hex(sha)==GeometryCatalogSha&&boneGeometry.Parse(b,GeometryBankBytes);
         }catch(...){pcBoneCodeVerified=false;}
+        if(requestRigidGeometry) {
+            const bool opened=rigidMaterialsReady&&pcRoutesVerified&&
+                !crosswalk.Rows().empty()&&!meshCrosswalk.Rows().empty()&&
+                rigidArchive.Open(sm3Root,rigidMaterials);
+            if(opened) {
+                rigidGeometryReady.store(true,std::memory_order_release);
+                OutputDebugStringA("[HulkPC] experimental rigid geometry archive authenticated; replacement remains opt-in\n");
+            } else {
+                rigidGeometryReady.store(false,std::memory_order_release);
+                OutputDebugStringA("[HulkPC] rigid geometry archive unavailable; original PC Draw retained\n");
+            }
+        }
         active.store(true,std::memory_order_release);return true;
     }catch(...){Disable();return false;}
 }
+enum class RigidGeometryDrawResult : uint8_t { NotHandled, Drawn, Fatal };
+
+inline bool ReadCurrentVertexShader(IDirect3DDevice9* device,
+    std::vector<DWORD>& words,std::array<uint8_t,32>& digest) {
+    IDirect3DVertexShader9* shader=nullptr;
+    const HRESULT getHr=device->GetVertexShader(&shader);
+    if(FAILED(getHr)||!shader) {
+        if(shader)shader->Release();
+        return false;
+    }
+    UINT bytes=0;
+    HRESULT hr=shader->GetFunction(nullptr,&bytes);
+    if(FAILED(hr)||bytes<12u||bytes>524288u||(bytes&3u)) {
+        shader->Release();
+        return false;
+    }
+    try { words.resize(bytes/sizeof(DWORD)); }
+    catch(...) { shader->Release();throw; }
+    UINT written=bytes;
+    hr=shader->GetFunction(words.data(),&written);
+    shader->Release();
+    if(FAILED(hr)||written!=bytes)return false;
+    return Digest(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(words.data()),written),digest);
+}
+
+struct RigidGeometryStateBlock {
+    IDirect3DStateBlock9* block{};
+    bool captured=false;
+    ~RigidGeometryStateBlock() {
+        if(block) {
+            if(captured)(void)block->Apply();
+            block->Release();
+        }
+    }
+    bool Begin(IDirect3DDevice9* device) noexcept {
+        if(FAILED(device->CreateStateBlock(D3DSBT_ALL,&block))||!block)return false;
+        if(FAILED(block->Capture()))return false;
+        captured=true;
+        return true;
+    }
+    HRESULT Restore() noexcept {
+        if(!block||!captured)return E_FAIL;
+        const HRESULT hr=block->Apply();
+        block->Release();
+        block=nullptr;
+        captured=false;
+        return hr;
+    }
+};
+
+inline RigidGeometryDrawResult TryDrawRigidGeometry(
+    const OriginalDrawContext& ctx,uint32_t triangles,uint32_t vertices,
+    IDirect3DDevice9* device,HRESULT& result) noexcept {
+    if(!active.load(std::memory_order_acquire)||
+       !rigidGeometryReady.load(std::memory_order_acquire)||!device)
+        return RigidGeometryDrawResult::NotHandled;
+    try {
+        std::lock_guard lock(mutex);
+        if(!active.load(std::memory_order_acquire)||
+           !rigidGeometryReady.load(std::memory_order_acquire))
+            return RigidGeometryDrawResult::NotHandled;
+        const auto found=byMesh.find(ctx.mesh);
+        if(found==byMesh.end()||found->second.size()!=1u)
+            return RigidGeometryDrawResult::NotHandled;
+        const OriginalModelMeshOwner& row=found->second.front();
+        if(row.triangles!=triangles||row.vertices!=vertices||
+           row.materialObject!=ctx.item)
+            return RigidGeometryDrawResult::NotHandled;
+        const auto* surface=crosswalk.Find(row,ctx.item);
+        const auto* mesh=meshCrosswalk.Find(row,ctx.item);
+        if(!surface||!mesh)return RigidGeometryDrawResult::NotHandled;
+        if(surface->model!=mesh->model||surface->model!=row.modelId||
+           surface->pcOrdinal!=mesh->pcOrdinal||surface->pcOrdinal!=row.surfaceOrdinal||
+           surface->xboxOrdinal!=mesh->xboxOrdinal||
+           surface->nameHash!=mesh->nameHash||surface->nameHash!=row.surfaceNameHash||
+           surface->pcKey!=mesh->pcKey||surface->xboxKey!=mesh->xboxKey||
+           surface->pcClass!=mesh->pcClass||surface->xboxClass!=mesh->xboxClass||
+           mesh->pcGroup!=row.group||mesh->pcMesh!=row.meshOrdinal||
+           mesh->vertices!=vertices||mesh->triangles!=triangles)
+            return RigidGeometryDrawResult::NotHandled;
+        auto read=&Read;
+        OriginalModelReader reader(read);
+        if(!reader.Verify(row))return RigidGeometryDrawResult::NotHandled;
+        const uint32_t deviceAddress=static_cast<uint32_t>(
+            reinterpret_cast<uintptr_t>(device));
+        uint32_t effect=0,wrapper=0;
+        OriginalFactoryWitness factory{};
+        if(!ReadOriginalFactoryWitness(read,ctx.item,ctx.shader,mesh->pcClass,factory)||
+           factory.factory!=ctx.shader||factory.classId!=mesh->pcClass||
+           !OriginalDrawMaterial(read,ctx,deviceAddress,triangles,effect,wrapper)||
+           factory.effect!=effect)
+            return RigidGeometryDrawResult::NotHandled;
+        const auto hash=[](std::span<const uint8_t> bytes) {
+            std::array<uint8_t,32> sha{};
+            if(!Digest(bytes,sha))return std::string{};
+            const auto wide=Hex(sha);
+            return std::string(wide.begin(),wide.end());
+        };
+        OriginalPcMaterialSnapshot material{};
+        OriginalPcRoutes routes{};
+        if(!ReadOriginalPcMaterial(read,hash,effect,wrapper,material)||
+           material.effect!=effect||material.wrapper!=wrapper||
+           !ReadOriginalPcRoutes(read,effect,routes)||
+           routes.effect!=effect||routes.ordinal!=material.ordinal||
+           routes.passes==0||routes.rows.empty()||!reader.Verify(row))
+            return RigidGeometryDrawResult::NotHandled;
+        const auto* authored=rigidMaterials.Find(mesh->model,mesh->xboxOrdinal);
+        if(!authored||authored->classId!=mesh->xboxClass||
+           authored->key!=mesh->xboxKey)
+            return RigidGeometryDrawResult::NotHandled;
+
+        std::vector<DWORD> shaderWords;
+        std::array<uint8_t,32> shaderDigest{};
+        if(!ReadCurrentVertexShader(device,shaderWords,shaderDigest))
+            return RigidGeometryDrawResult::NotHandled;
+        uint32_t evidence=RigidTriangleList|RigidZeroBaseAndMin|
+            RigidUniqueLiveOwner|RigidOwnerStillValid|RigidPcSurfaceCrosswalk|
+            RigidPcMeshCrosswalk|RigidCrosswalksAgree|RigidFactoryWitness|
+            RigidPcMaterialSnapshot|RigidPcRouteSnapshot;
+
+        RigidGeometryCacheEntry* selected=nullptr;
+        RigidGeometryCacheEntry* replacement=nullptr;
+        for(auto& entry:rigidGeometryCache) {
+            if(entry.valid&&entry.device==device&&entry.pair==*mesh&&
+               entry.vertexShader==shaderDigest) {
+                selected=&entry;
+                break;
+            }
+            if(!entry.valid) {
+                if(!replacement)replacement=&entry;
+            } else if(!replacement||(replacement->valid&&entry.lastUse<replacement->lastUse)) {
+                replacement=&entry;
+            }
+        }
+        if(!selected) {
+            if(!replacement)return RigidGeometryDrawResult::NotHandled;
+            replacement->geometry.Clear();
+            replacement->valid=false;
+            GeometryIdentity identity{};
+            const HRESULT upload=rigidArchive.UploadRigid(device,*mesh,rigidMaterials,
+                shaderWords,false,replacement->geometry,identity);
+            if(FAILED(upload)) {
+                replacement->geometry.Clear();
+                return RigidGeometryDrawResult::NotHandled;
+            }
+            // UploadRigid rejects every palette-backed record, validates its
+            // exact source class/key/topology and proves a compatible
+            // declaration from the live original PC vertex shader.
+            evidence|=RigidXboxRecordIsRigid|RigidPcVertexInputMatches;
+            if(!AllowsRigidGeometryReplacement(evidence)) {
+                replacement->geometry.Clear();
+                return RigidGeometryDrawResult::NotHandled;
+            }
+            replacement->device=device;
+            replacement->pair=*mesh;
+            replacement->identity=identity;
+            replacement->vertexShader=shaderDigest;
+            replacement->valid=true;
+            selected=replacement;
+        } else {
+            evidence|=RigidXboxRecordIsRigid|RigidPcVertexInputMatches;
+            if(!AllowsRigidGeometryReplacement(evidence))
+                return RigidGeometryDrawResult::NotHandled;
+        }
+
+        RigidGeometryStateBlock state;
+        if(!state.Begin(device))return RigidGeometryDrawResult::NotHandled;
+        HRESULT drawHr=E_FAIL;
+        try { drawHr=selected->geometry.Draw(device,selected->identity); }
+        catch(...) { drawHr=E_FAIL; }
+        const HRESULT restoreHr=state.Restore();
+        if(FAILED(restoreHr)) {
+            rigidGeometryReady.store(false,std::memory_order_release);
+            ClearRigidGeometryCacheLocked();
+            result=restoreHr;
+            return RigidGeometryDrawResult::Fatal;
+        }
+        if(FAILED(drawHr))return RigidGeometryDrawResult::NotHandled;
+        selected->lastUse=++rigidGeometryUseClock;
+        if(!selected->reported) {
+            char message[256]{};
+            std::snprintf(message,sizeof(message),
+                "[HulkPC] rigid Xbox geometry substituted model=%08x PC=%u/%u Xbox=%u/%u vertices=%u triangles=%u; original PC shaders/material retained\n",
+                mesh->model,mesh->pcGroup,mesh->pcMesh,mesh->xboxGroup,mesh->xboxMesh,
+                vertices,triangles);
+            OutputDebugStringA(message);
+            selected->reported=true;
+        }
+        result=S_OK;
+        return RigidGeometryDrawResult::Drawn;
+    } catch(...) {
+        return RigidGeometryDrawResult::NotHandled;
+    }
+}
+
 // Read-only live observation from the already authenticated one-use draw
 // context. No render substitution: source pass, geometry and dynamic light
 // blocks are not interchangeable yet. Pointer and count revalidation rejects

@@ -939,8 +939,8 @@ HRESULT STDMETHODCALLTYPE OnCreateDevice(IDirect3D9* api,UINT adapter,
 }
 ULONG STDMETHODCALLTYPE OnReleaseDevice(IDirect3DDevice9* dev) {
   if(!realReleaseDevice)return 1;
-  // The COM object is invalid after the final Release. Use its pointer only
-  // as an opaque map key, never dereference it after the call.
+  // Drop cached child COM resources before forwarding the device Release.
+  hulkpc::sm3::originalowner::ReleaseDevice(dev);
   const ULONG remaining=realReleaseDevice(dev);
   if(remaining==0) {
     std::lock_guard lock(mipMutex);
@@ -953,6 +953,9 @@ HRESULT STDMETHODCALLTYPE OnReset(IDirect3DDevice9* dev,D3DPRESENT_PARAMETERS* p
   // D3D9 implementations can share vtables across device instances. Do not
   // impose the game mode on devices that were never registered by CreateDevice.
   if(!IsTrackedDevice(dev))return realReset(dev,pp);
+  // Retire device-local geometry before Reset; the next eligible original
+  // Draw will authenticate and upload a fresh buffer set for the live VS.
+  hulkpc::sm3::originalowner::ReleaseDevice(dev);
   // Apply the same opt-in fullscreen dimensions on Reset as CreateDevice.
   // A lost device may be reset repeatedly (including when DXVK is in use).
   // If the requested mode fails, retry the game's untouched parameters.

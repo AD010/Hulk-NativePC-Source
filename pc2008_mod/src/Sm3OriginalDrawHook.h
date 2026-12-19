@@ -178,7 +178,10 @@ inline bool VerifyRetailPacketCode(){
 inline bool Install(const wchar_t* ini){
     if(!ini)return false;
     const bool lifetimeReady=originalstream::LifetimeEnabled();
-    const bool requestCapture=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1;
+    const bool requestRigidGeometry=!lifetimeReady&&
+        GetPrivateProfileIntW(L"Graphics",L"ExperimentalRigidGeometryReplacement",0,ini)==1;
+    const bool requestCapture=!lifetimeReady&&
+        (GetPrivateProfileIntW(L"Graphics",L"ExperimentalWorldOwnerCapture",0,ini)==1||requestRigidGeometry);
     const bool requestReplace=!lifetimeReady&&GetPrivateProfileIntW(L"Graphics",L"ExperimentalSharedSM3Draw",0,ini)==1;
     const unsigned directGeneration=GetPrivateProfileIntW(L"ResourceBridge",L"DirectDataGeneration",0,ini);
     const bool requestPacketCapture=GetPrivateProfileIntW(L"Graphics",L"ExperimentalRetailPacketCapture",0,ini)==1;
@@ -223,7 +226,7 @@ inline bool Install(const wchar_t* ini){
             DWORD ignored=0;const bool protectedAgain=VirtualProtect(site,8,protection,&ignored)!=FALSE;
             if(!ok||!flushed||!protectedAgain)return;
         }
-        const bool ownerReady=requestCapture&&originalowner::Install(ini,bankRoot);
+        const bool ownerReady=requestCapture&&originalowner::Install(ini,bankRoot,requestRigidGeometry);
         const auto modes=SelectOriginalDrawModes(requestCapture,requestReplace,ownerReady,shaderReady,directGeneration);
         if(modes.replace)screenRectInstalled.store(InstallScreenRectRoute(),std::memory_order_release);
         replacementEnabled.store(modes.replace,std::memory_order_release);
@@ -368,6 +371,9 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         }
         originalstream::Observe(ctx.mesh,ctx.item,ctx.shader,triangles,vertices);
         originalowner::Observe(ctx,triangles,dev);
+        const auto rigid=originalowner::TryDrawRigidGeometry(ctx,triangles,vertices,dev,result);
+        if(rigid==originalowner::RigidGeometryDrawResult::Drawn||
+           rigid==originalowner::RigidGeometryDrawResult::Fatal)return true;
         // Capture-only never opens shader programs, changes state or submits a draw.
         if(!ReplacementEnabled())return false;
         uint32_t effect=0,wrapper=0;
