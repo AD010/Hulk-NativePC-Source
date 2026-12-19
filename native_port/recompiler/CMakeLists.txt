@@ -270,6 +270,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT nt_protect_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned USA NtProtectVirtualMemory SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_ob_open_object_by_name.py"
+    RESULT_VARIABLE ob_open_name_fixture_test_status)
+if(NOT ob_open_name_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "ObOpenObjectByName patch fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_ob_open_object_by_name.py" "${SDK}"
+    RESULT_VARIABLE ob_open_name_patch_status)
+if(NOT ob_open_name_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA ObOpenObjectByName patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_ob_open_object_by_name.py" "${SDK}"
+    RESULT_VARIABLE ob_open_name_sdk_test_status)
+if(NOT ob_open_name_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA ObOpenObjectByName SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
