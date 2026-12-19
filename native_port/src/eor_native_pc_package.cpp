@@ -147,6 +147,9 @@ model::LoadedNativeGeometry DecodePayload(std::span<const std::byte> b,uint32_t 
     p+=44u;
     if(mesh.source_indices_offset<mesh.source_header_offset ||
        mesh.source_vertices_offset<mesh.source_indices_offset ||
+       mesh.source_header_offset>source_size ||
+       mesh.source_indices_offset>source_size ||
+       mesh.source_vertices_offset>source_size ||
        mesh.original_vertex_stride<12u || mesh.original_vertex_stride>192u ||
        mesh.original_vertex_stride%4u || source_attribute_count>16u ||
        vertex_count<3u || vertex_count>UINT16_MAX ||

@@ -29,9 +29,6 @@ void U64(std::vector<std::byte>& b,uint64_t v) {U32(b,uint32_t(v));U32(b,uint32_
 void Text(std::vector<std::byte>& b,std::string_view s) {
   for(char c:s)b.push_back(std::byte(static_cast<uint8_t>(c)));
 }
-void Patch32(std::vector<std::byte>& b,size_t p,uint32_t v) {
-  for(unsigned i=0;i<4;++i)b[p+i]=std::byte((v>>(8u*i))&255u);
-}
 std::vector<std::byte> Payload() {
   std::vector<std::byte> b;
   Text(b,"HMPAYL01");

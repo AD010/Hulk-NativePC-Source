@@ -275,8 +275,14 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("DecodeOriginalXboxArchiveAttribute", converter)
         self.assertIn("original_vertex_stream.clear()", converter)
         self.assertIn("original_attribute_declarations.clear()", converter)
-        self.assertIn("hulk_export_native_models", cmake)
-        self.assertIn("hulk_original_archive_compat", cmake.split("add_executable(hulk_export_native_models", 1)[1].split(")", 1)[0] + cmake.split("add_executable(hulk_export_native_models", 1)[1].split("target_compile_definitions", 1)[0])
+        self.assertIn("add_executable(hulk_export_native_models ../ci/eor_export_native_models.cpp)", cmake)
+        exporter_target = cmake.split("add_executable(hulk_export_native_models", 1)[1].split("target_compile_definitions", 1)[0]
+        self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE hulk_original_archive_compat)", exporter_target)
+        package_test = cmake.split("add_executable(eor_native_pc_package_test", 1)[1].split("add_test(NAME eor_native_pc_package_test", 1)[0]
+        self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_resources)", package_test)
+        testing_block = cmake.split("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)", 1)[1].split("return()", 1)[0]
+        self.assertLess(testing_block.index("enable_testing()"),
+                        testing_block.index("add_test(NAME eor_native_pc_package_test"))
 
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")

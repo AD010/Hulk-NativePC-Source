@@ -42,6 +42,12 @@ std::string Hex(uint32_t value) {
   std::ostringstream out;out<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill('0')<<value;
   return out.str();
 }
+bool SafeName(std::string_view value,size_t maximum,bool allow_empty=false) {
+  if((value.empty()&&!allow_empty) || value.size()>maximum)return false;
+  for(const unsigned char c:value)
+    if(c<0x20u || c>0x7eu || c=='/' || c=='\\')return false;
+  return true;
+}
 std::string Csv(std::string_view value) {
   std::string out="\"";
   for(char ch:value) {
@@ -119,8 +125,8 @@ void NormalizeMesh(NativeIndexedMesh& mesh) {
 std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
   constexpr uint32_t kPayloadHeader=64;
   if(!model.model.original_resource_hash || model.model.source.platform!=Platform::Xbox360 ||
-     model.model.source.model_name.empty() || model.model.source.model_name.size()>128u ||
-     model.model.source.first_surface_name.size()>256u ||
+     !SafeName(model.model.source.model_name,128u) ||
+     !SafeName(model.model.source.first_surface_name,256u,true) ||
      model.model.bytes.size() || !model.model.native_pc_package_payload ||
      !model.model.original_source_size || model.model.original_source_size>(32u<<20) ||
      model.model.source.surface_data_offset>model.model.original_source_size ||
@@ -149,7 +155,7 @@ std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
   for(size_t i=0;i<model.original_surfaces.size();++i) {
     const auto& s=model.original_surfaces[i];
     if(s.ordinal!=i || s.material_data_offset>=model.model.original_source_size ||
-       s.original_material_name.empty() || s.original_material_name.size()>256u ||
+       !SafeName(s.original_material_name,256u) ||
        s.indexed_texture_references.size()>65536u-total_texture_refs)
       throw std::invalid_argument("Invalid source material table in PC model export");
     U32(out,s.ordinal);U32(out,s.material_flags);
