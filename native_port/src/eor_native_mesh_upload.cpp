@@ -9,15 +9,38 @@ namespace {
 void CheckMesh(const NativeIndexedMesh& mesh) {
   const size_t vertices=mesh.positions.size(),indices=mesh.triangle_list_indices.size();
   const uint32_t stride=mesh.original_vertex_stride,attrs=mesh.original_attribute_count;
-  if (stride<12 || stride>192 || stride%4 || attrs<1 || attrs>16 ||
-      mesh.original_attribute_declarations.size()!=attrs ||
-      vertices<3 || vertices>UINT16_MAX || indices<3 || indices>UINT16_MAX || indices%3 ||
-      mesh.original_vertex_stream.size()!=vertices*stride ||
-      mesh.source_indices_offset<mesh.source_header_offset ||
-      mesh.source_indices_offset-mesh.source_header_offset!=15u+size_t(attrs)*4 ||
-      mesh.source_vertices_offset<mesh.source_indices_offset ||
-      mesh.source_vertices_offset-mesh.source_indices_offset!=indices*2)
-    throw std::invalid_argument("Invalid original EoR indexed mesh layout");
+  const bool host=mesh.native_pc_package_payload;
+  if (stride<12 || stride>192 || stride%4 ||
+      vertices<3 || vertices>UINT16_MAX || indices<3 || indices>UINT16_MAX || indices%3)
+    throw std::invalid_argument("Invalid native EoR mesh dimensions");
+  if(host) {
+    if(attrs || !mesh.original_attribute_declarations.empty() ||
+       !mesh.original_vertex_stream.empty() || mesh.host_attributes.empty() ||
+       mesh.host_attributes.size()>15 ||
+       mesh.source_indices_offset<mesh.source_header_offset ||
+       mesh.source_vertices_offset<mesh.source_indices_offset)
+      throw std::invalid_argument("PC package mesh contains legacy Xbox vertex payload");
+    for(const auto& attribute:mesh.host_attributes) {
+      if(!attribute.components || attribute.components>4 ||
+         attribute.vertex_ordinal && (attribute.integer || attribute.components!=1) ||
+         (attribute.integer ?
+            (attribute.integer_values.size()!=vertices || !attribute.float_values.empty()) :
+            (attribute.float_values.size()!=vertices || !attribute.integer_values.empty())))
+        throw std::invalid_argument("Invalid normalized PC vertex attribute");
+      if(attribute.integer) for(const auto& v:attribute.integer_values)
+        for(const uint32_t lane:v) if(lane>255u)
+          throw std::invalid_argument("Normalized source byte index exceeds uint8 range");
+    }
+  } else {
+    if(!mesh.host_attributes.empty() || attrs<1 || attrs>16 ||
+       mesh.original_attribute_declarations.size()!=attrs ||
+       mesh.original_vertex_stream.size()!=vertices*stride ||
+       mesh.source_indices_offset<mesh.source_header_offset ||
+       mesh.source_indices_offset-mesh.source_header_offset!=15u+size_t(attrs)*4 ||
+       mesh.source_vertices_offset<mesh.source_indices_offset ||
+       mesh.source_vertices_offset-mesh.source_indices_offset!=indices*2)
+      throw std::invalid_argument("Invalid original EoR indexed mesh layout");
+  }
   for (uint32_t i:mesh.triangle_list_indices)
     if (i>=vertices) throw std::invalid_argument("Original EoR mesh index out of bounds");
   for (const auto& p:mesh.positions)
@@ -68,6 +91,29 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
   std::vector<std::vector<bool>> integer_slots(meshes.size());
   for(size_t i=0;i<meshes.size();++i) {
     CheckMesh(meshes[i]);
+    if(meshes[i].native_pc_package_payload) {
+      if(!layouts.empty())
+        throw std::invalid_argument("PC package attributes must not be decoded from Xbox declarations");
+      const auto& source=meshes[i].host_attributes;
+      decoded[i].reserve(source.size());
+      integer_slots[i].reserve(source.size());
+      for(const auto& attribute:source) {
+        std::vector<HostAttribute> values;
+        values.reserve(meshes[i].positions.size());
+        if(attribute.integer) {
+          for(const auto& lane:attribute.integer_values) {
+            HostAttribute v{};
+            for(size_t c=0;c<4;++c)v[c]=static_cast<float>(lane[c]);
+            values.push_back(v);
+          }
+        } else {
+          values.assign(attribute.float_values.begin(),attribute.float_values.end());
+        }
+        decoded[i].push_back(std::move(values));
+        integer_slots[i].push_back(attribute.integer);
+      }
+      continue;
+    }
     if(layouts.empty())continue;
     if(layouts[i].size()>15)
       throw std::invalid_argument("Too many source-proven host attribute slots");
@@ -116,9 +162,11 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
     rec.min_index=*limits.first;
     rec.max_index=*limits.second;
     rec.host_indices=m.triangle_list_indices;
-    rec.original_source_vertex_bytes=m.original_vertex_stream;
+    if(!m.native_pc_package_payload)
+      rec.original_source_vertex_bytes=m.original_vertex_stream;
     rec.decoded_attribute_buffers.resize(decoded[mesh_id].size());
-    rec.original_attribute_declarations=m.original_attribute_declarations;
+    if(!m.native_pc_package_payload)
+      rec.original_attribute_declarations=m.original_attribute_declarations;
     if(!layouts.empty() && !layouts[mesh_id].empty() &&
        layouts[mesh_id].size()+1u==m.original_attribute_declarations.size()) {
       const auto& last=layouts[mesh_id].back();
@@ -136,7 +184,7 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
       slot=h;
     };
     receive(backend.UploadPositions(m.positions),o.position_buffer);
-    if(backend.RequiresOriginalVertexStreamUpload())
+    if(!m.native_pc_package_payload && backend.RequiresOriginalVertexStreamUpload())
       receive(backend.UploadOriginalVertexStream(m.original_vertex_stream),o.original_vertex_stream_buffer);
     receive(backend.UploadIndices(m.triangle_list_indices),o.index_buffer);
     for(size_t i=0;i<decoded[mesh_id].size();++i) {

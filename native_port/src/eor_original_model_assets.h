@@ -13,8 +13,10 @@ namespace hulk::eor::model {
 struct LoadedModel {
   uint32_t original_resource_hash = 0;
   Identity source;
-  std::vector<std::byte> bytes; // Owner's original data, not redistributed.
+  std::vector<std::byte> bytes; // Empty for normalized PC package payloads.
   bool name_hash_matches = false;
+  size_t original_source_size = 0; // provenance only; never a runtime archive read
+  bool native_pc_package_payload = false;
 };
 struct LoadedModelWithMaterials {
   LoadedModel model;

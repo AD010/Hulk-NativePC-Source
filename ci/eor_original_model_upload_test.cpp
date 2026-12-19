@@ -52,7 +52,53 @@ LoadedNativeGeometry Model() {
 }
 template<class F> void Rejected(F f){bool fail=false;try{f();}catch(const std::invalid_argument&){fail=true;}assert(fail);}
 }
+void CheckNormalizedPcPackageUpload() {
+ Fake backend;
+ auto source=Model();
+ source.model.bytes.clear();
+ source.model.original_source_size=128;
+ source.model.native_pc_package_payload=true;
+ auto& mesh=source.decoded_meshes[0];
+ mesh.native_pc_package_payload=true;
+ mesh.original_attribute_count=0;
+ mesh.original_attribute_declarations.clear();
+ mesh.original_vertex_stream.clear();
+ NativeHostVertexAttribute uv;
+ uv.components=2;
+ uv.float_values={{{0.f,0.f,0.f,0.f}},
+                  {{1.f,0.f,0.f,0.f}},
+                  {{0.f,1.f,0.f,0.f}}};
+ mesh.host_attributes.push_back(std::move(uv));
+ {
+  auto result=UploadOriginalModel(std::move(source),backend);
+  assert(result.meshes.meshes().size()==1);
+  const auto& uploaded=result.meshes.meshes()[0];
+  assert(uploaded.original_source_vertex_bytes.empty());
+  assert(uploaded.original_attribute_declarations.empty());
+  assert(uploaded.original_vertex_stream_buffer==0);
+  assert(uploaded.decoded_attribute_buffers.size()==1);
+ }
+ assert((backend.freed==std::vector<uint64_t>{3,2,1}));
+ Fake invalid;
+ auto bad=Model();
+ bad.model.bytes.clear();
+ bad.model.original_source_size=128;
+ bad.model.native_pc_package_payload=true;
+ auto& invalid_mesh=bad.decoded_meshes[0];
+ invalid_mesh.native_pc_package_payload=true;
+ invalid_mesh.original_attribute_count=0;
+ invalid_mesh.original_attribute_declarations.clear();
+ invalid_mesh.original_vertex_stream.clear();
+ NativeHostVertexAttribute malformed;
+ malformed.components=2;
+ malformed.float_values.push_back({0.f,0.f,0.f,0.f});
+ invalid_mesh.host_attributes.push_back(std::move(malformed));
+ Rejected([&]{(void)UploadOriginalModel(std::move(bad),invalid);});
+ assert(invalid.allocated==0 && invalid.freed.empty());
+}
+
 int main(){
+ CheckNormalizedPcPackageUpload();
  Fake backend;
  {
   auto result=UploadOriginalModel(Model(),backend);
