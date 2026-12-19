@@ -41,9 +41,8 @@ int main() {
   PreparedHostImage gray{XenosTextureFormat::R8,{Level(2,1,2,2,0)}};
   gray.mips[0].blocks={std::byte{31},std::byte{222}};
   const auto rgba=EncodeNativeDds(std::span(&gray,1));
-  Check(Word(rgba,128)==28 && Word(rgba,20)==8 && rgba.size()==156);
-  for(size_t i=148;i<152;++i)Check(rgba[i]==std::byte{31});
-  for(size_t i=152;i<156;++i)Check(rgba[i]==std::byte{222});
+  Check(Word(rgba,128)==28 && Word(rgba,20)==2 && rgba.size()==150);
+  Check(rgba[148]==std::byte{31} && rgba[149]==std::byte{222});
   std::array<PreparedHostImage,6> cube;
   for(unsigned i=0;i<cube.size();++i)
     cube[i]={XenosTextureFormat::BC3,{Level(4,4,16,16,static_cast<unsigned char>(i))}};

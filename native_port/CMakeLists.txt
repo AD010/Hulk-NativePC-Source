@@ -311,6 +311,7 @@ function(hulk_add_eor_native_resources_target)
         src/eor_original_model_upload.cpp
         src/eor_native_world_stream.cpp
         src/eor_native_pc_package.cpp
+        src/eor_native_pc_texture_package.cpp
         src/eor_font_pack.cpp
         src/eor_native_font_geometry.cpp
         src/eor_motion_vectors.cpp
@@ -420,6 +421,14 @@ if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
         target_compile_options(eor_native_pc_package_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME eor_native_pc_package_test COMMAND eor_native_pc_package_test)
+    add_executable(eor_native_pc_texture_package_test ../ci/eor_native_pc_texture_package_test.cpp)
+    target_link_libraries(eor_native_pc_texture_package_test PRIVATE hulk_eor_native_resources)
+    if(MSVC)
+        target_compile_options(eor_native_pc_texture_package_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(eor_native_pc_texture_package_test PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME eor_native_pc_texture_package_test COMMAND eor_native_pc_texture_package_test)
     if(MINGW)
         target_link_options(hulk_export_native_textures PRIVATE -municode)
     endif()

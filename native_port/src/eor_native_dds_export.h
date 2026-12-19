@@ -35,7 +35,7 @@ inline std::vector<std::byte> EncodeNativeDds(
   if(!base.width || !base.height || base.width>8192 || base.height>8192 ||
      levels>14 || (faces.size()==6 && base.width!=base.height))
     throw std::invalid_argument("DDS source dimensions invalid");
-  const uint32_t expand=format==XenosTextureFormat::R8?4u:1u;
+  const uint32_t expand=1u;
   uint64_t payload=0;
   for(const auto& face:faces) {
     if(face.format!=format || face.mips.size()!=levels)
