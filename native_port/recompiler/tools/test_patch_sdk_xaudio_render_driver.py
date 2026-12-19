@@ -93,8 +93,12 @@ inline float XAudioGuestFloat(uint32_t address) noexcept {
         out = patch_source(FIXTURE)
         self.assertIn("kXAudioFrameChannels = 6u", out)
         self.assertIn("kXAudioFrameSamples = 256u", out)
-        self.assertIn("client.frame[sample * kXAudioFrameChannels + channel] = GF(source);", out)
+        self.assertIn("client.frame[sample * kXAudioFrameChannels + channel] = XAudioGuestFloat(source);", out)
         self.assertIn("uint64_t(a[1]) + kXAudioFrameBytes > 0x100000000ull", out)
+        self.assertIn("XAudioGuestFloat(source)", out)
+        self.assertNotIn("GF(source)", out)
+        self.assertIn("kXAudioFrameChannels = 6u", out)
+        self.assertIn("kXAudioFrameSamples = 256u", out)
 
     def test_paces_callbacks_when_host_audio_is_unavailable(self):
         out = patch_source(FIXTURE)
