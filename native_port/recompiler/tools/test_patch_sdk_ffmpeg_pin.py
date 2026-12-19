@@ -10,7 +10,11 @@ from patch_sdk_ffmpeg_pin import (
 FIXTURE = """include(FetchContent)
 FetchContent_Declare(ffmpeg
     URL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip)
-FetchContent_MakeAvailable(ffmpeg)
+FetchContent_Declare(dxc
+    URL https://example.invalid/dxc.zip
+    URL_HASH SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(ffmpeg dxc)
 """
 
 SDK_ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
@@ -25,6 +29,15 @@ class FfmpegPinTests(unittest.TestCase):
         self.assertIn("URL_HASH SHA256=" + FFMPEG_SHA256, out)
         self.assertEqual(len(FFMPEG_SHA256), 64)
         self.assertTrue(FFMPEG_URL.startswith("https://github.com/FFmpeg-Builds/"))
+
+    def test_ignores_neighboring_dxc_hash_while_pinning_ffmpeg(self):
+        out = patch_source(FIXTURE)
+        self.assertEqual(out.count(DECLARE_NEW), 1)
+        self.assertIn(
+            "URL_HASH SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            out,
+        )
+        self.assertEqual(out.count("URL_HASH SHA256="), 2)
 
     def test_preserves_fetchcontent_order_and_declares_extract_timestamp(self):
         out = patch_source(FIXTURE)

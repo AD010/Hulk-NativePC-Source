@@ -27,16 +27,26 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
+    declaration_count = source.count("FetchContent_Declare(ffmpeg")
     if source.count(DECLARE_NEW) == 1:
-        if source.count("FetchContent_Declare(ffmpeg") == 1 and \
-           "releases/download/latest/ffmpeg-n8.1-latest" not in source:
+        if declaration_count == 1:
             return source
-        raise ValueError("Pinned SDK contains duplicate or mixed FFmpeg declarations")
-    if source.count("FetchContent_Declare(ffmpeg") != 1:
-        raise ValueError("Expected one FFmpeg FetchContent declaration in pinned SDK")
-    if "URL_HASH SHA256=" in source[source.index("FetchContent_Declare(ffmpeg"):source.index("FetchContent_MakeAvailable")]:
+        raise ValueError("Pinned SDK contains duplicate FFmpeg declarations")
+    if declaration_count != 1:
+        raise ValueError("Expected exactly one FFmpeg FetchContent declaration in pinned SDK")
+
+    # Scope URL_HASH inspection to the ffmpeg declaration only. The pinned SDK
+    # declares DXC immediately afterwards and has its own unrelated SHA-256.
+    declaration_start = source.index("FetchContent_Declare(ffmpeg")
+    declaration_end = source.find(")", declaration_start)
+    if declaration_end < 0:
+        raise ValueError("Pinned SDK FFmpeg declaration is unterminated")
+    current = source[declaration_start:declaration_end + 1]
+    if "URL_HASH SHA256=" in current:
         raise ValueError("Conflicting FFmpeg URL_HASH already exists")
-    return replace_once(source, DECLARE_OLD, DECLARE_NEW, "FetchContent declaration")
+    if current != DECLARE_OLD:
+        raise ValueError("Pinned SDK FFmpeg FetchContent declaration changed")
+    return replace_once(source, current, DECLARE_NEW, "FetchContent declaration")
 
 def patch_sdk(root: Path) -> None:
     path = root / SOURCE
