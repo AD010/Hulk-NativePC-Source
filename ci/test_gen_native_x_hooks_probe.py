@@ -332,7 +332,7 @@ assert 'SOURCE_EOR_RETAINED_TEXTURE = {"82870A68"}' in hook_source
 assert "HULK_EOR_RETAINED_TEXTURE_HOOK('+addr+')\\n' for addr in retained_texture_hooks" in hook_source
 game_config = (Path(__file__).resolve().parents[1] /
                "native_port/recompiler/config/game.toml").read_text(encoding="utf-8")
-assert "\\n[[function]]\\nat = 0x82870A68\\n" in game_config
+assert "\n[[function]]\nat = 0x82870A68\n" in game_config
 # Test exact-one codegen symbol selection. Missing, duplicate and occupied
 # entries must never produce a wrapper.
 wanted_assignments |= {"SOURCE_EOR_RETAINED_TEXTURE"}
@@ -354,9 +354,10 @@ assert selector(catalog, {"82870A68": ["82870A68"]}, {"82870A68"}) == []
 bridge = (Path(__file__).resolve().parents[1] /
           "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
 start = bridge.index("void DispatchOriginalRetainedSetTexture(")
-end = bridge.index("\\n}", start) + 2
+end = bridge.index("\n}", start) + 2
 dispatch = bridge[start:end]
-assert dispatch.index("OriginalRetainedTextureHistory::Call call") < dispatch.index("(*original)(ctx,base)")
-assert dispatch.index("(*original)(ctx,base)") < dispatch.rindex("g_retained_texture_bindings.Finish")
+call_state = dispatch.index("OriginalRetainedTextureHistory::Call call")
+original_call = dispatch.index("try {(*original)(ctx,base);}", call_state)
+assert call_state < original_call < dispatch.rindex("g_retained_texture_bindings.Finish")
 assert "OriginalSetTextureBodyMatches(read)" in dispatch
 print("Original USA retained XDK texture hook seed and fail-closed selection: OK")
