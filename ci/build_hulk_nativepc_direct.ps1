@@ -227,7 +227,7 @@ try {
     # this direct Windows CMake configuration; no PPC object is constructed.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_heap_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
-    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|packfile_image)_test
+    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|packfile_image)_test','--output-on-failure')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
     Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
 
