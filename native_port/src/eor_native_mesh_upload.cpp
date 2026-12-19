@@ -58,7 +58,8 @@ void UploadedNativeMeshBatch::Reset() noexcept {
 }
 UploadedNativeMeshBatch UploadNativeIndexedMeshes(
     std::span<const NativeIndexedMesh> meshes,NativeMeshUploadBackend& backend,
-    std::span<const std::vector<VerifiedAttributeLayout>> layouts) {
+    std::span<const std::vector<VerifiedAttributeLayout>> layouts,
+    OriginalXboxArchiveFloatPolicy float_policy) {
   if(meshes.empty()) throw std::invalid_argument("No EoR indexed meshes to upload");
   if(!layouts.empty() && layouts.size()!=meshes.size())
     throw std::invalid_argument("Original attribute layouts do not match mesh count");
@@ -70,6 +71,9 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
     if(layouts.empty())continue;
     if(layouts[i].size()>15)
       throw std::invalid_argument("Too many source-proven host attribute slots");
+    if(float_policy==OriginalXboxArchiveFloatPolicy::PreserveIeeeSpecialValues &&
+       DecodeOriginalXboxAttributeLayouts(meshes[i])!=layouts[i])
+      throw std::invalid_argument("Original Xbox archive upload layout differs from source declaration");
     for(size_t j=0;j<layouts[i].size();++j) {
       for(size_t k=0;k<j;++k)
         if(layouts[i][j].original_byte_offset==layouts[i][k].original_byte_offset &&
@@ -90,7 +94,10 @@ UploadedNativeMeshBatch UploadNativeIndexedMeshes(
         offset=end;
       }
       integer_slots[i].push_back(integer);
-      decoded[i].push_back(DecodeVerifiedAttribute(meshes[i],layout));
+      decoded[i].push_back(
+          float_policy==OriginalXboxArchiveFloatPolicy::PreserveIeeeSpecialValues ?
+              DecodeOriginalXboxArchiveAttribute(meshes[i],layout) :
+              DecodeVerifiedAttribute(meshes[i],layout));
     }
   }
   UploadedNativeMeshBatch batch;

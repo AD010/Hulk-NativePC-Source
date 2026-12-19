@@ -244,4 +244,12 @@ std::vector<HostAttribute> DecodeRuntimeAttributeBytes(
     VerifiedAttributeLayout layout) {
   return DecodeAttributeBytes(source,stride,vertex_count,layout,true);
 }
+std::vector<HostAttribute> DecodeOriginalXboxArchiveAttribute(
+    const NativeIndexedMesh& source,VerifiedAttributeLayout layout) {
+  const auto declared=DecodeOriginalXboxAttributeLayouts(source);
+  if(std::find(declared.begin(),declared.end(),layout)==declared.end())
+    throw std::invalid_argument("Original Xbox archive float layout is not source-declared");
+  return DecodeRuntimeAttributeBytes(source.original_vertex_stream,
+      source.original_vertex_stride,source.positions.size(),layout);
+}
 }

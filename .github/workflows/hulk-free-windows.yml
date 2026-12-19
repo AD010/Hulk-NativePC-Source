@@ -172,6 +172,14 @@ jobs:
           & $retainedTextureTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Original USA retained SetTexture history regression failed.' }
           Write-Host '[HULK/RETAINED-TEXTURE] USA SetTexture(NULL), fetch mutation, nested setter, address-space and image-admission regressions passed.'
+          $nativeArchiveFloatTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_mesh_upload_test.cpp'
+          $nativeArchiveFloatTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-original-ieee-archive-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -Wall -Wextra -Werror -I $nativePortTestInclude $nativeArchiveFloatTestSource (Join-Path $nativePortTestInclude 'eor_native_mesh_upload.cpp') (Join-Path $nativePortTestInclude 'eor_native_attributes.cpp') -o $nativeArchiveFloatTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA archive IEEE vertex attribute policy regression did not compile.' }
+          & $nativeArchiveFloatTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA archive IEEE vertex attribute policy regression failed.' }
+          Write-Host '[HULK/ORIGINAL-IEEE-ARCHIVE] exact declared USA FLOAT16/FLOAT32 source bit preservation, finite-only generic policy and pre-upload rollback regressions passed.'
+
 
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }

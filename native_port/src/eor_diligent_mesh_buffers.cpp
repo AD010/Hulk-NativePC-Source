@@ -144,9 +144,9 @@ uint64_t DiligentMeshUploadBackend::UploadDecodedAttributes(
     std::span<const model::HostAttribute> values) {
   if(values.empty() || values.size()>kMaxUploadBytes/sizeof(model::HostAttribute))
     return 0;
-  for(const auto& vertex:values)
-    for(float value:vertex)
-      if(!std::isfinite(value))return 0;
+  // Finite-only generic decoding rejects specials before allocation.
+  // The explicitly validated original-Xbox archive policy instead forwards
+  // the exact source IEEE bits through this same immutable vertex allocation.
   return Create(values.data(),values.size_bytes(),3);
 }
 uint64_t DiligentMeshUploadBackend::UploadRuntimeDecodedAttributes(

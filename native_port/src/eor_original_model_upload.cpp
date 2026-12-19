@@ -31,7 +31,12 @@ UploadedOriginalModel UploadOriginalModel(
       decoded_layouts.push_back(DecodeOriginalXboxAttributeLayouts(mesh));
     original_slots=decoded_layouts;
   }
-  auto uploaded=UploadNativeIndexedMeshes(source.decoded_meshes,backend,original_slots);
+  // Source layouts were derived from the original USA Xbox mesh declaration.
+  // Preserve exact IEEE FLOAT16/FLOAT32 input payloads in those archive slots;
+  // original XDK fetch does not replace NaN/Inf with zeros or reject the model.
+  // XYZ positions, source layout identity and every buffer bound remain strict.
+  auto uploaded=UploadNativeIndexedMeshes(source.decoded_meshes,backend,original_slots,
+      OriginalXboxArchiveFloatPolicy::PreserveIeeeSpecialValues);
   return {source.model.original_resource_hash,
           std::move(source.model.source),
           std::move(source.original_surfaces),

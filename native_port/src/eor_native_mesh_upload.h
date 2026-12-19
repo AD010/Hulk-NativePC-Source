@@ -32,6 +32,10 @@ struct UploadedNativeMesh {
         uint64_t(vertex_count)*original_vertex_stride==original_source_vertex_bytes.size();
   }
 };
+enum class OriginalXboxArchiveFloatPolicy : uint8_t {
+  FiniteOnly,
+  PreserveIeeeSpecialValues
+};
 class NativeMeshUploadBackend {
  public:
   virtual ~NativeMeshUploadBackend() = default;
@@ -62,7 +66,7 @@ class UploadedNativeMeshBatch {
   void Reset() noexcept;
  private:
   friend UploadedNativeMeshBatch UploadNativeIndexedMeshes(std::span<const NativeIndexedMesh>,NativeMeshUploadBackend&,
-      std::span<const std::vector<VerifiedAttributeLayout>>);
+      std::span<const std::vector<VerifiedAttributeLayout>>,OriginalXboxArchiveFloatPolicy);
   NativeMeshUploadBackend* backend_=nullptr; // backend must outlive this batch
   std::vector<UploadedNativeMesh> meshes_;
 };
@@ -72,5 +76,6 @@ class UploadedNativeMeshBatch {
 // Every attribute is decoded before any GPU upload; empty means XYZ-only.
 UploadedNativeMeshBatch UploadNativeIndexedMeshes(
     std::span<const NativeIndexedMesh> meshes,NativeMeshUploadBackend& backend,
-    std::span<const std::vector<VerifiedAttributeLayout>> layouts={});
+    std::span<const std::vector<VerifiedAttributeLayout>> layouts={},
+    OriginalXboxArchiveFloatPolicy float_policy=OriginalXboxArchiveFloatPolicy::FiniteOnly);
 } // namespace hulk::eor::model

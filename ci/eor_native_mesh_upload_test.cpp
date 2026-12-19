@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_native_mesh_upload.h"
 #include "../native_port/src/eor_host_vertex_layout.h"
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -126,6 +127,60 @@ int main(){
    assert((skin_backend.integer_attributes[0]==std::array<uint32_t,4>{5u,0u,0u,0u}));
    assert((skin_backend.integer_attributes[1]==std::array<uint32_t,4>{11u,26u,0u,28u}));
    assert((skin_backend.integer_attributes[2]==std::array<uint32_t,4>{3u,2u,1u,12u}));
+ }
+ // Exact original USA FLOAT16 declarations can contain IEEE special
+ // payloads. The XDK fetch preserves those bits; the static generic decoder
+ // remains finite-only, while the explicit original Xbox archive path
+ // retains the exact declared source values without touching XYZ positions.
+ NativeIndexedMesh special;
+ special.source_header_offset=2200u;
+ special.source_indices_offset=2227u;
+ special.source_vertices_offset=2233u;
+ special.original_vertex_stride=20u;
+ special.original_attribute_count=3u;
+ special.original_attribute_declarations={
+     {std::byte{2},std::byte{0},std::byte{0},std::byte{12}},
+     {std::byte{0x2e},std::byte{5},std::byte{0},std::byte{20}},
+     {std::byte{0},std::byte{5},std::byte{0},std::byte{0}}};
+ special.positions={{0.f,0.f,0.f},{1.f,0.f,0.f},{0.f,1.f,0.f}};
+ special.triangle_list_indices={0u,1u,2u};
+ constexpr uint16_t half_words[]={0x7e01u,0x7c00u,0xfc00u,0x0001u,
+                                  0x7d55u,0x3c00u,0xbc00u,0x0000u,
+                                  0x0000u,0x8000u,0x3555u,0x7fffu};
+ for(unsigned vertex=0;vertex<3;++vertex) {
+   for(unsigned c=0;c<3;++c) {
+     const uint32_t bits=std::bit_cast<uint32_t>(float(vertex==c?1u:0u));
+     for(int b=3;b>=0;--b)
+       special.original_vertex_stream.push_back(std::byte(bits>>(8*b)));
+   }
+   for(unsigned c=0;c<4;++c) {
+     const uint16_t bits=half_words[vertex*4u+c];
+     special.original_vertex_stream.push_back(std::byte(bits>>8));
+     special.original_vertex_stream.push_back(std::byte(bits));
+   }
+ }
+ const auto special_layouts=DecodeOriginalXboxAttributeLayouts(special);
+ assert(special.original_vertex_stream.size()==60u && special_layouts.size()==1u);
+ assert((special_layouts[0]==VerifiedAttributeLayout{12u,4u,AttributeEncoding::BigFloat16}));
+ MustThrow([&]{(void)DecodeVerifiedAttribute(special,special_layouts[0]);});
+ const auto source_ieee=DecodeOriginalXboxArchiveAttribute(special,special_layouts[0]);
+ for(size_t v=0;v<3;++v)for(size_t c=0;c<4;++c)
+   assert(std::bit_cast<uint32_t>(source_ieee[v][c])==
+          hulk::eor::model::OriginalVertexHalfBits(half_words[v*4u+c]));
+ std::vector<NativeIndexedMesh> special_meshes{special};
+ std::vector<std::vector<VerifiedAttributeLayout>> special_slots{special_layouts};
+ Fake finite_only_backend;
+ MustThrow([&]{(void)UploadNativeIndexedMeshes(special_meshes,finite_only_backend,special_slots);});
+ assert(finite_only_backend.allocations==0u);
+ Fake original_archive_backend;
+ {
+   auto uploaded=UploadNativeIndexedMeshes(special_meshes,original_archive_backend,special_slots,
+       OriginalXboxArchiveFloatPolicy::PreserveIeeeSpecialValues);
+   assert(uploaded.meshes().size()==1u && uploaded.meshes()[0].decoded_attribute_buffers.size()==1u);
+   assert(original_archive_backend.attributes.size()==3u);
+   for(size_t v=0;v<3;++v)for(size_t c=0;c<4;++c)
+     assert(std::bit_cast<uint32_t>(original_archive_backend.attributes[v][c])==
+            hulk::eor::model::OriginalVertexHalfBits(half_words[v*4u+c]));
  }
  const std::vector<NativeIndexedMesh> original{Mesh(120),Mesh(300)};
  Fake success;

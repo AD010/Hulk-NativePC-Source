@@ -44,4 +44,9 @@ std::vector<HostAttribute> DecodeVerifiedAttributeBytes(
 std::vector<HostAttribute> DecodeRuntimeAttributeBytes(
     std::span<const std::byte> source,uint32_t stride,size_t vertex_count,
     VerifiedAttributeLayout verified_layout);
+// Preserve IEEE FLOAT16/FLOAT32 payloads from an explicitly parsed original
+// Xbox MODELS.ARC declaration. This is separate from the finite-only generic
+// archive validator and must never be used for guessed layouts.
+std::vector<HostAttribute> DecodeOriginalXboxArchiveAttribute(
+    const NativeIndexedMesh& source,VerifiedAttributeLayout verified_layout);
 }
