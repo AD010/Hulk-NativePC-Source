@@ -688,6 +688,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
     set(HULK_BUILD_XEX_COMPAT_CORE ON CACHE BOOL "Build the transitional XEX guest ABI adapter" FORCE)
     set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL "Enable XMA for the transitional XEX candidate" FORCE)
+    set(HULK_BUILD_XBOX_AUDIO_COMPAT ON CACHE BOOL "Build the transitional FEV/FSB3 audio adapter" FORCE)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
     # Release NativePC must run on x64 CPUs without AVX/AVX2.
     # Override reused CMake cache values to preserve the portable baseline.
@@ -702,12 +703,12 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # The independent NativeXAudio2 route decodes original FSB3 XMA with
     # the pinned LGPL FFmpeg shared runtime. Keep FFmpeg private to this
     # native core target; no guest-facing ABI or static import is introduced.
-    if(NOT TARGET hulk_native_core OR
+    if(NOT TARGET hulk_xbox_audio_compat OR
        NOT EXISTS "${ffmpeg_SOURCE_DIR}/include/libavcodec/avcodec.h")
-        message(FATAL_ERROR "Native FSB3 XMA requires the pinned FFmpeg headers and hulk_native_core.")
+        message(FATAL_ERROR "Native FSB3 XMA requires the isolated audio adapter and pinned FFmpeg headers.")
     endif()
-    target_include_directories(hulk_native_core PRIVATE "${ffmpeg_SOURCE_DIR}/include")
-    target_compile_definitions(hulk_native_core PRIVATE HULK_NATIVE_FFMPEG_AVAILABLE=1)
+    target_include_directories(hulk_xbox_audio_compat PRIVATE "${ffmpeg_SOURCE_DIR}/include")
+    target_compile_definitions(hulk_xbox_audio_compat PRIVATE HULK_NATIVE_FFMPEG_AVAILABLE=1)
     # Diligent-Common (including Array2DTools.cpp) and the Vulkan engine
     # instantiate Diligent::ThrowIf<true>, which contains std::runtime_error.
     # clang-cl disables C++ exceptions by default. Apply /EHsc through the
@@ -769,8 +770,11 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     if(NOT TARGET hulk_xex_compat_core)
         message(FATAL_ERROR "Direct XEX bridge requires its isolated guest ABI adapter")
     endif()
+    if(NOT TARGET hulk_xbox_audio_compat)
+        message(FATAL_ERROR "Direct XEX bridge requires its isolated FEV/FSB3 audio adapter")
+    endif()
     target_link_libraries(hulk_xex_eor_bridge PUBLIC
-        hulk_eor_native_gpu hulk_xex_compat_core)
+        hulk_eor_native_gpu hulk_xex_compat_core hulk_xbox_audio_compat)
     target_include_directories(incredible_hulk BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src")

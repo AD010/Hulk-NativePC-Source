@@ -228,6 +228,11 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("src/eor_guest_memory.cpp", adapter)
         self.assertIn("src/eor_xex_runtime_mode.cpp", adapter)
         self.assertIn("src/native_game_data_root_store.cpp", native_core)
+        for console_audio_source in (
+            "src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp",
+            "src/eor_native_audio_xaudio2.cpp", "src/eor_fsb3_xma.cpp",
+            "src/eor_fsb3_xma_stub.cpp"):
+            self.assertNotIn(console_audio_source, native_core)
         self.assertIn("src/assets_locator.cpp", native_core)
         self.assertIn("function(hulk_enable_native_host_exceptions target)", cmake)
         for target in (
@@ -244,67 +249,71 @@ class NativePortWorkflowTests(unittest.TestCase):
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
-        self.assertNotIn("src/eor_guest_memory.cpp", native_core)
-        self.assertNotIn("src/eor_xex_runtime_mode.cpp", native_core)
+        for source in ("src/eor_guest_memory.cpp", "src/eor_xex_runtime_mode.cpp",
+                       "src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp",
+                       "src/eor_native_audio_xaudio2.cpp", "src/eor_fsb3_xma.cpp",
+                       "src/eor_fsb3_xma_stub.cpp"):
+            self.assertNotIn(source, native_core)
         adapter = cmake.split("add_library(hulk_xex_compat_core STATIC", 1)[1].split(")", 1)[0]
         self.assertIn("src/eor_guest_memory.cpp", adapter)
         self.assertIn("src/eor_xex_runtime_mode.cpp", adapter)
         self.assertIn("option(HULK_BUILD_XEX_COMPAT_CORE", cmake)
-        self.assertIn("if(HULK_BUILD_XEX_COMPAT_CORE)", cmake)
+        self.assertIn("option(HULK_BUILD_XBOX_AUDIO_COMPAT", cmake)
         self.assertIn("hulk_enable_native_host_exceptions(hulk_xex_compat_core)", cmake)
+        audio = cmake.split("function(hulk_add_xbox_audio_compat)", 1)[1].split("endfunction()", 1)[0]
+        for source in ("src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp", "src/eor_native_audio_xaudio2.cpp"):
+            self.assertIn(source, audio)
+        self.assertIn("target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_native_core)", audio)
+        self.assertIn("xaudio2 mfplat mfuuid wmcodecdspuuid", audio)
         resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
         gpu = cmake.split("function(hulk_add_eor_native_gpu_target)", 1)[1].split("endfunction()", 1)[0]
         self.assertNotIn("hulk_xex_compat_core", resources)
+        self.assertNotIn("hulk_xbox_audio_compat", resources)
         self.assertNotIn("hulk_xex_compat_core", gpu)
+        self.assertNotIn("hulk_xbox_audio_compat", gpu)
         core_mode = cmake.split("if(HULK_NATIVE_CORE_ONLY)", 1)[1].split('option(HULK_WITH_NATIVE_X', 1)[0]
         native_test_loop = core_mode.split("foreach(_test IN ITEMS", 1)[1].split("endforeach()", 1)[0]
-        for guest_test in (
-            "eor_guest_memory_range_test", "eor_native_guest_signal_service_test",
-            "eor_xex_guest_context_view_test", "eor_xex_guest_runtime_api_test",
-            "eor_xex_runtime_mode_test"):
+        for guest_test in ("eor_guest_memory_range_test", "eor_native_guest_signal_service_test",
+                           "eor_xex_guest_context_view_test", "eor_xex_guest_runtime_api_test",
+                           "eor_xex_runtime_mode_test", "eor_fmod_project_test",
+                           "eor_fmod_catalog_test", "eor_fsb3_bank_test", "eor_fsb3_codec_test",
+                           "eor_xma_packet_stream_test", "eor_xma2_context_test"):
             self.assertNotIn(guest_test, native_test_loop)
-        compat_tests = cmake.split("if(HULK_BUILD_XEX_COMPAT_TESTS)", 1)[1].split("endif()", 1)[0]
-        for guest_test in (
-            "eor_guest_memory_range_test", "eor_native_guest_signal_service_test",
-            "eor_xex_guest_context_view_test", "eor_xex_guest_runtime_api_test",
-            "eor_xex_runtime_mode_test"):
-            self.assertIn(guest_test, compat_tests)
-        self.assertIn("target_link_libraries(${_test} PRIVATE hulk_native_core hulk_xex_compat_core)", compat_tests)
-        self.assertIn("option(HULK_BUILD_XEX_COMPAT_TESTS", cmake)
-        self.assertIn('option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)', cmake)
-        xma_core = cmake.split("if(HULK_ENABLE_XMA_COMPAT_DECODER)", 1)[1].split("endif()", 1)[0]
-        self.assertIn("src/eor_fsb3_xma.cpp", xma_core)
-        self.assertIn("src/eor_fsb3_xma_stub.cpp", xma_core)
-        self.assertNotIn("src/eor_fsb3_xma.cpp", native_core)
-        self.assertNotIn("src/eor_fsb3_xma_stub.cpp", native_core)
-        self.assertIn("eor_fsb3_xma_stub_test", core_mode)
-        self.assertNotIn("eor_xma_packet_stream_test", core_mode)
-        self.assertIn("eor_xma_packet_stream_test", compat_tests)
-        self.assertIn("eor_xma2_context_test", compat_tests)
-        xma_enable = xex_cmake.index("set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL")
-        self.assertLess(xma_enable, subdir)
+        compat_block = cmake.split("if(HULK_BUILD_XEX_COMPAT_TESTS)", 1)[1].split(
+            "# Keep the existing Release preflight", 1)[0]
+        self.assertIn("hulk_xex_compat_core", compat_block)
+        self.assertIn("eor_fmod_project_test", compat_block)
+        self.assertIn("eor_fsb3_bank_test", compat_block)
+        self.assertIn("hulk_xbox_audio_compat", compat_block)
+        self.assertIn("eor_xma_packet_stream_test", compat_block)
+        self.assertIn("eor_xma2_context_test", compat_block)
         xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
-        enable = xex_cmake.index("set(HULK_BUILD_XEX_COMPAT_CORE ON)")
+        for option in ("HULK_BUILD_XEX_COMPAT_CORE", "HULK_BUILD_XBOX_AUDIO_COMPAT", "HULK_ENABLE_XMA_COMPAT_DECODER"):
+            self.assertIn("set(" + option + " ON CACHE BOOL", xex_cmake)
         subdir = xex_cmake.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
+        for option in ("HULK_BUILD_XEX_COMPAT_CORE", "HULK_BUILD_XBOX_AUDIO_COMPAT", "HULK_ENABLE_XMA_COMPAT_DECODER"):
+            self.assertLess(xex_cmake.index("set(" + option + " ON CACHE BOOL"), subdir)
         bridge = xex_cmake.index("add_library(hulk_xex_eor_bridge STATIC")
-        link = xex_cmake.index("hulk_eor_native_gpu hulk_xex_compat_core", bridge)
-        self.assertLess(enable, subdir)
-        self.assertLess(subdir, bridge)
-        self.assertGreater(link, bridge)
-        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_xex_compat_core)", cmake)
+        self.assertIn("hulk_eor_native_gpu hulk_xex_compat_core hulk_xbox_audio_compat", xex_cmake[bridge:])
+        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)", xex_cmake)
 
-    def test_default_native_audio_does_not_compile_the_console_xma_decoder(self):
+    def test_default_native_host_does_not_compile_original_FEV_FSB3_audio_runtime(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
-        sources = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
-        self.assertNotIn("src/eor_fsb3_xma.cpp", sources)
-        self.assertIn("option(HULK_ENABLE_XMA_COMPAT_DECODER", cmake)
-        gate = cmake.split("if(HULK_ENABLE_XMA_COMPAT_DECODER)", 1)[1].split("endif()", 1)[0]
-        self.assertIn("target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma.cpp)", gate)
-        self.assertIn("target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma_stub.cpp)", gate)
-        self.assertIn("return std::nullopt;", (ROOT / "native_port/src/eor_fsb3_xma_stub.cpp").read_text())
+        core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        for source in ("src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp",
+                       "src/eor_native_audio_xaudio2.cpp", "src/eor_fsb3_xma.cpp"):
+            self.assertNotIn(source, core)
+        self.assertIn('option(HULK_BUILD_XBOX_AUDIO_COMPAT "Build the original FEV/FSB3 audio adapter for transitional runtimes" OFF)', cmake)
+        audio = cmake.split("function(hulk_add_xbox_audio_compat)", 1)[1].split("endfunction()", 1)[0]
+        for source in ("src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp",
+                       "src/eor_native_audio_xaudio2.cpp", "src/eor_fsb3_xma_stub.cpp"):
+            self.assertIn(source, audio)
+        self.assertIn("src/eor_fsb3_xma.cpp", audio)
+        self.assertIn("target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_native_core)", audio)
         direct = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertLess(direct.index("set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL"),
-                        direct.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..'))
+        subdir = direct.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
+        for option in ("HULK_BUILD_XBOX_AUDIO_COMPAT", "HULK_ENABLE_XMA_COMPAT_DECODER"):
+            self.assertLess(direct.index("set(" + option + " ON CACHE BOOL"), subdir)
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
