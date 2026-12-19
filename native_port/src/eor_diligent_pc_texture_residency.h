@@ -2,7 +2,7 @@
 // Standalone PC resource residency. This API has no OriginalXboxTextureAssets,
 // XDK runtime images, guest fetch declarations or archive dependencies.
 #include "eor_diligent_pc_dds_upload.h"
-#include "eor_archive_texture_retention.h"
+#include "eor_native_texture_retention.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,10 +16,10 @@ class DiligentNativePcTextureResidency final {
   DiligentNativePcTextureResidency(const DiligentNativePcTextureResidency&)=delete;
   DiligentNativePcTextureResidency& operator=(const DiligentNativePcTextureResidency&)=delete;
   ~DiligentNativePcTextureResidency() noexcept;
-  std::shared_ptr<const UploadedEorTexture> Acquire(
+  std::shared_ptr<const NativePcUploadedTexture> Acquire(
       uint32_t original_texture_hash,
-      OriginalTextureColorSpace material_color_space,
-      OriginalTextureViewKind shader_view_kind=OriginalTextureViewKind::Native2D);
+      NativePcTextureColorSpace material_color_space,
+      NativePcTextureViewKind shader_view_kind=NativePcTextureViewKind::Texture2D);
   size_t ResidentCount() const noexcept;
   void Clear() noexcept;
  private:

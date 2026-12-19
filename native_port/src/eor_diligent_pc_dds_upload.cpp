@@ -7,9 +7,9 @@
 #include <vector>
 namespace hulk::eor::gpu {
 namespace {
-Diligent::TEXTURE_FORMAT HostFormat(uint32_t dxgi,OriginalTextureColorSpace color_space) {
+Diligent::TEXTURE_FORMAT HostFormat(uint32_t dxgi,NativePcTextureColorSpace color_space) {
  using namespace Diligent;
- const bool srgb=color_space==OriginalTextureColorSpace::SRGB;
+ const bool srgb=color_space==NativePcTextureColorSpace::SRGB;
  switch(dxgi) {
   case 71:return srgb?TEX_FORMAT_BC1_UNORM_SRGB:TEX_FORMAT_BC1_UNORM;
   case 74:return srgb?TEX_FORMAT_BC2_UNORM_SRGB:TEX_FORMAT_BC2_UNORM;
@@ -31,13 +31,13 @@ Diligent::TEXTURE_FORMAT HostFormat(uint32_t dxgi,OriginalTextureColorSpace colo
  }
 }
 }
-UploadedEorTexture UploadNativePcDdsTexture(
+NativePcUploadedTexture UploadNativePcDdsTexture(
     Diligent::IRenderDevice* host_device,textures::NativePcDdsImage image,
-    OriginalTextureColorSpace color_space,OriginalTextureViewKind view_kind) {
+    NativePcTextureColorSpace color_space,NativePcTextureViewKind view_kind) {
  using namespace Diligent;
- if(!host_device || !image.hash || color_space==OriginalTextureColorSpace::Unknown ||
-    (view_kind!=OriginalTextureViewKind::Native2D &&
-     view_kind!=OriginalTextureViewKind::NativeCube))
+ if(!host_device || !image.hash || color_space==NativePcTextureColorSpace::Unknown ||
+    (view_kind!=NativePcTextureViewKind::Texture2D &&
+     view_kind!=NativePcTextureViewKind::Cube))
   throw std::invalid_argument("Native PC texture upload identity/color space/view invalid");
  if(host_device->GetDeviceInfo().Type!=RENDER_DEVICE_TYPE_VULKAN)
   throw std::invalid_argument("Native PC texture uploads require the Vulkan host device");
@@ -50,7 +50,7 @@ UploadedEorTexture UploadNativePcDdsTexture(
     checked.face_count!=expected_faces)
   throw std::invalid_argument("Native PC texture metadata disagrees with its DDS header");
  const bool cube=checked.face_count==6u;
- if((view_kind==OriginalTextureViewKind::NativeCube)!=cube)
+ if((view_kind==NativePcTextureViewKind::Cube)!=cube)
   throw std::invalid_argument("Native PC cube/2D SRV does not match source image dimension");
  if(checked.subresources.empty() ||
     checked.subresources.size()!=size_t(checked.face_count)*checked.mip_levels ||
@@ -78,12 +78,12 @@ UploadedEorTexture UploadNativePcDdsTexture(
  TextureData data{};
  data.pSubResources=subresources.data();
  data.NumSubresources=static_cast<Uint32>(subresources.size());
- UploadedEorTexture out;
- out.original_texture_hash=checked.hash;
- out.original_mip_levels=checked.mip_levels;
+ NativePcUploadedTexture out;
+ out.source_resource_hash=checked.hash;
+ out.mip_levels=checked.mip_levels;
  out.view_kind=view_kind;
  out.upload_payload_bytes=checked.bytes.size()-148u;
- host_device->CreateTexture(desc,&data,&out.host_texture);
+ host_device->CreateTexture(desc,&data,&out.texture);
  if(format==TEX_FORMAT_R8_UNORM && !out.InitializeReplicatedR8View())
   throw std::runtime_error("Native PC R8 replicated shader view unavailable");
  if(!out.host_texture || !out.SRV())

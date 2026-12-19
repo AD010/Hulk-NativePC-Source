@@ -11,8 +11,8 @@ struct DiligentNativePcTextureResidency::State {
  Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
  const textures::NativePcTexturePackage& package;
  mutable std::mutex mutex;
- using Key=std::tuple<uint32_t,OriginalTextureColorSpace,OriginalTextureViewKind>;
- ArchiveTextureRetention<Key,UploadedEorTexture> images{512u<<20,2048u};
+ using Key=std::tuple<uint32_t,NativePcTextureColorSpace,NativePcTextureViewKind>;
+ NativeTextureRetention<Key,NativePcUploadedTexture> images{512u<<20,2048u};
 };
 DiligentNativePcTextureResidency::DiligentNativePcTextureResidency(
     Diligent::IRenderDevice* device,const textures::NativePcTexturePackage& package)
@@ -21,10 +21,10 @@ DiligentNativePcTextureResidency::DiligentNativePcTextureResidency(
   throw std::invalid_argument("Native PC texture residency requires Vulkan device");
 }
 DiligentNativePcTextureResidency::~DiligentNativePcTextureResidency() noexcept=default;
-std::shared_ptr<const UploadedEorTexture> DiligentNativePcTextureResidency::Acquire(
-    uint32_t hash,OriginalTextureColorSpace color_space,OriginalTextureViewKind view) {
- if(!state_ || !hash || color_space==OriginalTextureColorSpace::Unknown ||
-    (view!=OriginalTextureViewKind::Native2D && view!=OriginalTextureViewKind::NativeCube))
+std::shared_ptr<const NativePcUploadedTexture> DiligentNativePcTextureResidency::Acquire(
+    uint32_t hash,NativePcTextureColorSpace color_space,NativePcTextureViewKind view) {
+ if(!state_ || !hash || color_space==NativePcTextureColorSpace::Unknown ||
+    (view!=NativePcTextureViewKind::Texture2D && view!=NativePcTextureViewKind::Cube))
   throw std::invalid_argument("Native PC texture cache key invalid");
  const State::Key key{hash,color_space,view};
  std::lock_guard lock(state_->mutex);
@@ -32,10 +32,10 @@ std::shared_ptr<const UploadedEorTexture> DiligentNativePcTextureResidency::Acqu
  auto image=state_->package.Load(hash);
  if(!image)throw std::out_of_range("Texture hash is absent from native PC package");
  auto uploaded=UploadNativePcDdsTexture(state_->device.RawPtr(),std::move(*image),color_space,view);
- if(uploaded.original_texture_hash!=hash || !uploaded.SRV() ||
-    !uploaded.original_mip_levels || uploaded.view_kind!=view)
+ if(uploaded.source_resource_hash!=hash || !uploaded.SRV() ||
+    !uploaded.mip_levels || uploaded.view_kind!=view)
   throw std::runtime_error("Native PC texture cache upload identity mismatch");
- auto owner=std::make_shared<const UploadedEorTexture>(std::move(uploaded));
+ auto owner=std::make_shared<const NativePcUploadedTexture>(std::move(uploaded));
  state_->images.Remember(key,owner,owner->upload_payload_bytes);
  return owner;
 }

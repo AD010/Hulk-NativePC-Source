@@ -28,10 +28,10 @@ class NativePcGameDataCatalog final {
   // Initialize on the Vulkan render thread. The catalog owns the referenced
   // texture package and destroys the residency/cache before that package.
   void InitializeTextureResidency(Diligent::IRenderDevice* device);
-  std::shared_ptr<const gpu::UploadedEorTexture> AcquireTexture(
+  std::shared_ptr<const gpu::NativePcUploadedTexture> AcquireTexture(
       uint32_t original_texture_hash,
-      gpu::OriginalTextureColorSpace material_color_space,
-      gpu::OriginalTextureViewKind shader_view_kind=gpu::OriginalTextureViewKind::Native2D);
+      gpu::NativePcTextureColorSpace material_color_space,
+      gpu::NativePcTextureViewKind shader_view_kind=gpu::NativePcTextureViewKind::Texture2D);
   void ClearTextureResidency() noexcept;
  private:
   std::filesystem::path root_;

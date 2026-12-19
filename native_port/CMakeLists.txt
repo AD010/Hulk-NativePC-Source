@@ -373,9 +373,6 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_scene_targets.cpp
         src/eor_diligent_texture.cpp
         src/eor_diligent_native_transfer.cpp
-        src/eor_diligent_pc_dds_upload.cpp
-        src/eor_diligent_pc_texture_residency.cpp
-        src/eor_native_pc_game_data.cpp
         src/eor_diligent_xenos_textures.cpp
         src/eor_diligent_material_textures.cpp
         src/eor_diligent_spirv_shaders.cpp
@@ -395,6 +392,34 @@ function(hulk_add_eor_native_gpu_target)
         target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
         target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
         target_compile_definitions(hulk_eor_native_gpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
+# NativePC-only upload and residency target. It deliberately does not
+# compile the Xenos upload path, original texture resolver, or legacy
+# Diligent material binder; standalone releases link this target instead.
+function(hulk_add_eor_native_pc_gpu_target)
+    if(TARGET hulk_eor_native_pc_gpu)
+        return()
+    endif()
+    if(NOT TARGET hulk_eor_native_resources)
+        hulk_add_eor_native_resources_target()
+    endif()
+    add_library(hulk_eor_native_pc_gpu STATIC
+        src/eor_diligent_mesh_buffers.cpp
+        src/eor_diligent_pc_texture.cpp
+        src/eor_diligent_pc_dds_upload.cpp
+        src/eor_diligent_pc_texture_residency.cpp
+        src/eor_native_pc_game_data.cpp)
+    target_include_directories(hulk_eor_native_pc_gpu PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
+        hulk_eor_native_resources hulk_native_core
+        Diligent-GraphicsEngineVkInterface Diligent-Common
+        PRIVATE volk::volk Vulkan::Headers)
+    hulk_enable_native_host_exceptions(hulk_eor_native_pc_gpu)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_pc_gpu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
 endfunction()
 
@@ -526,6 +551,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Compile the actual production EoR DrawIndexed, SPIR-V/PSO, textures,
     # model buffers and intermediate Resolve pipeline without any guest runtime.
     hulk_add_eor_native_gpu_target()
+    hulk_add_eor_native_pc_gpu_target()
     # The GPU readback executable links the SAME production renderer library.
     # It is a validation harness, not an alternate renderer or game executable.
     # The authenticated private shader banks are supplied only at test time.

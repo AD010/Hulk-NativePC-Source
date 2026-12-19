@@ -273,6 +273,23 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("InitializeTextureResidency", header)
         self.assertIn("DiligentNativePcTextureResidency", header)
 
+    def test_native_pc_gpu_target_excludes_xbox_texture_runtime(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        target = cmake.split("function(hulk_add_eor_native_pc_gpu_target)", 1)[1].split("endfunction()", 1)[0]
+        for forbidden in ("eor_diligent_xenos_textures.cpp", "eor_diligent_material_textures.cpp",
+                          "eor_diligent_texture_residency.cpp", "hulk_eor_native_gpu",
+                          "hulk_original_archive_compat", "eor_diligent_texture.cpp"):
+            self.assertNotIn(forbidden, target)
+        for required in ("eor_diligent_pc_texture.cpp", "eor_diligent_pc_dds_upload.cpp",
+                         "eor_diligent_pc_texture_residency.cpp", "eor_native_pc_game_data.cpp"):
+            self.assertIn(required, target)
+        for path in ("eor_diligent_pc_texture.h", "eor_diligent_pc_dds_upload.h",
+                     "eor_diligent_pc_texture_residency.h", "eor_native_pc_game_data.h"):
+            source = (ROOT / "native_port/src" / path).read_text(encoding="utf-8")
+            self.assertNotIn("guest_object", source)
+            self.assertNotIn("xdk", source.lower())
+            self.assertNotIn("eor_diligent_texture.h", source)
+
     def test_native_pc_texture_package_is_archive_free_and_complete(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         reader = (ROOT / "native_port/src/eor_native_pc_texture_package.cpp").read_text(encoding="utf-8")

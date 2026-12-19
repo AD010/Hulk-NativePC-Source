@@ -35,9 +35,9 @@ void NativePcGameDataCatalog::InitializeTextureResidency(Diligent::IRenderDevice
   texture_residency_=std::make_unique<gpu::DiligentNativePcTextureResidency>(
       device,texture_package_);
 }
-std::shared_ptr<const gpu::UploadedEorTexture> NativePcGameDataCatalog::AcquireTexture(
-    uint32_t hash,gpu::OriginalTextureColorSpace color_space,
-    gpu::OriginalTextureViewKind view) {
+std::shared_ptr<const gpu::NativePcUploadedTexture> NativePcGameDataCatalog::AcquireTexture(
+    uint32_t hash,gpu::NativePcTextureColorSpace color_space,
+    gpu::NativePcTextureViewKind view) {
   if(!texture_residency_)
     throw std::logic_error("NativePC texture residency requires Vulkan initialization");
   return texture_residency_->Acquire(hash,color_space,view);
