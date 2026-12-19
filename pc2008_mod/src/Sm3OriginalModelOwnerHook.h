@@ -121,7 +121,14 @@ inline void Register(void* self)noexcept {
         if(rows.empty())return;
         std::lock_guard lock(mutex);
         Erase(model);
-        if(total+rows.size()>200000){Disable();return;}
+        if(total+rows.size()>200000) {
+            active.store(false,std::memory_order_release);
+            rigidGeometryReady.store(false,std::memory_order_release);
+            ClearRigidGeometryCacheLocked();
+            rigidArchive.Close();
+            rigidMaterialsReady=false;
+            return;
+        }
         auto& keys=byModel[model];keys.reserve(rows.size());
         for(const auto& row:rows){byMesh[row.mesh].push_back(row);keys.push_back(row.mesh);++total;}
     }catch(...){Disable();}
