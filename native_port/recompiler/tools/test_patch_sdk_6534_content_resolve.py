@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from patch_sdk_6534_saves import patch
+from patch_sdk_6534_saves import normalize_symbolic_link_name, patch
 
 def main():
     if len(sys.argv) != 2:
@@ -11,8 +11,13 @@ def main():
     path = Path(sys.argv[1]) / "runtime/xam/content.cpp"
     current = path.read_text(encoding="utf-8")
     rebuilt = patch(current)
-    if rebuilt != current:
+    # The save patcher normalizes this one Windows.h symbol before applying
+    # source pairs. The pinned SDK stores the normalized kernel helper name.
+    canonical = normalize_symbolic_link_name(current)
+    if rebuilt != canonical:
         raise SystemExit("Native Hulk content patch is not idempotent")
+    if "CreateKernelSymbolicLink" not in current:
+        raise SystemExit("Pinned content source did not retain the expected kernel link helper name")
 
     expected = (
         "XAM_EXPORT(0x268, XamContentResolve)",
