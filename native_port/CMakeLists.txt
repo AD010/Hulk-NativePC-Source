@@ -204,6 +204,7 @@ add_library(hulk_native_core STATIC
     src/assets_locator.cpp
     src/eor_havok_packfile.cpp
     src/eor_havok_native_heap.cpp
+    src/eor_havok_native_packfile_image.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
     src/native_pc_options_store.cpp
@@ -645,6 +646,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_heap_test
+        eor_native_havok_packfile_image_test
         eor_native_havok_scheduler_test
         eor_havok_carry_test
         eor_original_fog_test
