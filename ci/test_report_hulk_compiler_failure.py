@@ -161,6 +161,16 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("source-path-unavailable -mavx512f", out)
         self.assertNotIn("default.xex", out)
 
+    def test_cmake_fatal_error_reports_only_public_cmakelists_line(self):
+        raw = (
+            r"CMake Error at D:\a\repo\native_port\recompiler\CMakeLists.txt:462 (message):" + "\n"
+            "Private source path and error body must remain hidden" + "\n"
+        )
+        out = "\n".join(public_error_locations(raw))
+        self.assertIn("CMakeLists.txt:462", out)
+        self.assertNotIn(r"D:\a", out)
+        self.assertNotIn("Private source path", out)
+
     def test_nativepc_cmake_stage_failure_is_reported_safely(self):
         raw = (
             r"RUN: cmake --build D:\\private\\out --target hulk_cloud_vulkan_pixel_test --parallel 4" + "\n"
