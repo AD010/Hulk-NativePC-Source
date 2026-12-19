@@ -660,6 +660,25 @@ inline bool OriginalTargetGraphFitsBudget(const OriginalNativeTargetGraph& graph
   if(!open && graph.Samples(graph.final_color,0)>1 && !charge(graph.final_color,false,true))return false;
   return true;
 }
+struct OriginalTargetContentState {
+  // Source-authenticated contents retained by the same native target images.
+  // Only a frame that reached the real host Present may publish this state.
+  std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
+  std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
+  std::set<uint32_t> completed_resolves;
+  std::map<uint32_t,OriginalClearCoverage> resolve_coverage;
+  std::set<uint32_t> far_cleared_shadow_sources;
+  std::map<uint32_t,uint32_t> shadow_atlas_tiles;
+};
+struct OriginalTargetContentHistory {
+  bool valid=false;
+  uint32_t device=0,guest_depth=0,samples=0;
+  native::Size logical_screen{},physical{};
+  NativeColorFormat color=NativeColorFormat::Unknown;
+  NativeDepthFormat depth=NativeDepthFormat::Unknown;
+  OriginalNativeTargetGraph graph;
+  OriginalTargetContentState content;
+};
 struct VerifiedSceneFormat {
   NativeColorFormat color = NativeColorFormat::Unknown;
   NativeDepthFormat depth = NativeDepthFormat::Unknown;
@@ -668,6 +687,8 @@ struct VerifiedSceneFormat {
   VerifiedOriginalXdkScreen original_screen;
   OriginalNativeTargetGraph original_graph;
   OriginalFullColorOverwrites full_color_overwrites;
+  OriginalTargetContentState target_content;
+  bool inherited_target_content=false;
   // A per-source admission result, not an allocation identity or a GPU setting.
   bool original_independent_surface_epochs=false;
 };
@@ -747,6 +768,118 @@ struct OriginalSourceTargetFormat {
   VerifiedSceneFormat format;
   uint32_t samples=0;
 };
+inline std::optional<OriginalTargetContentHistory> CapturePresentedOriginalTargetContent(
+    const VerifiedSceneFormat& format,native::Size logical,native::Size physical,
+    uint32_t samples) {
+  const auto& screen=format.original_screen;
+  const auto& graph=format.original_graph;
+  if(!screen.exact_guest_to_native_targets_verified ||
+     !screen.final_resolve_to_front_buffer_verified ||
+     !screen.guest_device || !screen.guest_rt0 || !screen.guest_front_buffer ||
+     !samples || !logical.width || !logical.height || !physical.width || !physical.height ||
+     !graph.active() || graph.final_color!=screen.guest_rt0 ||
+     graph.front_buffer!=screen.guest_front_buffer ||
+     graph.Samples(graph.final_color,samples)!=samples)
+    return {};
+  OriginalTargetContentHistory history{};
+  history.valid=true;
+  history.device=screen.guest_device;
+  history.guest_depth=screen.guest_depth;
+  history.samples=samples;
+  history.logical_screen=logical;
+  history.physical=physical;
+  history.color=format.color;
+  history.depth=format.depth;
+  history.graph=graph;
+  history.content=format.target_content;
+  return history;
+}
+template<class Map>
+inline bool SameOriginalTargetMapExceptFront(const Map& a,const Map& b,
+    uint32_t front_a,uint32_t front_b) noexcept {
+  size_t left=0,right=0;
+  for(const auto& [id,value]:a) {
+    if(id==front_a)continue;
+    ++left;
+    const auto found=b.find(id);
+    if(found==b.end() || id==front_b || found->second!=value)return false;
+  }
+  for(const auto& [id,_]:b)if(id!=front_b)++right;
+  return left==right;
+}
+inline bool HasCompatibleOriginalTargetContentPrefix(
+    const OriginalTargetContentHistory& prior,uint32_t device,
+    native::Size logical,native::Size physical,
+    const OriginalNativeTargetGraph& graph,
+    const std::set<uint32_t>& declared_resolves) noexcept {
+  if(!prior.valid || !device || prior.device!=device ||
+     prior.logical_screen.width!=logical.width ||
+     prior.logical_screen.height!=logical.height ||
+     prior.physical.width!=physical.width || prior.physical.height!=physical.height ||
+     !graph.active() || !graph.final_color || !graph.front_buffer ||
+     prior.graph.colors!=graph.colors || prior.graph.depths!=graph.depths ||
+     prior.graph.first_color!=graph.first_color ||
+     prior.graph.first_depth!=graph.first_depth ||
+     prior.guest_depth!=(graph.depths.empty()?0u:graph.depths.front()) ||
+     prior.graph.resolves.size()!=declared_resolves.size() ||
+     !std::equal(prior.graph.resolves.begin(),prior.graph.resolves.end(),declared_resolves.begin()) ||
+     prior.graph.identical_color_backing!=graph.identical_color_backing ||
+     prior.graph.color_sample_relayouts!=graph.color_sample_relayouts ||
+     prior.graph.depth_sample_relayouts!=graph.depth_sample_relayouts ||
+     prior.graph.float24_depth_owners!=graph.float24_depth_owners ||
+     prior.graph.partial_msaa_sources!=graph.partial_msaa_sources ||
+     prior.graph.native_sample_grid_owners!=graph.native_sample_grid_owners ||
+     prior.graph.stencil_sample_relayouts!=graph.stencil_sample_relayouts ||
+     prior.graph.color_resolve_sources!=graph.color_resolve_sources ||
+     prior.graph.depth_resolves!=graph.depth_resolves ||
+     prior.graph.additional_depth_resolve_sources!=graph.additional_depth_resolve_sources ||
+     prior.graph.three_cascade_atlas_padding!=graph.three_cascade_atlas_padding ||
+     prior.graph.unused_color_bindings!=graph.unused_color_bindings ||
+     prior.graph.unused_upper_color_bindings!=graph.unused_upper_color_bindings ||
+     prior.graph.unused_depth_bindings!=graph.unused_depth_bindings)
+    return false;
+  if(!SameOriginalTargetMapExceptFront(prior.graph.extents,graph.extents,
+       prior.graph.front_buffer,graph.front_buffer) ||
+     !SameOriginalTargetMapExceptFront(prior.graph.color_formats,graph.color_formats,
+       prior.graph.front_buffer,graph.front_buffer) ||
+     !SameOriginalTargetMapExceptFront(prior.graph.sample_counts,graph.sample_counts,
+       prior.graph.front_buffer,graph.front_buffer))return false;
+  const auto front_extent_a=prior.graph.extents.find(prior.graph.front_buffer);
+  const auto front_extent_b=graph.extents.find(graph.front_buffer);
+  if((front_extent_a==prior.graph.extents.end())!=(front_extent_b==graph.extents.end()) ||
+     (front_extent_a!=prior.graph.extents.end() && front_extent_a->second!=front_extent_b->second))
+    return false;
+  const auto final_extent_a=prior.graph.extents.find(prior.graph.final_color);
+  const auto final_extent_b=graph.extents.find(graph.final_color);
+  const auto final_format_a=prior.graph.color_formats.find(prior.graph.final_color);
+  const auto final_format_b=graph.color_formats.find(graph.final_color);
+  const auto final_samples_a=prior.graph.sample_counts.find(prior.graph.final_color);
+  const auto final_samples_b=graph.sample_counts.find(graph.final_color);
+  const auto depth_format=graph.depths.empty()?NativeDepthFormat::None:
+      graph.DepthFormat(graph.depths.front(),NativeDepthFormat::D24S8);
+  return final_extent_a!=prior.graph.extents.end() &&
+      final_extent_b!=graph.extents.end() && final_extent_a->second==final_extent_b->second &&
+      final_format_a!=prior.graph.color_formats.end() &&
+      final_format_b!=graph.color_formats.end() && final_format_a->second==final_format_b->second &&
+      final_samples_a!=prior.graph.sample_counts.end() &&
+      final_samples_b!=graph.sample_counts.end() && final_samples_a->second==final_samples_b->second &&
+      prior.samples==final_samples_b->second && prior.color==final_format_b->second &&
+      prior.depth==depth_format;
+}
+inline bool MatchesPresentedOriginalTargetContent(
+    const OriginalTargetContentHistory& prior,const VerifiedSceneFormat& current,
+    native::Size logical,native::Size physical,uint32_t samples) noexcept {
+  const auto& graph=current.original_graph;
+  return prior.valid && graph.active() &&
+      prior.device==current.original_screen.guest_device &&
+      prior.guest_depth==current.original_screen.guest_depth &&
+      prior.logical_screen.width==logical.width &&
+      prior.logical_screen.height==logical.height &&
+      prior.physical.width==physical.width && prior.physical.height==physical.height &&
+      prior.samples==samples && prior.color==current.color && prior.depth==current.depth &&
+      SameOriginalTargetStorage(prior.graph,graph);
+}
+
 inline std::optional<OriginalSourceTargetFormat>
 ResolveOriginalXdkSurfaceFormats(
     const xdk::OriginalVsMatrices& guest,
@@ -987,7 +1120,8 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     const xdk::Frame& source,uint32_t width,uint32_t height,
     const char** rejection,const OriginalFullColorOverwrites* overwrites,
     OriginalTargetFailureWitness* witness,native::Size physical,
-    std::optional<OpenScreen> open={}) {
+    std::optional<OpenScreen> open={},
+  const OriginalTargetContentHistory* previous_content=nullptr) {
   if(witness)*witness={};
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<OriginalSourceTargetFormat> {
@@ -1528,6 +1662,47 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   std::set<uint32_t> initialized_color,initialized_depth,initialized_stencil;
   std::set<uint32_t> completed_color_relayouts,completed_depth_relayouts;
   std::map<std::pair<uint32_t,uint32_t>,OriginalClearCoverage> partial_clears;
+  std::set<uint32_t> declared_resolves,completed_resolves;
+  std::map<uint32_t,OriginalClearCoverage> resolve_coverage;
+  std::set<uint32_t> far_cleared_shadow_sources;
+  std::map<uint32_t,uint32_t> shadow_atlas_tiles;
+  for(const auto& cmd:source.commands)
+    if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
+      declared_resolves.insert(cmd.gpr[3]);
+  // Scene targets are persistent native images. Carry source contents only
+  // from the last successfully presented frame and only if the immutable
+  // attachment storage matches this graph's exact ownership and dimensions.
+  auto candidate_graph=graph;
+  candidate_graph.colors.assign(colors.begin(),colors.end());
+  candidate_graph.depths.assign(depths.begin(),depths.end());
+  candidate_graph.final_color=terminal_rt0;
+  candidate_graph.front_buffer=front;
+  candidate_graph.resolves.assign(declared_resolves.begin(),declared_resolves.end());
+  if(previous_content && terminal_extent &&
+     HasCompatibleOriginalTargetContentPrefix(*previous_content,screen.guest_device,
+       {terminal_extent->width,terminal_extent->height},physical_layout.world,
+       candidate_graph,declared_resolves)) {
+    const auto& prior=previous_content->content;
+    for(const auto id:prior.initialized_color)
+      if(std::any_of(graph.colors.begin(),graph.colors.end(),
+          [&](uint32_t color){return graph.ColorBacking(color)==id;}))
+        initialized_color.insert(id);
+    for(const auto id:prior.initialized_depth)
+      if(depth_owners.contains(id))initialized_depth.insert(id);
+    for(const auto id:prior.initialized_stencil)
+      if(depth_owners.contains(id))initialized_stencil.insert(id);
+    for(const auto& [key,coverage]:prior.partial_clears)
+      if(graph.extents.contains(key.first))partial_clears.emplace(key,coverage);
+    for(const auto id:prior.completed_resolves)
+      if(declared_resolves.contains(id) && graph.extents.contains(id))completed_resolves.insert(id);
+    for(const auto& [id,coverage]:prior.resolve_coverage)
+      if(declared_resolves.contains(id) && graph.extents.contains(id))resolve_coverage.emplace(id,coverage);
+    for(const auto id:prior.far_cleared_shadow_sources)
+      if(depth_owners.contains(id))far_cleared_shadow_sources.insert(id);
+    for(const auto& [id,tiles]:prior.shadow_atlas_tiles)
+      if(declared_resolves.contains(id) && graph.extents.contains(id))shadow_atlas_tiles.emplace(id,tiles);
+    output.format.inherited_target_content=true;
+  }
   const auto record_clear=[&](std::set<uint32_t>& initialized,uint32_t owner,
       uint32_t aspect,const xdk::OriginalXdkClearF& clear,xdk::OriginalSurfaceExtent size) {
     if(aspect==1u)owner=graph.ColorBacking(owner);
@@ -1547,15 +1722,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     const auto extent=graph.extents.at(owner);
     return it->second.Covers(rect,extent.width,extent.height);
   };
-  std::set<uint32_t> declared_resolves,completed_resolves;
-  std::map<uint32_t,OriginalClearCoverage> resolve_coverage;
-  std::set<uint32_t> far_cleared_shadow_sources;
-  // Bits 0..3: exact nonoverlapping 1024-square copies; bit 7 rejects
-  // any other producer or repeated tile for this compatibility path.
-  std::map<uint32_t,uint32_t> shadow_atlas_tiles;
-  for(const auto& cmd:source.commands)
-    if(cmd.kind==xdk::CommandKind::Resolve && cmd.gpr[3]!=front)
-      declared_resolves.insert(cmd.gpr[3]);
+  // Resolve declarations were collected before content-history admission.
   // Identify logical color selections before checking any shader reads:
   // even a Draw preceding the temporary bind cannot claim that RT object
   // as an unrelated archive texture without independent ownership.
@@ -2070,6 +2237,14 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   graph.colors.assign(colors.begin(),colors.end());
   graph.depths.assign(depths.begin(),depths.end());
   graph.resolves.assign(resolve_destinations.begin(),resolve_destinations.end());
+  output.format.target_content.initialized_color=initialized_color;
+  output.format.target_content.initialized_depth=initialized_depth;
+  output.format.target_content.initialized_stencil=initialized_stencil;
+  output.format.target_content.partial_clears=partial_clears;
+  output.format.target_content.completed_resolves=completed_resolves;
+  output.format.target_content.resolve_coverage=resolve_coverage;
+  output.format.target_content.far_cleared_shadow_sources=far_cleared_shadow_sources;
+  output.format.target_content.shadow_atlas_tiles=shadow_atlas_tiles;
   if(open) {
     // Keep the allocation plan and chronological proof, but deliberately
     // leave every terminal/presentation authority unset. Apply the same
@@ -2095,8 +2270,10 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
 inline std::optional<OriginalSourceTargetFormat> PlanOriginalNativeTargets(
     const xdk::Frame& source,uint32_t width=0,uint32_t height=0,
     const char** rejection=nullptr,const OriginalFullColorOverwrites* overwrites=nullptr,
-    OriginalTargetFailureWitness* witness=nullptr,native::Size physical={}) {
-  return target_planning_detail::Plan(source,width,height,rejection,overwrites,witness,physical);
+    OriginalTargetFailureWitness* witness=nullptr,native::Size physical={},
+    const OriginalTargetContentHistory* previous_content=nullptr) {
+  return target_planning_detail::Plan(source,width,height,rejection,overwrites,witness,
+      physical,{},previous_content);
 }
 // A separate non-presentable result cannot be mistaken for an accepted
 // complete frame. Source width/height and front must be independently

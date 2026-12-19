@@ -5461,20 +5461,37 @@ std::optional<AutomaticSceneContract> ProjectAutomaticSceneContract(
 }
 std::optional<AutomaticSceneContract> OriginalTargetContract(
     const Frame& frame,native::Size backbuffer,const OfflineShaderPack& pack,
-    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr) {
+    const char** rejection=nullptr,gpu::OriginalTargetFailureWitness* witness=nullptr,
+    const gpu::OriginalTargetContentHistory* previous_content=nullptr) {
   if(rejection)*rejection=nullptr;
   const auto reject=[&](const char* reason)->std::optional<AutomaticSceneContract> {
     if(rejection)*rejection=reason;
     return {};
   };
   const char* target_rejection=nullptr;
-  auto target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,nullptr,witness,backbuffer);
+  const auto plan_target=[&](const gpu::OriginalFullColorOverwrites* overwrites) {
+    auto candidate=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,
+        overwrites,witness,backbuffer,previous_content);
+    if(candidate && previous_content && candidate->format.inherited_target_content) {
+      const auto& graph=candidate->format.original_graph;
+      const auto final=graph.extents.find(graph.final_color);
+      const native::Size logical=final==graph.extents.end()?native::Size{}:
+          native::Size{final->second.width,final->second.height};
+      if(!logical.width || !logical.height ||
+         !gpu::MatchesPresentedOriginalTargetContent(*previous_content,
+             candidate->format,logical,backbuffer,candidate->samples))
+        candidate=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,
+            overwrites,witness,backbuffer,nullptr);
+    }
+    return candidate;
+  };
+  auto target=plan_target(nullptr);
   const auto reason=target_rejection?std::string_view(target_rejection):std::string_view{};
   if(!target && (reason=="Resolve requires initialized color target" ||
                  reason=="Draw blends with uninitialized RT0")) {
     const auto overwrites=ProveOriginalFullColorOverwrites(frame,pack);
     if(!overwrites.ordinals.empty())
-      target=gpu::PlanOriginalNativeTargets(frame,0,0,&target_rejection,&overwrites,witness,backbuffer);
+      target=plan_target(&overwrites);
   }
   if(!target) {
     if(rejection)*rejection=target_rejection?target_rejection:"original target graph rejected";

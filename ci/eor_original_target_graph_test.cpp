@@ -1946,6 +1946,37 @@ int main() {
   assert(ValidateOriginalCommandTimeline(frame));
   auto plan=gpu::PlanOriginalNativeTargets(frame,1280,720);
   assert(plan);
+  // Initialized native RT contents survive a subsequent successful frame
+  // only when the complete immutable target-image generation is reused.
+  // Depth/stencil-only clears are never promoted to color initialization.
+  {
+    const auto history=gpu::CapturePresentedOriginalTargetContent(
+        plan->format,{1280,720},{1280,720},plan->samples);
+    assert(history && history->valid);
+    assert(history->content.initialized_color.contains(4u));
+    assert(history->content.completed_resolves.contains(3u));
+    auto next=frame;
+    ++next.sequence;
+    // Source command 4 is the full RT4 color clear. Leave its Draw and
+    // terminal Resolve intact to exercise persistent render-target contents.
+    next.commands.erase(next.commands.begin()+4);
+    const char* content_rejection=nullptr;
+    assert(!gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,nullptr,
+        nullptr,{1280,720}));
+    assert(content_rejection &&
+        (std::string_view(content_rejection)=="Resolve requires initialized color target" ||
+         std::string_view(content_rejection)=="Draw blends with uninitialized RT0"));
+    const auto inherited=gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,
+        nullptr,nullptr,{1280,720},&*history);
+    assert(inherited && inherited->format.inherited_target_content);
+    assert(inherited->format.target_content.initialized_color.contains(4u));
+    assert(inherited->format.target_content.completed_resolves.contains(3u));
+    // A resolution transition changes the physical image generation. Old
+    // initialization evidence cannot authorize pixels in the resized image.
+    const auto resized=gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,
+        nullptr,nullptr,{2560,1440},&*history);
+    assert(!resized);
+  }
   // Re-resolve a region into an already initialized intermediate.
   // A full-cover scissor does not alter the source's pixel lattice.
   auto partial_resolve=frame;

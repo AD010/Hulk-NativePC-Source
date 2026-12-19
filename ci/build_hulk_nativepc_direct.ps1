@@ -208,6 +208,16 @@ try {
         '--log',$rectLog
     )
 
+    # Carry forward only source-authenticated initialization from a real prior
+    # Present. The test exercises persistent target identity and Resolve gating.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_original_target_graph_test','--parallel','1')
+    $targetGraphCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_original_target_graph_test.exe' -File -Recurse)
+    if ($targetGraphCandidates.Count -ne 1) {
+        throw ("Expected one original target graph regression executable, found " + $targetGraphCandidates.Count)
+    }
+    Invoke-Checked $targetGraphCandidates[0].FullName @()
+    Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
+
     # ABI tests precede every scanner/codegen action and keep assertions active
     # in Release. Do not fold these into the final host build.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
