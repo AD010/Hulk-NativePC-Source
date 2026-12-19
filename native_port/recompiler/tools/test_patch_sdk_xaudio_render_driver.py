@@ -33,6 +33,41 @@ class XAudioRenderDriverTests(unittest.TestCase):
         ):
             self.assertEqual(out.count(signature), 1)
 
+    def test_declares_local_be_float_and_hresult_helpers(self):
+        out = patch_source(FIXTURE)
+        self.assertIn("#include <cstring>", out)
+        self.assertIn("constexpr uint32_t kXAudioFailure = 0x80004005u;", out)
+        self.assertIn("inline float XAudioGuestFloat(uint32_t address) noexcept", out)
+        self.assertIn("const uint32_t bits = R32(address);", out)
+        self.assertIn("std::memcpy(&value, &bits, sizeof(value));", out)
+        self.assertIn(
+            "client.frame[sample * kXAudioFrameChannels + channel] = XAudioGuestFloat(source);",
+            out,
+        )
+        self.assertNotIn("GF(source)", out)
+        self.assertNotIn("return kFail;", out)
+
+    def test_upgrades_the_previous_helper_revision_idempotently(self):
+        out = patch_source(FIXTURE)
+        legacy = out.replace("#include <cstring>\n", "")
+        helper = """constexpr uint32_t kXAudioFailure = 0x80004005u;  // HRESULT E_FAIL
+
+inline float XAudioGuestFloat(uint32_t address) noexcept {
+    const uint32_t bits = R32(address);
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+"""
+        if legacy.count(helper) != 1:
+            raise AssertionError("could not construct exact previous XAudio helper fixture")
+        legacy = legacy.replace(helper, "", 1)
+        legacy = legacy.replace("XAudioGuestFloat(source)", "GF(source)")
+        legacy = legacy.replace("kXAudioFailure", "kFail")
+        upgraded = patch_source(legacy)
+        self.assertEqual(upgraded, out)
+        self.assertEqual(upgraded.count("KERNEL_EXPORT(0x1F3, XAudioRegisterRenderDriverClient)"), 1)
+
     def test_wraps_callback_argument_as_guest_pointer(self):
         out = patch_source(FIXTURE)
         self.assertIn("const uint32_t callback_context_storage = mem::AllocSystem(4u, 4u);", out)

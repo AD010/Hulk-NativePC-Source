@@ -6,7 +6,7 @@ import sys
 SOURCE = Path("runtime/kernel/xboxkrnl.cpp")
 
 ALGO_OLD = "#include <algorithm>\n"
-ALGO_NEW = "#include <algorithm>\n#include <array>\n"
+ALGO_NEW = "#include <algorithm>\n#include <array>\n#include <cstring>\n"
 APP_OLD = '#include "app/app.h"\n#include "kernel/exports.h"\n'
 APP_NEW = '#include "app/app.h"\n#include "audio/xaudio2.h"\n#include "kernel/exports.h"\n'
 
@@ -21,6 +21,14 @@ constexpr uint32_t kXAudioFrameSamples = 256u;
 constexpr uint32_t kXAudioFrameFloats = kXAudioFrameChannels * kXAudioFrameSamples;
 constexpr uint32_t kXAudioFrameBytes = kXAudioFrameFloats * sizeof(uint32_t);
 constexpr uint32_t kXAudioQueueTarget = 3u;
+constexpr uint32_t kXAudioFailure = 0x80004005u;  // HRESULT E_FAIL
+
+inline float XAudioGuestFloat(uint32_t address) noexcept {
+    const uint32_t bits = R32(address);
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
 
 struct XAudioRenderClient {
     uint32_t callback = 0;
@@ -207,7 +215,7 @@ KERNEL_EXPORT(0x1F5, XAudioSubmitRenderDriverFrame) {
     std::lock_guard<std::mutex> lock(g_xaudio_render_lock);
     XAudioRenderClient& client = g_xaudio_render_clients[index];
     if (!client.in_use) return kInvalidHandle;
-    if (client.frame_ready) return kFail;
+    if (client.frame_ready) return kXAudioFailure;
 
     // The guest frame is six consecutive 256-sample BE float planes.
     // The host output expects interleaved FL, FR, C, LFE, BL, BR channels.
@@ -215,7 +223,7 @@ KERNEL_EXPORT(0x1F5, XAudioSubmitRenderDriverFrame) {
         for (uint32_t channel = 0; channel < kXAudioFrameChannels; ++channel) {
             const uint32_t source = a[1] +
                 (channel * kXAudioFrameSamples + sample) * 4u;
-            client.frame[sample * kXAudioFrameChannels + channel] = GF(source);
+            client.frame[sample * kXAudioFrameChannels + channel] = XAudioGuestFloat(source);
         }
     }
     client.frame_ready = true;
@@ -257,10 +265,55 @@ def patch_source(source: str) -> str:
     )
     counts = [source.count(x) for x in signatures]
     if any(counts):
-        if all(count == 1 for count in counts) and source.count(HELPERS) == 1:
+        if not all(count == 1 for count in counts) or source.count(
+            "constexpr uint32_t kXAudioDriverBase = 0x41550000u;"
+        ) != 1:
+            raise ValueError("Partial, duplicate or conflicting XAudio render-driver patch")
+        if source.count(HELPERS) == 1 and source.count("GF(source)") == 0 and source.count("return kFail;") == 0:
             return source
-        raise ValueError("Partial, duplicate or conflicting XAudio render-driver patch")
-    source = replace_once(source, ALGO_OLD, ALGO_NEW, "array include")
+
+        # Upgrade the earlier patch revision in place. The previous version
+        # referenced GF (declared only by runtime/xdk/hle.h) and kFail
+        # (local to other translation units), neither visible in xboxkrnl.cpp.
+        legacy_tail = "constexpr uint32_t kXAudioQueueTarget = 3u;\n\n"
+        updated_tail = """constexpr uint32_t kXAudioQueueTarget = 3u;
+constexpr uint32_t kXAudioFailure = 0x80004005u;  // HRESULT E_FAIL
+
+inline float XAudioGuestFloat(uint32_t address) noexcept {
+    const uint32_t bits = R32(address);
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+"""
+        legacy = (
+            source.count(legacy_tail) == 1
+            and source.count("client.frame[sample * kXAudioFrameChannels + channel] = GF(source);") == 1
+            and source.count("if (client.frame_ready) return kFail;") == 1
+            and source.count("#include <array>\n") == 1
+        )
+        if not legacy:
+            raise ValueError("Partial or conflicting XAudio helper declaration upgrade")
+        source = replace_once(source, legacy_tail, updated_tail, "previous-revision result/float helpers")
+        source = replace_once(
+            source,
+            "client.frame[sample * kXAudioFrameChannels + channel] = GF(source);",
+            "client.frame[sample * kXAudioFrameChannels + channel] = XAudioGuestFloat(source);",
+            "previous-revision BE float conversion",
+        )
+        source = replace_once(
+            source, "if (client.frame_ready) return kFail;",
+            "if (client.frame_ready) return kXAudioFailure;",
+            "previous-revision HRESULT failure",
+        )
+        source = replace_once(source, "#include <array>\n",
+                              "#include <array>\n#include <cstring>\n",
+                              "previous-revision memcpy include")
+        if source.count(HELPERS) != 1 or "GF(source)" in source or "return kFail;" in source:
+            raise ValueError("XAudio helper upgrade did not produce the complete implementation")
+        return source
+    source = replace_once(source, ALGO_OLD, ALGO_NEW, "array and memcpy includes")
     source = replace_once(source, APP_OLD, APP_NEW, "native output include")
     return replace_once(source, ANCHOR, HELPERS + ANCHOR, "speaker-config insertion")
 
