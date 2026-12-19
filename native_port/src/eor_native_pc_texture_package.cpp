@@ -12,7 +12,6 @@ constexpr std::array<std::byte,8> kPackageMagic{
  std::byte{'H'},std::byte{'U'},std::byte{'L'},std::byte{'K'},
  std::byte{'T'},std::byte{'P'},std::byte{'K'},std::byte{'1'}};
 constexpr uint64_t kMaxTextureDdsBytes=256ull<<20;
-constexpr uint64_t kMaxPackagePayloadBytes=256ull<<20;
 constexpr uint32_t kMaxTextures=32768;
 uint32_t U32(std::span<const std::byte> b,size_t p) {
  if(p>b.size()||b.size()-p<4)throw std::invalid_argument("Truncated native PC texture word");
@@ -65,20 +64,29 @@ NativePcDdsImage DecodeNativePcDds(uint32_t hash,std::vector<std::byte> bytes) {
   caps=U32(b,108),caps2=U32(b,112);
  const uint32_t format=U32(b,128),dimension=U32(b,132),
   misc=U32(b,136),array_size=U32(b,140),misc2=U32(b,144);
+ const auto layout=GetFormat(format);
+ for(size_t reserved=32;reserved<76;reserved+=4)
+  if(U32(b,reserved))throw std::invalid_argument("Nonzero DDS reserved header word");
+ if(U32(b,88)||U32(b,92)||U32(b,96)||U32(b,100)||U32(b,104)||
+    U32(b,116)||U32(b,120)||U32(b,124))
+  throw std::invalid_argument("Unexpected DDS pixel mask/caps reserved word");
  if((flags&0x1007u)!=0x1007u || !width || !height || width>8192u ||
     height>8192u || depth!=0u || !mips || mips>14u ||
+    ((mips>1u)!=((flags&0x20000u)!=0u)) ||
     (caps&0x1000u)==0u || (caps2&~0xfe00u) ||
-    dimension!=3u || (misc&~4u) || array_size!=1u || misc2!=0u)
+    dimension!=3u || (misc&~4u) || array_size!=1u || misc2!=0u ||
+    (((flags&0x80000u)!=0u)!=(layout.block==4u)) ||
+    (((flags&0x8u)!=0u)!=(layout.block==1u)))
   throw std::invalid_argument("Native PC DDS dimensions/caps/resource type invalid");
  const bool cube=(misc&4u)!=0;
  if((cube && (width!=height || caps2!=0xfe00u)) || (!cube && caps2!=0u))
   throw std::invalid_argument("Native PC DDS cube declaration is incomplete");
- const auto layout=GetFormat(format);
  const uint32_t faces=cube?6u:1u;
  const uint64_t first_pitch=uint64_t((width+layout.block-1)/layout.block)*layout.bytes;
  const uint64_t first_size=first_pitch*((height+layout.block-1)/layout.block);
- if(first_size>UINT32_MAX ||
-    pitch_or_linear!=first_size)
+ const uint64_t expected_pitch_or_linear=layout.block==4u?first_size:first_pitch;
+ if(first_size>UINT32_MAX || expected_pitch_or_linear>UINT32_MAX ||
+    pitch_or_linear!=expected_pitch_or_linear)
   throw std::invalid_argument("Native PC DDS base pitch/linear size mismatch");
  NativePcDdsImage result;
  result.hash=hash;result.dxgi_format=format;result.width=width;result.height=height;
@@ -109,8 +117,8 @@ NativePcTexturePackage::NativePcTexturePackage(const std::filesystem::path& pack
   throw std::invalid_argument("Native PC texture package is missing");
  std::error_code error;
  file_size_=std::filesystem::file_size(package_,error);
- if(error || file_size_<kNativePcTexturePackageHeaderBytes)
-  throw std::invalid_argument("Native PC texture package header unavailable");
+ if(error || file_size_<kNativePcTexturePackageHeaderBytes || file_size_>(8ull<<30))
+  throw std::invalid_argument("Native PC texture package header/size unavailable");
  std::ifstream file(package_,std::ios::binary);
  if(!file)throw std::runtime_error("Cannot open native PC texture package");
  const auto header=Read(file,0,kNativePcTexturePackageHeaderBytes);

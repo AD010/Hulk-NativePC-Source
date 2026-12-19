@@ -13,6 +13,8 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 namespace {
 using namespace hulk::eor;
@@ -20,6 +22,15 @@ using namespace hulk::eor::textures;
 namespace fs=std::filesystem;
 std::string Hex(uint32_t value){
  std::ostringstream out;out<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill('0')<<value;return out.str();
+}
+std::string Csv(std::string_view value){
+ std::string out="\"";
+ for(char ch:value){
+  if(ch=='"')out+="\"\"";
+  else if(ch=='\\r'||ch=='\\n')out+=' ';
+  else out+=ch;
+ }
+ return out+'\"';
 }
 std::vector<std::byte> Convert(const OriginalTexture& image){
  if(!image.pinned_usa_index || !image.original_inline_section)
@@ -49,7 +60,7 @@ struct RemoveOnFailure {
 struct Entry {uint32_t hash=0,crc32=0;uint64_t offset=0,size=0;};
 void Put32(std::vector<std::byte>& b,uint32_t v){for(unsigned i=0;i<4;++i)b.push_back(std::byte((v>>(8*i))&255u));}
 void Put64(std::vector<std::byte>& b,uint64_t v){Put32(b,uint32_t(v));Put32(b,uint32_t(v>>32));}
-void Write(std::ofstream& f,std::span<const std::byte> b){
+template<class Stream>void Write(Stream& f,std::span<const std::byte> b){
  f.write(reinterpret_cast<const char*>(b.data()),static_cast<std::streamsize>(b.size()));
  if(!f)throw std::runtime_error("Cannot write native PC texture package");
 }

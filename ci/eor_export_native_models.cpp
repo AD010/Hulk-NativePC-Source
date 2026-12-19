@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace {
 using namespace hulk::eor;
@@ -227,7 +228,7 @@ std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
     throw std::invalid_argument("Native PC model payload exceeds 64 MiB");
   return out;
 }
-void Write(std::ofstream& file,std::span<const std::byte> data) {
+template<class Stream>void Write(Stream& file,std::span<const std::byte> data) {
   file.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));
   if(!file)throw std::runtime_error("Failed writing native PC model package");
 }

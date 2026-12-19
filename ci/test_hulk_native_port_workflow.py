@@ -258,6 +258,24 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("eor_native_audio_xaudio2.h", test_source)
         self.assertNotIn("eor_native_audio_route.h", test_source)
 
+    def test_native_pc_texture_package_is_archive_free_and_complete(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        reader = (ROOT / "native_port/src/eor_native_pc_texture_package.cpp").read_text(encoding="utf-8")
+        header = (ROOT / "native_port/src/eor_native_pc_texture_package.h").read_text(encoding="utf-8")
+        exporter = (ROOT / "ci/eor_export_native_textures.cpp").read_text(encoding="utf-8")
+        dds = (ROOT / "native_port/src/eor_native_dds_export.h").read_text(encoding="utf-8")
+        self.assertIn("src/eor_native_pc_texture_package.cpp", cmake)
+        self.assertIn("class NativePcTexturePackage final", header)
+        self.assertIn("BufferCrc32(directory)", reader)
+        self.assertIn("BufferCrc32(payload)", reader)
+        self.assertNotIn("ReadResource(", reader)
+        self.assertNotIn("Index::Load", reader)
+        self.assertIn('"HULKTPK1"', exporter)
+        self.assertIn("No incomplete textures.hpk retained", exporter)
+        self.assertIn("eor_native_pc_texture_package_test", cmake)
+        self.assertNotIn("expand==1", dds)
+        self.assertIn("Native PC DDS base pitch/linear size mismatch", reader)
+
     def test_native_pc_model_package_is_a_host_only_runtime_source(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]

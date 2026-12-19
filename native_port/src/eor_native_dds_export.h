@@ -17,7 +17,8 @@ inline std::vector<std::byte> EncodeNativeDds(
     throw std::invalid_argument("DDS requires one 2D image or all six cube faces");
   const auto format=faces.front().format;
   // DXGI_FORMAT values from the Windows DDS specification. BGRA follows
-  // the verified original 0x06 channel order. R8 must expand to RRRR.
+  // the verified original 0x06 channel order. R8 remains one byte/texel;
+  // the native Diligent SRV supplies its authenticated RRRR swizzle.
   uint32_t dxgi=0,block=1,bytes=0;
   switch(format) {
     case XenosTextureFormat::BC1:dxgi=71;block=4;bytes=8;break;
@@ -35,7 +36,6 @@ inline std::vector<std::byte> EncodeNativeDds(
   if(!base.width || !base.height || base.width>8192 || base.height>8192 ||
      levels>14 || (faces.size()==6 && base.width!=base.height))
     throw std::invalid_argument("DDS source dimensions invalid");
-  const uint32_t expand=1u;
   uint64_t payload=0;
   for(const auto& face:faces) {
     if(face.format!=format || face.mips.size()!=levels)
@@ -48,7 +48,7 @@ inline std::vector<std::byte> EncodeNativeDds(
       if(m.width!=w || m.height!=h || m.row_pitch_bytes!=pitch ||
          m.blocks.size()!=size || (w==1 && h==1 && i+1!=levels))
         throw std::invalid_argument("DDS source mip layout invalid");
-      payload+=size*expand;
+      payload+=size;
       if(payload>(512ull<<20))
         throw std::invalid_argument("DDS output exceeds offline memory budget");
       w=std::max(1u,w/2);h=std::max(1u,h/2);
@@ -63,7 +63,7 @@ inline std::vector<std::byte> EncodeNativeDds(
   set(0,0x20534444u);set(4,124); // DDS magic and DDS_HEADER size
   set(8,0x1007u|(block==4?0x80000u:0x8u)|(mipped?0x20000u:0u));
   set(12,base.height);set(16,base.width);
-  set(20,block==4?static_cast<uint32_t>(base.blocks.size()):base.row_pitch_bytes*expand);
+  set(20,block==4?static_cast<uint32_t>(base.blocks.size()):base.row_pitch_bytes);
   set(28,static_cast<uint32_t>(levels));
   set(76,32);set(80,4);set(84,0x30315844u); // FourCC DX10
   set(108,0x1000u|((cube||mipped)?8u:0u)|(mipped?0x400000u:0u));
@@ -71,8 +71,7 @@ inline std::vector<std::byte> EncodeNativeDds(
   set(128,dxgi);set(132,3);set(136,cube?4u:0u);set(140,1);
   // DDS stores face-major, then largest-to-smallest mip order.
   for(const auto& face:faces)for(const auto& mip:face.mips) {
-    if(expand==1)out.insert(out.end(),mip.blocks.begin(),mip.blocks.end());
-    else for(const auto b:mip.blocks)out.insert(out.end(),4,b);
+    out.insert(out.end(),mip.blocks.begin(),mip.blocks.end());
   }
   return out;
 }

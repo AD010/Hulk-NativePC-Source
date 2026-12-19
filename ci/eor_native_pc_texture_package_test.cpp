@@ -25,7 +25,7 @@ void Text(std::vector<std::byte>& b,std::string_view s){for(char c:s)b.push_back
 std::vector<std::byte> Dds(){
  std::vector<std::byte> b(148,std::byte{0});
  Patch32(b,0,0x20534444);Patch32(b,4,124);Patch32(b,8,0x1007);
- Patch32(b,12,2);Patch32(b,16,2);Patch32(b,20,16);Patch32(b,28,1);
+ Patch32(b,12,2);Patch32(b,16,2);Patch32(b,20,8);Patch32(b,28,1);
  Patch32(b,76,32);Patch32(b,80,4);Patch32(b,84,0x30315844);
  Patch32(b,108,0x1000);Patch32(b,128,87);Patch32(b,132,3);Patch32(b,140,1);
  for(uint32_t i=0;i<16;++i)b.push_back(std::byte(i));
