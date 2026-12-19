@@ -345,6 +345,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT xidata_thunk_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned XEXRecomp USA .xidata SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nt_pulse_signal_wait.py"
+    RESULT_VARIABLE pulse_signal_wait_fixture_status)
+if(NOT pulse_signal_wait_fixture_status EQUAL 0)
+    message(FATAL_ERROR "NtPulseEvent/SignalAndWait fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_nt_pulse_signal_wait.py" "${SDK}"
+    RESULT_VARIABLE pulse_signal_wait_patch_status)
+if(NOT pulse_signal_wait_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA NtPulseEvent/SignalAndWait patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nt_pulse_signal_wait.py" "${SDK}"
+    RESULT_VARIABLE pulse_signal_wait_sdk_test_status)
+if(NOT pulse_signal_wait_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA NtPulseEvent/SignalAndWait SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
