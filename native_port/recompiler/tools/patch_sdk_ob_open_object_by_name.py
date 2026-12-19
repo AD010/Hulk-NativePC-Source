@@ -37,7 +37,8 @@ def replace_once(source: str, old: str, new: str) -> str:
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "KERNEL_EXPORT(0x10D, ObOpenObjectByName)" in source:
-        if source.count(INSERT) == 1 and ANCHOR not in source:
+        if (source.count(INSERT) == 1 and
+            source.count("KERNEL_EXPORT(0x10D, ObOpenObjectByName)") == 1):
             return source
         raise ValueError("Partial or conflicting ObOpenObjectByName export patch")
     return replace_once(source, ANCHOR, INSERT)
