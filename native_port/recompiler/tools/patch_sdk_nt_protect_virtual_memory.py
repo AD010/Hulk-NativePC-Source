@@ -215,7 +215,7 @@ def patch_memory(source: str) -> str:
     if "uint32_t ProtectVirtual(uint32_t& base" in source:
         required = (MARK_NEW, IMAGE_RES_NEW, VIRTUAL_RES_NEW, QUERY_NEW,
                     "VirtualProtect(g_base + first", "mprotect(g_base + first",
-                    "uint32_t QueryProtect(uint32_t va)", "r->page_protect[index]"
+                    "uint32_t QueryProtect(uint32_t va)", "r->page_protect[index]")
         if all(x in source for x in required):
             return source
         raise ValueError("Partial or conflicting memory.cpp NtProtectVirtualMemory patch")
