@@ -221,10 +221,14 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_native_host_exception_handling_is_limited_to_required_translation_units(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
-        scoped = cmake.split("if(MSVC)", 1)[1].split("if(WIN32)", 1)[0]
-        self.assertIn("src/eor_xex_runtime_mode.cpp", scoped)
-        self.assertIn("src/native_game_data_root_store.cpp", scoped)
-        self.assertIn("src/assets_locator.cpp", scoped)
+        native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertNotIn("src/eor_guest_memory.cpp", native_core)
+        self.assertNotIn("src/eor_xex_runtime_mode.cpp", native_core)
+        adapter = cmake.split("add_library(hulk_xex_compat_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertIn("src/eor_guest_memory.cpp", adapter)
+        self.assertIn("src/eor_xex_runtime_mode.cpp", adapter)
+        self.assertIn("src/native_game_data_root_store.cpp", native_core)
+        self.assertIn("src/assets_locator.cpp", native_core)
         self.assertIn("function(hulk_enable_native_host_exceptions target)", cmake)
         for target in (
             "hulk_native_core",
@@ -236,6 +240,33 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("target_compile_options(${target} PRIVATE /EHsc)", cmake)
         self.assertIn("target_compile_options(${target} PRIVATE -fexceptions)", cmake)
         self.assertNotIn("hulk_enable_native_host_exceptions(incredible_hulk)", cmake)
+
+    def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertNotIn("src/eor_guest_memory.cpp", native_core)
+        self.assertNotIn("src/eor_xex_runtime_mode.cpp", native_core)
+        adapter = cmake.split("add_library(hulk_xex_compat_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertIn("src/eor_guest_memory.cpp", adapter)
+        self.assertIn("src/eor_xex_runtime_mode.cpp", adapter)
+        self.assertIn("option(HULK_BUILD_XEX_COMPAT_CORE", cmake)
+        self.assertIn("if(HULK_BUILD_XEX_COMPAT_CORE)", cmake)
+        self.assertIn("hulk_enable_native_host_exceptions(hulk_xex_compat_core)", cmake)
+        resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
+        gpu = cmake.split("function(hulk_add_eor_native_gpu_target)", 1)[1].split("endfunction()", 1)[0]
+        self.assertNotIn("hulk_xex_compat_core", resources)
+        self.assertNotIn("hulk_xex_compat_core", gpu)
+        core_mode = cmake.split("if(HULK_NATIVE_CORE_ONLY)", 1)[1].split('option(HULK_WITH_NATIVE_X', 1)[0]
+        self.assertNotIn("eor_xex_runtime_mode_test", core_mode)
+        xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
+        enable = xex_cmake.index("set(HULK_BUILD_XEX_COMPAT_CORE ON)")
+        subdir = xex_cmake.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
+        bridge = xex_cmake.index("add_library(hulk_xex_eor_bridge STATIC")
+        link = xex_cmake.index("hulk_eor_native_gpu hulk_xex_compat_core", bridge)
+        self.assertLess(enable, subdir)
+        self.assertLess(subdir, bridge)
+        self.assertGreater(link, bridge)
+        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_xex_compat_core)", cmake)
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

@@ -17,6 +17,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Optional AVX2 is restricted to Diligent's native Vulkan implementation.
 # The game, translated guest code and NativePC host keep the portable CPU baseline.
 option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only (requires AVX2 CPU)" OFF)
+option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI adapter" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
     # clang-cl. Its MSVC defaults inject /GL and /arch:AVX2 into every
@@ -191,8 +192,6 @@ set(INCREDIBLEHULK_SOURCES
 # No SDK include directories, generated PPC, GPU plugin or guest runtime
 # link dependencies are inherited by these translation units.
 add_library(hulk_native_core STATIC
-    src/eor_guest_memory.cpp
-    src/eor_xex_runtime_mode.cpp
     src/launcher/native_input_map.cpp
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
@@ -220,6 +219,27 @@ function(hulk_enable_native_host_exceptions target)
     endif()
 endfunction()
 hulk_enable_native_host_exceptions(hulk_native_core)
+
+# Guest address-space translation and XEX source-capture state are not native
+# host services. Keep them in a separate transitional compatibility adapter.
+function(hulk_add_xex_compat_core)
+    if(TARGET hulk_xex_compat_core)
+        return()
+    endif()
+    add_library(hulk_xex_compat_core STATIC
+        src/eor_guest_memory.cpp
+        src/eor_xex_runtime_mode.cpp
+    )
+    target_include_directories(hulk_xex_compat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    hulk_enable_native_host_exceptions(hulk_xex_compat_core)
+    if(WIN32)
+        target_compile_definitions(hulk_xex_compat_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+if(HULK_BUILD_XEX_COMPAT_CORE)
+    hulk_add_xex_compat_core()
+endif()
+
 if(WIN32)
     # An actual Windows x64 audio device backend, isolated from guest PPC.
     # Its PCM input must come from a verified decoded original sound bank.
@@ -511,7 +531,6 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_lod_test
         eor_xex_guest_context_view_test
         eor_xex_guest_runtime_api_test
-        eor_xex_runtime_mode_test
         eor_xma2_context_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
@@ -525,15 +544,7 @@ if(HULK_NATIVE_CORE_ONLY)
             target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
             target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
         endif()
-        if(_test STREQUAL "eor_xex_runtime_mode_test")
-            if(MSVC)
-                target_compile_options(${_test} PRIVATE /EHsc)
-            else()
-                target_compile_options(${_test} PRIVATE -fexceptions)
-            endif()
-        endif()
-        if(_test STREQUAL "eor_live_dsp_stream_test" OR
-           _test STREQUAL "eor_xex_runtime_mode_test")
+        if(_test STREQUAL "eor_live_dsp_stream_test")
             find_package(Threads REQUIRED)
             target_link_libraries(${_test} PRIVATE Threads::Threads)
         endif()
@@ -589,6 +600,9 @@ endif()
 hulk_add_eor_native_resources_target()
 option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
 option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
+if(HULK_WITH_NATIVE_X)
+    hulk_add_xex_compat_core()
+endif()
 include(generated/rexglue.cmake)
 
 if(WIN32)
@@ -602,6 +616,9 @@ else()
 endif()
 
 target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
+if(TARGET hulk_xex_compat_core)
+    target_link_libraries(incredible_hulk PRIVATE hulk_xex_compat_core)
+endif()
 if(NOT HULK_EOR_ONLY)
     target_include_directories(incredible_hulk PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/dev/legacy_native_x")
 endif()

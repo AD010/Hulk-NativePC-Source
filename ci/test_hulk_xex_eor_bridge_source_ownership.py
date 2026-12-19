@@ -58,8 +58,15 @@ assert '"${_hulk_hooks}"' in owned_branch, "generated USA hook table must remain
 core_start = NATIVE.index("add_library(hulk_native_core STATIC")
 core_end = NATIVE.index("\n)", core_start)
 core_block = NATIVE[core_start:core_end]
-for source in ("src/launcher/native_input_map.cpp", "src/eor_guest_memory.cpp"):
-    assert source in core_block, f"hulk_native_core must own shared host source: {source}"
+assert "src/launcher/native_input_map.cpp" in core_block, (
+    "hulk_native_core must own native input mapping"
+)
+adapter_start = NATIVE.index("add_library(hulk_xex_compat_core STATIC")
+adapter_end = NATIVE.index("\n    )", adapter_start)
+adapter_block = NATIVE[adapter_start:adapter_end]
+for source in ("src/eor_guest_memory.cpp", "src/eor_xex_runtime_mode.cpp"):
+    assert source in adapter_block, f"XEX adapter must own guest-only source: {source}"
+    assert source not in core_block, f"native core must not own guest-only source: {source}"
 
 assert not re.search(
     r"(?m)^\s*list\(APPEND XEX_HOST_SOURCES\b",
@@ -71,12 +78,19 @@ assert not re.search(
 ), "eor_guest_memory.cpp must not be compiled again directly into incredible_hulk"
 
 assert "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)" in NATIVE
+resources_start = NATIVE.index("function(hulk_add_eor_native_resources_target)")
+resources_end = NATIVE.index("endfunction()", resources_start)
+gpu_start = NATIVE.index("function(hulk_add_eor_native_gpu_target)")
+gpu_end = NATIVE.index("endfunction()", gpu_start)
+assert "hulk_xex_compat_core" not in NATIVE[resources_start:resources_end]
+assert "hulk_xex_compat_core" not in NATIVE[gpu_start:gpu_end]
 assert re.search(
     r"target_link_libraries\(hulk_eor_native_gpu PUBLIC\s+"
     r"hulk_eor_native_resources hulk_native_core",
     NATIVE,
 ), "EoR GPU library must propagate the shared native-core owner"
-assert "target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)" in RECOMP
+assert "target_link_libraries(hulk_xex_eor_bridge PUBLIC" in RECOMP
+assert "hulk_eor_native_gpu hulk_xex_compat_core" in RECOMP
 assert "target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)" in RECOMP
 
 print("[HULK/XEX-EOR-SOURCE-OWNERSHIP] bridge sources have one owner; generated hooks remain linked.")

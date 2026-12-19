@@ -686,6 +686,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
             "Unified NativePC requires the pinned standalone DiligentCore source tree.")
     endif()
     set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
+    set(HULK_BUILD_XEX_COMPAT_CORE ON)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
     # Release NativePC must run on x64 CPUs without AVX/AVX2.
     # Override reused CMake cache values to preserve the portable baseline.
@@ -764,15 +765,18 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         ../src/eor_xdk_hook_bridge.cpp
         ../src/eor_xex_host_bridge.cpp
         PROPERTIES COMPILE_OPTIONS "/EHsc")
-    target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)
+    if(NOT TARGET hulk_xex_compat_core)
+        message(FATAL_ERROR "Direct XEX bridge requires its isolated guest ABI adapter")
+    endif()
+    target_link_libraries(hulk_xex_eor_bridge PUBLIC
+        hulk_eor_native_gpu hulk_xex_compat_core)
     target_include_directories(incredible_hulk BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src")
     target_compile_definitions(incredible_hulk PRIVATE HULK_EOR_ONLY=1 HULK_XEX_RUNTIME=1)
     target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)
-    # eor_guest_memory.cpp is already owned by hulk_native_core, which
-    # reaches this executable through the EoR bridge/GPU/resource libraries.
-    # Keep one object definition in the final link.
+    # Guest memory and XEX source-capture state belong to hulk_xex_compat_core,
+    # not to the native resource/GPU libraries.
     target_include_directories(incredible_hulk PRIVATE ../src)
     # Make the SDK scanner a prerequisite for the actual recompiler,
     # before its generated symbols can be consumed by the host build.

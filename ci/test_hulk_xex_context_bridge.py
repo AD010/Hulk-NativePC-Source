@@ -73,7 +73,9 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("} catch(...) {", mode_source)
         self.assertIn("SetMode(previous);\n            return HULK_XEX_BRIDGE_EXCEPTION;", mode_source)
         native_cmake = (ROOT / "native_port/CMakeLists.txt").read_text()
-        self.assertIn("src/eor_xex_runtime_mode.cpp", native_cmake)
+        adapter_start = native_cmake.index("add_library(hulk_xex_compat_core STATIC")
+        adapter_end = native_cmake.index("\n    )", adapter_start)
+        self.assertIn("src/eor_xex_runtime_mode.cpp", native_cmake[adapter_start:adapter_end])
         mode_test = (ROOT / "ci/eor_xex_runtime_mode_test.cpp").read_text()
         self.assertIn("unhandled_while_installed", mode_test)
         self.assertIn("const auto unhandled=RunCapture", mode_test)
@@ -127,10 +129,12 @@ class XexContextBridgeTests(unittest.TestCase):
         self.assertIn("VirtualQuery", source)
         self.assertIn("ResidentGuestPagesReadable", source)
         self.assertIn("return guest_memory::Read(state,address,output,length);", wrappers)
-        self.assertIn("src/eor_guest_memory.cpp", native_cmake)
+        adapter_start = native_cmake.index("add_library(hulk_xex_compat_core STATIC")
+        adapter_end = native_cmake.index("\n    )", adapter_start)
+        self.assertIn("src/eor_guest_memory.cpp", native_cmake[adapter_start:adapter_end])
         core_start = native_cmake.index("add_library(hulk_native_core STATIC")
         core_end = native_cmake.index("\n)", core_start)
-        self.assertIn("src/eor_guest_memory.cpp", native_cmake[core_start:core_end])
+        self.assertNotIn("src/eor_guest_memory.cpp", native_cmake[core_start:core_end])
         self.assertNotIn(
             "target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)",
             xex_cmake,
@@ -140,9 +144,10 @@ class XexContextBridgeTests(unittest.TestCase):
             native_cmake,
         )
         self.assertIn(
-            "target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)",
+            "target_link_libraries(hulk_xex_eor_bridge PUBLIC",
             xex_cmake,
         )
+        self.assertIn("hulk_eor_native_gpu hulk_xex_compat_core", xex_cmake)
         self.assertIn(
             "target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)",
             xex_cmake,
