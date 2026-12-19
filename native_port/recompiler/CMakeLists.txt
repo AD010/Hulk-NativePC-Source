@@ -288,6 +288,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT ob_open_name_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned USA ObOpenObjectByName SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_rtl_compare_memory.py"
+    RESULT_VARIABLE rtl_compare_memory_fixture_test_status)
+if(NOT rtl_compare_memory_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "RtlCompareMemory patch fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_rtl_compare_memory.py" "${SDK}"
+    RESULT_VARIABLE rtl_compare_memory_patch_status)
+if(NOT rtl_compare_memory_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA RtlCompareMemory HLE patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_rtl_compare_memory.py" "${SDK}"
+    RESULT_VARIABLE rtl_compare_memory_sdk_test_status)
+if(NOT rtl_compare_memory_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA RtlCompareMemory SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
@@ -599,7 +617,8 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         test_tu1_semantics
         gpu_hash_test
         eor_guest_bridge_state_test
-        cvar_compat_test)
+        cvar_compat_test
+        rtl_compare_memory_test)
         set(_target "hulk_xex_${_test}")
         add_executable(${_target} "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_test}.cpp")
         set_target_properties(${_target} PROPERTIES
