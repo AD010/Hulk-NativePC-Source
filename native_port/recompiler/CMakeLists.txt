@@ -363,6 +363,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT pulse_signal_wait_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned USA NtPulseEvent/SignalAndWait SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xmsg_system_process_call.py"
+    RESULT_VARIABLE xmsg_system_call_fixture_status)
+if(NOT xmsg_system_call_fixture_status EQUAL 0)
+    message(FATAL_ERROR "XMsgSystemProcessCall patch fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xmsg_system_process_call.py" "${SDK}"
+    RESULT_VARIABLE xmsg_system_call_patch_status)
+if(NOT xmsg_system_call_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XMsgSystemProcessCall patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xmsg_system_process_call.py" "${SDK}"
+    RESULT_VARIABLE xmsg_system_call_sdk_test_status)
+if(NOT xmsg_system_call_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XMsgSystemProcessCall SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"

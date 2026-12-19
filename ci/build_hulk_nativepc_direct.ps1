@@ -168,6 +168,7 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_rtl_compare_memory.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_usa_kernel_imports.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_nt_pulse_signal_wait.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_xmsg_system_process_call.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
 
