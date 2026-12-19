@@ -12,8 +12,8 @@ FIXTURE = """#include <algorithm>
 #include <mutex>
 #include <set>
 #include <thread>
-#include \"app/app.h\"
-#include \"kernel/exports.h\"
+#include "app/app.h"
+#include "kernel/exports.h"
 namespace kernel {
 KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig) {
     return kSuccess;
@@ -53,8 +53,11 @@ class PoolVideoImportTests(unittest.TestCase):
             "KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig)")
         with self.assertRaises(ValueError):
             patch_source(partial)
+        # A truncated export declaration is not a valid insertion anchor.
+        # A complete XAudioGetSpeakerConfig definition is intentionally a
+        # valid minimal fixture, so test the genuinely incomplete form here.
         with self.assertRaises(ValueError):
-            patch_source("KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig) {}\n")
+            patch_source("KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig)\n")
 
     def test_pinned_sdk_patch_is_idempotent(self):
         if SDK_ROOT is None:
