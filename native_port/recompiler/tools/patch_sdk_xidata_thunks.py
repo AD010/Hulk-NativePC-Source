@@ -48,6 +48,12 @@ GAP_INSERT = """        // .xidata is a thunk table, not a contiguous PPC functi
 """
 
 PATCH_MARKERS = (SEED_INSERT, GAP_INSERT)
+PATCH_SIGNATURES = (
+    'for (const auto& section : img.sections)',
+    'const uint32_t lis = img.U32(at);',
+    'const uint32_t destination = high + low;',
+    'if (section && section->name == ".xidata" && !functions.count(a)) continue;',
+)
 
 
 def git_blob_sha1(source: str) -> str:
@@ -66,10 +72,11 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 def patch_source(source: str, verify_pin: bool = True) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     marker_counts = [source.count(marker) for marker in PATCH_MARKERS]
-    if any(marker_counts):
-        if all(count == 1 for count in marker_counts):
+    signature_counts = [source.count(signature) for signature in PATCH_SIGNATURES]
+    if any(marker_counts) or any(signature_counts):
+        if all(count == 1 for count in marker_counts) and all(count == 1 for count in signature_counts):
             return source
-        raise ValueError("Partial or conflicting USA .xidata thunk patch")
+        raise ValueError("Partial, duplicated or conflicting USA .xidata thunk patch")
     if verify_pin and git_blob_sha1(source) != PIN:
         raise ValueError("Pinned XEXRecomp analysis.cpp revision changed; refusing an unreviewed patch")
     source = replace_once(source, SEED_ANCHOR, SEED_ANCHOR + SEED_INSERT,

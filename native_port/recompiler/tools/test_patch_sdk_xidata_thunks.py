@@ -63,6 +63,13 @@ class XidataThunkPatchTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             patch_source(partial, verify_pin=False)
+        partial_signature = FIXTURE.replace(
+            "    std::vector<uint32_t> targets;\n",
+            "    std::vector<uint32_t> targets;\n"
+            "    for (const auto& section : img.sections) {\n",
+        )
+        with self.assertRaises(ValueError):
+            patch_source(partial_signature, verify_pin=False)
         changed = FIXTURE.replace("void Analysis::GapFill()", "void Analysis::GapFillChanged()")
         with self.assertRaises(ValueError):
             patch_source(changed, verify_pin=False)
