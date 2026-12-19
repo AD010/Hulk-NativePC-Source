@@ -41,7 +41,7 @@ struct RigidGeometryCacheEntry {
     bool valid=false,reported=false;
     NativeGeometry geometry;
 };
-inline std::array<RigidGeometryCacheEntry,32> rigidGeometryCache{};
+inline std::array<RigidGeometryCacheEntry,8> rigidGeometryCache{};
 inline uint64_t rigidGeometryUseClock=0;
 inline std::unordered_set<uint64_t> reportedMeshes;
 inline bool pcRoutesVerified=false;
@@ -102,7 +102,7 @@ inline void ReleaseDevice(IDirect3DDevice9* device) noexcept {
     if(!device)return;
     try {
         std::lock_guard lock(mutex);
-        std::array<bool,32> retire{};
+        std::array<bool,8> retire{};
         for(std::size_t i=0;i<rigidGeometryCache.size();++i) {
             auto& entry=rigidGeometryCache[i];
             if(entry.device==device) {
