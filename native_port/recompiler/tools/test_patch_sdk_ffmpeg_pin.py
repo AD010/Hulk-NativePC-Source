@@ -41,7 +41,8 @@ class FfmpegPinTests(unittest.TestCase):
 
     def test_preserves_fetchcontent_order_and_declares_extract_timestamp(self):
         out = patch_source(FIXTURE)
-        self.assertLess(out.index("FetchContent_Declare(ffmpeg"), out.index("FetchContent_MakeAvailable(ffmpeg)"))
+        self.assertLess(out.index("FetchContent_Declare(ffmpeg"), out.index("FetchContent_MakeAvailable("))
+        self.assertIn("FetchContent_MakeAvailable(ffmpeg dxc)", out)
         self.assertIn("DOWNLOAD_EXTRACT_TIMESTAMP TRUE", out)
 
     def test_idempotent_and_crlf_normalized(self):
