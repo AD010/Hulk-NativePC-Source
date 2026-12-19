@@ -230,3 +230,10 @@ regs = ["f30", "f29", "f28"]
 # function-entry wrapper. The two BL callsites remain unmodified.
 [[function]]
 at = 0x8288D8F8
+
+# The original USA XDK SetTexture body must be emitted so the generated
+# HULK_EOR_RETAINED_TEXTURE_HOOK can wrap the verified 0x82870A68 entry.
+# The wrapper calls the real PPC body; it only records SetTexture(NULL)
+# transitions needed to recover the still-programmed GPU fetch binding.
+[[function]]
+at = 0x82870A68

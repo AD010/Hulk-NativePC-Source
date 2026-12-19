@@ -135,8 +135,20 @@ if len(sys.argv) == 6:
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         pinned |= SOURCE_EOR_PC_MENU_CALLS | SOURCE_EOR_NOTIFICATION_CALLS
     symbols = verify_pinned_codegen(Path(sys.argv[5]), pinned)
-    if symbols:
-        retained_texture_hooks = select_optional_symbols(SOURCE_EOR_RETAINED_TEXTURE, symbols, set(a) | set(mandatory))
+    # Retained fetch state is required for the USA XDK's SetTexture(NULL)
+    # behavior: it clears the software object pointer but deliberately leaves
+    # the six GPU fetch words unchanged. Without this exact original body,
+    # later draws can lose their true sampled-image owner and reject otherwise
+    # valid Vulkan frames. Never silently ship the executable without it.
+    retained_symbols = symbols.get("82870A68", []) if isinstance(symbols, dict) else []
+    if len(retained_symbols) != 1:
+        raise SystemExit(
+            "Original USA XDK SetTexture body 0x82870A68 must be emitted exactly once; "
+            f"found {len(retained_symbols)}")
+    retained_texture_hooks = select_optional_symbols(
+        SOURCE_EOR_RETAINED_TEXTURE, symbols, set(a) | set(mandatory))
+    if len(retained_texture_hooks) != 1:
+        raise SystemExit("Original USA retained SetTexture hook was not selected")
     print("Original retained texture hooks verified:", len(retained_texture_hooks), "/", len(SOURCE_EOR_RETAINED_TEXTURE))
     if set(a) & SOURCE_EOR_PC_MENU_EVENTS:
         if "8234B400" in a or "8234B400" in mandatory:

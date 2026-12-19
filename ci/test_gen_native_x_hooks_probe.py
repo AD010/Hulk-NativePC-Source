@@ -323,3 +323,40 @@ for issue_count in range(3):
                 assert selected_recovery == expected_recovery
                 assert selected_issue == ([issue.lower()] if expected_issue else [])
 print("GPU strong-hook generator synthetic and full Hulk profile tests: OK")
+
+# The EoR replay needs the authentic USA XDK SetTexture implementation.
+# The generated wrapper must not be omitted merely because this source-only
+# guest entry has no old NativeX PE mapping row.
+hook_source = s.read_text(encoding="utf-8")
+assert 'SOURCE_EOR_RETAINED_TEXTURE = {"82870A68"}' in hook_source
+assert "HULK_EOR_RETAINED_TEXTURE_HOOK('+addr+')\\n' for addr in retained_texture_hooks" in hook_source
+game_config = (Path(__file__).resolve().parents[1] /
+               "native_port/recompiler/config/game.toml").read_text(encoding="utf-8")
+assert "\\n[[function]]\\nat = 0x82870A68\\n" in game_config
+# Test exact-one codegen symbol selection. Missing, duplicate and occupied
+# entries must never produce a wrapper.
+wanted_assignments |= {"SOURCE_EOR_RETAINED_TEXTURE"}
+wanted_functions |= {"select_optional_symbols"}
+nodes = [n for n in source_tree.body if
+         (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and
+          t.id in wanted_assignments for t in n.targets)) or
+         (isinstance(n, ast.FunctionDef) and n.name in wanted_functions)]
+scope = {}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), str(s), "exec"), scope)
+selector = scope["select_optional_symbols"]
+catalog = scope["SOURCE_EOR_RETAINED_TEXTURE"]
+assert selector(catalog, {"82870A68": ["82870a68"]}, set()) == ["82870a68"]
+assert selector(catalog, {}, set()) == []
+assert selector(catalog, {"82870A68": ["82870A68", "82870A68"]}, set()) == []
+assert selector(catalog, {"82870A68": ["82870A68"]}, {"82870A68"}) == []
+# The capture path brackets the original PPC implementation with exact
+# before/after owner snapshots, and the original call is always preserved.
+bridge = (Path(__file__).resolve().parents[1] /
+          "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+start = bridge.index("void DispatchOriginalRetainedSetTexture(")
+end = bridge.index("\\n}", start) + 2
+dispatch = bridge[start:end]
+assert dispatch.index("OriginalRetainedTextureHistory::Call call") < dispatch.index("(*original)(ctx,base)")
+assert dispatch.index("(*original)(ctx,base)") < dispatch.rindex("g_retained_texture_bindings.Finish")
+assert "OriginalSetTextureBodyMatches(read)" in dispatch
+print("Original USA retained XDK texture hook seed and fail-closed selection: OK")
