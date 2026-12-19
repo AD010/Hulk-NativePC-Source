@@ -77,6 +77,12 @@ KERNEL_EXPORT(0xE3, NtQueueApcThread) {
 KERNEL_EXPORT(0xCF, NtClose) { return CloseHandle(a[0]) ? kSuccess : kInvalidHandle; }"""
 
 MARKERS = (TITLE_EXPORT, SPIN_NEW, MM_NEW, APC_NEW)
+EXPORT_SIGNATURES = (
+    "KERNEL_EXPORT(0x196, XexGetModuleSection)",
+    "KERNEL_EXPORT(0xAE, KeTryToAcquireSpinLockAtRaisedIrql)",
+    "KERNEL_EXPORT(0xB9, MmAllocatePhysicalMemory)",
+    "KERNEL_EXPORT(0xE3, NtQueueApcThread)",
+)
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     count = source.count(old)
@@ -87,10 +93,11 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     counts = [source.count(marker) for marker in MARKERS]
-    if any(counts):
-        if all(count == 1 for count in counts):
+    signatures = [source.count(signature) for signature in EXPORT_SIGNATURES]
+    if any(counts) or any(signatures):
+        if all(count == 1 for count in counts) and all(count == 1 for count in signatures):
             return source
-        raise ValueError("Partial or conflicting USA kernel API patch")
+        raise ValueError("Partial, duplicated or conflicting USA kernel API patch")
     source = replace_once(source, TITLE_ANCHOR, TITLE_EXPORT, "XexGetModuleSection")
     source = replace_once(source, SPIN_OLD, SPIN_NEW, "KeTryToAcquireSpinLockAtRaisedIrql")
     source = replace_once(source, MM_OLD, MM_NEW, "MmAllocatePhysicalMemory")
