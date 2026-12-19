@@ -216,6 +216,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT import_thunk_patch_status EQUAL 0)
     message(FATAL_ERROR "Pinned XEX external function-import thunk patch rejected")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xma_input_cursor.py"
+    RESULT_VARIABLE xma_cursor_fixture_test_status)
+if(NOT xma_cursor_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "XMA input-cursor patch fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xma_input_cursor.py" "${SDK}"
+    RESULT_VARIABLE xma_cursor_patch_status)
+if(NOT xma_cursor_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XMA input-cursor runtime patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xma_input_cursor.py" "${SDK}"
+    RESULT_VARIABLE xma_cursor_sdk_test_status)
+if(NOT xma_cursor_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XMA input-cursor SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
