@@ -171,6 +171,12 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(r"D:\a", out)
         self.assertNotIn("Private source path", out)
 
+    def test_relative_cmake_fatal_error_reports_only_cmakelists_line(self):
+        raw = "CMake Error at CMakeLists.txt:463 (message):\nPrivate source path and error body must remain hidden\n"
+        out = "\n".join(public_error_locations(raw))
+        self.assertIn("CMakeLists.txt:463", out)
+        self.assertNotIn("Private source path", out)
+
     def test_nativepc_cmake_stage_failure_is_reported_safely(self):
         raw = (
             r"RUN: cmake --build D:\\private\\out --target hulk_cloud_vulkan_pixel_test --parallel 4" + "\n"

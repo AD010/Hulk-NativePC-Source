@@ -186,9 +186,9 @@ def summarize(text: str, cap: int = 16) -> list[str]:
 # Only locations in checked-in public native_port/src or ci files. Never
 # publish generated PPC paths, source text, diagnostic message or arguments.
 PUBLIC_LOCATION = re.compile(
-    r"(?i)(?:^|[\\/])(?:native_port[\\/]src[\\/]|native_port[\\/]recompiler[\\/]|ci[\\/])"
-    # Expose only tracked public basenames, including the CMake gate line.
-    r"(?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py|txt))"
+    r"(?i)(?:(?:^|[\\/])(?:native_port[\\/]src[\\/]|native_port[\\/]recompiler[\\/]|ci[\\/])(?:[\w.-]+[\\/])*|(?:^|\s)(?=CMakeLists\.txt))"
+    # Expose only tracked public basenames, including relative CMake diagnostics.
+    r"([\w.-]+\.(?:cpp|c|h|hpp|py|txt))"
     r"(?::(\d{1,6})(?::\d{1,6})?|\((\d{1,6})(?:,\d{1,6})?\))"
 )
 
