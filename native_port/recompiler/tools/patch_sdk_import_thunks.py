@@ -117,109 +117,40 @@ def patch_dispatch(source: str) -> str:
                          "dispatch.cpp external import lookup")
 
 
-FILES_MOUNT_OLD = """    for (auto& [k, v] : g_devices) {
-        std::error_code ec;
-        if (k != kCdRom) fs::create_directories(v, ec);
-    }"""
-FILES_MOUNT_NEW = """    // Device roots are virtual mounts, not installation artifacts. Materialize
-    // their host directories only when the title actually opens or creates one."""
-FILES_OPEN_OLD = """    // a file in a missing folder fails as on the console
-    std::error_code ec;
-    if (!exists && !fs::is_directory(fs::path(host).parent_path(), ec)) {
-        IoStatus(r.iosb, kObjectPathNotFound, 0);
-        return kObjectPathNotFound;
-    }"""
-FILES_OPEN_NEW = """    // A mapped device root exists logically even before it has a host folder.
-    // Create only that root on first file creation; a missing child directory
-    // must still fail exactly as it does on the console.
-    std::error_code ec;
-    if (!exists) {
-        const fs::path parent = fs::path(host).parent_path();
-        if (!fs::is_directory(parent, ec)) {
-            bool mounted_root = false;
-            {
-                std::lock_guard<std::mutex> lock(g_links_lock);
-                for (const auto& entry : g_devices) {
-                    if (entry.second.lexically_normal() == parent.lexically_normal()) {
-                        mounted_root = true;
-                        break;
-                    }
-                }
-            }
-            ec.clear();
-            if (mounted_root) fs::create_directories(parent, ec);
-            ec.clear();
-            if (!fs::is_directory(parent, ec) || ec) {
-                IoStatus(r.iosb, kObjectPathNotFound, 0);
-                return kObjectPathNotFound;
-            }
-        }
-    }"""
-
-def patch_files(source: str) -> str:
-    if "Device roots are virtual mounts, not installation artifacts." in source:
-        required = (
-            "Materialize their host directories only when the title actually opens or creates one.",
-            "const fs::path parent = fs::path(host).parent_path();",
-            "if (entry.second.lexically_normal() == parent.lexically_normal())",
-            "if (mounted_root) fs::create_directories(parent, ec);",
-        )
-        if all(token in source for token in required):
-            return source
-        raise ValueError("A partial or conflicting lazy device-root patch exists")
-    source = replace_once(source, FILES_MOUNT_OLD, FILES_MOUNT_NEW, "files.cpp eager mount creation")
-    return replace_once(source, FILES_OPEN_OLD, FILES_OPEN_NEW, "files.cpp lazy device-root creation")
-
-
 def self_test() -> None:
     analysis = patch_analysis(ANALYSIS_OLD)
     assert "img.Contains(im.record, kThunkSize)" in analysis
     assert "im.record < lo_ || im.record >= hi_" not in analysis
     assert patch_analysis(analysis) == analysis
 
-    dispatch = DISPATCH_GLOBAL_OLD + "\\n" + DISPATCH_MAPPING_OLD + "\\n" + DISPATCH_FIND_OLD
+    dispatch = DISPATCH_GLOBAL_OLD + "\n" + DISPATCH_MAPPING_OLD + "\n" + DISPATCH_FIND_OLD
     dispatch = patch_dispatch(dispatch)
     assert "g_external_import_thunks.emplace(m->guest, m->host)" in dispatch
     assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (!InCode(guest)) return nullptr;")
     assert patch_dispatch(dispatch) == dispatch
 
-    files = patch_files(FILES_MOUNT_OLD + "\\n" + FILES_OPEN_OLD)
-    assert "Device roots are virtual mounts" in files
-    assert "if (mounted_root) fs::create_directories(parent, ec);" in files
-    assert patch_files(files) == files
-
 
 def patch_sdk(root: Path) -> None:
     analysis_path = root / "tools" / "recomp" / "analysis.cpp"
     dispatch_path = root / "runtime" / "cpu" / "dispatch.cpp"
-    files_path = root / "runtime" / "kernel" / "files.cpp"
-    if not analysis_path.is_file() or not dispatch_path.is_file() or not files_path.is_file():
-        raise ValueError("Pinned XEXRecomp analysis.cpp, dispatch.cpp, or files.cpp is missing")
+    if not analysis_path.is_file() or not dispatch_path.is_file():
+        raise ValueError("Pinned XEXRecomp analysis.cpp or dispatch.cpp is missing")
     analysis_old = analysis_path.read_text(encoding="utf-8")
     dispatch_old = dispatch_path.read_text(encoding="utf-8")
-    files_old = files_path.read_text(encoding="utf-8")
-    # Compose with the existing NativePC static-image bounds patch first.
+    # This patch composes with the existing NativePC static image-bound checks.
     if "uint32_t g_image_lo = 0;" not in dispatch_old or "uint32_t g_image_hi = 0;" not in dispatch_old:
         raise ValueError("dispatch.cpp must first pass the existing NativePC static-image patch")
     analysis_new = patch_analysis(analysis_old)
     dispatch_new = patch_dispatch(dispatch_old)
-    files_new = patch_files(files_old)
-    if (patch_analysis(analysis_new) != analysis_new or
-            patch_dispatch(dispatch_new) != dispatch_new or
-            patch_files(files_new) != files_new):
-        raise ValueError("XEX import/lazy mount patch is not idempotent")
+    if patch_analysis(analysis_new) != analysis_new or patch_dispatch(dispatch_new) != dispatch_new:
+        raise ValueError("External import-thunk patch is not idempotent")
     if analysis_new != analysis_old:
         analysis_path.write_text(analysis_new, encoding="utf-8", newline="\n")
     if dispatch_new != dispatch_old:
         dispatch_path.write_text(dispatch_new, encoding="utf-8", newline="\n")
-    if files_new != files_old:
-        files_path.write_text(files_new, encoding="utf-8", newline="\n")
-    if (analysis_path.read_text(encoding="utf-8") != analysis_new or
-            dispatch_path.read_text(encoding="utf-8") != dispatch_new or
-            files_path.read_text(encoding="utf-8") != files_new):
-        raise ValueError("XEX runtime patch did not persist byte-exactly")
-    print("[HULK/XEX-IMPORTS] external function thunks dispatch by exact guest VA")
-    print("[HULK/FILESYSTEM] HDD/cache roots materialize only on first actual use")
+    if analysis_path.read_text(encoding="utf-8") != analysis_new or dispatch_path.read_text(encoding="utf-8") != dispatch_new:
+        raise ValueError("External import-thunk patch did not persist byte-exactly")
+    print("[HULK/XEX-IMPORTS] external function thunks are generated and dispatched by exact guest VA")
 
 
 def main() -> int:
