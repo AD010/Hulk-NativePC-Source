@@ -428,11 +428,12 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Source chronology regression uses the exact production target planner
     # and real XDK command-timeline validator, without creating a Vulkan device.
     add_executable(hulk_original_target_graph_test EXCLUDE_FROM_ALL
-        ../ci/eor_original_target_graph_test.cpp
-        src/eor_native_frame.cpp
-        src/eor_xdk_draw_capture.cpp)
+        ../ci/eor_original_target_graph_test.cpp)
+    # These translation units already belong to hulk_eor_native_resources.
+    # Link the production archive rather than compiling the same source files
+    # again into the test executable.
     target_link_libraries(hulk_original_target_graph_test PRIVATE
-        hulk_eor_native_gpu hulk_native_core)
+        hulk_eor_native_gpu hulk_eor_native_resources hulk_native_core)
     target_include_directories(hulk_original_target_graph_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     hulk_enable_native_host_exceptions(hulk_original_target_graph_test)
