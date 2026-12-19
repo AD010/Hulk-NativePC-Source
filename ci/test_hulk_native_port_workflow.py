@@ -258,6 +258,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("eor_native_audio_xaudio2.h", test_source)
         self.assertNotIn("eor_native_audio_route.h", test_source)
 
+    def test_native_pc_game_data_catalog_owns_only_host_packages(self):
+        header = (ROOT / "native_port/src/eor_native_pc_game_data.h").read_text(encoding="utf-8")
+        source = (ROOT / "native_port/src/eor_native_pc_game_data.cpp").read_text(encoding="utf-8")
+        for text in (header, source):
+            self.assertNotIn("eor_archive.h", text)
+            self.assertNotIn("OriginalXboxTextureAssets", text)
+            self.assertNotIn("OriginalModelAssets", text)
+        self.assertIn('root_/"models.hpk"', source)
+        self.assertIn('root_/"textures.hpk"', source)
+        self.assertIn("TakeModelSource()", header)
+        self.assertIn("InitializeTextureResidency", header)
+        self.assertIn("DiligentNativePcTextureResidency", header)
+
     def test_native_pc_texture_package_is_archive_free_and_complete(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         reader = (ROOT / "native_port/src/eor_native_pc_texture_package.cpp").read_text(encoding="utf-8")
