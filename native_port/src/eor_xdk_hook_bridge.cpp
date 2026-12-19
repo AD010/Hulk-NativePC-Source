@@ -7202,6 +7202,44 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
                early_resolve_prefix_reports_<4u) {
               ++early_resolve_prefix_reports_;
               const size_t begin=target_witness.command<31u?0u:target_witness.command-31u;
+              // Preserve the complete source writer history, not merely the
+              // last 32 commands. A late Resolve can consume a surface whose
+              // initialization Clear occurred much earlier in the same frame.
+              // Emit only RT0 selection and ClearF events; no guest payloads.
+              size_t writer_rows=0,writer_rows_dropped=0;
+              for(size_t i=0;i<target_witness.command;++i) {
+                const auto& event=frame->commands[i];
+                const bool rt0_selection=event.kind==CommandKind::SetRenderTarget && event.gpr[1]==0u;
+                if(event.kind!=CommandKind::ClearF && !rt0_selection)continue;
+                if(writer_rows>=96u){++writer_rows_dropped;continue;}
+                ++writer_rows;
+                const auto observed=xdk::target_epochs::Observe(*frame,event);
+                const auto* v=event.captured_clear_targets ?
+                    event.captured_clear_targets.get() : observed.targets;
+                const auto* fixed=event.captured_clear_fixed ?
+                    event.captured_clear_fixed.get() : observed.fixed;
+                const auto read=[&](uint32_t id)->uint64_t {
+                  if(fixed)if(const auto n=fixed->ReadOriginalXenosRegister(id))return *n;
+                  return uint64_t(UINT32_MAX)+1u;
+                };
+                const auto* clear=event.captured_clear?&*event.captured_clear:nullptr;
+                const auto extent=v?v->original_color_extent:std::nullopt;
+                const bool full_clear=clear && extent &&
+                    xdk::IsOriginalFullTargetClear(*clear,extent->width,extent->height);
+                REXLOG_WARN("[HULK/EOR-RESOLVE-WRITER] frame={} command={} kind={} lr={:08X} slot={} selected_rt0={:08X} observed_rt0={:08X} device={:08X} color_extent={}x{} clear_flags={:X} clear_has_rect={} clear_rect={},{},{},{} clear_full={} color_info={:X} color_control={:X} write_mask={:X} depth_control={:X}",
+                    frame->sequence,i,static_cast<unsigned>(event.kind),event.lr,
+                    event.gpr[1],rt0_selection?event.gpr[2]:0u,
+                    v?v->original_rt0_guest_object:0u,
+                    v?v->original_guest_device:0u,
+                    extent?extent->width:0u,extent?extent->height:0u,
+                    clear?clear->flags:0u,clear?clear->has_rect:false,
+                    clear?clear->rect[0]:-1,clear?clear->rect[1]:-1,
+                    clear?clear->rect[2]:-1,clear?clear->rect[3]:-1,
+                    full_clear,read(0x2000u),read(0x2202u),read(0x2104u),read(0x2200u));
+              }
+              if(writer_rows_dropped)
+                REXLOG_WARN("[HULK/EOR-RESOLVE-WRITER] frame={} additional_source_writer_events_omitted={}",
+                    frame->sequence,writer_rows_dropped);
               for(size_t i=begin;i<=target_witness.command;++i) {
                 const auto& event=frame->commands[i];
                 const auto observed=xdk::target_epochs::Observe(*frame,event);
