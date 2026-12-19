@@ -268,6 +268,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn('root_/"models.hpk"', source)
         self.assertIn('root_/"textures.hpk"', source)
         self.assertIn("TakeModelSource()", header)
+        self.assertIn("CreateWorldStream(", header)
+        self.assertIn("std::make_unique<NativeWorldStream>", source)
         self.assertIn("InitializeTextureResidency", header)
         self.assertIn("DiligentNativePcTextureResidency", header)
 

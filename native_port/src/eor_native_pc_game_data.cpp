@@ -19,6 +19,11 @@ size_t NativePcGameDataCatalog::ModelCount() const noexcept {
 size_t NativePcGameDataCatalog::TextureCount() const noexcept {
   return texture_package_.IndexedTextureCount();
 }
+std::unique_ptr<NativeWorldStream> NativePcGameDataCatalog::CreateWorldStream(
+    model::NativeMeshUploadBackend& backend,std::vector<LodTier> tiers,LodPolicy policy) {
+  return std::make_unique<NativeWorldStream>(
+      TakeModelSource(),backend,std::move(tiers),policy);
+}
 std::unique_ptr<ModelSource> NativePcGameDataCatalog::TakeModelSource() {
   if(!model_source_)
     throw std::logic_error("NativePC model package source has already been transferred");

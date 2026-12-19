@@ -17,8 +17,13 @@ class NativePcGameDataCatalog final {
   size_t ModelCount() const noexcept;
   size_t TextureCount() const noexcept;
   const std::filesystem::path& Root() const noexcept{return root_;}
-  // Transfer the package-backed source into the asynchronous world stream.
-  // It may be consumed exactly once; it never reopens an original archive.
+  // Create a world stream backed by the converted PC model directory.
+  // The source is transferred once; the backend must outlive the returned stream.
+  std::unique_ptr<NativeWorldStream> CreateWorldStream(
+      model::NativeMeshUploadBackend& backend,
+      std::vector<LodTier> verified_native_tiers={},
+      LodPolicy policy={});
+  // Lower-level transfer for callers that own the stream lifecycle themselves.
   std::unique_ptr<ModelSource> TakeModelSource();
   // Initialize on the Vulkan render thread. The catalog owns the referenced
   // texture package and destroys the residency/cache before that package.
