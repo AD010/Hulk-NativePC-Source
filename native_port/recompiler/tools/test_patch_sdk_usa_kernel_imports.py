@@ -2,7 +2,8 @@ import sys
 import unittest
 from pathlib import Path
 from patch_sdk_usa_kernel_imports import (
-    APC_NEW, MM_NEW, SPIN_NEW, TITLE_EXPORT, patch_sdk, patch_source,
+    APC_NEW, APC_OLD, MM_NEW, MM_OLD, SPIN_NEW, SPIN_OLD,
+    TITLE_ANCHOR, TITLE_EXPORT, patch_sdk, patch_source,
 )
 
 FIXTURE = """#include "kernel/kernel.h"
@@ -12,6 +13,7 @@ KERNEL_EXPORT(0x4D, KeAcquireSpinLockAtRaisedIrql) {
     AcquireSpinLock(a[0]);
     return 0;
 }
+
 KERNEL_EXPORT(0x89, KeReleaseSpinLockFromRaisedIrql) {
     ReleaseSpinLock(a[0]);
     return 0;
@@ -22,6 +24,10 @@ KERNEL_EXPORT(0xCF, NtClose) { return CloseHandle(a[0]) ? kSuccess : kInvalidHan
 """
 
 class UsaKernelImportPatchTests(unittest.TestCase):
+    def test_fixture_matches_every_pinned_upstream_anchor(self):
+        for anchor in (TITLE_ANCHOR, SPIN_OLD, MM_OLD, APC_OLD):
+            self.assertEqual(FIXTURE.count(anchor), 1, repr(anchor))
+
     def test_xex_resource_section_lookup_uses_loaded_resource_map(self):
         out=patch_source(FIXTURE)
         self.assertIn("KERNEL_EXPORT(0x196, XexGetModuleSection)",out)
