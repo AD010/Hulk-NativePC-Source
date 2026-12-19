@@ -139,8 +139,8 @@ FILES_OPEN_NEW = """    // A mapped device root exists logically even before it 
             bool mounted_root = false;
             {
                 std::lock_guard<std::mutex> lock(g_links_lock);
-                for (const auto& [device, root] : g_devices) {
-                    if (root.lexically_normal() == parent.lexically_normal()) {
+                for (const auto& entry : g_devices) {
+                    if (entry.second.lexically_normal() == parent.lexically_normal()) {
                         mounted_root = true;
                         break;
                     }
