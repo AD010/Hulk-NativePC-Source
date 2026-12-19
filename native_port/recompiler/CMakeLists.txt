@@ -183,6 +183,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_content_resolve.py" "${SDK}"
+    RESULT_VARIABLE content_resolve_test_status)
+if(NOT content_resolve_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XamContentResolve native save-path regression failed")
+endif()
 # Patch the pinned SDK into the single-executable USA guest runtime.
 # Exercise synthetic patch fixtures before changing upstream files, then
 # verify idempotency against every real patched SDK boundary below.
