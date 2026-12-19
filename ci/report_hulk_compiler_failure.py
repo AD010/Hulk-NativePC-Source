@@ -195,8 +195,8 @@ PUBLIC_LOCATION = re.compile(
 # CMake can fail inside the pinned XEXRecomp submodule or a CMake module.
 # Publish only its basename and line, never the external absolute source path.
 CMAKE_ERROR_LOCATION = re.compile(
-    r"(?i)\\bCMake Error at \\s*(?:[^:\\r\\n]*[\\\\/])?"
-    r"([\\w.-]+\\.(?:cmake|txt)):(\\d{1,6})(?:\\s+\\([^)]*\\))?:"
+    r"(?i)\bCMake Error at\s*(?:[^:\r\n]*[\\/])?"
+    r"([\w.-]+\.(?:cmake|txt)):(\d{1,6})(?:\s+\([^)]*\))?:"
 )
 
 PUBLIC_TRACEBACK_FRAME = re.compile(
