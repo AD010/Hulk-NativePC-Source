@@ -28,6 +28,7 @@ on:
       - 'ci/test_hulk_nativepc_layout.py'
       - 'ci/test_hulk_native_port_workflow.py'
       - 'ci/test_hulk_xex_eor_bridge_source_ownership.py'
+      - 'ci/test_gen_native_x_hooks_probe.py'
       - 'ci/test_hulk_xex_context_bridge.py'
       - 'ci/test_report_hulk_compiler_failure.py'
       - 'ci/*.cpp'
