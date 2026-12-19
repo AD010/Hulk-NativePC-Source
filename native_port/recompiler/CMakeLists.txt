@@ -210,6 +210,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT static_dispatch_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned XEX static single-executable SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_import_thunks.py" "${SDK}"
+    RESULT_VARIABLE import_thunk_patch_status)
+if(NOT import_thunk_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEX external function-import thunk patch rejected")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"
