@@ -700,9 +700,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(HULK_XEX_DIRECT_BRIDGE_OWNS_EOR_SOURCES ON)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."
         "${CMAKE_CURRENT_BINARY_DIR}/hulk_native_eor")
-    # The independent NativeXAudio2 route decodes original FSB3 XMA with
-    # the pinned LGPL FFmpeg shared runtime. Keep FFmpeg private to this
-    # native core target; no guest-facing ABI or static import is introduced.
+    # Only the transitional FEV/FSB3 audio adapter decodes original XMA with
+    # the pinned LGPL FFmpeg runtime. The native host core has no event-bank,
+    # FSB3, XAudio2 mixer or FFmpeg dependency.
     if(NOT TARGET hulk_xbox_audio_compat OR
        NOT EXISTS "${ffmpeg_SOURCE_DIR}/include/libavcodec/avcodec.h")
         message(FATAL_ERROR "Native FSB3 XMA requires the isolated audio adapter and pinned FFmpeg headers.")

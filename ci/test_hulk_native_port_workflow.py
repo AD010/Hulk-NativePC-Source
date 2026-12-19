@@ -310,10 +310,15 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertIn(source, audio)
         self.assertIn("src/eor_fsb3_xma.cpp", audio)
         self.assertIn("target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_native_core)", audio)
+        self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_xbox_audio_compat)", cmake)
+        legacy = cmake.split('option(HULK_WITH_NATIVE_X', 1)[1].split('include(generated/rexglue.cmake)', 1)[0]
+        self.assertIn("hulk_add_xbox_audio_compat()", legacy)
         direct = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         subdir = direct.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
         for option in ("HULK_BUILD_XBOX_AUDIO_COMPAT", "HULK_ENABLE_XMA_COMPAT_DECODER"):
             self.assertLess(direct.index("set(" + option + " ON CACHE BOOL"), subdir)
+        self.assertIn('target_include_directories(hulk_xbox_audio_compat PRIVATE "${ffmpeg_SOURCE_DIR}/include")', direct)
+        self.assertNotIn('target_include_directories(hulk_native_core PRIVATE "${ffmpeg_SOURCE_DIR}/include")', direct)
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
