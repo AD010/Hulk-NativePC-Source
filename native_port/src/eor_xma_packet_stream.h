@@ -224,6 +224,7 @@ class OriginalXmaPacketStream final {
     const std::uint32_t taken =
         (std::min)(continued, kOriginalXmaPacketBits - kHeaderBits);
     std::uint32_t bit_offset = kHeaderBits + taken;
+    bool more = taken == continued;
 
     if (continued == 0u) {
       stream.open_bits = 0u;
@@ -240,7 +241,7 @@ class OriginalXmaPacketStream final {
       stream.open_bits = 0u;
     }
 
-    while (bit_offset < kOriginalXmaPacketBits) {
+    while (more && bit_offset < kOriginalXmaPacketBits) {
       const std::uint32_t remaining = kOriginalXmaPacketBits - bit_offset;
       std::uint32_t frame_bits = 0u;
       if (remaining > 15u) {
@@ -258,11 +259,16 @@ class OriginalXmaPacketStream final {
                            completed)) {
         return false;
       }
+      const auto next_frame = ReadBits(packet, bit_offset + frame_bits - 1u, 1u);
+      if (!next_frame) {
+        return false;
+      }
+      more = *next_frame != 0u;
       bit_offset += frame_bits;
     }
 
-    return KeepBits(stream, packet, bit_offset,
-                    kOriginalXmaPacketBits - bit_offset);
+    return more ? KeepBits(stream, packet, bit_offset,
+                           kOriginalXmaPacketBits - bit_offset) : true;
   }
 
   std::vector<StreamState> streams_;

@@ -13,6 +13,7 @@ uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type);
 HEADER_NEW = """uint32_t AllocateVirtual(uint32_t& base, uint32_t& size, uint32_t type, uint32_t protect);
 uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type);
 uint32_t ProtectVirtual(uint32_t& base, uint32_t& size, uint32_t protect, uint32_t& old_protect);
+uint32_t QueryProtect(uint32_t va);
 """
 
 STATUS_OLD = """constexpr uint32_t kStatusMemoryNotAllocated = 0xC00000A0;
@@ -135,6 +136,16 @@ uint32_t ProtectVirtual(uint32_t& base, uint32_t& size, uint32_t protect, uint32
     return 0;
 }
 
+uint32_t QueryProtect(uint32_t va) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (!IsCommitted(va)) return 0;
+    uint32_t start = 0;
+    const Reservation* r = FindReservation(va, &start);
+    if (!r) return 4u;
+    const size_t index = (va - start) / kPage;
+    return index < r->page_protect.size() ? r->page_protect[index] : 0u;
+}
+
 uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type) {
 """
 
@@ -183,6 +194,8 @@ KERNEL_EXPORT(0xE1, NtProtectVirtualMemory) {
 // (base in out, size in out, type)
 KERNEL_EXPORT(0xDC, NtFreeVirtualMemory) {
 """
+KERNEL_QUERY_OLD = "KERNEL_EXPORT(0xC4, MmQueryAddressProtect) { return 4; }  // PAGE_READWRITE"
+KERNEL_QUERY_NEW = "KERNEL_EXPORT(0xC4, MmQueryAddressProtect) { return mem::QueryProtect(a[0]); }"
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     count = source.count(old)
@@ -201,7 +214,8 @@ def patch_memory(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "uint32_t ProtectVirtual(uint32_t& base" in source:
         required = (MARK_NEW, IMAGE_RES_NEW, VIRTUAL_RES_NEW, QUERY_NEW,
-                    "VirtualProtect(g_base + first", "mprotect(g_base + first")
+                    "VirtualProtect(g_base + first", "mprotect(g_base + first",
+                    "uint32_t QueryProtect(uint32_t va)", "r->page_protect[index]"
         if all(x in source for x in required):
             return source
         raise ValueError("Partial or conflicting memory.cpp NtProtectVirtualMemory patch")
@@ -216,10 +230,11 @@ def patch_memory(source: str) -> str:
 def patch_kernel(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     if "KERNEL_EXPORT(0xE1, NtProtectVirtualMemory)" in source:
-        if KERNEL_NEW in source:
+        if KERNEL_NEW in source and KERNEL_QUERY_NEW in source and KERNEL_QUERY_OLD not in source:
             return source
-        raise ValueError("Partial or conflicting xboxkrnl NtProtectVirtualMemory export patch")
-    return replace_once(source, KERNEL_OLD, KERNEL_NEW, "xboxkrnl export")
+        raise ValueError("Partial or conflicting NtProtectVirtualMemory/MmQueryAddressProtect export patch")
+    source = replace_once(source, KERNEL_OLD, KERNEL_NEW, "xboxkrnl export")
+    return replace_once(source, KERNEL_QUERY_OLD, KERNEL_QUERY_NEW, "MmQueryAddressProtect export")
 
 def patch_sdk(root: Path) -> None:
     paths = (root / MEM_H, root / MEM_CPP, root / KERNEL_CPP)

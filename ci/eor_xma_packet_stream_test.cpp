@@ -56,7 +56,7 @@ bool EqualBits(std::span<const std::byte> expected,
 void TestSinglePacketFrame() {
   auto packet=Packet();
   PutBits(packet,32,16,15);
-  PutBit(packet,47,1);
+  PutBit(packet,47,0);
   OriginalXmaPacketStream stream(2);
   std::vector<OriginalXmaFrame> frames;
   assert(stream.valid());
@@ -96,6 +96,36 @@ void TestFrameContinuesAcrossPacketBoundary() {
   assert(frames[0].bit_count==kFrameBits);
   assert(EqualBits(encoded,frames[0].bits,kFrameBits));
   assert(frames[1].bit_count==16);
+}
+
+void TestTerminalFrameDoesNotParseOrRetainPacketPadding() {
+  OriginalXmaPacketStream stream(1);
+  std::vector<OriginalXmaFrame> frames;
+
+  auto first = Packet();
+  PutBits(first, 32u, 16u, 15u);
+  PutBit(first, 47u, 0u);  // no next frame: remaining bytes are packet padding
+
+  // Padding happens to resemble a valid frame header. A frame walker must
+  // obey the previous frame's terminal bit, not decode it as another frame.
+  PutBits(first, 48u, 16u, 15u);
+  PutBit(first, 63u, 1u);
+
+  assert(stream.PushPacket(first, frames));
+  assert(frames.size() == 1u);
+  assert(frames[0].bit_count == 16u);
+  assert(frames[0].bits[1] == 0x20u);
+
+  // The padding must not have been saved as an open frame: this packet starts
+  // a clean frame and is the only additional output.
+  frames.clear();
+  auto next = Packet();
+  PutBits(next, 32u, 16u, 15u);
+  PutBit(next, 47u, 0u);
+  assert(stream.PushPacket(next, frames));
+  assert(frames.size() == 1u);
+  assert(frames[0].bit_count == 16u);
+  assert(frames[0].bits[1] == 0x20u);
 }
 
 void TestInterleavedPacketOwnership() {
@@ -175,6 +205,7 @@ int main() {
   static_assert(kPayloadBits==16352u);
   TestSinglePacketFrame();
   TestFrameContinuesAcrossPacketBoundary();
+  TestTerminalFrameDoesNotParseOrRetainPacketPadding();
   TestInterleavedPacketOwnership();
   TestRejectedPacketDoesNotCommitPartialFramesOrSchedulerState();
   TestRejectInvalidInput();

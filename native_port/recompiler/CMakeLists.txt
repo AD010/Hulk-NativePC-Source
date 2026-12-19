@@ -235,6 +235,24 @@ if(NOT xma_cursor_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned XMA input-cursor SDK integration regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xma_padding.py"
+    RESULT_VARIABLE xma_padding_fixture_test_status)
+if(NOT xma_padding_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "XMA packet padding fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xma_padding.py" "${SDK}"
+    RESULT_VARIABLE xma_padding_patch_status)
+if(NOT xma_padding_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XMA packet padding patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xma_padding.py" "${SDK}"
+    RESULT_VARIABLE xma_padding_sdk_test_status)
+if(NOT xma_padding_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XMA packet padding SDK regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_lazy_device_roots.py"
     RESULT_VARIABLE lazy_device_root_fixture_test_status)
 if(NOT lazy_device_root_fixture_test_status EQUAL 0)

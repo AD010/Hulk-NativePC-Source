@@ -44,7 +44,8 @@ bool QueryVirtual(uint32_t addr, RegionInfo& out) {
     return true;
 }
 """
-KERNEL = """// (base in out, size in out, type)
+KERNEL = """KERNEL_EXPORT(0xC4, MmQueryAddressProtect) { return 4; }  // PAGE_READWRITE
+// (base in out, size in out, type)
 KERNEL_EXPORT(0xDC, NtFreeVirtualMemory) {
     return kSuccess;
 }
@@ -60,13 +61,17 @@ class NtProtectPatchTests(unittest.TestCase):
         out = patch_memory(MEMORY)
         for token in (MARK_NEW, QUERY_NEW, "kStatusAccessDenied", "page_protect",
                       "VirtualProtect(g_base + first", "mprotect(g_base + first",
-                      "uint32_t ProtectVirtual(uint32_t& base"):
+                      "uint32_t ProtectVirtual(uint32_t& base",
+                      "uint32_t QueryProtect(uint32_t va)",
+                      "r->page_protect[index]"):
             self.assertIn(token, out)
         self.assertEqual(patch_memory(out), out)
 
     def test_kernel_export_validates_and_writes_back_nt_arguments(self):
         out = patch_kernel(KERNEL)
         for token in ("KERNEL_EXPORT(0xE1, NtProtectVirtualMemory)",
+                      "KERNEL_EXPORT(0xC4, MmQueryAddressProtect)",
+                      "return mem::QueryProtect(a[0]);",
                       "if (!a[0] || !a[1] || a[4])",
                       "mem::ProtectVirtual(base, size, a[2], old_protect)",
                       "if (a[3]) W32(a[3], old_protect)"):
@@ -90,6 +95,8 @@ class NtProtectPatchTests(unittest.TestCase):
         patch_sdk(SDK_ROOT)
         self.assertEqual([p.read_text(encoding="utf-8") for p in paths], once)
         self.assertIn("KERNEL_EXPORT(0xE1, NtProtectVirtualMemory)", once[2])
+        self.assertIn("KERNEL_EXPORT(0xC4, MmQueryAddressProtect)", once[2])
+        self.assertIn("return mem::QueryProtect(a[0]);", once[2])
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])
