@@ -12,8 +12,8 @@ FIXTURE = """#include <algorithm>
 #include <mutex>
 #include <set>
 #include <thread>
-#include \"app/app.h\"
-#include \"kernel/exports.h\"
+#include "app/app.h"
+#include "kernel/exports.h"
 namespace kernel {
 KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig) {
     return kSuccess;
@@ -22,7 +22,7 @@ KERNEL_EXPORT(0x1FF, XAudioGetSpeakerConfig) {
 """
 
 class XAudioRenderDriverTests(unittest.TestCase):
-    def test_installs_five_exact_import_ordinals(self):
+    def test_installs_five_verified_render_driver_ordinals(self):
         out = patch_source(FIXTURE)
         for signature in (
             "KERNEL_EXPORT(0x1F3, XAudioRegisterRenderDriverClient)",
@@ -33,33 +33,44 @@ class XAudioRenderDriverTests(unittest.TestCase):
         ):
             self.assertEqual(out.count(signature), 1)
 
-    def test_registers_callback_pair_and_uses_native_host_output(self):
+    def test_wraps_callback_argument_as_guest_pointer(self):
         out = patch_source(FIXTURE)
-        self.assertIn("const uint32_t callback = R32(a[0]);", out)
-        self.assertIn("const uint32_t callback_context = R32(a[0] + 4u);", out)
-        self.assertIn("kXAudioDriverBase | i", out)
-        self.assertIn("audio::OpenOutput()", out)
-        self.assertIn('StartHostThread("XAudio render driver", XAudioRenderWorker)', out)
-        self.assertIn("CallGuest(ctx, client.callback, {client.callback_context});", out)
+        self.assertIn("const uint32_t callback_context_storage = mem::AllocSystem(4u, 4u);", out)
+        self.assertIn("W32(callback_context_storage, callback_context);", out)
+        self.assertIn("CallGuest(ctx, callback, {callback_context_storage});", out)
+        self.assertIn("mem::FreeSystem(callback_context_storage);", out)
 
-    def test_submit_converts_six_planar_big_endian_float_channels(self):
+    def test_keeps_guest_callback_context_alive_until_callback_returns(self):
         out = patch_source(FIXTURE)
-        self.assertIn("channel * kXAudioFrameSamples + sample", out)
-        self.assertIn("frame[sample * kXAudioFrameChannels + channel] = GF(source);", out)
-        self.assertIn("audio::Submit(frame.data(), kXAudioFrameSamples);", out)
+        self.assertIn("++client.callbacks_in_flight;", out)
+        self.assertIn("client.retiring = true;", out)
+        self.assertIn("client.callbacks_in_flight == 0", out)
+        self.assertIn("mem::FreeSystem(retired_context);", out)
 
-    def test_volume_category_defaults_match_xaudio(self):
+    def test_mixes_independent_client_frames_before_one_host_submit(self):
+        out = patch_source(FIXTURE)
+        self.assertIn("std::array<float, kXAudioFrameFloats> mixed{};", out)
+        self.assertIn("mixed[sample] += client.frame[sample];", out)
+        self.assertIn("audio::Submit(mixed.data(), kXAudioFrameSamples);", out)
+        self.assertNotIn("audio::Submit(frame.data(), kXAudioFrameSamples);", out)
+
+    def test_uses_xenia_six_plane_be_float_frame_abi(self):
+        out = patch_source(FIXTURE)
+        self.assertIn("kXAudioFrameChannels = 6u", out)
+        self.assertIn("kXAudioFrameSamples = 256u", out)
+        self.assertIn("client.frame[sample * kXAudioFrameChannels + channel] = GF(source);", out)
+        self.assertIn("uint64_t(a[1]) + kXAudioFrameBytes > 0x100000000ull", out)
+
+    def test_paces_callbacks_when_host_audio_is_unavailable(self):
+        out = patch_source(FIXTURE)
+        self.assertIn("const bool host = audio::OpenOutput();", out)
+        self.assertIn("1000000ull * kXAudioFrameSamples / audio::kOutputRate", out)
+        self.assertIn("if (audio::QueuedBuffers() >= kXAudioQueueTarget)", out)
+
+    def test_native_default_volume_contract(self):
         out = patch_source(FIXTURE)
         self.assertIn("W32(a[1], 0u);", out)
         self.assertIn("W32(a[1], 0x3F800000u);", out)
-
-    def test_pins_guest_frame_extent_and_client_handles(self):
-        out = patch_source(FIXTURE)
-        self.assertIn("0x41550000u", out)
-        self.assertIn("kXAudioFrameChannels = 6u", out)
-        self.assertIn("kXAudioFrameSamples = 256u", out)
-        self.assertIn("mem::IsCommitted(a[1] + kXAudioFrameBytes - 4u)", out)
-        self.assertIn("STATUS_INSUFFICIENT_RESOURCES", out)
 
     def test_patch_is_idempotent_and_rejects_partial_sources(self):
         out = patch_source(FIXTURE.replace("\n", "\r\n"))
