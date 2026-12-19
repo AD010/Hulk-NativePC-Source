@@ -106,7 +106,7 @@ class PulseSignalWaitPatchTests(unittest.TestCase):
         self.assertIn("if (a[1]) W32(a[1], uint32_t(previous));", pulse)
         self.assertIn("FromHandle(a[0])", signal)
         self.assertIn("FromHandle(a[1])", signal)
-        self.assertIn("// (signal handle, wait handle, wait mode, alertable, timeout).\\nKERNEL_EXPORT(0xFB", out)
+        self.assertIn("// (signal handle, wait handle, wait mode, alertable, timeout).\nKERNEL_EXPORT(0xFB", out)
         self.assertIn("(a[3] & 0xFFu) != 0u", signal)
         self.assertIn("TimeoutOf(a[4])", signal)
         self.assertNotIn("(a[2] & 0xFFu) != 0u", signal)
