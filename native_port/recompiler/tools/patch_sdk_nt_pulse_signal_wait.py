@@ -144,6 +144,8 @@ RESET_NEW = RESET_OLD + """
 int32_t PulseEvent(Object& o) {
     std::lock_guard<std::mutex> lock(g_dispatch);
     if (o.type != ObjType::Event) return 0;
+    // NtPulseEvent exposes the state observed before the pulse.
+    const int32_t previous = o.signal;
     const bool manual_reset = o.notification;
     SetSignal(o, 0);
     for (Waiter* waiter : o.waiters) {
@@ -171,8 +173,7 @@ int32_t PulseEvent(Object& o) {
         waiter->cv.notify_one();
         if (!manual_reset) break;
     }
-    // XEvent::Pulse reports success as 1.
-    return 1;
+    return previous;
 }
 
 // Caller holds g_dispatch. Signalling and wait registration are indivisible.
