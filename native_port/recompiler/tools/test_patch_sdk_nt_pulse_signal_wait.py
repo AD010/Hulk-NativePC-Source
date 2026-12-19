@@ -72,7 +72,9 @@ class PulseSignalWaitPatchTests(unittest.TestCase):
                       "if (!waiter || waiter->pulse_result != 0xFFFFFFFFu) continue;",
                       "if (object != &o && (!object || !Satisfied(*object, waiter->thread_id)))",
                       "Consume(*object, waiter->thread_id)",
-                      "SetSignal(o, 0);"):
+                      "SetSignal(o, 0);",
+                      "const int32_t previous = o.signal;",
+                      "return previous;"):
             self.assertIn(token, out)
         self.assertEqual(out.count(RESET_NEW), 1)
         self.assertEqual(patch_objects(out), out)
