@@ -41,7 +41,20 @@ static void Consume(Object& o, uint32_t me) {
         default: break;
     }
 }
-""" + WAITFOR_OLD + WAIT_WRAPPER_OLD + RESET_OLD + "\n} // namespace kernel\n"
+""" + WAITFOR_OLD + """
+    // Keep the existing wait-all path after the inserted pulse-result fast path.
+    if (wait_all) {
+        bool all_ready = true;
+        for (const auto& object : objs) {
+            if (!object || !Satisfied(*object, me)) {
+                all_ready = false;
+                break;
+            }
+        }
+        if (!all_ready) continue;
+    }
+}
+""" + WAIT_WRAPPER_OLD + RESET_OLD + "\n} // namespace kernel\n"
 XBOXKRNL = EVENT_EXPORT_OLD + WAIT_EXPORT_OLD
 
 class PulseSignalWaitPatchTests(unittest.TestCase):
@@ -56,7 +69,7 @@ class PulseSignalWaitPatchTests(unittest.TestCase):
                       "uint32_t pulse_result = 0xFFFFFFFFu;",
                       "const bool manual_reset = o.notification;",
                       "if (!manual_reset) break;",
-                      "if (waiter->pulse_result != 0xFFFFFFFFu) continue;",
+                      "if (!waiter || waiter->pulse_result != 0xFFFFFFFFu) continue;",
                       "if (object != &o && (!object || !Satisfied(*object, waiter->thread_id)))",
                       "Consume(*object, waiter->thread_id)",
                       "SetSignal(o, 0);"):
@@ -72,14 +85,16 @@ class PulseSignalWaitPatchTests(unittest.TestCase):
 
     def test_signal_and_wait_is_atomic_under_one_dispatcher_lock(self):
         out = patch_objects(OBJECTS)
+        signal_core = out[out.index("static uint32_t SignalObjectLocked"):
+                          out.index("uint32_t SignalAndWait(")]
         body = out[out.index("uint32_t SignalAndWait("):]
+        self.assertIn("case ObjType::Semaphore:", signal_core)
+        self.assertIn("case ObjType::Mutant:", signal_core)
         self.assertLess(body.index("std::unique_lock<std::mutex> lock(g_dispatch)"),
                         body.index("SignalObjectLocked(*signal)"))
         self.assertLess(body.index("SignalObjectLocked(*signal)"),
                         body.index("WaitForLocked(wait_objects, false, timeout_100ns, alertable, lock)"))
         self.assertIn("if (lock.owns_lock()) lock.unlock();", body)
-        self.assertIn("case ObjType::Semaphore:", body)
-        self.assertIn("case ObjType::Mutant:", body)
 
     def test_exports_use_xdk_argument_registers(self):
         out = patch_xboxkrnl(XBOXKRNL)
