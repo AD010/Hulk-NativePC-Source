@@ -342,6 +342,42 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT usa_kernel_imports_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned USA kernel import SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xaudio_render_driver.py"
+    RESULT_VARIABLE xaudio_render_fixture_test_status)
+if(NOT xaudio_render_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XAudio render-driver fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xaudio_render_driver.py" "${SDK}"
+    RESULT_VARIABLE xaudio_render_patch_status)
+if(NOT xaudio_render_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XAudio render-driver patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xaudio_render_driver.py" "${SDK}"
+    RESULT_VARIABLE xaudio_render_sdk_test_status)
+if(NOT xaudio_render_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XAudio render-driver SDK regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_pool_video_imports.py"
+    RESULT_VARIABLE pool_video_fixture_test_status)
+if(NOT pool_video_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "USA pool/video import fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_pool_video_imports.py" "${SDK}"
+    RESULT_VARIABLE pool_video_patch_status)
+if(NOT pool_video_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA pool/video import patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_pool_video_imports.py" "${SDK}"
+    RESULT_VARIABLE pool_video_sdk_test_status)
+if(NOT pool_video_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA pool/video import SDK regression failed")
+endif()
 # USA XEX .xidata contains executable PPC branch thunks without .pdata rows.
 # Seed exact lis/addi/mtctr/bctr entries and their verified code targets before
 # the SDK builds the dispatch table; never gap-fill the surrounding data table.
