@@ -19,6 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only (requires AVX2 CPU)" OFF)
 option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI adapter" OFF)
 option(HULK_BUILD_XEX_COMPAT_TESTS "Build guest/XEX compatibility regressions separately from native host tests" OFF)
+option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
     # clang-cl. Its MSVC defaults inject /GL and /arch:AVX2 into every
@@ -200,7 +201,6 @@ add_library(hulk_native_core STATIC
     src/eor_archive.cpp
     src/eor_fmod_project.cpp
     src/eor_fmod_catalog.cpp
-    src/eor_fsb3_xma.cpp
     src/eor_havok_packfile.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
@@ -220,6 +220,18 @@ function(hulk_enable_native_host_exceptions target)
     endif()
 endfunction()
 hulk_enable_native_host_exceptions(hulk_native_core)
+
+# The Windows PC audio device is independent, but FSB3/XMA is a console
+# bank/codec compatibility path. The native host builds a fail-closed stub;
+# only the transitional XEX candidate explicitly opts into the real decoder.
+if(HULK_ENABLE_XMA_COMPAT_DECODER)
+    if(NOT WIN32)
+        message(FATAL_ERROR "The transitional XMA compatibility decoder is Windows-only")
+    endif()
+    target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma.cpp)
+else()
+    target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma_stub.cpp)
+endif()
 
 # Guest address-space translation and XEX source-capture state are not native
 # host services. Keep them in a separate transitional compatibility adapter.
@@ -482,7 +494,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_fsb4_pcm_test
         eor_fsb3_bank_test
         eor_fsb3_codec_test
-        eor_xma_packet_stream_test
+        eor_fsb3_xma_stub_test
         eor_fev_waveform_test
         eor_fev_event_table_test
         eor_fev_event_effect_test
@@ -557,7 +569,9 @@ if(HULK_NATIVE_CORE_ONLY)
             eor_native_guest_signal_service_test
             eor_xex_guest_context_view_test
             eor_xex_guest_runtime_api_test
-            eor_xex_runtime_mode_test)
+            eor_xex_runtime_mode_test
+            eor_xma_packet_stream_test
+            eor_xma2_context_test)
             add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
             target_link_libraries(${_test} PRIVATE hulk_native_core hulk_xex_compat_core)
             if(MSVC)

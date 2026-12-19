@@ -271,6 +271,18 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertIn(guest_test, compat_tests)
         self.assertIn("target_link_libraries(${_test} PRIVATE hulk_native_core hulk_xex_compat_core)", compat_tests)
         self.assertIn("option(HULK_BUILD_XEX_COMPAT_TESTS", cmake)
+        self.assertIn('option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)', cmake)
+        xma_core = cmake.split("if(HULK_ENABLE_XMA_COMPAT_DECODER)", 1)[1].split("endif()", 1)[0]
+        self.assertIn("src/eor_fsb3_xma.cpp", xma_core)
+        self.assertIn("src/eor_fsb3_xma_stub.cpp", xma_core)
+        self.assertNotIn("src/eor_fsb3_xma.cpp", native_core)
+        self.assertNotIn("src/eor_fsb3_xma_stub.cpp", native_core)
+        self.assertIn("eor_fsb3_xma_stub_test", core_mode)
+        self.assertNotIn("eor_xma_packet_stream_test", core_mode)
+        self.assertIn("eor_xma_packet_stream_test", compat_tests)
+        self.assertIn("eor_xma2_context_test", compat_tests)
+        xma_enable = xex_cmake.index("set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL")
+        self.assertLess(xma_enable, subdir)
         xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         enable = xex_cmake.index("set(HULK_BUILD_XEX_COMPAT_CORE ON)")
         subdir = xex_cmake.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
@@ -280,6 +292,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertLess(subdir, bridge)
         self.assertGreater(link, bridge)
         self.assertIn("target_link_libraries(incredible_hulk PRIVATE hulk_xex_compat_core)", cmake)
+
+    def test_default_native_audio_does_not_compile_the_console_xma_decoder(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        sources = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertNotIn("src/eor_fsb3_xma.cpp", sources)
+        self.assertIn("option(HULK_ENABLE_XMA_COMPAT_DECODER", cmake)
+        gate = cmake.split("if(HULK_ENABLE_XMA_COMPAT_DECODER)", 1)[1].split("endif()", 1)[0]
+        self.assertIn("target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma.cpp)", gate)
+        self.assertIn("target_sources(hulk_native_core PRIVATE src/eor_fsb3_xma_stub.cpp)", gate)
+        self.assertIn("return std::nullopt;", (ROOT / "native_port/src/eor_fsb3_xma_stub.cpp").read_text())
+        direct = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertLess(direct.index("set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL"),
+                        direct.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..'))
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
