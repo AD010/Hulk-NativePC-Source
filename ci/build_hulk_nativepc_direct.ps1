@@ -220,6 +220,9 @@ try {
     # Generated USA code must exist before the host link starts. The target
     # also rechecks the content-addressed override inventory and scanner stamp.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_incredible_hulk','--parallel','2')
+    # Regression for the exact first-start guest trap: the USA import thunk
+    # must survive code generation even though its VA is outside .text/.pdata.
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_import_thunk_codegen.py')
 
     # The canonical NativePC target and sole product executable are both
     # incredible_hulk / incredible_hulk.exe. The final host build consumes the
