@@ -3823,12 +3823,38 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                   }
                 }
               }
-              if(!witness.asset && !draw.original_pixel_texture_keys[slot])
+              const uint32_t live_texture_object=live.original_texture_guest_objects[slot];
+              if(!witness.asset && !draw.original_pixel_texture_keys[slot] &&
+                 live_texture_object)
                 if(const auto owner=g_original_texture_owners.Find(
-                     live.original_texture_guest_objects[slot],ReadGuest,guest_base)) {
+                     live_texture_object,ReadGuest,guest_base)) {
                   witness=*owner;
                   draw.original_pixel_texture_keys[slot]=owner->hash;
                 }
+              // A normal 16-slot material read can omit one direct XDK
+              // object when another live slot in the same descriptor is
+              // stale or no longer bound. Re-read only THIS exact sampled
+              // slot against the current material row and the live device
+              // object. ReadOriginalMaterialSlotOwner validates asset ->
+              // wrapper -> XDK resource identity and the cache revalidates
+              // the same chain again before publishing the witness.
+              if(!witness.asset && !draw.original_pixel_texture_keys[slot] &&
+                 live_texture_object &&
+                 (draw.observed_shader_constants->valid_pixel_fetch&bit)) {
+                const auto row_owner=ReadOriginalMaterialSlotOwner(slot,live_texture_object,
+                    [&](const std::array<uint32_t,16>& bound,
+                        OriginalTextureOwners* witnesses) noexcept {
+                      return read_material_textures(bound,witnesses,nullptr);
+                    });
+                if(row_owner && row_owner->xdk==live_texture_object) {
+                  g_original_texture_owners.Remember(*row_owner,ReadGuest,guest_base);
+                  if(const auto verified=g_original_texture_owners.Find(
+                         live_texture_object,ReadGuest,guest_base)) {
+                    witness=*verified;
+                    draw.original_pixel_texture_keys[slot]=verified->hash;
+                  }
+                }
+              }
               // CPU-produced images can be bound to either immediate
               // geometry or the original buffered frontend quad. Resource
               // identity is determined by the live fetch, not Draw kind.
