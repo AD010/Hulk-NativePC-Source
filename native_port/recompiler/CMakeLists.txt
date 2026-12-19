@@ -584,7 +584,9 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         COMMENT "Auditing generated USA function imports against SDK HLE exports"
         VERBATIM)
     add_dependencies(incredible_hulk hulk_usa_import_surface_audit)
-    add_dependencies(incredible_hulk_code hulk_usa_import_surface_audit)
+    # The SDK-created ${target}_code DLL already links against ${target};
+    # that target edge makes the import audit a prerequisite transitively.
+    # Do not add a parallel target edge here: keep one acyclic ordering path.
     # Normalize the authenticated USA guest image once at build time. The
     # retail executable receives its loaded address-space image and typed
     # loader metadata as a PE resource; it never opens default.xex at launch.
