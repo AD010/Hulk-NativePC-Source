@@ -10,7 +10,7 @@ THUNK = 0x821A03F0
 ORDINAL = 0x012B
 LIBRARY = "xboxkrnl.exe"
 XIDATA_THUNK = 0x8211FD30
-XIDATA_TARGET = 0x82204F98
+XIDATA_TARGET = 0x821BA5C0
 
 
 def fail(message: str) -> int:
@@ -47,8 +47,8 @@ def main() -> int:
     if not matches:
         return fail(f"PPCImports does not bind {LIBRARY} ordinal 0x{ORDINAL:04X}")
 
-    # Regression for the exact first-start guest trap: both the executable
-    # .xidata branch thunk and its original PPC destination must enter dispatch.
+    # The signed ADDI in 0x8211FD30 resolves to 0x821BA5C0 (a standalone blr).
+    # Both the executable .xidata thunk and that original PPC leaf must dispatch.
     for address, label in ((XIDATA_THUNK, "USA .xidata thunk"),
                            (XIDATA_TARGET, "USA .xidata destination")):
         name = f"{address:08X}"
