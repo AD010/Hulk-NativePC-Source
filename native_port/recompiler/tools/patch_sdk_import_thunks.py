@@ -209,11 +209,11 @@ def patch_sdk(root: Path) -> None:
             patch_files(files_new) != files_new):
         raise ValueError("XEX import/lazy mount patch is not idempotent")
     if analysis_new != analysis_old:
-        analysis_path.write_text(analysis_new, encoding="utf-8", newline="\\n")
+        analysis_path.write_text(analysis_new, encoding="utf-8", newline="\n")
     if dispatch_new != dispatch_old:
-        dispatch_path.write_text(dispatch_new, encoding="utf-8", newline="\\n")
+        dispatch_path.write_text(dispatch_new, encoding="utf-8", newline="\n")
     if files_new != files_old:
-        files_path.write_text(files_new, encoding="utf-8", newline="\\n")
+        files_path.write_text(files_new, encoding="utf-8", newline="\n")
     if (analysis_path.read_text(encoding="utf-8") != analysis_new or
             dispatch_path.read_text(encoding="utf-8") != dispatch_new or
             files_path.read_text(encoding="utf-8") != files_new):
