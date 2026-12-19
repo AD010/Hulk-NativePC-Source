@@ -165,6 +165,14 @@ jobs:
           & $particleOwnerTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Original ERTexture owner/Particle2 post-call regression failed.' }
           Write-Host '[HULK/ER-TEXTURE-OWNER] Particle2 wrapper publication before/after original call and live XDK owner revalidation passed.'
+          $retainedTextureTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_original_retained_texture_test.cpp'
+          $retainedTextureTestExe = Join-Path $env:RUNNER_TEMP 'eor-original-retained-texture-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -I $nativePortTestInclude $retainedTextureTestSource -o $retainedTextureTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA retained SetTexture history regression did not compile.' }
+          & $retainedTextureTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA retained SetTexture history regression failed.' }
+          Write-Host '[HULK/RETAINED-TEXTURE] USA SetTexture(NULL), fetch mutation, nested setter, address-space and image-admission regressions passed.'
+
           python ci/test_hulk_xex_context_bridge.py
           if ($LASTEXITCODE -ne 0) { throw 'XEX/EoR guest-context boundary regression failed.' }
           python ci/test_hulk_xex_eor_bridge_source_ownership.py
