@@ -7,6 +7,7 @@ xdk = 6534
 out = "generated/game"
 partitions = 128
 library = "HulkXexNative.dll"
+code_sections = [".xidata", ".text", "PSFD00"]
 
 [symbols]
 D3DDevice_BeginTiling = 0x8288A900
