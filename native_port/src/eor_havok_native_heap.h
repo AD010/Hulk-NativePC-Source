@@ -1,0 +1,85 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+namespace hulk::eor::havok {
+// Independent host-side memory system for a future native Havok runtime.
+// Uses real x64 pointers and OS-backed segments; it never exposes the
+// original 32-bit guest heap layout. It preserves independently recovered
+// allocation invariants, but the native free index is a treap rather than a
+// byte-identical port of the original guest segregated tree.
+class NativeHeap final {
+public:
+    static constexpr std::size_t kAlignment=16;
+    static constexpr std::size_t kMinimumChunk=256;
+    struct Statistics {
+        std::size_t reserved_bytes=0, active_chunk_bytes=0;
+        std::size_t live_allocations=0, segment_count=0;
+        std::size_t indexed_free_blocks=0;
+        bool has_top_chunk=false;
+    };
+    NativeHeap() noexcept=default;
+    ~NativeHeap();
+    NativeHeap(const NativeHeap&)=delete;
+    NativeHeap& operator=(const NativeHeap&)=delete;
+    NativeHeap(NativeHeap&&)=delete;
+    NativeHeap& operator=(NativeHeap&&)=delete;
+    [[nodiscard]] void* Allocate(std::size_t bytes) noexcept;
+    [[nodiscard]] bool Free(void* memory) noexcept;
+    [[nodiscard]] std::size_t UsableSize(const void* memory) const noexcept;
+    [[nodiscard]] std::size_t Collect() noexcept;
+    [[nodiscard]] bool Reset() noexcept;
+    [[nodiscard]] Statistics GetStatistics() const noexcept;
+private:
+    struct Segment;
+    struct alignas(16) BlockHeader {
+        std::size_t size=0, previous_size=0;
+        Segment* segment=nullptr;
+        BlockHeader* left=nullptr;
+        BlockHeader* right=nullptr;
+        BlockHeader* parent=nullptr;
+        std::uint32_t priority=0, state=0, magic=0, reserved=0;
+    };
+    static_assert(sizeof(void*)==8,"NativeHeap is x64-only");
+    static_assert(sizeof(BlockHeader)==64);
+    static_assert(alignof(BlockHeader)==kAlignment);
+    struct Segment {
+        std::byte* base=nullptr;
+        std::size_t bytes=0;
+        BlockHeader* fence=nullptr;
+        std::size_t active_chunk_bytes=0, live_allocations=0;
+    };
+    enum : std::uint32_t { kFree=1, kAllocated=2, kTop=3, kFence=4 };
+    static constexpr std::uint32_t kHeaderMagic=0x484B4841u;
+    mutable std::mutex mutex_;
+    std::vector<std::unique_ptr<Segment>> segments_;
+    BlockHeader* free_root_=nullptr;
+    BlockHeader* top_=nullptr;
+    std::size_t free_block_count_=0;
+    [[nodiscard]] static std::size_t PageSize() noexcept;
+    [[nodiscard]] static std::size_t AlignUp(std::size_t,std::size_t) noexcept;
+    [[nodiscard]] static std::byte* AllocatePages(std::size_t) noexcept;
+    static void ReleasePages(std::byte*) noexcept;
+    [[nodiscard]] static std::uint32_t PriorityFor(const BlockHeader*) noexcept;
+    [[nodiscard]] static bool Less(const BlockHeader*,const BlockHeader*) noexcept;
+    static void InitializeBlock(BlockHeader*,std::size_t,std::size_t,Segment*,std::uint32_t) noexcept;
+    [[nodiscard]] static BlockHeader* NextBlock(BlockHeader*) noexcept;
+    [[nodiscard]] static const BlockHeader* NextBlock(const BlockHeader*) noexcept;
+    void RotateLeft(BlockHeader*) noexcept;
+    void RotateRight(BlockHeader*) noexcept;
+    void InsertFree(BlockHeader*) noexcept;
+    void RemoveFree(BlockHeader*) noexcept;
+    [[nodiscard]] BlockHeader* FindBestFit(std::size_t) const noexcept;
+    [[nodiscard]] static BlockHeader* Minimum(BlockHeader*) noexcept;
+    [[nodiscard]] static BlockHeader* Successor(BlockHeader*) noexcept;
+    [[nodiscard]] Segment* FindSegment(const void*) const noexcept;
+    [[nodiscard]] bool AddSegment(std::size_t) noexcept;
+    [[nodiscard]] void* AllocateFromTop(std::size_t) noexcept;
+    [[nodiscard]] void* AllocateFromFree(BlockHeader*,std::size_t) noexcept;
+    void RemoveSegmentFreeBlocks(Segment*) noexcept;
+    [[nodiscard]] std::size_t CollectLocked() noexcept;
+    [[nodiscard]] bool ResetLocked() noexcept;
+};
+} // namespace hulk::eor::havok

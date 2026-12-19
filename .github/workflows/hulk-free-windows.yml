@@ -144,6 +144,15 @@ jobs:
           & $guestSignalTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Native guest completion/WAIT/IRQ semantics regression failed.' }
           Write-Host '[HULK/GUEST-SYNC] endian writeback, conditional writes, register/memory WAIT, completion order and IRQ mask regressions passed.'
+          $nativeHavokHeapInclude = Join-Path $env:GITHUB_WORKSPACE 'native_port/src'
+          $nativeHavokHeapTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_havok_heap_test.cpp'
+          $nativeHavokHeapRuntimeSource = Join-Path $nativeHavokHeapInclude 'eor_havok_native_heap.cpp'
+          $nativeHavokHeapTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-native-heap-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -Wall -Wextra -Werror -I $nativeHavokHeapInclude $nativeHavokHeapTestSource $nativeHavokHeapRuntimeSource -o $nativeHavokHeapTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native x64 Havok heap regression did not compile.' }
+          & $nativeHavokHeapTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native x64 Havok heap regression failed.' }
+          Write-Host '[HULK/NATIVE-HAVOK-HEAP] x64 host pointers, alignment, coalescing, collection and concurrent allocation passed.'
           $drawSrbTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_draw_srb_cache_key_test.cpp'
           $drawSrbTestExe = Join-Path $env:RUNNER_TEMP 'eor-draw-srb-cache-key-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $drawSrbTestSource -o $drawSrbTestExe

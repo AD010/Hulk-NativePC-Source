@@ -196,12 +196,14 @@ set(INCREDIBLEHULK_SOURCES
 # Real host-side services: compiled once as a native static library.
 # No SDK include directories, generated PPC, GPU plugin or guest runtime
 # link dependencies are inherited by these translation units.
+find_package(Threads REQUIRED)
 add_library(hulk_native_core STATIC
     src/launcher/native_input_map.cpp
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
     src/assets_locator.cpp
     src/eor_havok_packfile.cpp
+    src/eor_havok_native_heap.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
     src/native_pc_options_store.cpp
@@ -209,6 +211,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_format.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(hulk_native_core PUBLIC Threads::Threads)
 # These libraries contain only native Win32/Vulkan host services and resource
 # parsers. Enable C++ exception handling on the host targets themselves; the
 # generated USA PPC target is a separate SDK target and keeps its guest flags.
@@ -641,6 +644,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_dds_export_test
         eor_resource_generation_test
         eor_havok_packfile_test
+        eor_native_havok_heap_test
         eor_native_havok_scheduler_test
         eor_havok_carry_test
         eor_original_fog_test
