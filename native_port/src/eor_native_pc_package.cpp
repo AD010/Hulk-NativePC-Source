@@ -255,12 +255,14 @@ NativePcPackageModelSource::NativePcPackageModelSource(
     if(!entry.hash || (i && entry.hash<=previous_hash) ||
        entry.offset<previous_end || !entry.size || entry.size>kMaxPackagePayload ||
        entry.offset>file_size_ || entry.size>file_size_-entry.offset ||
-       entry.offset>uint64_t(std::numeric_limits<std::streamoff>::max()))
+       entry.offset+entry.size>uint64_t(std::numeric_limits<std::streamoff>::max()))
       throw std::invalid_argument("Native PC model package entry range/order invalid");
     entries_.push_back(entry);
     previous_hash=entry.hash;
     previous_end=entry.offset+entry.size;
   }
+  if(previous_end!=file_size_)
+    throw std::invalid_argument("Trailing or unindexed bytes in native PC model package");
 }
 std::optional<model::LoadedNativeGeometry>
 NativePcPackageModelSource::Load(uint32_t original_hash) {

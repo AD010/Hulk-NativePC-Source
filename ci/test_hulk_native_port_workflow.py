@@ -258,6 +258,26 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("eor_native_audio_xaudio2.h", test_source)
         self.assertNotIn("eor_native_audio_route.h", test_source)
 
+    def test_native_pc_model_package_is_a_host_only_runtime_source(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
+        package = (ROOT / "native_port/src/eor_native_pc_package.cpp").read_text(encoding="utf-8")
+        package_header = (ROOT / "native_port/src/eor_native_pc_package.h").read_text(encoding="utf-8")
+        uploader = (ROOT / "native_port/src/eor_native_mesh_upload.cpp").read_text(encoding="utf-8")
+        converter = (ROOT / "ci/eor_export_native_models.cpp").read_text(encoding="utf-8")
+        self.assertIn("src/eor_native_pc_package.cpp", resources)
+        self.assertIn("class NativePcPackageModelSource final : public ModelSource", package_header)
+        self.assertIn("BufferCrc32(directory)", package)
+        self.assertIn("BufferCrc32(payload)", package)
+        self.assertNotIn("ReadResource(", package)
+        self.assertNotIn("Index::Load", package)
+        self.assertIn("native_pc_package_payload", uploader)
+        self.assertIn("DecodeOriginalXboxArchiveAttribute", converter)
+        self.assertIn("original_vertex_stream.clear()", converter)
+        self.assertIn("original_attribute_declarations.clear()", converter)
+        self.assertIn("hulk_export_native_models", cmake)
+        self.assertIn("hulk_original_archive_compat", cmake.split("add_executable(hulk_export_native_models", 1)[1].split(")", 1)[0] + cmake.split("add_executable(hulk_export_native_models", 1)[1].split("target_compile_definitions", 1)[0])
+
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]

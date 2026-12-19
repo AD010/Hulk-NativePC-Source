@@ -22,6 +22,13 @@ using namespace hulk::eor;
 using namespace hulk::eor::model;
 namespace fs=std::filesystem;
 struct DirectoryEntry {uint32_t hash=0,crc=0;uint64_t offset=0,size=0;};
+struct RemoveOnFailure {
+  fs::path path;
+  bool keep=false;
+  ~RemoveOnFailure() {
+    if(!keep) {std::error_code ignored;fs::remove(path,ignored);}
+  }
+};
 void U32(std::vector<std::byte>& out,uint32_t v) {
   for(unsigned i=0;i<4;++i)out.push_back(std::byte((v>>(8u*i))&255u));
 }
@@ -30,12 +37,6 @@ void U64(std::vector<std::byte>& out,uint64_t v) {
 }
 void Bytes(std::vector<std::byte>& out,std::string_view s) {
   for(const char c:s)out.push_back(std::byte(static_cast<uint8_t>(c)));
-}
-void Patch(std::vector<std::byte>& out,size_t at,uint32_t v) {
-  for(unsigned i=0;i<4;++i)out[at+i]=std::byte((v>>(8u*i))&255u);
-}
-void Patch64(std::vector<std::byte>& out,size_t at,uint64_t v) {
-  Patch(out,at,uint32_t(v));Patch(out,at+4,uint32_t(v>>32));
 }
 std::string Hex(uint32_t value) {
   std::ostringstream out;out<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill('0')<<value;
@@ -118,11 +119,18 @@ void NormalizeMesh(NativeIndexedMesh& mesh) {
 std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
   constexpr uint32_t kPayloadHeader=64;
   if(!model.model.original_resource_hash || model.model.source.platform!=Platform::Xbox360 ||
-     model.model.source.model_name.empty() || model.model.bytes.size() ||
-     !model.model.native_pc_package_payload || !model.model.original_source_size ||
+     model.model.source.model_name.empty() || model.model.source.model_name.size()>128u ||
+     model.model.source.first_surface_name.size()>256u ||
+     model.model.bytes.size() || !model.model.native_pc_package_payload ||
+     !model.model.original_source_size || model.model.original_source_size>(32u<<20) ||
+     model.model.source.surface_data_offset>model.model.original_source_size ||
+     model.model.source.model_kind>3u ||
      model.original_surfaces.size()!=model.model.source.surface_records ||
      model.decoded_meshes.empty() || model.original_surfaces.size()>1024u ||
-     model.decoded_meshes.size()>4096u)
+     model.decoded_meshes.size()>4096u ||
+     (model.original_surfaces.empty() != model.model.source.first_surface_name.empty()) ||
+     (!model.original_surfaces.empty() &&
+      model.original_surfaces.front().original_material_name!=model.model.source.first_surface_name))
     throw std::invalid_argument("Incomplete normalized native PC model record");
   std::vector<std::byte> out;
   Bytes(out,"HMPAYL01");
@@ -137,17 +145,19 @@ std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
   U64(out,model.model.source.surface_data_offset);
   Bytes(out,model.model.source.model_name);
   Bytes(out,model.model.source.first_surface_name);
+  size_t total_texture_refs=0;
   for(size_t i=0;i<model.original_surfaces.size();++i) {
     const auto& s=model.original_surfaces[i];
     if(s.ordinal!=i || s.material_data_offset>=model.model.original_source_size ||
        s.original_material_name.empty() || s.original_material_name.size()>256u ||
-       s.indexed_texture_references.size()>65536u)
+       s.indexed_texture_references.size()>65536u-total_texture_refs)
       throw std::invalid_argument("Invalid source material table in PC model export");
     U32(out,s.ordinal);U32(out,s.material_flags);
     U64(out,s.material_data_offset);
     U32(out,static_cast<uint32_t>(s.original_material_name.size()));
     U32(out,static_cast<uint32_t>(s.indexed_texture_references.size()));
     Bytes(out,s.original_material_name);
+    total_texture_refs+=s.indexed_texture_references.size();
     for(const auto& r:s.indexed_texture_references) {
       if(!r.original_texture_hash || r.original_resource.hash!=r.original_texture_hash ||
          !r.original_resource.size || r.original_resource.reserved)
@@ -161,6 +171,10 @@ std::vector<std::byte> Encode(const LoadedNativeGeometry& model) {
     if(!m.native_pc_package_payload || !m.original_vertex_stream.empty() ||
        !m.original_attribute_declarations.empty() || m.original_attribute_count ||
        m.host_attributes.empty() || m.host_attributes.size()>15u ||
+       m.source_attribute_declaration_count>16u ||
+       m.source_header_offset>model.model.original_source_size ||
+       m.source_indices_offset>model.model.original_source_size ||
+       m.source_vertices_offset>model.model.original_source_size ||
        m.positions.size()<3u || m.positions.size()>UINT16_MAX ||
        m.triangle_list_indices.size()<3u || m.triangle_list_indices.size()>UINT16_MAX ||
        m.triangle_list_indices.size()%3u)
@@ -294,6 +308,7 @@ template<class Char>int Run(int argc,Char** argv) {
   if(!report)throw std::runtime_error("Cannot create native PC model export report");
   report<<"hash,status,surfaces,meshes,detail\n";
   const auto temporary=output/"models.hpk.tmp";
+  RemoveOnFailure cleanup{temporary};
   std::vector<DirectoryEntry> directory;
   size_t succeeded=0,failed=0;
   WritePackage(temporary,hashes,directory,assets,report,succeeded,failed);
@@ -305,6 +320,7 @@ template<class Char>int Run(int argc,Char** argv) {
     return 1;
   }
   fs::rename(temporary,output/"models.hpk");
+  cleanup.keep=true;
   std::cout<<"Native PC model records converted: "<<succeeded
            <<"; package: "<<(output/"models.hpk").string()<<'\n';
   return 0;
