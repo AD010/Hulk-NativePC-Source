@@ -25,7 +25,7 @@
 namespace hulkpc::sm3::originalowner {
 #if defined(_MSC_VER) && defined(_M_IX86)
 inline std::atomic<bool> active{false};
-inline std::mutex mutex;
+inline std::recursive_mutex mutex;
 inline OriginalSurfaceCrosswalk crosswalk;
 inline OriginalMeshCrosswalk meshCrosswalk;
 inline AuthoredMaterialCatalog rigidMaterials;
@@ -76,9 +76,16 @@ inline void Erase(uint32_t model) {
     byModel.erase(found);
 }
 inline void ClearRigidGeometryCacheLocked() noexcept {
+    // Detach every entry before releasing any COM reference. D3D9 resource
+    // Release may re-enter the device Release hook on the same thread.
     for(auto& entry:rigidGeometryCache) {
-        entry.geometry.Clear();entry.device=nullptr;entry.pair={};entry.identity={};
-        entry.vertexShader={};entry.lastUse=0;entry.valid=false;entry.reported=false;
+        entry.device=nullptr;
+        entry.valid=false;
+    }
+    for(auto& entry:rigidGeometryCache) {
+        entry.geometry.Clear();
+        entry.pair={};entry.identity={};
+        entry.vertexShader={};entry.lastUse=0;entry.reported=false;
     }
 }
 inline void Disable()noexcept {
@@ -95,9 +102,22 @@ inline void ReleaseDevice(IDirect3DDevice9* device) noexcept {
     if(!device)return;
     try {
         std::lock_guard lock(mutex);
-        for(auto& entry:rigidGeometryCache)if(entry.valid&&entry.device==device) {
-            entry.geometry.Clear();entry.device=nullptr;entry.pair={};entry.identity={};
-            entry.vertexShader={};entry.lastUse=0;entry.valid=false;entry.reported=false;
+        std::array<bool,32> retire{};
+        for(std::size_t i=0;i<rigidGeometryCache.size();++i) {
+            auto& entry=rigidGeometryCache[i];
+            if(entry.device==device) {
+                retire[i]=true;
+                entry.device=nullptr;
+                entry.valid=false;
+            }
+        }
+        // Nested Release hooks see detached entries and cannot clear a COM
+        // resource that is already being released.
+        for(std::size_t i=0;i<rigidGeometryCache.size();++i)if(retire[i]) {
+            auto& entry=rigidGeometryCache[i];
+            entry.geometry.Clear();
+            entry.pair={};entry.identity={};
+            entry.vertexShader={};entry.lastUse=0;entry.reported=false;
         }
     } catch(...) { rigidGeometryReady.store(false,std::memory_order_release); }
 }
@@ -440,8 +460,9 @@ inline RigidGeometryDrawResult TryDrawRigidGeometry(
         }
         if(!selected) {
             if(!replacement)return RigidGeometryDrawResult::NotHandled;
-            replacement->geometry.Clear();
             replacement->valid=false;
+            replacement->device=nullptr;
+            replacement->geometry.Clear();
             GeometryIdentity identity{};
             const HRESULT upload=rigidArchive.UploadRigid(device,*mesh,rigidMaterials,
                 shaderWords,false,replacement->geometry,identity);
