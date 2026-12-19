@@ -25,6 +25,28 @@ int main(){
  check(before&&before->object==object&&before->fetch==fetch&&hdr&&*hdr==fetch);
  check(OriginalTextureObjectHeaderMatchesFetch(object,fetch,read));auto bad=fetch;bad[4]^=1;g.header(object,bad);
  check(!OriginalTextureObjectHeaderMatchesFetch(object,fetch,read));g.header(object,fetch);
+ // All six XDK fetch words must still identify the same object. A matching
+ // format word alone is insufficient: the five remaining descriptor words
+ // include dimensions, mip and address state and must agree byte-for-byte.
+ for(unsigned word=0;word<fetch.size();++word) {
+   OriginalRetainedTextureHistory rejected_history;
+   g.set(device,slot,object,fetch);
+   auto mismatched=fetch;
+   mismatched[word]^=1u;
+   g.header(object,mismatched);
+   const auto mismatched_before=ReadRetainedTextureSlot(device,slot,read);
+   const auto mismatched_header=ReadRetainedTextureHeader(object,read);
+   check(mismatched_before && mismatched_header);
+   const auto rejected=rejected_history.Begin(
+       &space,device,slot,0,mismatched_before,mismatched_header);
+   check(rejected.epoch && !rejected.candidate);
+   g.set(device,slot,0,fetch);
+   const auto mismatched_after=ReadRetainedTextureSlot(device,slot,read);
+   rejected_history.Finish(&space,rejected,mismatched_after);
+   check(!rejected_history.Find(&space,device,slot,fetch));
+ }
+ g.set(device,slot,object,fetch);
+ g.header(object,fetch);
  // SetTexture(NULL): software object clears, six GPU fetch words stay identical.
  OriginalRetainedTextureHistory h;auto call=h.Begin(&space,device,slot,0,before,hdr);check(call.epoch&&call.candidate);
  g.set(device,slot,0,fetch);auto after=ReadRetainedTextureSlot(device,slot,read);check(after&&after->object==0&&after->fetch==fetch);

@@ -90,7 +90,7 @@ class OriginalRetainedTextureHistory {
     if(s.active++) {s.conflict=true;s.retained.reset();return call;}
     s.conflict=false;
     if(!next && before && RetainedTextureFetchValid(before->fetch)) {
-      if(before->object && header && (*header)[2]==before->fetch[2])
+      if(before->object && header && *header==before->fetch)
         call.candidate=RetainedTextureBinding{before->object,before->fetch,*header};
       else if(!before->object && s.retained && s.retained->fetch==before->fetch)
         call.candidate=s.retained;

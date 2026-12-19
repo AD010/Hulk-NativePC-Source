@@ -3790,7 +3790,8 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
                       [&](uint32_t address,std::byte* out,size_t size) noexcept {
                         return ReadGuest(guest_base,address,out,size);
                       });
-                  if(header && *header==retained->header) {
+                  if(header && *header==retained->header &&
+                      *header==draw.observed_shader_constants->pixel_fetch[slot]) {
                     auto owner=g_original_texture_owners.Find(retained->object,ReadGuest,guest_base);
                     const bool resolved=g_collector.HasPriorResolveDestination(
                         live.original_guest_device,retained->object);
