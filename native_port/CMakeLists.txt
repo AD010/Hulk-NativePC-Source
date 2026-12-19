@@ -586,6 +586,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             add_executable(${_native_test} EXCLUDE_FROM_ALL
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
             target_link_libraries(${_native_test} PRIVATE hulk_native_core)
+            hulk_enable_native_host_exceptions(${_native_test})
             if(MSVC)
                 target_compile_options(${_native_test} PRIVATE /UNDEBUG)
             else()
