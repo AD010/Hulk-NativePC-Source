@@ -531,6 +531,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_lod_test
         eor_xex_guest_context_view_test
         eor_xex_guest_runtime_api_test
+        eor_xex_runtime_mode_test
         eor_xma2_context_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
@@ -544,7 +545,18 @@ if(HULK_NATIVE_CORE_ONLY)
             target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
             target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
         endif()
-        if(_test STREQUAL "eor_live_dsp_stream_test")
+        if(_test STREQUAL "eor_xex_runtime_mode_test")
+            # Keep guest-mode semantics covered without putting this object
+            # into the production native host core.
+            target_sources(${_test} PRIVATE src/eor_xex_runtime_mode.cpp)
+            if(MSVC)
+                target_compile_options(${_test} PRIVATE /EHsc)
+            else()
+                target_compile_options(${_test} PRIVATE -fexceptions)
+            endif()
+        endif()
+        if(_test STREQUAL "eor_live_dsp_stream_test" OR
+           _test STREQUAL "eor_xex_runtime_mode_test")
             find_package(Threads REQUIRED)
             target_link_libraries(${_test} PRIVATE Threads::Threads)
         endif()

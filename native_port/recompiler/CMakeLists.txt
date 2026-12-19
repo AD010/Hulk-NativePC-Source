@@ -686,7 +686,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
             "Unified NativePC requires the pinned standalone DiligentCore source tree.")
     endif()
     set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL "" FORCE)
-    set(HULK_BUILD_XEX_COMPAT_CORE ON)
+    set(HULK_BUILD_XEX_COMPAT_CORE ON CACHE BOOL "Build the transitional XEX guest ABI adapter" FORCE)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
     # Release NativePC must run on x64 CPUs without AVX/AVX2.
     # Override reused CMake cache values to preserve the portable baseline.

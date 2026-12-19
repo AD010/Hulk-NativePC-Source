@@ -257,7 +257,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("hulk_xex_compat_core", resources)
         self.assertNotIn("hulk_xex_compat_core", gpu)
         core_mode = cmake.split("if(HULK_NATIVE_CORE_ONLY)", 1)[1].split('option(HULK_WITH_NATIVE_X', 1)[0]
-        self.assertNotIn("eor_xex_runtime_mode_test", core_mode)
+        self.assertIn("eor_xex_runtime_mode_test", core_mode)
+        self.assertIn("target_sources(${_test} PRIVATE src/eor_xex_runtime_mode.cpp)", core_mode)
         xex_cmake = (ROOT / "native_port/recompiler/CMakeLists.txt").read_text(encoding="utf-8")
         enable = xex_cmake.index("set(HULK_BUILD_XEX_COMPAT_CORE ON)")
         subdir = xex_cmake.index('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/..')
