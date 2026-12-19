@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <cstdio>
@@ -35,9 +36,9 @@ std::vector<std::byte> Payload() {
   std::vector<std::byte> b;
   Text(b,"HMPAYL01");
   U32(b,1);U32(b,64);U32(b,0x12345678);U32(b,1);U32(b,0);
-  U32(b,1);U32(b,1);U32(b,10);U32(b,6);U32(b,0);
+  U32(b,1);U32(b,1);U32(b,10);U32(b,5);U32(b,0);
   U64(b,128);U64(b,24);
-  Text(b,"test_model");Text(b,"Ground");
+  Text(b,"test_model");Text(b,"blinn");
   // Surface: one indexed texture candidate, with no game bytes in package.
   U32(b,0);U32(b,7);U64(b,24);U32(b,5);U32(b,1);Text(b,"blinn");
   U32(b,0x87654321);U32(b,56);U32(b,0x87654321);U32(b,4);U32(b,64);U32(b,0);

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
+#include <span>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -129,9 +131,15 @@ model::LoadedNativeGeometry DecodePayload(std::span<const std::byte> b,uint32_t 
   for(uint32_t i=0;i<meshes;++i) {
     Need(b,p,44u);
     model::NativeIndexedMesh mesh;
-    mesh.source_header_offset=static_cast<size_t>(U64(b,p));
-    mesh.source_indices_offset=static_cast<size_t>(U64(b,p+8));
-    mesh.source_vertices_offset=static_cast<size_t>(U64(b,p+16));
+    const uint64_t source_header_offset=U64(b,p);
+    const uint64_t source_indices_offset=U64(b,p+8);
+    const uint64_t source_vertices_offset=U64(b,p+16);
+    if(source_header_offset>SIZE_MAX || source_indices_offset>SIZE_MAX ||
+       source_vertices_offset>SIZE_MAX)
+      throw std::invalid_argument("Native PC mesh provenance offset overflow");
+    mesh.source_header_offset=static_cast<size_t>(source_header_offset);
+    mesh.source_indices_offset=static_cast<size_t>(source_indices_offset);
+    mesh.source_vertices_offset=static_cast<size_t>(source_vertices_offset);
     mesh.original_vertex_stride=U32(b,p+24);
     const uint32_t source_attribute_count=U32(b,p+28);
     const uint32_t vertex_count=U32(b,p+32),index_count=U32(b,p+36),
@@ -146,6 +154,7 @@ model::LoadedNativeGeometry DecodePayload(std::span<const std::byte> b,uint32_t 
        !attribute_count || attribute_count>kMaxAttributeSlots)
       throw std::invalid_argument("Invalid native PC mesh directory");
     mesh.native_pc_package_payload=true;
+    mesh.source_attribute_declaration_count=source_attribute_count;
     mesh.positions.reserve(vertex_count);
     Need(b,p,size_t(vertex_count)*12u);
     for(uint32_t v=0;v<vertex_count;++v) {

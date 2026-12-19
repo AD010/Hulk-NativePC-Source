@@ -22,6 +22,7 @@ struct NativeHostVertexAttribute {
 struct NativeIndexedMesh {
  size_t source_header_offset=0,source_indices_offset=0,source_vertices_offset=0;
  uint32_t original_vertex_stride=0,original_attribute_count=0;
+ uint32_t source_attribute_declaration_count=0; // offline source provenance only
  std::vector<std::array<std::byte,4>> original_attribute_declarations;
  std::vector<NativePosition> positions;
  std::vector<uint32_t> triangle_list_indices;
