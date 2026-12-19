@@ -49,6 +49,14 @@ template<class F>void Reject(F f){bool no=false;try{f();}catch(const std::except
 }
 int main(){
  const auto image=Dds();
+ const auto r8=DecodeNativePcDds(0x87654321,
+  []{std::vector<std::byte> b(149,std::byte{0});
+    auto set=[&](size_t at,uint32_t v){for(unsigned i=0;i<4;++i)b[at+i]=std::byte((v>>(8*i))&255u);};
+    set(0,0x20534444);set(4,124);set(8,0x100f);set(12,1);set(16,1);set(20,1);
+    set(76,32);set(80,4);set(84,0x30315844);set(108,0x1000);
+    set(128,28);set(132,3);set(140,1);b[148]=std::byte{0x7a};return b;}());
+ assert(r8.dxgi_format==28 && r8.subresources[0].row_pitch_bytes==1 &&
+        r8.subresources[0].size==1 && r8.bytes[148]==std::byte{0x7a});
  const auto parsed=DecodeNativePcDds(0x12345678,image);
  assert(parsed.hash==0x12345678 && parsed.dxgi_format==87 &&
         parsed.width==2 && parsed.height==2 && parsed.mip_levels==1 &&

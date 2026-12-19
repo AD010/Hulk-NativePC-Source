@@ -74,6 +74,8 @@ NativePcDdsImage DecodeNativePcDds(uint32_t hash,std::vector<std::byte> bytes) {
     height>8192u || depth!=0u || !mips || mips>14u ||
     ((mips>1u)!=((flags&0x20000u)!=0u)) ||
     (caps&0x1000u)==0u || (caps2&~0xfe00u) ||
+    (((caps&0x8u)!=0u)!=(cube || mips>1u)) ||
+    (((caps&0x400000u)!=0u)!=(mips>1u)) ||
     dimension!=3u || (misc&~4u) || array_size!=1u || misc2!=0u ||
     (((flags&0x80000u)!=0u)!=(layout.block==4u)) ||
     (((flags&0x8u)!=0u)!=(layout.block==1u)))

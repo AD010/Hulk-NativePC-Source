@@ -41,7 +41,9 @@ std::vector<std::byte> Convert(const OriginalTexture& image){
   std::array<PreparedHostImage,6> faces;
   for(size_t i=0;i<faces.size();++i)
    faces[i]=PrepareExplicitOriginalMips(proof->format,std::span(&proof->faces[i],1),image.original_bytes,{});
-  return EncodeNativeDds(faces);
+  auto bytes=EncodeNativeDds(faces);
+  (void)DecodeNativePcDds(image.hash,bytes);
+  return bytes;
  }
  if(!image.verified_gpu_mips || !image.original_mip_plan ||
     !image.original_mip_plan->absolute_source_offsets_proven)
@@ -50,7 +52,9 @@ std::vector<std::byte> Convert(const OriginalTexture& image){
  ValidateOriginalMipPayloadRanges(image.original_bytes,image.original_stream_bytes,
   *image.original_inline_section,*image.original_mip_plan,proof.format,proof.layouts);
  auto prepared=PrepareExplicitOriginalMips(proof.format,proof.layouts,image.original_bytes,image.original_stream_bytes);
- return EncodeNativeDds(std::span(&prepared,1));
+ auto bytes=EncodeNativeDds(std::span(&prepared,1));
+ (void)DecodeNativePcDds(image.hash,bytes);
+ return bytes;
 }
 struct RemoveOnFailure {
  std::filesystem::path path;

@@ -275,6 +275,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_texture_package_test", cmake)
         self.assertNotIn("expand==1", dds)
         self.assertIn("Native PC DDS base pitch/linear size mismatch", reader)
+        self.assertIn("DecodeNativePcDds(image.hash,bytes)", exporter)
+        self.assertIn("layout.block==4u", reader)
 
     def test_native_pc_model_package_is_a_host_only_runtime_source(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
