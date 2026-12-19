@@ -161,7 +161,7 @@ def patch_files(source: str) -> str:
         required = (
             "Materialize their host directories only when the title actually opens or creates one.",
             "const fs::path parent = fs::path(host).parent_path();",
-            "if (root.lexically_normal() == parent.lexically_normal())",
+            "if (entry.second.lexically_normal() == parent.lexically_normal())",
             "if (mounted_root) fs::create_directories(parent, ec);",
         )
         if all(token in source for token in required):
