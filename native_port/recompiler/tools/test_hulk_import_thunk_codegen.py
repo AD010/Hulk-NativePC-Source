@@ -9,6 +9,8 @@ GENERATED = ROOT / "generated" / "game"
 THUNK = 0x821A03F0
 ORDINAL = 0x012B
 LIBRARY = "xboxkrnl.exe"
+XIDATA_THUNK = 0x8211FD30
+XIDATA_TARGET = 0x82204F98
 
 
 def fail(message: str) -> int:
@@ -45,9 +47,22 @@ def main() -> int:
     if not matches:
         return fail(f"PPCImports does not bind {LIBRARY} ordinal 0x{ORDINAL:04X}")
 
+    # Regression for the exact first-start guest trap: both the executable
+    # .xidata branch thunk and its original PPC destination must enter dispatch.
+    for address, label in ((XIDATA_THUNK, "USA .xidata thunk"),
+                           (XIDATA_TARGET, "USA .xidata destination")):
+        name = f"{address:08X}"
+        rows = re.findall(
+            rf"\{{\s*0x{name}u\s*,\s*sub_{name}\s*,\s*__imp__sub_{name}\s*\}}",
+            source,
+        )
+        if len(rows) != 1:
+            return fail(f"expected one generated mapping for {label} 0x{address:08X}, found {len(rows)}")
+
     print(
-        f"[HULK/XEX-IMPORT-CODEGEN] PASS: 0x{THUNK:08X} -> "
-        f"{LIBRARY}!0x{ORDINAL:04X} ({len(matches)} import row(s))"
+        f"[HULK/XEX-IMPORT-CODEGEN] PASS: import 0x{THUNK:08X} -> "
+        f"{LIBRARY}!0x{ORDINAL:04X}; .xidata 0x{XIDATA_THUNK:08X} -> "
+        f"0x{XIDATA_TARGET:08X}"
     )
     return 0
 

@@ -254,12 +254,12 @@ WAIT_EXPORT_OLD = """KERNEL_EXPORT(0xFE, NtWaitForMultipleObjectsEx) {
 }
 
 """
-WAIT_EXPORT_NEW = WAIT_EXPORT_OLD + """// r6 is reserved/ignored by XDK; r7 is the optional 100-ns timeout pointer.
+WAIT_EXPORT_NEW = WAIT_EXPORT_OLD + """// (signal handle, wait handle, wait mode, alertable, timeout).
 KERNEL_EXPORT(0xFB, NtSignalAndWaitForSingleObjectEx) {
     ObjectRef signal = FromHandle(a[0]);
     ObjectRef wait = FromHandle(a[1]);
     if (!signal || !wait) return kInvalidHandle;
-    return SignalAndWait(signal, wait, (a[2] & 0xFFu) != 0u, TimeoutOf(a[4]));
+    return SignalAndWait(signal, wait, (a[3] & 0xFFu) != 0u, TimeoutOf(a[4]));
 }
 
 """
