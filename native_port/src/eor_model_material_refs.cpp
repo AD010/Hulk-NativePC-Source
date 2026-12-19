@@ -26,7 +26,8 @@ std::vector<TextureReferenceCandidate> FirstSurfaceTextureCandidates(
     if (!hash) return;
     const auto entry=index.FindHash("Textures",hash);
     if (!entry || entry->reserved || !entry->size) return;
-    candidates.push_back(TextureReferenceCandidate{hash,slot,*entry});
+    candidates.push_back(TextureReferenceCandidate{
+        hash,slot,{entry->hash,entry->offset,entry->size,entry->reserved}});
   };
   for(auto slot:binary::TextureSlots(model.platform))visit(slot);
   return candidates;

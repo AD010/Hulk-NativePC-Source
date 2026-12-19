@@ -2,7 +2,7 @@
 // Bridge for a VERIFIED original IND/ARC model, its independent surface
 // candidates, and the owned native geometry buffers. Does not map meshes to
 // surfaces or claim that candidate texture IDs are shader sampler bindings.
-#include "eor_original_model_assets.h"
+#include "eor_native_model_types.h"
 #include "eor_native_mesh_upload.h"
 #include <cstdint>
 #include <vector>

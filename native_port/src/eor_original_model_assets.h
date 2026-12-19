@@ -2,34 +2,14 @@
 // Resolve and load genuine EoR Models records from original IND/ARC.
 // No Xenos runtime, PM4 commands, altered game bytes, or guessed GPU state.
 #include "eor_archive.h"
-#include "eor_model_resource.h"
+#include "eor_native_model_types.h"
 #include "eor_model_surface_materials.h"
-#include "eor_native_mesh_geometry.h"
 #include <filesystem>
 #include <optional>
 #include <string_view>
 #include <vector>
 namespace hulk::eor::model {
-struct LoadedModel {
-  uint32_t original_resource_hash = 0;
-  Identity source;
-  std::vector<std::byte> bytes; // Empty for normalized PC package payloads.
-  bool name_hash_matches = false;
-  size_t original_source_size = 0; // provenance only; never a runtime archive read
-  bool native_pc_package_payload = false;
-};
-struct LoadedModelWithMaterials {
-  LoadedModel model;
-  std::vector<SurfaceMaterials> surfaces;
-};
-struct LoadedNativeGeometry {
-  LoadedModel model;
-  std::vector<SurfaceMaterials> original_surfaces;
-  std::vector<NativeIndexedMesh> decoded_meshes;
-  // No invented mesh -> material pass assignment; these are independent
-  // original source arrays until the EoR material draw ABI is proven.
-};
-class OriginalModelAssets {
+move loaded model structsclass OriginalModelAssets {
  public:
   static OriginalModelAssets Open(Index index,const std::filesystem::path& archive);
   static OriginalModelAssets Open(const std::filesystem::path& index,

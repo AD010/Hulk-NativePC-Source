@@ -27,7 +27,8 @@ std::vector<SurfaceMaterials> AllSurfaceMaterialCandidates(
    if(!hash)return;
    auto hit=index.FindHash("Textures",hash);
    if(!hit || !hit->size || hit->reserved)return;
-   rec.indexed_texture_references.push_back(TextureReferenceCandidate{hash,slot,*hit});
+   rec.indexed_texture_references.push_back(TextureReferenceCandidate{
+       hash,slot,{hit->hash,hit->offset,hit->size,hit->reserved}});
   };
   for(auto slot:binary::TextureSlots(model.platform))visit(slot);
   result.push_back(std::move(rec));

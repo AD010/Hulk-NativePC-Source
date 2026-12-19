@@ -271,6 +271,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("BufferCrc32(payload)", package)
         self.assertNotIn("ReadResource(", package)
         self.assertNotIn("Index::Load", package)
+        for path in ("eor_native_model_types.h", "eor_original_model_upload.h",
+                     "eor_native_world_stream.h", "eor_native_pc_package.h"):
+            self.assertNotIn("eor_archive.h", (ROOT / "native_port/src" / path).read_text(encoding="utf-8"))
         self.assertIn("native_pc_package_payload", uploader)
         self.assertIn("DecodeOriginalXboxArchiveAttribute", converter)
         self.assertIn("original_vertex_stream.clear()", converter)
