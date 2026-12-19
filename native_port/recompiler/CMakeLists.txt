@@ -306,6 +306,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT rtl_compare_memory_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "Pinned USA RtlCompareMemory SDK integration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_kernel_imports.py"
+    RESULT_VARIABLE usa_kernel_imports_fixture_test_status)
+if(NOT usa_kernel_imports_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "USA kernel import patch fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_usa_kernel_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_kernel_imports_patch_status)
+if(NOT usa_kernel_imports_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA kernel imports patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_kernel_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_kernel_imports_sdk_test_status)
+if(NOT usa_kernel_imports_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA kernel import SDK integration regression failed")
+endif()
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_native_save_slot.py" "${SDK}"

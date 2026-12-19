@@ -166,6 +166,7 @@ try {
     Invoke-Checked 'python' @('ci/test_hulk_xex_context_bridge.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_static_dispatch.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_rtl_compare_memory.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_usa_kernel_imports.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
 
