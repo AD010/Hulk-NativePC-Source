@@ -192,6 +192,13 @@ PUBLIC_LOCATION = re.compile(
     r"(?::(\d{1,6})(?::\d{1,6})?|\((\d{1,6})(?:,\d{1,6})?\))"
 )
 
+# CMake can fail inside the pinned XEXRecomp submodule or a CMake module.
+# Publish only its basename and line, never the external absolute source path.
+CMAKE_ERROR_LOCATION = re.compile(
+    r"(?i)\\bCMake Error at \\s*(?:[^:\\r\\n]*[\\\\/])?"
+    r"([\\w.-]+\\.(?:cmake|txt)):(\\d{1,6})(?:\\s+\\([^)]*\\))?:"
+)
+
 PUBLIC_TRACEBACK_FRAME = re.compile(
     r"""(?i)\bFile\s+["'](?:[^"']*[\\/])?(?:native_port[\\/](?:src|recompiler[\\/](?:src|tools|tests))|ci)[\\/](?:[\w.-]+[\\/])*([\w.-]+\.(?:cpp|c|h|hpp|py))["'],\s*line\s+(\d+)\b"""
 )
@@ -212,6 +219,11 @@ def public_error_locations(log: str, cap: int = 16) -> list[str]:
             name, clang_line, msvc_line = match.groups()
             line_number = clang_line or msvc_line
         else:
+            cmake_match = CMAKE_ERROR_LOCATION.search(line)
+            if cmake_match:
+                name, line_number = cmake_match.groups()
+                locations[f"{name}:{line_number}"] += 1
+                continue
             # Python AssertionError/ValueError lines do not repeat their
             # source path. Associate the failure with the innermost frame
             # in the active traceback, but publish only a whitelisted

@@ -177,6 +177,17 @@ class RedactionTests(unittest.TestCase):
         self.assertIn("CMakeLists.txt:463", out)
         self.assertNotIn("Private source path", out)
 
+    def test_cmake_dependency_error_reports_basename_only(self):
+        raw = (
+            r"CMake Error at D:\\a\\_work\\repo\\native_port\\recompiler\\sdk\\cmake\\XexRecomp.cmake:91 (message):"
+            + "\nPrivate dependency path and error body must remain hidden\n"
+        )
+        out = "\\n".join(public_error_locations(raw))
+        self.assertIn("XexRecomp.cmake:91", out)
+        self.assertNotIn("D:\\\\a", out)
+        self.assertNotIn("_work", out)
+        self.assertNotIn("Private dependency", out)
+
     def test_nativepc_cmake_stage_failure_is_reported_safely(self):
         raw = (
             r"RUN: cmake --build D:\\private\\out --target hulk_cloud_vulkan_pixel_test --parallel 4" + "\n"
