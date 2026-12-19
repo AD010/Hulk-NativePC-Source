@@ -253,6 +253,10 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("NativePcmXAudio2Output", pcm_header)
         for forbidden in ("eor_fmod_project.h", "eor_fsb3", "eor_archive.h", "rex/"):
             self.assertNotIn(forbidden, pcm_header + pcm_source)
+        test_source = (ROOT / "ci/eor_native_audio_pcm_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("eor_native_pcm_audio_xaudio2.h", test_source)
+        self.assertNotIn("eor_native_audio_xaudio2.h", test_source)
+        self.assertNotIn("eor_native_audio_route.h", test_source)
 
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
