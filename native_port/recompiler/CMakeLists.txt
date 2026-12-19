@@ -469,6 +469,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT usa_import_surface_fixture_status EQUAL 0)
     message(FATAL_ERROR "USA generated import-surface fixture regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_ffmpeg_pin.py"
+    RESULT_VARIABLE ffmpeg_pin_fixture_status)
+if(NOT ffmpeg_pin_fixture_status EQUAL 0)
+    message(FATAL_ERROR "FFmpeg immutable-asset fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_ffmpeg_pin.py" "${SDK}"
+    RESULT_VARIABLE ffmpeg_pin_patch_status)
+if(NOT ffmpeg_pin_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned FFmpeg SDK dependency patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_ffmpeg_pin.py" "${SDK}"
+    RESULT_VARIABLE ffmpeg_pin_sdk_status)
+if(NOT ffmpeg_pin_sdk_status EQUAL 0)
+    message(FATAL_ERROR "Pinned FFmpeg SDK integration regression failed")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 # NativePC translates Xenos shader code on the CPU and renders through its
 # independent Vulkan host. Never compile/link the legacy DXC/D3D compiler
