@@ -578,6 +578,22 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     target_include_directories(hulk_original_target_graph_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     hulk_enable_native_host_exceptions(hulk_original_target_graph_test)
+    if(BUILD_TESTING)
+        enable_testing()
+        foreach(_native_test IN ITEMS
+            eor_native_havok_heap_test
+            eor_native_havok_packfile_image_test)
+            add_executable(${_native_test} EXCLUDE_FROM_ALL
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
+            target_link_libraries(${_native_test} PRIVATE hulk_native_core)
+            if(MSVC)
+                target_compile_options(${_native_test} PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(${_native_test} PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME ${_native_test} COMMAND ${_native_test})
+        endforeach()
+    endif()
     # This target is a source regression suite. Keep all assertions enabled
     # in Release so its checks are executable rather than compiled away.
     if(MSVC)

@@ -40,3 +40,12 @@ Locally checked in this work session with GCC and Clang using C++23, warnings-as
 - Binding this native heap to a fully native Havok/world implementation and removing all guest PPC/XDK dependencies from the final game runtime.
 
 This is a verified memory foundation only, not a claim that Havok, complete game logic or the final native Windows game has been completed.
+
+
+## Native-owned serialized packfile snapshots
+
+`NativeHavokStore` and `NativeHavokPackfileImage` extend the host-memory foundation without pretending to instantiate `hkpRigidBody` or other Havok classes. The store validates the original PC/Xbox360 envelope, all local/global/virtual fixups and the root virtual-class witness using the existing source parser, then copies the unchanged serialized bytes into `NativeHeap`.
+
+The host catalog stores typed objects as `(section, offset, class name)` identities and retains the original fixup graph. Accessors return bounds-checked section-data and object-tail spans. They do not apply relocations into host pointer fields, widen guest pointers, or create C++ vtables. An image shares heap ownership with its store, is move-only, and returns its allocation when destroyed; the arena may then collect empty segments.
+
+The direct Windows build registers and explicitly builds/runs `eor_native_havok_heap_test` and `eor_native_havok_packfile_image_test`. These are resource ownership tests only. The next required stage is class-specific native object construction and destruction against exact verified member layouts, followed by native shape/body ownership and then a real collision/solver world. The current graph image is not a solver-compatible Havok object graph.

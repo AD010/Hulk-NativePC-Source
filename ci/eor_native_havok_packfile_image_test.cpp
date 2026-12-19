@@ -78,6 +78,10 @@ void TestOwnedImage(bool xbox){
         for(std::size_t i=0;i<source.size();++i)assert(owned[i]==source[i]);
         assert(image.SectionData(1).size()==16u);
         assert(image.ObjectData({1,8}).size()==8u);
+        bool unknown_rejected=false;
+        try { (void)image.ObjectData({1,4}); }
+        catch (const std::invalid_argument&) { unknown_rejected=true; }
+        assert(unknown_rejected);
         assert(store.GetStatistics().live_allocations==1u);
         auto moved=std::move(image);
         assert(image.SerializedBytes().empty());

@@ -52,7 +52,7 @@ const NativeHavokObjectIdentity* NativeHavokPackfileImage::FindObject(
 }
 std::span<const std::byte> NativeHavokPackfileImage::SectionData(
     std::uint32_t section) const {
-    if(!storage_||section>=header_.section_table.size())
+    if(!storage_||section>=header_.sections||section>=header_.section_table.size())
         throw std::out_of_range("Native Havok section index");
     const Section& descriptor=header_.section_table[section];
     if(header_.header_offset>size_||
@@ -64,6 +64,8 @@ std::span<const std::byte> NativeHavokPackfileImage::SectionData(
 }
 std::span<const std::byte> NativeHavokPackfileImage::ObjectData(
     ObjectRef reference) const {
+    if(!FindObject(reference))
+        throw std::invalid_argument("Unknown native Havok object identity");
     const auto section=SectionData(reference.section);
     if(reference.offset>=section.size())
         throw std::out_of_range("Native Havok object offset");
@@ -76,7 +78,7 @@ NativeHavokPackfileImage NativeHavokStore::Load(
     // Complete the existing source validation before allocating or publishing.
     const Packfile header=Inspect(bytes,index_hash,platform);
     auto fixups=DecodeFixups(bytes,index_hash,platform);
-    const TypedGraph graph=DecodeTypeReferences(bytes,header,fixups,
+    TypedGraph graph=DecodeTypeReferences(bytes,header,fixups,
         platform==Platform::PC,
         [](const Fixup& fixup){return fixup.kind==FixupKind::VirtualClass;});
     if(!graph.root_virtual_witness||graph.objects.empty()||
@@ -90,7 +92,7 @@ NativeHavokPackfileImage NativeHavokStore::Load(
     if(!storage)throw std::bad_alloc();
     std::memcpy(storage,bytes.data(),bytes.size());
     return NativeHavokPackfileImage(heap_,storage,bytes.size(),header,
-        std::move(fixups),std::move(objects),graph.root,graph.root_name);
+        std::move(fixups),std::move(objects),graph.root,std::move(graph.root_name));
 }
 std::size_t NativeHavokStore::Collect() noexcept {
     return heap_?heap_->Collect():0;
