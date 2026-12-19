@@ -100,3 +100,37 @@ Do not rerun historical frontier or projection audits as current progress.
 See the new mandatory reuse-first rule in CLAUDE.md. Use the existing
 private reports and identify the exact missing latest bytes before any
 targeted recovery. Keep Release workflow untouched.
+
+## 2026-12-20 — first source-gated rigid Xbox geometry draw path
+
+Public main now contains an opt-in rigid-geometry replacement in the **original Windows x86 PC runtime**, separate from native_port/recompiler and all XEXRecomp work.
+
+Initial source milestone commit: 7e34f9ce106b965eac0470c8b3a3c1658e92f751; subsequent commits harden owner locking, D3D9 COM teardown, and bound the cache.
+
+New source:
+- pc2008_mod/src/Sm3RigidGeometryGate.h
+- pc2008_mod/tests/test_sm3_rigid_geometry_gate.cpp
+- pc2008_mod/docs/RIGID_GEOMETRY_RUNTIME_REPLACEMENT.md
+
+Modified:
+- Sm3OriginalModelOwnerHook.h
+- Sm3OriginalDrawHook.h
+- HulkPC.cpp
+- pc2008_mod/CMakeLists.txt
+
+Activation is deliberately **off by default**. The only opt-in is [Graphics] ExperimentalRigidGeometryReplacement=1 in the user's HulkPC.ini. Do not enable it in a distributed configuration until a clean Windows x86 ASI build and live gameplay validation have passed.
+
+The new path is only for indexed D3DPT_TRIANGLELIST calls with base/min/start all zero. It requires a unique live PC mesh owner, revalidation of the actual PC model, agreement between the original PC surface crosswalk and full PC-to-Xbox mesh crosswalk, matching topology/model/ordinals/keys/classes, live PC factory witness, live PC material + route snapshots, and matching authored Xbox material. GeometryArchive::UploadRigid performs its own source checks and rejects non-zero skinning palettes. The D3D9 vertex declaration is derived from the actual current original PC vertex shader; shader digest is part of the cache identity.
+
+Only rigid vertex/index geometry and its declaration are replaced. Original PC vertex/pixel shaders, effects, material constants, textures, menu, input, save paths and game loop are retained. Unknown/ambiguous/skinned/unsupported resources fall back to the original PC Draw. A full D3DSBT_ALL state block wraps the replacement; failed state restoration disables the path and aborts the current Draw rather than using an unknown D3D9 state.
+
+The D3D9 cache is bounded to eight entries. It is detached before child COM Release, cleared in a second pass to tolerate re-entrant Release hooks, and cleared before device Release and Reset.
+
+The pure evidence-gate regression was compiled and run under GCC 14.2 and Clang 17 with -std=c++20 -O2 -Wall -Wextra -Werror. **No Windows/MSVC x86 ASI build, no runtime vtable validation, no live scene, visual acceptance or mission regression has been performed.** Do not mark the bridge or remaster complete. Keep the option off.
+
+Next exact work:
+1. Obtain a clean Windows x86/MSVC build of the ASI using the existing workflow/toolchain; repair only diagnostics from that build.
+2. Run the original PC game with the option off first and confirm no regression in startup, title, loading, gameplay, save and device reset.
+3. Enable the option on a private test generation and capture whether any original PC Draw reaches the replacement. Confirm the exact model/mesh/effect and state restoration from the log and a visual frame. Keep unsupported Draws on the original path.
+4. Expand coverage only after exact per-owner/per-shader matches: next is independently proven skinned/bone-matrix producer, not a guessed palette mapping.
+5. Keep the private geometry banks and source assets private. No new workflow, branch, release or game ZIP without owner approval.
