@@ -49,3 +49,8 @@ This is a verified memory foundation only, not a claim that Havok, complete game
 The host catalog stores typed objects as `(section, offset, class name)` identities and retains the original fixup graph. Accessors return bounds-checked section-data and object-tail spans. They do not apply relocations into host pointer fields, widen guest pointers, or create C++ vtables. An image shares heap ownership with its store, is move-only, and returns its allocation when destroyed; the arena may then collect empty segments.
 
 The direct Windows build registers and explicitly builds/runs `eor_native_havok_heap_test` and `eor_native_havok_packfile_image_test`. These are resource ownership tests only. The next required stage is class-specific native object construction and destruction against exact verified member layouts, followed by native shape/body ownership and then a real collision/solver world. The current graph image is not a solver-compatible Havok object graph.
+
+
+## Verified serialized class extents
+
+A source-derived catalog records 18 USA Havok 5.1 class signatures and serialized guest extents, including `hkpBoxShape`, `hkpRigidBody`, `hkpMoppCode`, `hkpMoppBvTreeShape` and storage mesh classes. Matching requires both exact class name and endian-correct signature prefix with tag 9 before the name. These are serialized 32-bit guest object extents only, not host `sizeof`, C++ layouts, constructors or solver-ready state. Known objects receive bounded serialized views; unknown signatures remain catalogued but their object view is not exposed.

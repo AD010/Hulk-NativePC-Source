@@ -1,6 +1,7 @@
 #pragma once
 #include "eor_havok_native_heap.h"
 #include "eor_havok_packfile.h"
+#include "eor_havok_native_class_catalog.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -12,6 +13,9 @@ namespace hulk::eor::havok {
 struct NativeHavokObjectIdentity {
     ObjectRef serialized{};
     std::string type_name;
+    std::uint32_t class_signature=0;
+    std::uint32_t serialized_size=0;
+    bool extent_verified=false;
 };
 // Owns an immutable original Havok 5.1 image in the native x64 heap.
 // Object/fixup identities remain section-relative values. This is not a C++
@@ -28,6 +32,8 @@ public:
     [[nodiscard]] const Packfile& Header() const noexcept { return header_; }
     [[nodiscard]] ObjectRef Root() const noexcept { return root_; }
     [[nodiscard]] std::string_view RootType() const noexcept { return root_type_; }
+    [[nodiscard]] std::uint32_t RootSerializedSize() const noexcept;
+    [[nodiscard]] bool RootExtentVerified() const noexcept;
     [[nodiscard]] std::span<const std::byte> SerializedBytes() const noexcept;
     [[nodiscard]] std::span<const Fixup> Fixups() const noexcept { return fixups_; }
     [[nodiscard]] std::span<const NativeHavokObjectIdentity> Objects() const noexcept { return objects_; }
