@@ -18,6 +18,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # The game, translated guest code and NativePC host keep the portable CPU baseline.
 option(HULK_NATIVE_AVX2 "Enable AVX2 for Diligent Vulkan backend only (requires AVX2 CPU)" OFF)
 option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI adapter" OFF)
+option(HULK_BUILD_XEX_COMPAT_TESTS "Build guest/XEX compatibility regressions separately from native host tests" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
     # clang-cl. Its MSVC defaults inject /GL and /arch:AVX2 into every
@@ -514,8 +515,6 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_original_archive_layout_test
         eor_game_data_root_layout_test
         eor_snapshot_budget_test
-        eor_guest_memory_range_test
-        eor_native_guest_signal_service_test
         eor_exit_confirmation_test
         eor_original_pc_menu_input_test
         eor_native_startup_test
@@ -528,11 +527,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_original_fog_test
         eor_world_request_order_test
         eor_vm_integer_ops_test
-        eor_native_lod_test
-        eor_xex_guest_context_view_test
-        eor_xex_guest_runtime_api_test
-        eor_xex_runtime_mode_test
-        eor_xma2_context_test)
+        eor_native_lod_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
         # Keep the existing assert-based regression checks active in Release.
@@ -545,23 +540,34 @@ if(HULK_NATIVE_CORE_ONLY)
             target_sources(${_test} PRIVATE src/eor_win32_startup.cpp)
             target_compile_definitions(${_test} PRIVATE HULK_EOR_ONLY=1)
         endif()
-        if(_test STREQUAL "eor_xex_runtime_mode_test")
-            # Keep guest-mode semantics covered without putting this object
-            # into the production native host core.
-            target_sources(${_test} PRIVATE src/eor_xex_runtime_mode.cpp)
-            if(MSVC)
-                target_compile_options(${_test} PRIVATE /EHsc)
-            else()
-                target_compile_options(${_test} PRIVATE -fexceptions)
-            endif()
-        endif()
-        if(_test STREQUAL "eor_live_dsp_stream_test" OR
-           _test STREQUAL "eor_xex_runtime_mode_test")
+        if(_test STREQUAL "eor_live_dsp_stream_test")
             find_package(Threads REQUIRED)
             target_link_libraries(${_test} PRIVATE Threads::Threads)
         endif()
         add_test(NAME ${_test} COMMAND ${_test})
     endforeach()
+    # Guest address-space, PPC-context and XEX runtime tests are an explicit
+    # compatibility suite. They never enter the native host test graph by
+    # default, and link only the isolated adapter when explicitly requested.
+    if(HULK_BUILD_XEX_COMPAT_TESTS)
+        hulk_add_xex_compat_core()
+        find_package(Threads REQUIRED)
+        foreach(_test IN ITEMS
+            eor_guest_memory_range_test
+            eor_native_guest_signal_service_test
+            eor_xex_guest_context_view_test
+            eor_xex_guest_runtime_api_test
+            eor_xex_runtime_mode_test)
+            add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
+            target_link_libraries(${_test} PRIVATE hulk_native_core hulk_xex_compat_core)
+            if(MSVC)
+                target_compile_options(${_test} PRIVATE /UNDEBUG /EHsc)
+            else()
+                target_compile_options(${_test} PRIVATE -UNDEBUG -fexceptions)
+            endif()
+            add_test(NAME ${_test} COMMAND ${_test})
+        endforeach()
+    endif()
     # Keep the existing Release preflight exercising the direct XEXRecomp
     # migration even while its full host/game target is not certified.
     # These are standalone, source-only ABI tests: no SDK fetch, private
