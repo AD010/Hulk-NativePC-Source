@@ -43,9 +43,14 @@ class XmaPaddingTests(unittest.TestCase):
 
     def test_does_not_retain_packet_padding_after_terminal_frame(self):
         out = patch_source(FIXTURE)
-        loop = out[out.index("while (more && at < kPacketBits)"):out.index("\n}", out.index("while (more && at < kPacketBits)"))]
+        loop_start = out.index("while (more && at < kPacketBits)")
+        keep_guard = out.index("\n    if (more) Keep(s, data, at, kPacketBits - at);", loop_start)
+        loop_end = out.rfind("\n    }", loop_start, keep_guard)
+        self.assertGreater(loop_end, loop_start, "could not isolate the while-loop closing brace")
+        loop = out[loop_start:loop_end]
         self.assertIn("more = Bit(data, at + length - 1);", loop)
         self.assertNotIn("Keep(s, data, at, kPacketBits - at);", loop)
+        self.assertIn("if (more) Keep(s, data, at, kPacketBits - at);", out[keep_guard:])
 
     def test_idempotent_and_rejects_partial_patch(self):
         out = patch_source(FIXTURE.replace("\n", "\r\n"))
