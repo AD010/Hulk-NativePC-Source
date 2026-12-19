@@ -27,7 +27,7 @@ std::string Csv(std::string_view value){
  std::string out="\"";
  for(char ch:value){
   if(ch=='"')out+="\"\"";
-  else if(ch=='\\r'||ch=='\\n')out+=' ';
+  else if(ch=='\r'||ch=='\n')out+=' ';
   else out+=ch;
  }
  return out+'\"';

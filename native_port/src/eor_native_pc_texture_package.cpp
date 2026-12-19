@@ -65,6 +65,7 @@ NativePcDdsImage DecodeNativePcDds(uint32_t hash,std::vector<std::byte> bytes) {
  const uint32_t format=U32(b,128),dimension=U32(b,132),
   misc=U32(b,136),array_size=U32(b,140),misc2=U32(b,144);
  const auto layout=GetFormat(format);
+ const bool cube=(misc&4u)!=0;
  for(size_t reserved=32;reserved<76;reserved+=4)
   if(U32(b,reserved))throw std::invalid_argument("Nonzero DDS reserved header word");
  if(U32(b,88)||U32(b,92)||U32(b,96)||U32(b,100)||U32(b,104)||
@@ -80,7 +81,6 @@ NativePcDdsImage DecodeNativePcDds(uint32_t hash,std::vector<std::byte> bytes) {
     (((flags&0x80000u)!=0u)!=(layout.block==4u)) ||
     (((flags&0x8u)!=0u)!=(layout.block==1u)))
   throw std::invalid_argument("Native PC DDS dimensions/caps/resource type invalid");
- const bool cube=(misc&4u)!=0;
  if((cube && (width!=height || caps2!=0xfe00u)) || (!cube && caps2!=0u))
   throw std::invalid_argument("Native PC DDS cube declaration is incomplete");
  const uint32_t faces=cube?6u:1u;
