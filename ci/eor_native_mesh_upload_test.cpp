@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_native_mesh_upload.h"
 #include "../native_port/src/eor_host_vertex_layout.h"
+#include "../native_port/src/eor_runtime_vertex_float.h"
 #include <array>
 #include <bit>
 #include <cassert>
@@ -49,6 +50,12 @@ NativeIndexedMesh Mesh(size_t n) {
  m.triangle_list_indices={0,1,2};
  m.original_vertex_stream.assign(72,std::byte(0x7f));
  return m;
+}
+void U32(std::vector<std::byte>& out,uint32_t value) {
+  out.push_back(std::byte(value>>24u));
+  out.push_back(std::byte(value>>16u));
+  out.push_back(std::byte(value>>8u));
+  out.push_back(std::byte(value));
 }
 template<typename F> void MustThrow(F f){bool caught=false;try{f();}catch(const std::exception&){caught=true;}assert(caught);}
 }
