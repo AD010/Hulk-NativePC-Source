@@ -12,6 +12,10 @@ bool SameResource(const Resource& a, const Resource& b) {
   return a.hash==b.hash && a.offset==b.offset &&
          a.size==b.size && a.reserved==b.reserved;
 }
+bool SameResource(const Resource& a,const model::NativeIndexedResource& b) {
+  return a.hash==b.hash && a.offset==b.offset &&
+         a.size==b.size && a.reserved==b.reserved;
+}
 }
 OriginalXboxTextureAssets OriginalXboxTextureAssets::Open(
     const std::filesystem::path& index_path,
