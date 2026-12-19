@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_native_audio_xaudio2.h"
 #include "../native_port/src/eor_native_audio_route.h"
+#include "../native_port/src/eor_native_pcm_audio_xaudio2.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -34,6 +35,15 @@ int main() {
   constexpr std::array<int16_t,4> stereo{0,1000,-1000,0};
   constexpr std::array<int16_t,3> odd{0,1000,-1000};
   static_assert(ValidPcm16(stereo,48000,2));
+  static_assert(ValidNativePcm16(stereo,48000,2));
+  static_assert(ValidNativePcm16(stereo,44100,1));
+  static_assert(!ValidNativePcm16(stereo,0,2));
+  static_assert(!ValidNativePcm16(stereo,48000,3));
+  static_assert(!ValidNativePcm16(odd,48000,2));
+  static_assert(!ValidNativePcm16(std::span<const int16_t>{},48000,1));
+  static_assert(ValidNativePcmGain(1.0f,1.0f));
+  static_assert(!ValidNativePcmGain(-0.1f,1.0f));
+  static_assert(!ValidNativePcmGain(1.1f,1.0f));
   static_assert(ValidPcm16(stereo,44100,1));
   static_assert(!ValidPcm16(stereo,0,2));
   static_assert(!ValidPcm16(stereo,100000,2));
@@ -45,12 +55,14 @@ int main() {
   // clip, while a single decoded allocation remains explicitly bounded.
   std::vector<int16_t> long_sample(2u<<20);
   assert(ValidPcm16(long_sample,48000,2));
+  assert(ValidNativePcm16(long_sample,48000,2));
 #ifdef _WIN32
   // Link the actual Windows-only mixer implementation and its SDK imports.
   // Hosted CI may have no default audio endpoint; Ready() is not required.
-  NativeXAudio2Mixer mixer;
-  assert(mixer.ActiveVoices()==0u);
-  mixer.StopAll();
+  NativePcmXAudio2Output output;
+  assert(!output.Ready());
+  assert(output.ActiveVoices()==0u);
+  output.StopAll();
 #endif
   std::cout << "Native PCM16 audio buffer contract PASS\n";
 }

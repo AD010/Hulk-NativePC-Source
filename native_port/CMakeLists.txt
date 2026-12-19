@@ -272,10 +272,11 @@ if(HULK_BUILD_XEX_COMPAT_CORE)
 endif()
 
 if(WIN32)
-    # An actual Windows x64 audio device backend, isolated from guest PPC.
-    # Its PCM input must come from a verified decoded original sound bank.
+    # Native PC output accepts decoded PCM only; archive-backed FEV/FSB3/XMA
+    # remains isolated in hulk_xbox_audio_compat.
     target_compile_definitions(hulk_native_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(hulk_native_core PUBLIC shell32 ole32 comdlg32 bcrypt)
+    target_sources(hulk_native_core PRIVATE src/eor_native_pcm_audio_xaudio2.cpp)
+    target_link_libraries(hulk_native_core PUBLIC shell32 ole32 comdlg32 bcrypt xaudio2)
 endif()
 
 # Keep the single already-existing physical Vulkan host in one native

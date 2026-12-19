@@ -245,6 +245,14 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("target_compile_options(${target} PRIVATE /EHsc)", cmake)
         self.assertIn("target_compile_options(${target} PRIVATE -fexceptions)", cmake)
         self.assertNotIn("hulk_enable_native_host_exceptions(incredible_hulk)", cmake)
+        self.assertIn("src/eor_native_pcm_audio_xaudio2.cpp", cmake)
+        self.assertIn("target_link_libraries(hulk_native_core PUBLIC shell32 ole32 comdlg32 bcrypt xaudio2)", cmake)
+        pcm_header = (ROOT / "native_port/src/eor_native_pcm_audio_xaudio2.h").read_text(encoding="utf-8")
+        pcm_source = (ROOT / "native_port/src/eor_native_pcm_audio_xaudio2.cpp").read_text(encoding="utf-8")
+        self.assertIn("ValidNativePcm16", pcm_header)
+        self.assertIn("NativePcmXAudio2Output", pcm_header)
+        for forbidden in ("eor_fmod_project.h", "eor_fsb3", "eor_archive.h", "rex/"):
+            self.assertNotIn(forbidden, pcm_header + pcm_source)
 
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
@@ -319,6 +327,23 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertLess(direct.index("set(" + option + " ON CACHE BOOL"), subdir)
         self.assertIn('target_include_directories(hulk_xbox_audio_compat PRIVATE "${ffmpeg_SOURCE_DIR}/include")', direct)
         self.assertNotIn('target_include_directories(hulk_native_core PRIVATE "${ffmpeg_SOURCE_DIR}/include")', direct)
+
+    def test_native_pcm_output_is_independent_of_console_audio_resources(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        for source in ("src/eor_fmod_project.cpp", "src/eor_fmod_catalog.cpp",
+                       "src/eor_native_audio_xaudio2.cpp", "src/eor_fsb3_xma.cpp",
+                       "src/eor_fsb3_xma_stub.cpp"):
+            self.assertNotIn(source, core)
+        windows_audio = cmake.split("# Native PC output accepts decoded PCM only", 1)[1].split("endif()", 1)[0]
+        self.assertIn("src/eor_native_pcm_audio_xaudio2.cpp", windows_audio)
+        self.assertIn("xaudio2", windows_audio)
+        source = (ROOT / "native_port/src/eor_native_pcm_audio_xaudio2.cpp").read_text(encoding="utf-8")
+        for forbidden in ("eor_fmod_project.h", "eor_fsb3", "eor_archive.h", "xex_guest", "rex/"):
+            self.assertNotIn(forbidden, source)
+        test = (ROOT / "ci/eor_native_audio_pcm_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("ValidNativePcm16", test)
+        self.assertIn("NativePcmXAudio2Output", test)
 
     def test_private_nativepc_release_forces_portable_no_avx_baseline(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
