@@ -215,7 +215,12 @@ try {
     if ($targetGraphCandidates.Count -ne 1) {
         throw ("Expected one original target graph regression executable, found " + $targetGraphCandidates.Count)
     }
-    Invoke-Checked $targetGraphCandidates[0].FullName @()
+    try {
+        Invoke-Checked $targetGraphCandidates[0].FullName @()
+    } catch {
+        Write-Host '[HULK/EOR-TARGET-CONTENT] regression_executable_failed; see private build log for bounded diagnostic.'
+        throw
+    }
     Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
 
     # ABI tests precede every scanner/codegen action and keep assertions active

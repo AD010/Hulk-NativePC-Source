@@ -122,7 +122,11 @@ def stage_report(log: str, cap: int = 8) -> list[str]:
                 command)
             allowed_targets = {
                 "hulk_cloud_vulkan_pixel_test",
+                "hulk_original_target_graph_test",
                 "hulk_xex_abi_tests",
+                "hulk_xex_scan",
+                "xex_recomp",
+                "recompile_incredible_hulk",
                 "incredible_hulk",
             }
             if target and target.group(1) in allowed_targets:
@@ -522,11 +526,17 @@ def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
         findings.append("nativepc_executable_missing")
     if re.search(r"(?i)Direct XEXRecomp configure did not emit compile_commands\.json", log):
         findings.append("compile_commands_missing")
+    if re.search(r"(?i)Expected one original target graph regression executable", log):
+        findings.append("target_graph_test_executable_count_mismatch")
+    if re.search(r"(?i)hulk_original_target_graph_test.*(?:assertion|failed|exception|abnormal)", log):
+        findings.append("target_graph_regression_failed")
     if re.search(r"(?im)^ninja: build stopped: subcommand failed", log):
         findings.append("ninja_subcommand_failed")
     # These are fixed source-controlled build target names, not arbitrary
     # filenames or compiler arguments from the private log.
-    for target in ("hulk_cloud_vulkan_pixel_test", "hulk_xex_abi_tests", "incredible_hulk"):
+    for target in ("hulk_cloud_vulkan_pixel_test", "hulk_original_target_graph_test",
+                   "hulk_xex_abi_tests", "hulk_xex_scan", "xex_recomp",
+                   "recompile_incredible_hulk", "incredible_hulk"):
         if re.search(r"(?i)--target\s+" + re.escape(target) + r"(?:\s|$)", log):
             findings.append("attempted_target=" + target)
     return ["safe_build_detail=" + item for item in list(dict.fromkeys(findings))[:cap]]
