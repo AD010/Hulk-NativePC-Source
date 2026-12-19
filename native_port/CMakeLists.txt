@@ -371,7 +371,10 @@ function(hulk_add_eor_native_gpu_target)
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
+        src/eor_diligent_texture.cpp
         src/eor_diligent_native_transfer.cpp
+        src/eor_diligent_pc_dds_upload.cpp
+        src/eor_diligent_pc_texture_residency.cpp
         src/eor_diligent_xenos_textures.cpp
         src/eor_diligent_material_textures.cpp
         src/eor_diligent_spirv_shaders.cpp

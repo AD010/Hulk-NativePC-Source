@@ -2,7 +2,7 @@
 // DiligentCore Vulkan-compatible shader-resource binding for verified EoR
 // textured draws. The host renderer owns PSO creation, SRB lifetimes, and
 // Submit/CommitShaderResources/DrawIndexed ordering.
-#include "eor_diligent_xenos_textures.h"
+#include "eor_diligent_texture.h"
 #include "eor_verified_sampler_bindings.h"
 #include <array>
 #include <span>

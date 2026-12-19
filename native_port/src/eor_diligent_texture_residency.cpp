@@ -67,7 +67,7 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
      !image.original_mip_levels || image.view_kind!=view)
     throw std::runtime_error("Original EoR texture upload produced incompatible host SRV");
   auto holder=std::make_shared<const UploadedEorTexture>(std::move(image));
-  state_->textures.Remember(key,holder,holder->archive_upload_payload_bytes);
+  state_->textures.Remember(key,holder,holder->upload_payload_bytes);
   return holder;
 }
 // Runtime images are immutable for this Draw and pinned by its SRB.

@@ -292,8 +292,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("ReadResource(", package)
         self.assertNotIn("Index::Load", package)
         for path in ("eor_native_model_types.h", "eor_original_model_upload.h",
-                     "eor_native_world_stream.h", "eor_native_pc_package.h"):
+                     "eor_native_world_stream.h", "eor_native_pc_package.h",
+                     "eor_diligent_texture.h", "eor_diligent_pc_dds_upload.h",
+                     "eor_diligent_pc_texture_residency.h"):
             self.assertNotIn("eor_archive.h", (ROOT / "native_port/src" / path).read_text(encoding="utf-8"))
+        self.assertNotIn("eor_original_texture_assets.h",
+                         (ROOT / "native_port/src/eor_diligent_pc_texture_residency.h").read_text(encoding="utf-8"))
         self.assertIn("native_pc_package_payload", uploader)
         self.assertIn("DecodeOriginalXboxArchiveAttribute", converter)
         self.assertIn("original_vertex_stream.clear()", converter)
