@@ -52,7 +52,7 @@ PATCH_MARKERS = (SEED_INSERT, GAP_INSERT)
 
 def git_blob_sha1(source: str) -> str:
     data = source.encode("utf-8")
-    header = f"blob {len(data)}\\0".encode("ascii")
+    header = f"blob {len(data)}\0".encode("ascii")
     return hashlib.sha1(header + data).hexdigest()
 
 
@@ -64,7 +64,7 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 
 def patch_source(source: str, verify_pin: bool = True) -> str:
-    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
     marker_counts = [source.count(marker) for marker in PATCH_MARKERS]
     if any(marker_counts):
         if all(count == 1 for count in marker_counts):
@@ -86,7 +86,7 @@ def patch_sdk(root: Path) -> None:
     if patch_source(updated) != updated:
         raise ValueError("USA .xidata thunk patch is not idempotent")
     if updated != original:
-        path.write_text(updated, encoding="utf-8", newline="\\n")
+        path.write_text(updated, encoding="utf-8", newline="\n")
 
 
 def main() -> None:
