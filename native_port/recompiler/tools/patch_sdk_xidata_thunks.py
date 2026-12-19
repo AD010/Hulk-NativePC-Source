@@ -5,7 +5,9 @@ import hashlib
 import sys
 
 SOURCE = Path("tools/recomp/analysis.cpp")
-PIN = "e93c4af59b2739f1b99c42991dcff17e4333df5d"
+# patch_sdk_import_thunks.py runs first in CMake and changes AddImports in this file.
+# This is the exact git blob after that verified patch, before the .xidata edits.
+PIN = "9a28b7b45d7ace8765a63c1f1bba3df29d1a3355"
 
 SEED_ANCHOR = """void Analysis::SeedPointers() {
     std::vector<uint32_t> targets;

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from patch_sdk_xidata_thunks import (
-    GAP_INSERT, SEED_INSERT, git_blob_sha1, patch_sdk, patch_source,
+    GAP_INSERT, PIN, SEED_INSERT, git_blob_sha1, patch_sdk, patch_source,
 )
 
 FIXTURE = """void Analysis::SeedPointers() {
@@ -80,6 +80,12 @@ class XidataThunkPatchTests(unittest.TestCase):
             self.skipTest("SDK root not supplied")
         root = Path(sdk_args[0])
         path = root / "tools/recomp/analysis.cpp"
+        before = path.read_text(encoding="utf-8")
+        if SEED_INSERT not in before:
+            self.assertIn("img.Contains(im.record, kThunkSize)", before,
+                          "XEX external import-thunk patch must run before .xidata patch")
+            self.assertEqual(git_blob_sha1(before), PIN,
+                             "Pinned XEXRecomp source differs from the reviewed post-import-patch blob")
         patch_sdk(root)
         once = path.read_text(encoding="utf-8")
         patch_sdk(root)
