@@ -183,6 +183,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}" -m py_compile
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_saves.py"
+    RESULT_VARIABLE save_patcher_syntax_status)
+if(NOT save_patcher_syntax_status EQUAL 0)
+    message(FATAL_ERROR "Hulk USA save patcher Python syntax check failed")
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_content_resolve.py" "${SDK}"
     RESULT_VARIABLE content_resolve_test_status)
