@@ -1,4 +1,5 @@
 #include "eor_original_texture_streams.h"
+#include "eor_resource_hash.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -26,66 +27,6 @@ bool HasOriginalPackedBCResident(std::span<const std::byte> lfxt) noexcept {
   return (format==18u || format==19u || format==20u) &&
       ReadBig32(footer,44)!=0u;
 }
-std::optional<OriginalStreamLink> FindVerifiedOriginalTexStream(
-    std::span<const std::byte> raw, uint32_t texture_hash, const Index& index) {
-  if(index.byte_order()!=ByteOrder::Big ||
-     !index.groups().contains("Textures") ||
-     !index.groups().contains("TexStreams"))
-    throw std::invalid_argument("Missing matching Xbox EoR Textures/TexStreams index");
-  if(!index.FindHash("Textures",texture_hash))
-    throw std::invalid_argument("Original LFXT identity absent from Xbox index");
-  if(raw.size()<8 || raw.size()>64u*1024u*1024u ||
-     raw[0]!=std::byte{'L'} || raw[1]!=std::byte{'F'} ||
-     raw[2]!=std::byte{'X'} || raw[3]!=std::byte{'T'})
-    throw std::invalid_argument("Not an original Xbox LFXT texture resource");
-  const size_t limit=std::min(raw.size(), kNameLimit+5);
-  size_t end=4;
-  while(end<limit && raw[end]!=std::byte{0}) {
-    const auto c=std::to_integer<unsigned char>(raw[end]);
-    if(c<0x21 || c>0x7e || c=='/' || c=='\\')
-      throw std::invalid_argument("Non-ASCII original LFXT resource name");
-    ++end;
-  }
-  if(end==4 || end==limit)
-    throw std::invalid_argument("Invalid original Xbox LFXT resource name termination");
-  const auto* name_data=reinterpret_cast<const char*>(raw.data()+4);
-  const std::string_view name{name_data,end-4};
-  if(ResourceHash(name)!=texture_hash)
-    throw std::invalid_argument("Original Xbox LFXT name/hash mismatch");
-  std::string stream_name{name};
-  stream_name+="_STREAM";
-  if(stream_name.size()>128) return std::nullopt;
-  const uint32_t stream_hash=ResourceHash(stream_name);
-  const auto stream=index.FindHash("TexStreams",stream_hash);
-  if(!stream)return std::nullopt;
-  if(stream->hash!=stream_hash || stream->reserved || !stream->size ||
-     stream->size>kMaxStreamSize || stream->offset<4)
-    throw std::invalid_argument("Unsafe indexed Xbox TexStreams payload");
-  const size_t base=end+1;
-  if(HasOriginalPackedBCResident(raw)) {
-    if(raw.size()-base<17u)throw std::invalid_argument("Truncated packed LFXT header");
-    const auto n=ReadBig32(raw,base+13);
-    if(n<2u || n>14u)throw std::invalid_argument("Invalid packed LFXT mip count");
-    const size_t flag=base+17u+4u*n;
-    if(flag>raw.size() || raw.size()-flag<10u ||
-       raw[flag]!=std::byte{1} || ReadBig32(raw,flag+1)!=stream_hash ||
-       ReadBig32(raw,flag+5)!=0u)
-      throw std::invalid_argument("Invalid original packed LFXT stream link");
-    return OriginalStreamLink{texture_hash,stream_hash,*stream,flag+1u};
-  }
-  bool found=false;
-  size_t matching=0;
-  for(size_t relative: {size_t(34),size_t(22)}) {
-    const size_t offset=base+relative;
-    if(offset>raw.size() || raw.size()-offset<4) continue;
-    if(ReadBig32(raw,offset)!=stream_hash) continue;
-    if(found)throw std::invalid_argument("Ambiguous original Xbox LFXT stream pointer");
-    found=true;matching=offset;
-  }
-  if(!found)
-    throw std::invalid_argument("Indexed Xbox texture stream hash absent from original LFXT header");
-  return OriginalStreamLink{texture_hash,stream_hash,*stream,matching};
-}
 std::optional<OriginalLfxtInlineSection> FindOriginalLfxtInlineSection(
     std::span<const std::byte> bytes, uint32_t original_hash) {
   if(bytes.size()<20 || bytes.size()>kMaxStreamSize ||
@@ -104,7 +45,7 @@ std::optional<OriginalLfxtInlineSection> FindOriginalLfxtInlineSection(
     throw std::invalid_argument("Unterminated original USA LFXT name");
   const std::string_view name{
       reinterpret_cast<const char*>(bytes.data()+4),name_end-4};
-  if(!original_hash || ResourceHash(name)!=original_hash)
+  if(!original_hash || detail::ArchiveResourceHash(name)!=original_hash)
     throw std::invalid_argument("USA original LFXT resource name/hash mismatch");
   const size_t start=name_end+1;
   // Packed resident mip-size words precede the stream table; the maximum
@@ -290,17 +231,5 @@ std::span<const std::byte> VerifiedOriginalStreamByteRange(
     throw std::invalid_argument("Original Xbox TexStreams GPU bytes outside BE-framed record");
   return bytes.subspan(static_cast<size_t>(offset), static_cast<size_t>(count));
 }
-std::vector<std::byte> ReadOriginalTexStream(
-    const std::filesystem::path& archive,const OriginalStreamLink& link) {
-  if(archive.empty() || !link.original_texture_hash || !link.original_stream_hash ||
-     link.indexed_stream.hash!=link.original_stream_hash ||
-     link.indexed_stream.reserved || !link.indexed_stream.size ||
-     link.indexed_stream.size>kMaxStreamSize)
-    throw std::invalid_argument("Unverified source for original Xbox high-resolution texture stream");
-  auto record=ReadResource(archive,link.indexed_stream,kMaxStreamSize);
-  (void)ValidateOriginalTexStreamEnvelope(record);
-  // Keep full original record intact for source-relative mip byte offsets.
-  // Only verified format/tiling metadata may decide how to read GPU bytes.
-  return record;
-}
+
 } // namespace hulk::eor::textures

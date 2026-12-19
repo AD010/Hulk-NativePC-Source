@@ -689,6 +689,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(HULK_BUILD_XEX_COMPAT_CORE ON CACHE BOOL "Build the transitional XEX guest ABI adapter" FORCE)
     set(HULK_ENABLE_XMA_COMPAT_DECODER ON CACHE BOOL "Enable XMA for the transitional XEX candidate" FORCE)
     set(HULK_BUILD_XBOX_AUDIO_COMPAT ON CACHE BOOL "Build the transitional FEV/FSB3 audio adapter" FORCE)
+    set(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT ON CACHE BOOL "Build the transitional IND/ARC source adapter" FORCE)
     set(HULK_NATIVE_DILIGENT_SOURCE_DIR "${HULK_XEX_DILIGENT_SOURCE_DIR}" CACHE PATH "" FORCE)
     # Release NativePC must run on x64 CPUs without AVX/AVX2.
     # Override reused CMake cache values to preserve the portable baseline.
@@ -774,7 +775,8 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Direct XEX bridge requires its isolated FEV/FSB3 audio adapter")
     endif()
     target_link_libraries(hulk_xex_eor_bridge PUBLIC
-        hulk_eor_native_gpu hulk_xex_compat_core hulk_xbox_audio_compat)
+        hulk_eor_native_gpu hulk_xex_compat_core hulk_xbox_audio_compat
+        hulk_original_archive_compat)
     target_include_directories(incredible_hulk BEFORE PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/compat"
         "${CMAKE_CURRENT_SOURCE_DIR}/../src")

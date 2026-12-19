@@ -91,6 +91,18 @@ assert re.search(
 ), "EoR GPU library must propagate the shared native-core owner"
 assert "target_link_libraries(hulk_xex_eor_bridge PUBLIC" in RECOMP
 assert "hulk_eor_native_gpu hulk_xex_compat_core" in RECOMP
+assert "hulk_original_archive_compat" in RECOMP
+archive_start = NATIVE.index("function(hulk_add_original_archive_compat)")
+archive_end = NATIVE.index("endfunction()", archive_start)
+archive_block = NATIVE[archive_start:archive_end]
+for source in ("src/eor_archive.cpp", "src/eor_usa_index.cpp",
+               "src/eor_original_model_assets.cpp", "src/eor_original_texture_assets.cpp",
+               "src/eor_original_texture_archive_streams.cpp",
+               "src/eor_ui_original_archive_loader.cpp"):
+    assert source in archive_block, f"archive adapter lost source: {source}"
+    assert source not in NATIVE[resources_start:resources_end], (
+        f"original archive source leaked into native resources: {source}"
+    )
 assert "target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)" in RECOMP
 
 print("[HULK/XEX-EOR-SOURCE-OWNERSHIP] bridge sources have one owner; generated hooks remain linked.")

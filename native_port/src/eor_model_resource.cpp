@@ -1,4 +1,5 @@
 #include "eor_model_resource.h"
+#include "eor_resource_hash.h"
 #include "eor_model_binary.h"
 #include <stdexcept>
 #include <utility>

@@ -21,6 +21,8 @@ option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI
 option(HULK_BUILD_XEX_COMPAT_TESTS "Build guest/XEX compatibility regressions separately from native host tests" OFF)
 option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)
 option(HULK_BUILD_XBOX_AUDIO_COMPAT "Build the original FEV/FSB3 audio adapter for transitional runtimes" OFF)
+option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT "Build the transitional IND/ARC source adapter" OFF)
+option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS "Build IND/ARC adapter regressions separately from native host tests" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
     # clang-cl. Its MSVC defaults inject /GL and /arch:AVX2 into every
@@ -199,7 +201,6 @@ add_library(hulk_native_core STATIC
     src/launcher/native_camera_direct.cpp
     src/native_game_data_root_store.cpp
     src/assets_locator.cpp
-    src/eor_archive.cpp
     src/eor_havok_packfile.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
@@ -231,7 +232,7 @@ function(hulk_add_xbox_audio_compat)
         src/eor_fmod_catalog.cpp)
     target_include_directories(hulk_xbox_audio_compat PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_native_core)
+    target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_original_archive_compat)
     hulk_enable_native_host_exceptions(hulk_xbox_audio_compat)
     if(WIN32)
         target_sources(hulk_xbox_audio_compat PRIVATE src/eor_native_audio_xaudio2.cpp)
@@ -247,10 +248,6 @@ function(hulk_add_xbox_audio_compat)
         target_sources(hulk_xbox_audio_compat PRIVATE src/eor_fsb3_xma_stub.cpp)
     endif()
 endfunction()
-if(HULK_BUILD_XBOX_AUDIO_COMPAT)
-    hulk_add_xbox_audio_compat()
-endif()
-
 # Guest address-space translation and XEX source-capture state are not native
 # host services. Keep them in a separate transitional compatibility adapter.
 function(hulk_add_xex_compat_core)
@@ -295,27 +292,23 @@ endfunction()
 # The production game and isolated host build use the very same native
 # archive/geometry/shader library. SDK target settings stay on the adapter.
 function(hulk_add_eor_native_resources_target)
+    if(TARGET hulk_eor_native_resources)
+        return()
+    endif()
     add_library(hulk_eor_native_resources STATIC
-        src/eor_usa_index.cpp
         src/eor_verified_sampler_bindings.cpp
         src/eor_model_resource.cpp
-        src/eor_model_material_refs.cpp
         src/eor_model_surfaces.cpp
         src/eor_native_mesh_geometry.cpp
         src/eor_native_attributes.cpp
         src/eor_native_mesh_upload.cpp
-        src/eor_model_surface_materials.cpp
-        src/eor_original_model_assets.cpp
-        src/eor_original_texture_assets.cpp
         src/eor_original_texture_streams.cpp
         src/eor_original_texture_mip_ranges.cpp
         src/eor_original_texture_gpu_layout.cpp
         src/eor_source_mip_resolver.cpp
         src/eor_xenos_texture_mips.cpp
-        src/eor_original_texture_usa.cpp
         src/eor_original_model_upload.cpp
         src/eor_native_world_stream.cpp
-        src/eor_native_archive_source.cpp
         src/eor_font_pack.cpp
         src/eor_native_font_geometry.cpp
         src/eor_motion_vectors.cpp
@@ -327,7 +320,6 @@ function(hulk_add_eor_native_resources_target)
         src/eor_aot_draw_bridge.cpp
         src/eor_native_draw_geometry.cpp
         src/eor_xdk_draw_capture.cpp
-        src/eor_ui_asset_catalog.cpp
         src/eor_ui_original_dds.cpp)
     target_include_directories(hulk_eor_native_resources PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -335,6 +327,37 @@ function(hulk_add_eor_native_resources_target)
     hulk_enable_native_host_exceptions(hulk_eor_native_resources)
     if(WIN32)
         target_compile_definitions(hulk_eor_native_resources PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
+# IND/ARC parsing and original Xbox asset resolution are an opt-in
+# compatibility/source adapter. The renderer and native resource decoders
+# consume converted host data and do not link this target.
+function(hulk_add_original_archive_compat)
+    if(TARGET hulk_original_archive_compat)
+        return()
+    endif()
+    if(NOT TARGET hulk_eor_native_resources)
+        message(FATAL_ERROR "Original archive adapter requires native resource decoders")
+    endif()
+    add_library(hulk_original_archive_compat STATIC
+        src/eor_archive.cpp
+        src/eor_usa_index.cpp
+        src/eor_model_material_refs.cpp
+        src/eor_model_surface_materials.cpp
+        src/eor_original_model_assets.cpp
+        src/eor_original_texture_assets.cpp
+        src/eor_original_texture_archive_streams.cpp
+        src/eor_original_texture_usa.cpp
+        src/eor_native_archive_source.cpp
+        src/eor_ui_asset_catalog.cpp
+        src/eor_ui_original_archive_loader.cpp)
+    target_include_directories(hulk_original_archive_compat PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_original_archive_compat PUBLIC hulk_eor_native_resources)
+    hulk_enable_native_host_exceptions(hulk_original_archive_compat)
+    if(WIN32)
+        target_compile_definitions(hulk_original_archive_compat PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
 endfunction()
 
@@ -374,8 +397,9 @@ option(HULK_NATIVE_RESOURCE_EXPORT_ONLY
     "Build private offline native texture converter without SDK or Vulkan" OFF)
 if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
     hulk_add_eor_native_resources_target()
+    hulk_add_original_archive_compat()
     add_executable(hulk_export_native_textures ../ci/eor_export_native_textures.cpp)
-    target_link_libraries(hulk_export_native_textures PRIVATE hulk_eor_native_resources)
+    target_link_libraries(hulk_export_native_textures PRIVATE hulk_original_archive_compat)
     target_compile_definitions(hulk_export_native_textures PRIVATE
         HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     if(MINGW)
@@ -463,6 +487,12 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Every source is the SAME file used in the current game executable,
     # compiled without a generated PPC table, ReXGlue or NativeX.
     hulk_add_eor_native_resources_target()
+    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT OR HULK_BUILD_XBOX_AUDIO_COMPAT)
+        hulk_add_original_archive_compat()
+    endif()
+    if(HULK_BUILD_XBOX_AUDIO_COMPAT)
+        hulk_add_xbox_audio_compat()
+    endif()
     # Compile the actual production EoR DrawIndexed, SPIR-V/PSO, textures,
     # model buffers and intermediate Resolve pipeline without any guest runtime.
     hulk_add_eor_native_gpu_target()
@@ -499,6 +529,14 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
 endif()
 if(HULK_NATIVE_CORE_ONLY)
     enable_testing()
+    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT OR HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS OR
+       HULK_BUILD_XBOX_AUDIO_COMPAT)
+        hulk_add_eor_native_resources_target()
+        hulk_add_original_archive_compat()
+    endif()
+    if(HULK_BUILD_XBOX_AUDIO_COMPAT)
+        hulk_add_xbox_audio_compat()
+    endif()
     foreach(_test IN ITEMS
         native_pc_save_format_test
         native_pc_save_migration_test
@@ -571,6 +609,26 @@ if(HULK_NATIVE_CORE_ONLY)
         endif()
         add_test(NAME ${_test} COMMAND ${_test})
     endforeach()
+    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS)
+        hulk_add_eor_native_resources_target()
+        hulk_add_original_archive_compat()
+        foreach(_test IN ITEMS
+            eor_archive_native_test
+            eor_original_model_assets_test
+            eor_original_texture_assets_test
+            eor_model_material_refs_test
+            eor_model_surface_materials_test
+            eor_ui_original_dds_test)
+            add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
+            target_link_libraries(${_test} PRIVATE hulk_original_archive_compat)
+            if(MSVC)
+                target_compile_options(${_test} PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(${_test} PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME ${_test} COMMAND ${_test})
+        endforeach()
+    endif()
     # Guest address-space, PPC-context and XEX runtime tests are an explicit
     # compatibility suite. They never enter the native host test graph by
     # default, and link only the isolated adapter when explicitly requested.
@@ -673,8 +731,9 @@ hulk_add_eor_native_resources_target()
 option(HULK_WITH_NATIVE_X "Compile original EoR XDK bridge and Vulkan host" ON)
 option(HULK_EOR_ONLY "Link Windows game only to independent EoR Vulkan, not the compatibility renderer" ${WIN32})
 if(HULK_WITH_NATIVE_X)
-    # Explicitly transitional legacy target: its archive-backed audio route
-    # stays outside the native Windows host core.
+    # This legacy integration path explicitly opts into original IND/ARC
+    # source access. NativePC resource/GPU targets do not depend on it.
+    hulk_add_original_archive_compat()
     hulk_add_xbox_audio_compat()
     hulk_add_xex_compat_core()
 endif()
@@ -691,6 +750,9 @@ else()
 endif()
 
 target_link_libraries(incredible_hulk PRIVATE hulk_native_core hulk_eor_native_resources)
+if(TARGET hulk_original_archive_compat)
+    target_link_libraries(incredible_hulk PRIVATE hulk_original_archive_compat)
+endif()
 if(TARGET hulk_xbox_audio_compat)
     target_link_libraries(incredible_hulk PRIVATE hulk_xbox_audio_compat)
 endif()

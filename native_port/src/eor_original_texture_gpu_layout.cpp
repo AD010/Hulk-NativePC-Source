@@ -1,4 +1,5 @@
 #include "eor_original_texture_gpu_layout.h"
+#include "eor_resource_hash.h"
 #include "eor_texture_format_info.h"
 #include "eor_original_texture_mip_ranges.h"
 #include <algorithm>
@@ -249,7 +250,7 @@ DecodeOriginalPackedStreamMips(std::span<const std::byte> lfxt,
      table.original_entries_offset!=flag+10u ||
      section.outer_length_field_offset!=flag+10u+8u*count)return {};
   const auto* name=reinterpret_cast<const char*>(lfxt.data()+4);
-  if(ResourceHash(std::string(name,static_cast<size_t>(end-lfxt.begin())-4u)+"_STREAM")
+  if(detail::ArchiveResourceHash(std::string(name,static_cast<size_t>(end-lfxt.begin())-4u)+"_STREAM")
        !=link.original_stream_hash)return {};
   auto resident=DecodePackedResidentBC(lfxt,section,base,true);
   if(!resident || resident->second.layouts.size()!=n)return {};
