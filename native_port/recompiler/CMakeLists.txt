@@ -415,6 +415,12 @@ if(HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Hulk native stage lifetime regression failed")
     endif()
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_audit_usa_import_surface.py"
+    RESULT_VARIABLE usa_import_surface_fixture_status)
+if(NOT usa_import_surface_fixture_status EQUAL 0)
+    message(FATAL_ERROR "USA generated import-surface fixture regression failed")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 # NativePC translates Xenos shader code on the CPU and renders through its
 # independent Vulkan host. Never compile/link the legacy DXC/D3D compiler
@@ -515,6 +521,22 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # Attach the USA recompilation to the established NativePC executable
     # name. The application, product filename and CMake target stay aligned.
     add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)
+    # Produce the exact USA function-import inventory from the generated PPCImports[]
+    # table and cross-reference it against native SDK export declarations.
+    # This is report-only: missing optional imports are not silently stubbed as resolved.
+    set(HULK_USA_IMPORT_MAPPING "${CMAKE_CURRENT_SOURCE_DIR}/generated/game/ppc_func_mapping.cpp")
+    set(HULK_USA_IMPORT_AUDIT_JSON "${CMAKE_CURRENT_BINARY_DIR}/usa-import-surface-audit.json")
+    add_custom_target(hulk_usa_import_surface_audit
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_usa_import_surface.py"
+            "${SDK}" "${HULK_USA_IMPORT_MAPPING}"
+            --json "${HULK_USA_IMPORT_AUDIT_JSON}"
+        DEPENDS recompile_incredible_hulk
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Auditing generated USA function imports against SDK HLE exports"
+        VERBATIM)
+    add_dependencies(incredible_hulk hulk_usa_import_surface_audit)
+    add_dependencies(incredible_hulk_code hulk_usa_import_surface_audit)
     # Normalize the authenticated USA guest image once at build time. The
     # retail executable receives its loaded address-space image and typed
     # loader metadata as a PE resource; it never opens default.xex at launch.
