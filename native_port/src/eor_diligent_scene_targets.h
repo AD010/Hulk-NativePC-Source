@@ -1678,6 +1678,29 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   candidate_graph.final_color=terminal_rt0;
   candidate_graph.front_buffer=front;
   candidate_graph.resolves.assign(declared_resolves.begin(),declared_resolves.end());
+  // Reconstruct intermediate color-Resolve ownership before asking whether
+  // the previous Present can authorize retained image contents. The closed
+  // planner normally records this map while replaying the timeline below,
+  // but content admission happens earlier because that history is required
+  // to validate the first read/Resolve of this very frame.
+  uint32_t candidate_active_color=graph.first_color;
+  std::array<std::optional<uint32_t>,3> candidate_upper_owners{};
+  for(const auto& cmd:source.commands) {
+    if(cmd.kind==xdk::CommandKind::SetRenderTarget) {
+      if(cmd.gpr[1]==0u)candidate_active_color=cmd.gpr[2];
+      else if(cmd.gpr[1]<=3u)candidate_upper_owners[cmd.gpr[1]-1u]=cmd.gpr[2];
+      continue;
+    }
+    if(cmd.kind!=xdk::CommandKind::Resolve)continue;
+    if(cmd.gpr[3]==front)break;
+    if(cmd.gpr[1]==4u || cmd.gpr[1]>3u || !cmd.gpr[3])continue;
+    const auto selected=xdk::OriginalColorResolveSource(cmd,candidate_active_color);
+    if(!selected)continue;
+    if(cmd.gpr[1] &&
+       (!candidate_upper_owners[cmd.gpr[1]-1u] ||
+        *candidate_upper_owners[cmd.gpr[1]-1u]!=*selected))continue;
+    candidate_graph.color_resolve_sources[cmd.gpr[3]].insert(*selected);
+  }
   if(previous_content && terminal_extent &&
      HasCompatibleOriginalTargetContentPrefix(*previous_content,screen.guest_device,
        {terminal_extent->width,terminal_extent->height},physical_layout.world,
