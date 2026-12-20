@@ -718,6 +718,61 @@ jobs:
           Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
           gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { Write-Warning 'NativePC diagnostic upload failed.' }
+      - name: Preserve redacted compiler diagnostics in private research repo
+        if: failure()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { exit 0 }
+          $directLog = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-direct-private.log'
+          $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log','native_port/out/hulk-nativepc-direct-private.log',$directLog) |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+          if ($files.Count -eq 0) { Write-Host '[HULK/DIAGNOSTICS] No compiler log available.'; exit 0 }
+          $patterns = @('\\berror C[0-9]+\\b',':\\s*(?:fatal )?error:', 'undeclared identifier','no member named','is not a member of','no type named','cannot find')
+          $blocks = [System.Collections.Generic.List[string]]::new()
+          foreach ($log in $files) {
+            $matches = Select-String -LiteralPath $log -Pattern $patterns -Context 2,3
+            foreach ($match in $matches) {
+              $blocks.Add("### $([IO.Path]::GetFileName($log)):$($match.LineNumber)")
+              foreach ($line in $match.Context.PreContext) { $blocks.Add($line) }
+              $blocks.Add($match.Line)
+              foreach ($line in $match.Context.PostContext) { $blocks.Add($line) }
+              $blocks.Add('')
+              if ($blocks.Count -ge 1200) { break }
+            }
+            if ($blocks.Count -ge 1200) { break }
+          }
+          if ($blocks.Count -eq 0) {
+            Write-Host '[HULK/DIAGNOSTICS] No compiler error patterns were present in private logs.'
+            exit 0
+          }
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $content = @(
+            "# Redacted NativePC compiler diagnostics",
+            "",
+            "- Run: $env:GITHUB_RUN_ID",
+            "- Source: $env:GITHUB_SHA",
+            "- Workflow: $env:GITHUB_WORKFLOW",
+            "- Job: NativePC Windows x64 build",
+            "",
+            "Only compiler diagnostic lines and two lines of surrounding source context are included. Runner-local absolute paths are omitted.",
+            "",
+            ($blocks -join "`n")
+          ) -join "`n"
+          $content = $content -replace '(?i)[A-Z]:\\[^\\r\\n]+\\(hulk-nativepc|Hulk-NativePC)[^\\r\\n]*', '<runner-path>'
+          $payload = @{
+            message = "ci: preserve NativePC compiler diagnostics for $short"
+            branch = 'main'
+            content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content))
+          } | ConvertTo-Json -Depth 4
+          $payloadPath = Join-Path $env:RUNNER_TEMP 'hulk-private-compiler-diagnostics.json'
+          [IO.File]::WriteAllText($payloadPath,$payload,[Text.UTF8Encoding]::new($false))
+          $path = "research/ci_diagnostics/nativepc-$($env:GITHUB_RUN_ID)-$short.md"
+          gh api --method PUT "repos/AD010/hulk-cloud/contents/$path" --input $payloadPath
+          if ($LASTEXITCODE -ne 0) { throw 'Private compiler diagnostic persistence failed.' }
+          Write-Host "[HULK/DIAGNOSTICS] Redacted compiler diagnostics saved privately: $path"
 
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
