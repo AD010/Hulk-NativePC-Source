@@ -64,6 +64,7 @@ private:
 class NativeHavokStore final {
 public:
     NativeHavokStore();
+    explicit NativeHavokStore(std::shared_ptr<NativeHeap> heap);
     NativeHavokStore(const NativeHavokStore&)=delete;
     NativeHavokStore& operator=(const NativeHavokStore&)=delete;
     [[nodiscard]] NativeHavokPackfileImage Load(
@@ -71,6 +72,7 @@ public:
         Platform platform) const;
     [[nodiscard]] std::size_t Collect() noexcept;
     [[nodiscard]] NativeHeap::Statistics GetStatistics() const noexcept;
+    [[nodiscard]] std::shared_ptr<NativeHeap> SharedHeap() const noexcept { return heap_; }
 private:
     std::shared_ptr<NativeHeap> heap_;
 };

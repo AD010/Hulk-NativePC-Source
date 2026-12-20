@@ -204,6 +204,7 @@ add_library(hulk_native_core STATIC
     src/assets_locator.cpp
     src/eor_havok_packfile.cpp
     src/eor_havok_native_heap.cpp
+    src/eor_havok_native_backend.cpp
     src/eor_havok_native_packfile_image.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
@@ -582,6 +583,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         enable_testing()
         foreach(_native_test IN ITEMS
             eor_native_havok_heap_test
+            eor_native_havok_backend_test
             eor_native_havok_packfile_image_test)
             add_executable(${_native_test} EXCLUDE_FROM_ALL
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
@@ -663,6 +665,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_resource_generation_test
         eor_havok_packfile_test
         eor_native_havok_heap_test
+        eor_native_havok_backend_test
         eor_native_havok_packfile_image_test
         eor_native_havok_scheduler_test
         eor_havok_carry_test

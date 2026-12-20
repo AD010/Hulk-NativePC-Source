@@ -179,6 +179,13 @@ try {
     # launching the scanner, recompiler and thousands of generated units in one
     # unconstrained dependency wave.
     #
+    # Build the independent x64 Havok allocator/backend tests before the
+    # Diligent Vulkan readback target, so GPU/compiler failures cannot mask them.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_heap_test','--parallel','1')
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_backend_test','--parallel','1')
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
+    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image)_test','--output-on-failure')
+    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend and immutable packfile ownership regressions passed.'
     # The production EoR Vulkan readback is still a hard gate before packaging.
     # Use two compiler workers for the heavy dependency graph; retry only the
     # pixel-test target serially if the hosted Windows runner loses a worker.
@@ -223,12 +230,6 @@ try {
     }
     Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
 
-    # Test the actual native x64 Havok memory and serialized-packfile owner in
-    # this direct Windows CMake configuration; no PPC object is constructed.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_heap_test','--parallel','1')
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
-    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|packfile_image)_test','--output-on-failure')
-    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap and immutable packfile ownership regressions passed.'
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
     Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
 

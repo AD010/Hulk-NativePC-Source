@@ -83,7 +83,12 @@ std::span<const std::byte> NativeHavokPackfileImage::ObjectData(
         throw std::out_of_range("Native Havok object extent");
     return section.subspan(reference.offset,object->serialized_size);
 }
-NativeHavokStore::NativeHavokStore():heap_(std::make_shared<NativeHeap>()) {}
+NativeHavokStore::NativeHavokStore()
+    :NativeHavokStore(std::make_shared<NativeHeap>()) {}
+NativeHavokStore::NativeHavokStore(std::shared_ptr<NativeHeap> heap)
+    :heap_(std::move(heap)) {
+    if(!heap_)throw std::invalid_argument("Native Havok store requires a native heap");
+}
 NativeHavokPackfileImage NativeHavokStore::Load(
     std::span<const std::byte> bytes,std::uint32_t index_hash,Platform platform) const {
     if(!heap_||bytes.empty())throw std::invalid_argument("Empty native Havok resource");
