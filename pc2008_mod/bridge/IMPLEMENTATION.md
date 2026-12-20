@@ -99,8 +99,14 @@ EoR recomp was launched for this new PC mod code.
 
 Category=3 reads a generated world-v1 HulkBridge.map at the sidecar root and
 redirects Data/index.ind plus all explicitly selected Models, ShaderEffects
-and Textures archives together. Stage the entire generated candidate as
-HulkBridge; do not mix single-archive and world layouts or edit files while
+and Textures archives together. Category=4 is a separate append-only physics
+resource transaction: it requires HAVOKS.ARC, HAVOKMOP.ARC and SKELETON.ARC
+as one generation, preserves every original PC physics record extent, and
+validates all three original archive prefixes before hook activation. It only
+makes converted resource records addressable through the original PC loader;
+it does not activate QuickData breakable graphs, resolve missing model owners,
+or establish Havok object creation/update/release semantics. Stage the entire
+generated candidate as HulkBridge; do not mix single-archive and world layouts or edit files while
 the game is running. EnableResourceBridge remains 0 by default. The map
 must have exact known entries, no duplicates and no extra paths. All mapped
 files must open before hook activation; a subsequent failure opening a mapped

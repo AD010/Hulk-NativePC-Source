@@ -5,7 +5,7 @@
 #define HB_TEXTURES 4u
 #define HB_HAVOKS 8u
 #define HB_MOPPS 16u
-#define HB_PHYSICS (HB_HAVOKS|HB_MOPPS)
+#define HB_PHYSICS (HB_HAVOKS|HB_MOPPS|HB_SKELETONS)
 #define HB_PARTICLES 32u
 #define HB_PARTICLE_WORLD (HB_TEXTURES|HB_PARTICLES)
 #define HB_QUICKDATA 64u
@@ -25,7 +25,7 @@ static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* to
  *pos=i;return 1;
 }
 // Physics is a separate opt-in generation. Legacy/world maps cannot silently
-// enable it; a physics candidate must contain BOTH original physics groups.
+// enable it; a physics candidate must contain all three original physics groups.
 static unsigned HbMapMask(const char* data,unsigned size,int category){
  unsigned pos=0,mask=0;
  if(!data||!size)return 0;
