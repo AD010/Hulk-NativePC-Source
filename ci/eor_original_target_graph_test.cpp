@@ -374,7 +374,7 @@ int main() {
         const char* rejection=nullptr;
         gpu::OriginalTargetFailureWitness witness{};
         const auto complete=gpu::PlanOriginalNativeTargets(
-            production,1280u,720u,&rejection,nullptr,&witness);
+            production,nw,nh,&rejection,nullptr,&witness);
         if(!complete)
           std::cerr<<"#406 production target planner rejected: "
                    <<(rejection?rejection:"unknown")<<" phase="<<witness.phase
@@ -505,7 +505,7 @@ int main() {
     assert(gpu::OriginalDrawColorAttachmentCount(live,kUsaDetachedShadowMask)==0u);
     assert(gpu::EffectiveOriginalColorWriteMask(live,0xFFFFFFFFu)==0u);
     assert(gpu::OriginalDrawColorAttachmentCount(live,0xFFFFFFFFu)==0u);
-    assert(!gpu::OriginalDrawColorAttachmentCount(live,15u));
+    assert(gpu::OriginalDrawColorAttachmentCount(live,15u)==0u);
     (*live.original_color_attachments)[1].guest_object=16u;
     assert(!HasOriginalDepthOnlyFramebuffer(live));
     assert(!gpu::OriginalDrawColorAttachmentCount(live,0u));
@@ -1950,8 +1950,11 @@ int main() {
   // only when the complete immutable target-image generation is reused.
   // Depth/stencil-only clears are never promoted to color initialization.
   {
+    const auto physical_plan=gpu::PlanOriginalNativeTargets(frame,1280,720,
+        nullptr,nullptr,nullptr,{1280,720});
+    assert(physical_plan);
     const auto history=gpu::CapturePresentedOriginalTargetContent(
-        plan->format,{1280,720},{1280,720},plan->samples);
+        physical_plan->format,{1280,720},{1280,720},physical_plan->samples);
     assert(history && history->valid);
     assert(history->content.initialized_color.contains(4u));
     assert(history->content.completed_resolves.contains(3u));
@@ -1968,6 +1971,8 @@ int main() {
          std::string_view(content_rejection)=="Draw blends with uninitialized RT0"));
     const auto inherited=gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,
         nullptr,nullptr,{1280,720},&*history);
+    if(!inherited || !inherited->format.inherited_target_content)
+      std::cerr<<"Content inheritance rejected: "<<(content_rejection?content_rejection:"no reason")<<'\n';
     assert(inherited && inherited->format.inherited_target_content);
     assert(inherited->format.target_content.initialized_color.contains(4u));
     assert(inherited->format.target_content.completed_resolves.contains(3u));
@@ -2229,7 +2234,7 @@ int main() {
   (*complete.original_color_attachments)[0].guest_object=99;
   assert(!gpu::EffectiveOriginalColorWriteMask(complete,15u));
   (*complete.original_color_attachments)[0].guest_object=4;
-  assert(!gpu::EffectiveOriginalColorWriteMask(complete,0x10000u));
+  assert(gpu::EffectiveOriginalColorWriteMask(complete,0x10000u)==0u);
   auto retained_raster=frame;
   retained_raster.calls[0].observed_vs_matrices->raster=
       OriginalRasterWindow{-16,-8,1600,900,0,1,false,{}};

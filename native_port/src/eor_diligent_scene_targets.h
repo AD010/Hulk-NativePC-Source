@@ -1685,6 +1685,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
   // to validate the first read/Resolve of this very frame.
   uint32_t candidate_active_color=graph.first_color;
   std::array<std::optional<uint32_t>,3> candidate_upper_owners{};
+  bool candidate_storage_valid=true;
   for(const auto& cmd:source.commands) {
     if(cmd.kind==xdk::CommandKind::SetRenderTarget) {
       if(cmd.gpr[1]==0u)candidate_active_color=cmd.gpr[2];
@@ -1692,16 +1693,41 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
       continue;
     }
     if(cmd.kind!=xdk::CommandKind::Resolve)continue;
-    if(cmd.gpr[3]==front)break;
     if(cmd.gpr[1]==4u || cmd.gpr[1]>3u || !cmd.gpr[3])continue;
     const auto selected=xdk::OriginalColorResolveSource(cmd,candidate_active_color);
     if(!selected)continue;
     if(cmd.gpr[1] &&
        (!candidate_upper_owners[cmd.gpr[1]-1u] ||
         *candidate_upper_owners[cmd.gpr[1]-1u]!=*selected))continue;
-    candidate_graph.color_resolve_sources[cmd.gpr[3]].insert(*selected);
+    const auto dest=cmd.gpr[3];
+    if(!graph.extents.contains(*selected) || !graph.color_formats.contains(*selected)) {
+      candidate_storage_valid=false;break;
+    }
+    auto extent=graph.extents.at(*selected);
+    const auto format=NativeResolvedColorFormat(graph.color_formats.at(*selected));
+    if(dest!=front && cmd.captured_resolve_destination) {
+      const auto& live=*cmd.captured_resolve_destination;
+      const auto expected=(graph.color_formats.at(*selected)==NativeColorFormat::Rgba16Float)?29u:6u;
+      if(live.object!=dest || !live.width || !live.height || live.width>8192u || live.height>8192u ||
+         ((live.width!=extent.width || live.height!=extent.height) && live.format!=expected)) {
+        candidate_storage_valid=false;break;
+      }
+      extent={live.width,live.height};
+    }
+    const auto add=[&](auto& map,const auto& value) {
+      const auto [it,inserted]=map.emplace(dest,value);
+      return inserted || it->second==value;
+    };
+    if(!xdk::DecodeOriginalColorResolveRegion(cmd,graph.extents.at(*selected).width,
+         graph.extents.at(*selected).height,extent.width,extent.height) ||
+       !add(candidate_graph.extents,extent) || !add(candidate_graph.color_formats,format) ||
+       !add(candidate_graph.sample_counts,1u)) {
+      candidate_storage_valid=false;break;
+    }
+    if(dest==front)break;
+    candidate_graph.color_resolve_sources[dest].insert(*selected);
   }
-  if(previous_content && terminal_extent &&
+  if(previous_content && candidate_storage_valid && terminal_extent &&
      HasCompatibleOriginalTargetContentPrefix(*previous_content,screen.guest_device,
        {terminal_extent->width,terminal_extent->height},physical_layout.world,
        candidate_graph,declared_resolves)) {
@@ -2233,7 +2259,8 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
            !register_color(dest,NativeResolvedColorFormat(graph.color_formats.at(source_color))))return {};
         if(dest==front) {
           if(open)return reject("terminal Resolve requires closing the open prefix");
-          if(width && (extent.width!=width || extent.height!=height))return {};
+          if(width && (extent.width!=width || extent.height!=height))
+            return reject("terminal Resolve extent differs from requested screen");
           if(terminal_extent && extent!=*terminal_extent)return reject("terminal extent changed");
           graph.final_color=source_color;graph.front_buffer=dest;final_resolved=true;
         } else {
