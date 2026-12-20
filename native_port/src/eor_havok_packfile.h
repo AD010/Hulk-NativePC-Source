@@ -1,12 +1,10 @@
 // Native original Havok packfile envelope from EoR Havoks / HavokMopps.
 // Does NOT deserialize physics shape graphs or modify the game's solver.
 #pragma once
-#include "eor_archive.h"
 #include "eor_havok_type_refs.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -46,14 +44,4 @@ struct OriginalMoppResource {
 };
 OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
                                         uint32_t index_hash, Platform platform);
-OriginalMoppResource ReadIndexedMopp(const Index& index,const std::filesystem::path& archive,
-                                    uint32_t hash,size_t maximum_size=4u<<20);
-// Read the type graph directly from the authenticated archive record;
-// never use a PC index to interpret Xbox byte order or substitute resources.
-TypedGraph ReadIndexedTyped(const Index& index,const std::filesystem::path& archive,
-                            std::string_view category,uint32_t hash,
-                            size_t maximum_size=4u<<20);
-Packfile ReadIndexed(const Index& index, const std::filesystem::path& archive,
-                     std::string_view category, uint32_t hash,
-                     size_t maximum_size = 4u << 20);
 } // namespace hulk::eor::havok

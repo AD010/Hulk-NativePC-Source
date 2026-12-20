@@ -357,6 +357,7 @@ function(hulk_add_original_archive_compat)
         src/eor_original_texture_assets.cpp
         src/eor_original_texture_archive_streams.cpp
         src/eor_original_texture_usa.cpp
+        src/eor_havok_archive_compat.cpp
         src/eor_native_archive_source.cpp
         src/eor_ui_asset_catalog.cpp
         src/eor_ui_original_archive_loader.cpp)

@@ -828,5 +828,24 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("rexgpu-xenos", host_header + host + startup)
         self.assertNotIn("GPU_PLUGINS xenos", startup)
 
+    def test_native_havok_packfile_core_is_independent_of_index_arc_reader(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        header = (ROOT / "native_port/src/eor_havok_packfile.h").read_text(encoding="utf-8")
+        compat_header = (ROOT / "native_port/src/eor_havok_archive_compat.h").read_text(encoding="utf-8")
+        native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        archive_compat = cmake.split("add_library(hulk_original_archive_compat STATIC", 1)[1].split(")", 1)[0]
+        self.assertIn("src/eor_havok_packfile.cpp", native_core)
+        self.assertNotIn("src/eor_havok_archive_compat.cpp", native_core)
+        self.assertIn("src/eor_havok_archive_compat.cpp", archive_compat)
+        self.assertNotIn('#include "eor_archive.h"', header)
+        self.assertNotIn("ReadIndexedMopp", header)
+        self.assertNotIn("ReadIndexedTyped", header)
+        self.assertNotIn("ReadIndexed(", header)
+        self.assertIn('#include "eor_archive.h"', compat_header)
+        self.assertIn("ReadIndexedMopp", compat_header)
+        self.assertIn("ReadIndexedTyped", compat_header)
+        self.assertIn("ReadIndexed(", compat_header)
+
+
 if __name__ == "__main__":
     unittest.main()
