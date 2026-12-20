@@ -1,6 +1,8 @@
 #include "eor_havok_native_packfile_image.h"
 #include <array>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -9,6 +11,26 @@
 #include <vector>
 using namespace hulk::eor::havok;
 namespace {
+const char* g_havok_image_case = "startup";
+#undef assert
+#define assert(expression) do { \
+    if (!(expression)) { \
+        std::fprintf(stderr, "[HULK/HAVOK-IMAGE-ASSERT] case=%s line=%u\n", \
+            g_havok_image_case, static_cast<unsigned>(__LINE__)); \
+        std::abort(); \
+    } \
+} while (false)
+
+template <typename F>
+void RunCase(const char* name, F&& function) {
+    g_havok_image_case = name;
+    try {
+        function();
+    } catch (...) {
+        std::fprintf(stderr, "[HULK/HAVOK-IMAGE-EXCEPTION] case=%s\n", name);
+        throw;
+    }
+}
 void Put32(std::vector<std::byte>& bytes,std::size_t offset,std::uint32_t value,bool be) {
     for(unsigned i=0;i<4;++i) {
         const unsigned shift=8u*(be?3u-i:i);
@@ -119,7 +141,9 @@ void TestRejectedInputDoesNotLeak() {
 }
 }
 int main() {
-    TestOwnedImage(false);TestOwnedImage(true);
-    TestUnknownSignatureStaysOpaque();TestRejectedInputDoesNotLeak();
+    RunCase("owned-pc", [] { TestOwnedImage(false); });
+    RunCase("owned-xbox", [] { TestOwnedImage(true); });
+    RunCase("unknown-signature", [] { TestUnknownSignatureStaysOpaque(); });
+    RunCase("rejected-input", [] { TestRejectedInputDoesNotLeak(); });
     return 0;
 }
