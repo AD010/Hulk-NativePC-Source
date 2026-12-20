@@ -53,7 +53,7 @@ bool FixedRegionProvider::ClaimPrefix(const std::byte* requested_base,
     if(reinterpret_cast<std::uintptr_t>(requested_base)!=base_||
        requested_size>std::numeric_limits<std::uintptr_t>::max()-base_)return false;
     const auto target=base_+requested_size;
-    if(target<base_||target>upper_)return false;
+    if(target<lower_||target>upper_)return false;
     lower_=target;claimed_size=static_cast<std::size_t>(target-base_);return true;
 }
 std::size_t FixedRegionProvider::AvailableBytes() const noexcept {

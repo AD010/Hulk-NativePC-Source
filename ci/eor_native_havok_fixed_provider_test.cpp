@@ -38,6 +38,10 @@ void TestPrefixClaimAndUpperCursor(){
     std::size_t claimed=0;
     assert(provider.ClaimPrefix(provider.Base(),1024u,claimed));
     assert(claimed==1024u&&provider.AvailableBytes()==7168u);
+    const auto forward_cursor=provider.AvailableBytes();
+    std::size_t backwards_claim=0;
+    assert(!provider.ClaimPrefix(provider.Base(),512u,backwards_claim));
+    assert(backwards_claim==0u&&provider.AvailableBytes()==forward_cursor);
     assert(!provider.ClaimPrefix(provider.Base()+16u,2048u,claimed)&&claimed==0u);
     assert(provider.SetUpperOffset(2048u)&&provider.AvailableBytes()==1024u);
     assert(!provider.SetUpperOffset(512u)&&provider.ReportedUpperOffset()==2048u);
