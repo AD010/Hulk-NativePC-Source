@@ -5,9 +5,12 @@
 #include <utility>
 
 namespace hulkpc::sm3 {
-// Retail 5974b0 reserves [callback,size,payload]; 596562 appends
-// [0,flag] and submits a segment; 5c2ea2 advances by size and stops
-// at callback==0. 5c4677 signals the distinct render fence (5c4b6f).
+// Retail 5974b0 reserves [callback,size,payload]. 596562 appends the
+// [0,flag] terminator and queues the segment through 5c44a2 -> 5c35ea;
+// 5c2ea2 executes callbacks in byte-size order until callback==0. A rollover
+// flag signals the producer/consumer event; 5c2e97 is the corresponding wait.
+// 5c4b6f separately schedules manager maintenance callback 5c4677. It is
+// not the segment fence, and this decoder does not model it.
 // The stream can contain many unrelated callbacks. This decoder accepts
 // only eleven witnessed type-2/3 lifetime and update commands. It is
 // not an executor and does not authorize waiting or invoking pointers.
