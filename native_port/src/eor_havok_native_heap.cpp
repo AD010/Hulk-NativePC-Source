@@ -36,11 +36,13 @@ std::size_t FixedRegionProvider::MinimumAvailable(std::size_t requested) const n
     std::lock_guard lock(mutex_);
     return (std::max)(static_cast<std::size_t>(upper_-lower_),requested);
 }
-bool FixedRegionProvider::AcquireWholeRegion(std::size_t requested,Region& out) noexcept {
+bool FixedRegionProvider::GetClaimedRegion(std::size_t requested,Region& out) noexcept {
     std::lock_guard lock(mutex_);out={};
-    if(lower_!=base_||requested>upper_-base_)return false;
-    const auto bytes=static_cast<std::size_t>(upper_-base_);
-    lower_=upper_;out={reinterpret_cast<std::byte*>(base_),bytes};return true;
+    if(lower_<base_)return false;
+    const auto bytes=static_cast<std::size_t>(lower_-base_);
+    if(bytes<requested)return false;
+    out={reinterpret_cast<std::byte*>(base_),bytes};
+    return true;
 }
 bool FixedRegionProvider::ReleaseWholeRegion(std::size_t claimed_size) noexcept {
     std::lock_guard lock(mutex_);
@@ -302,10 +304,10 @@ bool NativeHeap::AddSegment(std::size_t required) noexcept {
     std::size_t bytes=0;
     bool owns_pages=true;
     if(provider_){
-        // USA +0x0c claims the whole currently exposed region in one operation.
+        // USA +0x0c returns the prefix previously reserved through +0x14; it does not advance the provider cursor.
         if(!segments_.empty())return false;
         FixedRegionProvider::Region region{};
-        if(!provider_->AcquireWholeRegion(minimum,region))return false;
+        if(!provider_->GetClaimedRegion(minimum,region))return false;
         raw=region.base;bytes=region.size;owns_pages=false;
         if(!raw||bytes<minimum||(reinterpret_cast<std::uintptr_t>(raw)&(kAlignment-1u))){
             (void)provider_->ReleaseWholeRegion(bytes);return false;

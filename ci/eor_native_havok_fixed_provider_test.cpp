@@ -17,20 +17,25 @@ void TestConstructorAndMinimumQuery(){
     assert(provider.MinimumAvailable(64u)==storage.size());
     assert(provider.MinimumAvailable(storage.size()+1u)==storage.size()+1u);
 }
-void TestWholeRegionAcquireAndExactRelease(){
+void TestClaimedRegionViewAndExactRelease(){
     alignas(4096) std::array<std::byte,8192> storage{};
     FixedRegionProvider provider(storage);
     assert(provider.SetUpperOffset(4096u)&&provider.ReportedUpperOffset()==4096u);
     assert(provider.MinimumAvailable(8192u)==8192u);
     FixedRegionProvider::Region region{};
-    assert(provider.AcquireWholeRegion(4096u,region));
+    assert(!provider.GetClaimedRegion(1u,region));
+    std::size_t claimed=0;
+    assert(provider.ClaimPrefix(provider.Base(),4096u,claimed)&&claimed==4096u);
+    assert(provider.GetClaimedRegion(4096u,region));
     assert(region.base==provider.Base()&&region.size==4096u&&provider.AvailableBytes()==0u);
-    FixedRegionProvider::Region duplicate{};
-    assert(!provider.AcquireWholeRegion(1u,duplicate));
+    FixedRegionProvider::Region repeated{};
+    assert(provider.GetClaimedRegion(1u,repeated));
+    assert(repeated.base==region.base&&repeated.size==region.size);
+    assert(provider.AvailableBytes()==0u);
     assert(!provider.ReleaseWholeRegion(region.size+16u));
     assert(provider.ReleaseWholeRegion(region.size));
     assert(provider.Ready());
-    assert(!provider.AcquireWholeRegion(1u,duplicate));
+    assert(!provider.GetClaimedRegion(1u,repeated));
 }
 void TestPrefixClaimAndUpperCursor(){
     alignas(4096) std::array<std::byte,8192> storage{};
@@ -62,6 +67,8 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     alignas(4096) std::array<std::byte,16384> storage{};
     FixedRegionProvider provider(storage);
     assert(provider.SetUpperOffset(4096u));
+    std::size_t initial_claim=0;
+    assert(provider.ClaimPrefix(provider.Base(),4096u,initial_claim)&&initial_claim==4096u);
     NativeHeap heap(provider);
     void* first=heap.Allocate(3000u);assert(first);
     const auto initial=heap.GetStatistics();
@@ -81,7 +88,7 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     const auto empty=heap.GetStatistics();
     assert(empty.segment_count==0u&&empty.reserved_bytes==0u&&!empty.has_top_chunk);
     FixedRegionProvider::Region again{};
-    assert(!provider.AcquireWholeRegion(1u,again));
+    assert(!provider.GetClaimedRegion(1u,again));
 }
 }
 int main(){
