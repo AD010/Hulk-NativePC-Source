@@ -761,7 +761,7 @@ jobs:
             "",
             ($blocks -join "`n")
           ) -join "`n"
-          $content = $content -replace '(?i)[A-Z]:\\[^\r\n]+\\(hulk-nativepc|Hulk-NativePC)[^\r\n]*', '<runner-path>'
+          $content = $content -replace '(?i)[A-Z]:\\a\\Hulk-NativePC-Source\\Hulk-NativePC-Source\\', '<workspace>\'
           $payload = @{
             message = "ci: preserve NativePC compiler diagnostics for $short"
             branch = 'main'
