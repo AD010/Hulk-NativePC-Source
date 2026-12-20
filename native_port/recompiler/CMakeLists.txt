@@ -81,6 +81,18 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_make_space.py"
+    RESULT_VARIABLE native_make_space_test_status)
+if(NOT native_make_space_test_status EQUAL 0)
+    message(FATAL_ERROR "Native EoR USA MakeSpace patch regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_native_make_space.py" "${SDK}"
+    RESULT_VARIABLE native_make_space_status)
+if(NOT native_make_space_status EQUAL 0)
+    message(FATAL_ERROR "Native EoR USA MakeSpace call-through patch rejected")
+endif()
 # Verify that the EoR HLE dispatcher can be removed from the SDK fixture
 # without depending on unrelated body text before compiling shader/UP tests.
 execute_process(COMMAND "${Python3_EXECUTABLE}"

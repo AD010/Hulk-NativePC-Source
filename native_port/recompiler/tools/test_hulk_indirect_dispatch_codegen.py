@@ -23,6 +23,10 @@ def main() -> int:
     if len(switches) != 1 or set(switches[0]["targets"]) != SWITCH_TARGETS:
         raise ValueError(f"incorrect USA halfword switch targets at {SWITCH:08X}")
     mapping = "" if args.config_only else args.mapping.read_text(encoding="utf-8")
+    if not args.config_only:
+        symbols = (args.mapping.parent / "image_symbols.h").read_text(encoding="utf-8")
+        if "#define IMP_D3D_MakeSpace __imp__sub_82886428" not in symbols:
+            raise ValueError("original USA MakeSpace body is unavailable")
     for target in TARGETS:
         entries = [f for f in config.get("function", []) if f.get("at") == target]
         if len(entries) != 1:
