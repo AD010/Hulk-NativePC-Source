@@ -304,13 +304,19 @@ bool NativeHeap::AddSegment(std::size_t required) noexcept {
     std::size_t bytes=0;
     bool owns_pages=true;
     if(provider_){
-        // USA +0x0c returns the prefix previously reserved through +0x14; it does not advance the provider cursor.
+        // The source heap first reserves the required prefix through vtable +0x14,
+        // then obtains the same prefix through +0x0c without advancing the cursor.
         if(!segments_.empty())return false;
+        std::size_t claimed=0;
+        if(!provider_->ClaimPrefix(provider_->Base(),minimum,claimed)||claimed!=minimum)
+            return false;
         FixedRegionProvider::Region region{};
-        if(!provider_->GetClaimedRegion(minimum,region))return false;
+        if(!provider_->GetClaimedRegion(minimum,region)||region.size!=claimed){
+            (void)provider_->ReleaseWholeRegion(claimed);return false;
+        }
         raw=region.base;bytes=region.size;owns_pages=false;
         if(!raw||bytes<minimum||(reinterpret_cast<std::uintptr_t>(raw)&(kAlignment-1u))){
-            (void)provider_->ReleaseWholeRegion(bytes);return false;
+            (void)provider_->ReleaseWholeRegion(claimed);return false;
         }
     }else{
         bytes=AlignUp(minimum,page);
