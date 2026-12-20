@@ -19,8 +19,8 @@ public:
     [[nodiscard]] bool Ready() const noexcept;
     [[nodiscard]] std::uint32_t SourceFlags() const noexcept { return kSourceFlags; }
     [[nodiscard]] std::size_t MinimumAvailable(std::size_t requested) const noexcept;
-    // USA vtable +0x0c: view the prefix already reserved by ClaimPrefix; this does not move either cursor.
-    [[nodiscard]] bool GetClaimedRegion(std::size_t requested,Region& out) noexcept;
+    // USA vtable +0x0c: acquire the complete [base,upper) region and set lower=upper.
+    [[nodiscard]] bool AcquireWholeRegion(std::size_t requested,Region& out) noexcept;
     [[nodiscard]] bool ReleaseWholeRegion(std::size_t claimed_size) noexcept;
     [[nodiscard]] bool ClaimPrefix(const std::byte* requested_base,
         std::size_t requested_size,std::size_t& claimed_size) noexcept;
