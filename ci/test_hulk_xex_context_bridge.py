@@ -140,7 +140,7 @@ class XexContextBridgeTests(unittest.TestCase):
             xex_cmake,
         )
         self.assertIn(
-            "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core)",
+            "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core Threads::Threads)",
             native_cmake,
         )
         self.assertIn(
