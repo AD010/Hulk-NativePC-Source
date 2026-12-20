@@ -730,7 +730,7 @@ jobs:
           $files = @('native_port/HULK_BUILD_LOG.txt','native_port/out/hulk-native-port-private.log','native_port/out/hulk-nativepc-direct-private.log',$directLog) |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
           if ($files.Count -eq 0) { Write-Host '[HULK/DIAGNOSTICS] No compiler log available.'; exit 0 }
-          $patterns = @('\\berror C[0-9]+\\b',':\\s*(?:fatal )?error:', 'undeclared identifier','no member named','is not a member of','no type named','cannot find')
+          $patterns = @('\berror C[0-9]+\b',':\s*(?:fatal )?error:', 'undeclared identifier','no member named','is not a member of','no type named','cannot find')
           $blocks = [System.Collections.Generic.List[string]]::new()
           foreach ($log in $files) {
             $matches = Select-String -LiteralPath $log -Pattern $patterns -Context 2,3
@@ -761,7 +761,7 @@ jobs:
             "",
             ($blocks -join "`n")
           ) -join "`n"
-          $content = $content -replace '(?i)[A-Z]:\\[^\\r\\n]+\\(hulk-nativepc|Hulk-NativePC)[^\\r\\n]*', '<runner-path>'
+          $content = $content -replace '(?i)[A-Z]:\\[^\r\n]+\\(hulk-nativepc|Hulk-NativePC)[^\r\n]*', '<runner-path>'
           $payload = @{
             message = "ci: preserve NativePC compiler diagnostics for $short"
             branch = 'main'
