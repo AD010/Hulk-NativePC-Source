@@ -30,7 +30,7 @@ static int check_prefix(const Bytes *a,const Bytes *b){
  return end>=4&&end<a->size&&HbU32(b->data)>end&&end<b->size&&HbEqual(a->data+4,b->data+4,end-4);
 }
 int main(int argc,char **argv){
- if(argc!=8){fprintf(stderr,"usage: %s old-index new-index map old-havoks new-havoks old-mopps new-mopps\n",argv[0]);return 2;}
+ if(argc!=10){fprintf(stderr,"usage: %s old-index new-index map old-havoks new-havoks old-mopps new-mopps old-skeletons new-skeletons\n",argv[0]);return 2;}
  Bytes a=read_file(argv[1],8u<<20),b=read_file(argv[2],8u<<20),map=read_file(argv[3],128);
  HbGroup x[26],y[26];REQUIRE(HbIndex(a.data,a.size,x)&&HbIndex(b.data,b.size,y));
  REQUIRE(HbMapMask((const char*)map.data,(unsigned)map.size,4)==HB_PHYSICS);
@@ -40,11 +40,15 @@ int main(int argc,char **argv){
  for(unsigned i=0;i<26;++i){
   unsigned bit=HbGroupMask(x+i);
   if(!(bit&HB_PHYSICS))continue;
-  unsigned arg=bit==HB_HAVOKS?4:6;
+  unsigned arg=0,expected=0;
+  if(bit==HB_HAVOKS){arg=4;expected=1582;}
+  else if(bit==HB_MOPPS){arg=6;expected=1018;}
+  else if(bit==HB_SKELETONS){arg=8;expected=93;}
+  else continue;
   Bytes old=read_file(argv[arg],512u<<20),next=read_file(argv[arg+1],512u<<20);
   REQUIRE(HbPhysicsAppendOnly(x+i,y+i));REQUIRE(check_arc(&old,x+i));REQUIRE(check_arc(&next,y+i));
   REQUIRE(check_prefix(&old,&next));
-  REQUIRE(y[i].count-x[i].count==(bit==HB_HAVOKS?1261u:898u));
+  REQUIRE(y[i].count-x[i].count==expected);
   next.data[4]^=1;REQUIRE(!check_prefix(&old,&next));next.data[4]^=1;
   uint32_t end=HbU32(next.data);next.data[end+4]^=1;REQUIRE(!check_arc(&next,y+i));next.data[end+4]^=1;
   /* A shared ID with a modified size must fail the runtime append-only guard. */
@@ -55,5 +59,5 @@ int main(int argc,char **argv){
   printf("%s: %u original + %u added; three corruption checks passed\n",x[i].name,x[i].count,y[i].count-x[i].count);
   free(old.data);free(next.data);++checked;
  }
- REQUIRE(checked==2);free(a.data);free(b.data);free(map.data);return 0;
+ REQUIRE(checked==3);free(a.data);free(b.data);free(map.data);return 0;
 }
