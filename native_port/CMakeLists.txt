@@ -563,8 +563,11 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # The authenticated private shader banks are supplied only at test time.
     add_executable(hulk_cloud_vulkan_pixel_test EXCLUDE_FROM_ALL
         tests/eor_vulkan_original_ui_test.cpp)
+    if(NOT TARGET hulk_original_archive_compat)
+        message(FATAL_ERROR "Original EoR Vulkan pixel test requires the original IND/ARC source adapter.")
+    endif()
     target_link_libraries(hulk_cloud_vulkan_pixel_test PRIVATE
-        hulk_eor_native_gpu volk::volk Vulkan::Headers)
+        hulk_eor_native_gpu hulk_original_archive_compat volk::volk Vulkan::Headers)
     target_compile_definitions(hulk_cloud_vulkan_pixel_test PRIVATE
         NOMINMAX WIN32_LEAN_AND_MEAN)
     hulk_enable_native_host_exceptions(hulk_cloud_vulkan_pixel_test)
@@ -993,7 +996,10 @@ if(HULK_WITH_NATIVE_X)
         target_compile_definitions(hulk_cloud_vulkan_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
         # Cloud-only fixture uses the exact same linked production renderer.
         add_executable(hulk_cloud_vulkan_pixel_test EXCLUDE_FROM_ALL tests/eor_vulkan_original_ui_test.cpp)
-        target_link_libraries(hulk_cloud_vulkan_pixel_test PRIVATE hulk_eor_native_gpu volk::volk Vulkan::Headers)
+        if(NOT TARGET hulk_original_archive_compat)
+            message(FATAL_ERROR "Original EoR Vulkan pixel test requires the original IND/ARC source adapter.")
+        endif()
+        target_link_libraries(hulk_cloud_vulkan_pixel_test PRIVATE hulk_eor_native_gpu hulk_original_archive_compat volk::volk Vulkan::Headers)
         target_compile_definitions(hulk_cloud_vulkan_pixel_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
         hulk_enable_native_host_exceptions(hulk_cloud_vulkan_pixel_test)
     endif()
