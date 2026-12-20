@@ -443,6 +443,15 @@ std::size_t NativeHavokBackend::RecycleEmptyPages() noexcept {
         // blocks by address, and rebuilds one pool-wide free list. The tail
         // of the current page becomes ordinary free slots before its bump
         // pointer is discarded.
+        // 828EE970 sorts the active page addresses before relinking them.
+        // Moving unique_ptr owners does not move the page objects, so all
+        // existing FreeSlot and current_page raw pointers remain stable.
+        std::sort(pool.active_pages.begin(), pool.active_pages.end(),
+            [](const std::unique_ptr<PoolPage>& lhs,
+               const std::unique_ptr<PoolPage>& rhs) {
+                return reinterpret_cast<std::uintptr_t>(lhs.get()) <
+                       reinterpret_cast<std::uintptr_t>(rhs.get());
+            });
         PoolPage* old_current = pool.current_page;
         if (old_current) {
             if (old_current->live_count != 0u) {
