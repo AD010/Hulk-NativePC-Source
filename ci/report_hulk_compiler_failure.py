@@ -515,6 +515,11 @@ def diligent_replay_report(log: str, cap: int = 12) -> list[str]:
     return ["safe_diligent_replay=" + item for item in list(dict.fromkeys(findings))[:cap]]
 
 
+HAVOK_IMAGE_FAILURE = re.compile(
+    r"^\[HULK/HAVOK-IMAGE-(ASSERT|EXCEPTION)\]\s+case=(owned-pc|owned-xbox|unknown-signature|rejected-input)(?:\s+line=(\d{1,4}))?\s*$"
+)
+
+
 CTEST_MARKER = re.compile(
     r"^\[HULK/(CTEST|XEX-CTEST)-FAIL\]\s+failed-test=([A-Za-z0-9_]+|unavailable|unclassified)\s*$"
 )
@@ -523,6 +528,23 @@ NATIVE_CTEST_NAMES = {
     "eor_native_havok_backend_test",
     "eor_native_havok_packfile_image_test",
 }
+
+
+def havok_image_failure_report(log: str, cap: int = 4) -> list[str]:
+    """Expose only fixed test-case identities and assertion line numbers."""
+    findings = []
+    for line in log.splitlines():
+        match = HAVOK_IMAGE_FAILURE.fullmatch(line.strip())
+        if not match:
+            continue
+        kind, case, line_number = match.groups()
+        if kind == "ASSERT" and line_number:
+            findings.append(f"havok_image_failure={case}:assert-line-{line_number}")
+        else:
+            findings.append(f"havok_image_failure={case}:exception")
+    if not findings:
+        return ["havok_image_failure=not-emitted"]
+    return list(dict.fromkeys(findings))[:cap]
 
 
 def ctest_failure_report(log: str, cap: int = 8) -> list[str]:
@@ -799,7 +821,7 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 safe_runtime_failures(log) + ctest_failure_report(log) + diligent_replay_report(log) + failed_compile_context(log) +
+                 safe_runtime_failures(log) + ctest_failure_report(log) + havok_image_failure_report(log) + diligent_replay_report(log) + failed_compile_context(log) +
                  safe_public_compiler_context(log) + private_diagnostic_class_report(log) + cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log) +
                  duplicate_linker_detail_report(log) + unresolved_linker_detail_report(log)):
