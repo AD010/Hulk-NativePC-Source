@@ -52,6 +52,8 @@ public:
     };
     NativeHeap() noexcept=default;
     explicit NativeHeap(FixedRegionProvider& provider) noexcept : provider_(&provider) {}
+    // Retains the provider for heaps shared with packfile images.
+    explicit NativeHeap(std::shared_ptr<FixedRegionProvider> provider);
     ~NativeHeap();
     NativeHeap(const NativeHeap&)=delete;
     NativeHeap& operator=(const NativeHeap&)=delete;
@@ -88,7 +90,8 @@ private:
     enum : std::uint32_t { kFree=1, kAllocated=2, kTop=3, kFence=4 };
     static constexpr std::uint32_t kHeaderMagic=0x484B4841u;
     static constexpr std::uint32_t kIndexedFreeNode=1u;
-    FixedRegionProvider* provider_=nullptr; // caller-owned; must outlive this heap
+    std::shared_ptr<FixedRegionProvider> provider_owner_;
+    FixedRegionProvider* provider_=nullptr; // owned above or caller-owned
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Segment>> segments_;
     std::array<BlockHeader*,kFreeBinCount> free_roots_{};

@@ -3,6 +3,7 @@
 #include <bit>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <utility>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -86,6 +87,10 @@ constexpr std::size_t kMinimumRequest=NativeHeap::kMinimumChunk;
 bool IsAligned(std::uintptr_t value,std::size_t alignment) noexcept {
     return (value&(alignment-1u))==0u;
 }
+}
+NativeHeap::NativeHeap(std::shared_ptr<FixedRegionProvider> provider)
+    : provider_owner_(std::move(provider)), provider_(provider_owner_.get()) {
+    if(!provider_)throw std::invalid_argument("NativeHeap requires a non-null fixed provider");
 }
 NativeHeap::~NativeHeap() {
     std::lock_guard lock(mutex_);

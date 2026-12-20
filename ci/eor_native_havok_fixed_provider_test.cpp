@@ -6,7 +6,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 using hulk::eor::havok::FixedRegionProvider;
 using hulk::eor::havok::NativeHeap;
 using hulk::eor::havok::NativeHavokMemoryContext;
@@ -85,6 +87,35 @@ void TestNativeHavokMemoryContextSharesOneRootHeap(){
     assert(heap->Collect()>=NativeHavokMemoryContext::kMinimumPoolPageBytes);
     assert(heap->GetStatistics().segment_count==0u);
 }
+void TestSharedHeapRetainsProviderAfterContextDestruction(){
+    std::vector<std::byte> root(NativeHavokMemoryContext::kRootMemoryBytes);
+    std::shared_ptr<NativeHeap> heap;
+    {
+        NativeHavokMemoryContext context(root);
+        heap=context.Heap();
+    }
+    // Packfile images also retain this heap after their store is destroyed.
+    void* allocation=heap->Allocate(2048u);
+    assert(allocation);
+    assert(heap->Free(allocation));
+    assert(heap->Collect()>0u);
+    heap.reset();
+
+    alignas(4096) std::array<std::byte,8192> storage{};
+    auto provider=std::make_shared<FixedRegionProvider>(storage);
+    std::weak_ptr<FixedRegionProvider> lifetime=provider;
+    {
+        NativeHeap owned(provider);
+        provider.reset();
+        assert(!lifetime.expired());
+        assert(owned.Allocate(512u));
+    }
+    assert(lifetime.expired());
+    bool rejected=false;
+    try { NativeHeap invalid(std::shared_ptr<FixedRegionProvider>{}); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    assert(rejected);
+}
 void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     alignas(4096) std::array<std::byte,16384> storage{};
     FixedRegionProvider provider(storage);
@@ -118,5 +149,6 @@ int main(){
     TestConstructorAndMinimumQuery();TestWholeRegionAcquireAndExactRelease();
     TestPrefixClaimAndUpperCursor();TestInvalidRanges();
     TestNativeHeapUsesFixedProviderAndGrowsTopInPlace();
-    TestNativeHavokMemoryContextSharesOneRootHeap();return 0;
+    TestNativeHavokMemoryContextSharesOneRootHeap();
+    TestSharedHeapRetainsProviderAfterContextDestruction();return 0;
 }
