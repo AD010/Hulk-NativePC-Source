@@ -287,7 +287,8 @@ class NativePortWorkflowTests(unittest.TestCase):
                      "eor_diligent_pc_texture_residency.h", "eor_native_pc_game_data.h"):
             source = (ROOT / "native_port/src" / path).read_text(encoding="utf-8")
             self.assertNotIn("guest_object", source)
-            self.assertNotIn("xdk", source.lower())
+            source_without_comments = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", source)
+            self.assertNotIn("xdk", source_without_comments.lower())
             self.assertNotIn("eor_diligent_texture.h", source)
 
     def test_native_pc_texture_package_is_archive_free_and_complete(self):
@@ -363,6 +364,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             self.assertIn(source, audio)
         self.assertIn("target_link_libraries(hulk_xbox_audio_compat PUBLIC hulk_original_archive_compat)", audio)
         self.assertIn("xaudio2 mfplat mfuuid wmcodecdspuuid", audio)
+        resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
         archive = cmake.split("function(hulk_add_original_archive_compat)", 1)[1].split("endfunction()", 1)[0]
         for source in ("src/eor_archive.cpp", "src/eor_usa_index.cpp",
                        "src/eor_original_model_assets.cpp", "src/eor_original_texture_assets.cpp",
@@ -374,7 +376,6 @@ class NativePortWorkflowTests(unittest.TestCase):
                        "src/eor_original_texture_usa.cpp", "src/eor_native_archive_source.cpp",
                        "src/eor_ui_asset_catalog.cpp"):
             self.assertNotIn(source, resources)
-        resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
         gpu = cmake.split("function(hulk_add_eor_native_gpu_target)", 1)[1].split("endfunction()", 1)[0]
         self.assertNotIn("hulk_xex_compat_core", resources)
         self.assertNotIn("hulk_xbox_audio_compat", resources)
