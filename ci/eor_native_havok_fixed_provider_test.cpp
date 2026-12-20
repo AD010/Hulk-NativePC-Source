@@ -92,7 +92,7 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
 }
 }
 int main(){
-    TestConstructorAndMinimumQuery();TestWholeRegionAcquireAndExactRelease();
+    TestConstructorAndMinimumQuery();TestClaimedRegionViewAndExactRelease();
     TestPrefixClaimAndUpperCursor();TestInvalidRanges();
     TestNativeHeapUsesFixedProviderAndGrowsTopInPlace();return 0;
 }
