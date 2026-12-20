@@ -4,8 +4,35 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <vector>
 namespace hulk::eor::havok {
+// Native x64 implementation of USA hkFixedMemoryBlockServer vtable slots
+// +0x04 through +0x20. The caller owns the backing region and outlives users.
+class FixedRegionProvider final {
+public:
+    static constexpr std::uint32_t kSourceFlags=0x8000u;
+    struct Region { std::byte* base=nullptr; std::size_t size=0; };
+    explicit FixedRegionProvider(std::span<std::byte> region);
+    FixedRegionProvider(const FixedRegionProvider&)=delete;
+    FixedRegionProvider& operator=(const FixedRegionProvider&)=delete;
+    [[nodiscard]] bool Ready() const noexcept;
+    [[nodiscard]] std::uint32_t SourceFlags() const noexcept { return kSourceFlags; }
+    [[nodiscard]] std::size_t MinimumAvailable(std::size_t requested) const noexcept;
+    [[nodiscard]] bool AcquireWholeRegion(std::size_t requested,Region& out) noexcept;
+    [[nodiscard]] bool ReleaseWholeRegion(std::size_t claimed_size) noexcept;
+    [[nodiscard]] bool ClaimPrefix(const std::byte* requested_base,
+        std::size_t requested_size,std::size_t& claimed_size) noexcept;
+    [[nodiscard]] std::size_t AvailableBytes() const noexcept;
+    [[nodiscard]] std::size_t ReportedUpperOffset() const noexcept;
+    [[nodiscard]] bool SetUpperOffset(std::size_t offset) noexcept;
+    [[nodiscard]] std::size_t Capacity() const noexcept;
+    [[nodiscard]] const std::byte* Base() const noexcept;
+private:
+    FixedRegionProvider* provider_=nullptr; // caller-owned; must outlive this heap
+    mutable std::mutex mutex_;
+    std::uintptr_t base_=0,end_=0,upper_=0,lower_=0;
+};
 // Independent host-side memory system for a future native Havok runtime.
 // Uses real x64 pointers and OS-backed segments; it never exposes the
 // original 32-bit guest heap layout. Its free index follows the recovered
@@ -24,6 +51,7 @@ public:
         bool has_top_chunk=false;
     };
     NativeHeap() noexcept=default;
+    explicit NativeHeap(FixedRegionProvider& provider) noexcept : provider_(&provider) {}
     ~NativeHeap();
     NativeHeap(const NativeHeap&)=delete;
     NativeHeap& operator=(const NativeHeap&)=delete;
@@ -55,6 +83,7 @@ private:
         std::size_t bytes=0;
         BlockHeader* fence=nullptr;
         std::size_t active_chunk_bytes=0, live_allocations=0;
+        bool owns_pages=true;
     };
     enum : std::uint32_t { kFree=1, kAllocated=2, kTop=3, kFence=4 };
     static constexpr std::uint32_t kHeaderMagic=0x484B4841u;
@@ -77,6 +106,7 @@ private:
     [[nodiscard]] BlockHeader* FindBestFit(std::size_t) const noexcept;
     [[nodiscard]] Segment* FindSegment(const void*) const noexcept;
     [[nodiscard]] bool AddSegment(std::size_t) noexcept;
+    [[nodiscard]] bool GrowProviderTop(std::size_t) noexcept;
     [[nodiscard]] void* AllocateFromTop(std::size_t) noexcept;
     [[nodiscard]] void* AllocateFromFree(BlockHeader*,std::size_t) noexcept;
     void RemoveSegmentFreeBlocks(Segment*) noexcept;

@@ -17,6 +17,66 @@
 #include <unistd.h>
 #endif
 namespace hulk::eor::havok {
+FixedRegionProvider::FixedRegionProvider(std::span<std::byte> region) {
+    if(region.empty()||!region.data())
+        throw std::invalid_argument("Havok fixed provider requires a non-empty caller-owned region");
+    const auto raw=reinterpret_cast<std::uintptr_t>(region.data());
+    if(region.size()>std::numeric_limits<std::uintptr_t>::max()-raw||
+       raw>std::numeric_limits<std::uintptr_t>::max()-15u)
+        throw std::invalid_argument("Havok fixed provider address range overflows");
+    const auto finish=raw+region.size();
+    base_=(raw+15u)&~std::uintptr_t{15u};
+    end_=finish&~std::uintptr_t{15u};
+    if(end_<=base_||end_-base_>std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("Havok fixed provider aligned range is empty or exceeds the USA 32-bit size domain");
+    upper_=end_;lower_=base_;
+}
+bool FixedRegionProvider::Ready() const noexcept { return true; }
+std::size_t FixedRegionProvider::MinimumAvailable(std::size_t requested) const noexcept {
+    std::lock_guard lock(mutex_);
+    return (std::max)(static_cast<std::size_t>(upper_-lower_),requested);
+}
+bool FixedRegionProvider::AcquireWholeRegion(std::size_t requested,Region& out) noexcept {
+    std::lock_guard lock(mutex_);out={};
+    if(lower_!=base_||requested>upper_-base_)return false;
+    const auto bytes=static_cast<std::size_t>(upper_-base_);
+    lower_=upper_;out={reinterpret_cast<std::byte*>(base_),bytes};return true;
+}
+bool FixedRegionProvider::ReleaseWholeRegion(std::size_t claimed_size) noexcept {
+    std::lock_guard lock(mutex_);
+    if(lower_==base_||lower_-base_!=claimed_size)return false;
+    lower_=0;return true;
+}
+bool FixedRegionProvider::ClaimPrefix(const std::byte* requested_base,
+    std::size_t requested_size,std::size_t& claimed_size) noexcept {
+    std::lock_guard lock(mutex_);claimed_size=0;
+    if(reinterpret_cast<std::uintptr_t>(requested_base)!=base_||
+       requested_size>std::numeric_limits<std::uintptr_t>::max()-base_)return false;
+    const auto target=base_+requested_size;
+    if(target<base_||target>upper_)return false;
+    lower_=target;claimed_size=static_cast<std::size_t>(target-base_);return true;
+}
+std::size_t FixedRegionProvider::AvailableBytes() const noexcept {
+    std::lock_guard lock(mutex_);return static_cast<std::size_t>(upper_-lower_);
+}
+std::size_t FixedRegionProvider::ReportedUpperOffset() const noexcept {
+    std::lock_guard lock(mutex_);
+    return upper_==end_?0u:static_cast<std::size_t>(upper_-base_);
+}
+bool FixedRegionProvider::SetUpperOffset(std::size_t offset) noexcept {
+    std::lock_guard lock(mutex_);
+    if(!offset){upper_=end_;return true;}
+    if(offset>std::numeric_limits<std::uintptr_t>::max()-base_)return false;
+    const auto target=base_+offset;
+    if(target<base_||target>end_||lower_>target)return false;
+    upper_=target;return true;
+}
+std::size_t FixedRegionProvider::Capacity() const noexcept {
+    return static_cast<std::size_t>(end_-base_);
+}
+const std::byte* FixedRegionProvider::Base() const noexcept {
+    return reinterpret_cast<const std::byte*>(base_);
+}
 namespace {
 constexpr std::size_t kSegmentSlack=NativeHeap::kMinimumChunk;
 constexpr std::size_t kMinimumRequest=NativeHeap::kMinimumChunk;
@@ -26,8 +86,11 @@ bool IsAligned(std::uintptr_t value,std::size_t alignment) noexcept {
 }
 NativeHeap::~NativeHeap() {
     std::lock_guard lock(mutex_);
-    for(const auto& segment:segments_)
-        if(segment&&segment->base)ReleasePages(segment->base);
+    for(const auto& segment:segments_){
+        if(!segment||!segment->base)continue;
+        if(segment->owns_pages)ReleasePages(segment->base);
+        else if(provider_)(void)provider_->ReleaseWholeRegion(segment->bytes);
+    }
     segments_.clear();free_roots_.fill(nullptr);nonempty_bins_=0;top_=nullptr;free_block_count_=0;
 }
 std::size_t NativeHeap::PageSize() noexcept {
@@ -235,23 +298,66 @@ bool NativeHeap::AddSegment(std::size_t required) noexcept {
     if(!page||required>std::numeric_limits<std::size_t>::max()-kSegmentSlack-sizeof(BlockHeader))
         return false;
     const std::size_t minimum=required+kSegmentSlack+sizeof(BlockHeader);
-    const std::size_t bytes=AlignUp(minimum,page);
-    if(!bytes||bytes<minimum)return false;
-    std::byte* raw=AllocatePages(bytes);if(!raw)return false;
+    std::byte* raw=nullptr;
+    std::size_t bytes=0;
+    bool owns_pages=true;
+    if(provider_){
+        // USA +0x0c claims the whole currently exposed region in one operation.
+        if(!segments_.empty())return false;
+        FixedRegionProvider::Region region{};
+        if(!provider_->AcquireWholeRegion(minimum,region))return false;
+        raw=region.base;bytes=region.size;owns_pages=false;
+        if(!raw||bytes<minimum||(reinterpret_cast<std::uintptr_t>(raw)&(kAlignment-1u))){
+            (void)provider_->ReleaseWholeRegion(bytes);return false;
+        }
+    }else{
+        bytes=AlignUp(minimum,page);
+        if(!bytes||bytes<minimum)return false;
+        raw=AllocatePages(bytes);
+        if(!raw)return false;
+    }
     std::unique_ptr<Segment> segment;
     try{
-        segment=std::make_unique<Segment>();segment->base=raw;segment->bytes=bytes;
+        segment=std::make_unique<Segment>();
+        segment->base=raw;segment->bytes=bytes;segment->owns_pages=owns_pages;
         segment->fence=reinterpret_cast<BlockHeader*>(raw+bytes-sizeof(BlockHeader));
         segments_.push_back(std::move(segment));
-    }catch(...){ReleasePages(raw);return false;}
+    }catch(...){
+        if(owns_pages)ReleasePages(raw);
+        else (void)provider_->ReleaseWholeRegion(bytes);
+        return false;
+    }
     Segment* owner=segments_.back().get();
     BlockHeader* first=reinterpret_cast<BlockHeader*>(raw);
-    InitializeBlock(first,static_cast<std::size_t>(reinterpret_cast<std::byte*>(owner->fence)-raw),
-        0,owner,kTop);
+    InitializeBlock(first,static_cast<std::size_t>(
+        reinterpret_cast<std::byte*>(owner->fence)-raw),0,owner,kTop);
     InitializeBlock(owner->fence,0,first->size,owner,kFence);
     if(top_)InsertFree(top_);
     top_=first;
     return true;
+}
+bool NativeHeap::GrowProviderTop(std::size_t required) noexcept {
+    if(!provider_||!top_||top_->state!=kTop||!top_->segment||
+       top_->segment->owns_pages||
+       required>std::numeric_limits<std::size_t>::max()-kMinimumChunk)return false;
+    BlockHeader* top=top_;Segment* owner=top->segment;
+    const std::size_t minimum_top=required+kMinimumChunk;
+    if(top->size>=minimum_top)return true;
+    if(NextBlock(top)!=owner->fence)return false;
+    const std::size_t growth=AlignUp(minimum_top-top->size,kAlignment);
+    if(!growth||owner->bytes>std::numeric_limits<std::size_t>::max()-growth)return false;
+    const std::size_t desired=owner->bytes+growth;
+    std::size_t committed=0;
+    // USA +0x14 sets lower=base+new_total_size; it does not take a delta.
+    if(!provider_->ClaimPrefix(owner->base,desired,committed)||committed!=desired)return false;
+    const std::size_t actual_growth=committed-owner->bytes;
+    if(actual_growth!=growth)return false;
+    auto* new_fence=reinterpret_cast<BlockHeader*>(
+        owner->base+committed-sizeof(BlockHeader));
+    if(new_fence<=owner->fence)return false;
+    top->size+=actual_growth;owner->bytes=committed;owner->fence=new_fence;
+    InitializeBlock(new_fence,0,top->size,owner,kFence);
+    return top->size>=minimum_top;
 }
 void* NativeHeap::AllocateFromTop(std::size_t required) noexcept {
     if(!top_||top_->state!=kTop||
@@ -304,6 +410,11 @@ void* NativeHeap::Allocate(std::size_t bytes) noexcept {
     }
     if(top_&&required<=std::numeric_limits<std::size_t>::max()-kMinimumChunk&&
        top_->size>=required+kMinimumChunk)return AllocateFromTop(required);
+    if(provider_){
+        if(!top_&&!AddSegment(required))return nullptr;
+        if(!GrowProviderTop(required))return nullptr;
+        return AllocateFromTop(required);
+    }
     if(!AddSegment(required))return nullptr;
     return AllocateFromTop(required);
 }
@@ -397,10 +508,13 @@ std::size_t NativeHeap::CollectLocked() noexcept {
     for(std::size_t i=0;i<segments_.size();){
         Segment* segment=segments_[i].get();
         if(segment->live_allocations||segment->active_chunk_bytes){++i;continue;}
+        if(!segment->owns_pages&&(!provider_||!provider_->ReleaseWholeRegion(segment->bytes))){
+            ++i;continue;
+        }
         if(top_&&top_->segment==segment)top_=nullptr;
         RemoveSegmentFreeBlocks(segment);
         released+=segment->bytes;
-        ReleasePages(segment->base);
+        if(segment->owns_pages)ReleasePages(segment->base);
         segments_.erase(segments_.begin()+static_cast<std::ptrdiff_t>(i));
     }
     if(!top_){
@@ -427,7 +541,12 @@ std::size_t NativeHeap::Collect() noexcept {
 bool NativeHeap::ResetLocked() noexcept {
     for(const auto& segment:segments_)
         if(segment->live_allocations||segment->active_chunk_bytes)return false;
-    for(const auto& segment:segments_)ReleasePages(segment->base);
+    for(const auto& segment:segments_){
+        if(!segment->owns_pages&&(!provider_||!provider_->ReleaseWholeRegion(segment->bytes)))
+            return false;
+    }
+    for(const auto& segment:segments_)
+        if(segment->owns_pages)ReleasePages(segment->base);
     segments_.clear();free_roots_.fill(nullptr);nonempty_bins_=0;top_=nullptr;free_block_count_=0;
     return true;
 }

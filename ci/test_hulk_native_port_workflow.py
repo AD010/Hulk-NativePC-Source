@@ -854,6 +854,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_havok_backend_test", direct)
         self.assertIn("eor_native_havok_packfile_image_test", direct)
         self.assertIn("eor_native_havok_scheduler_test", direct)
+        self.assertIn("eor_native_havok_fixed_provider_test", direct)
         self.assertIn("[HULK/CTEST-FAIL] failed-test=unclassified", direct)
         self.assertNotIn("Write-Host $line", direct)
 

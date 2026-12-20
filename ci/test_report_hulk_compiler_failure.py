@@ -203,6 +203,7 @@ class RedactionTests(unittest.TestCase):
         raw = (
             "[HULK/CTEST-FAIL] failed-test=eor_native_havok_backend_test\n"
             "[HULK/CTEST-FAIL] failed-test=eor_native_havok_scheduler_test\n"
+            "[HULK/CTEST-FAIL] failed-test=eor_native_havok_fixed_provider_test\n"
             "[HULK/XEX-CTEST-FAIL] failed-test=hulk_xex_import_thunk_test\n"
             "[HULK/CTEST-FAIL] failed-test=sub_824C1234\n"
             "[HULK/XEX-CTEST-FAIL] failed-test=default_xex_bytes\n"
@@ -210,6 +211,7 @@ class RedactionTests(unittest.TestCase):
         out = " ".join(ctest_failure_report(raw))
         self.assertIn("ctest_failed_test=eor_native_havok_backend_test", out)
         self.assertIn("ctest_failed_test=eor_native_havok_scheduler_test", out)
+        self.assertIn("ctest_failed_test=eor_native_havok_fixed_provider_test", out)
         self.assertIn("ctest_failed_test=hulk_xex_import_thunk_test", out)
         self.assertNotIn("sub_824C1234", out)
         self.assertNotIn("default_xex_bytes", out)
