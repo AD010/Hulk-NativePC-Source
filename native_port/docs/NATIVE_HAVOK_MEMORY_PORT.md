@@ -4,7 +4,7 @@
 
 This is a new host-native Windows x64 memory subsystem for the eventual native Havok/game runtime. It returns real 64-bit host pointers and obtains segment memory from VirtualAlloc/VirtualFree on Windows. A POSIX page provider exists only to run the same C++ regression suite under GCC and Clang.
 
-It is not a guest heap and does not reinterpret PPC addresses as Windows pointers. It also does not claim to be a complete Havok allocator or live-game physics integration. The original guest heap uses a 32-bit segregated size-bin tree, pressure/provider callbacks, TLS caches and additional growth/reclamation paths. This first host implementation uses an intrusive size-ordered treap; it preserves recovered allocation invariants, not original internal node layout, bin traversal order or byte-level behavior.
+It is not a guest heap and does not reinterpret PPC addresses as Windows pointers. The x64 implementation now ports the recovered 32-bin size-class calculation, per-bin bitwise size trie, equal-size circular ring, best-fit traversal, boundary-tag coalescing, split threshold and larger-bin bitmap fallback. All tree links are native 64-bit pointers; original 32-bit object offsets and guest heap layout are not reused. This is a source-algorithm port, not a byte-identical guest object or a complete Havok runtime.
 
 ## Reverse-engineering basis
 
@@ -20,24 +20,25 @@ The checkpoint's differential suites ran 144 scenarios under GCC and Clang, incl
 
 ## Native implementation
 
-NativeHeap currently provides 16-byte alignment, a 256-byte minimum chunk, native size_t overflow checks, real host pointers, OS-backed segments, a terminal top chunk, intrusive size-ordered free-block tree, boundary tags, adjacent free-block coalescing, best-fit reuse, empty-segment collection without relocating live allocations, thread-safe public methods and rejection of foreign/interior/already-freed pointers.
+NativeHeap currently provides 16-byte alignment, a 256-byte minimum chunk, native size_t overflow checks, real host pointers, OS-backed segments, a terminal top chunk, 32 source-derived free bins, exact source size-class boundaries, a bitwise size trie per bin, an equal-size ring with original FIFO reuse order, boundary tags, adjacent free-block coalescing, source-style best-fit reuse, empty-segment collection without relocating live allocations, thread-safe public methods and rejection of foreign, interior and already-freed pointers. The x64 block header is deliberately wider than the original 16-byte guest chunk header.
 
 The block header is a new x64 structure. No field offsets are shared with the original 32-bit Havok heap.
 
 ## Validation
 
-ci/eor_native_havok_heap_test.cpp covers basic allocation/reuse, boundary-tag merging, invalid and overflow pointers, collection of a fully free segment while another segment still owns a live object, deterministic fragmentation, payload integrity and concurrent allocate/free calls.
+ci/eor_native_havok_heap_test.cpp covers source size-class boundaries, exact equal-size ring reuse order, basic allocation/reuse, boundary-tag merging, invalid and overflow pointers, collection of a fully free segment while another segment still owns a live object, deterministic fragmentation, payload integrity and concurrent allocate/free calls. ci/eor_native_havok_backend_test.cpp verifies all 33 source pool slots, 19 stride aliases, page refill, pool-wide LIFO reuse, spare-page collection and reset. ci/eor_native_havok_scheduler_test.cpp verifies fixed 60 Hz stepping, delayed-frame catch-up, reset/failure state and concurrent-call rejection.
 
-Locally checked in this work session with GCC and Clang using C++23, warnings-as-errors, AddressSanitizer and UndefinedBehaviorSanitizer. This is host-side Linux validation of the same allocator source. A Windows/MSVC or clang-cl build is still required.
+The repository contains earlier host-side GCC/Clang sanitizer validation for the pre-trie allocator foundation. The 32-bin x64 implementation and its expanded tests require the current Windows clang-cl/MSVC CI run; the older sanitizer result is not evidence for this later code.
 
 ## Not yet implemented
 
 - Exact original size-bin tree/bitmap and guest allocation order.
 - Original page-provider vtable and its OS allocation/protection semantics.
-- Memory-pressure listeners, in-place growth/shrink and complete collection/statistics paths.
+- The original fixed-region provider (hkFixedMemoryBlockServer), caller-supplied root-thread region ownership, its vtable ABI and per-thread arena binding. The current heap still acquires OS-backed segments.
+- Memory-pressure listeners, in-place provider growth/shrink and provider-exhaustion recovery.
 - Original thread initialization, OS TLS binding and thread-local allocation caches.
-- Native Havok object reference lifecycle, collision agents, constraints, contacts, island updates and solver integration.
-- Binding this native heap to a fully native Havok/world implementation and removing all guest PPC/XDK dependencies from the final game runtime.
+- Native Havok object reference lifecycle, class constructors/destructors beyond serialized packfile ownership, collision agents, constraints, contacts, island updates and solver integration.
+- Binding this allocator to a fully native Havok/world implementation and removing all guest PPC/XDK dependencies from the final game runtime.
 
 This is a verified memory foundation only, not a claim that Havok, complete game logic or the final native Windows game has been completed.
 
@@ -48,7 +49,7 @@ This is a verified memory foundation only, not a claim that Havok, complete game
 
 The host catalog stores typed objects as `(section, offset, class name)` identities and retains the original fixup graph. Accessors return bounds-checked section-data and object-tail spans. They do not apply relocations into host pointer fields, widen guest pointers, or create C++ vtables. An image shares heap ownership with its store, is move-only, and returns its allocation when destroyed; the arena may then collect empty segments.
 
-The direct Windows build registers and explicitly builds/runs `eor_native_havok_heap_test` and `eor_native_havok_packfile_image_test`. These are resource ownership tests only. The next required stage is class-specific native object construction and destruction against exact verified member layouts, followed by native shape/body ownership and then a real collision/solver world. The current graph image is not a solver-compatible Havok object graph.
+The direct Windows build explicitly builds and runs eor_native_havok_heap_test, eor_native_havok_backend_test, eor_native_havok_packfile_image_test and eor_native_havok_scheduler_test. Heap, pool, packfile and clock tests are separate gates; passing them does not establish a physics world. The next required stage is the fixed-provider/root-thread ownership boundary, followed by class-specific native object construction and destruction against exact verified member layouts, shape/body ownership, collision-agent/contact integration and a real solver world. The current serialized graph image is not a solver-compatible Havok object graph.
 
 
 ## Verified serialized class extents
