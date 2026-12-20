@@ -449,7 +449,16 @@ class StaticDispatchPatchTests(unittest.TestCase):
         native_port_cmake = (PROJECT_ROOT.parent / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("src/assets_locator.cpp", native_port_cmake)
         self.assertIn("hulk_eor_native_resources hulk_native_core", native_port_cmake)
-        self.assertIn("target_link_libraries(hulk_xex_eor_bridge PUBLIC hulk_eor_native_gpu)", source)
+        bridge_link_start = source.index("target_link_libraries(hulk_xex_eor_bridge PUBLIC")
+        bridge_link_end = source.index(")", bridge_link_start)
+        bridge_link = source[bridge_link_start:bridge_link_end]
+        for dependency in (
+            "hulk_eor_native_gpu",
+            "hulk_xex_compat_core",
+            "hulk_xbox_audio_compat",
+            "hulk_original_archive_compat",
+        ):
+            self.assertIn(dependency, bridge_link)
 
     def test_rejects_unrecognised_upstream_anchors(self):
         for function, invalid in (
