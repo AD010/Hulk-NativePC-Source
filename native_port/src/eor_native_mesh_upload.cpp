@@ -22,7 +22,7 @@ void CheckMesh(const NativeIndexedMesh& mesh) {
       throw std::invalid_argument("PC package mesh contains legacy Xbox vertex payload");
     for(const auto& attribute:mesh.host_attributes) {
       if(!attribute.components || attribute.components>4 ||
-         attribute.vertex_ordinal && (attribute.integer || attribute.components!=1) ||
+         (attribute.vertex_ordinal && (attribute.integer || attribute.components!=1)) ||
          (attribute.integer ?
             (attribute.integer_values.size()!=vertices || !attribute.float_values.empty()) :
             (attribute.float_values.size()!=vertices || !attribute.integer_values.empty())))
