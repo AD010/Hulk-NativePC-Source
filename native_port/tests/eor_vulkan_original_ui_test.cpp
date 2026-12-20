@@ -4,6 +4,7 @@
 #include "eor_physical_depth_attachment.h"
 #include "eor_diligent_texture_residency.h"
 #include "eor_diligent_original_pipeline.h"
+#include "eor_original_model_assets.h"
 #include "eor_original_model_upload.h"
 #include "eor_diligent_aot_backend.h"
 #include "eor_diligent_material_textures.h"
