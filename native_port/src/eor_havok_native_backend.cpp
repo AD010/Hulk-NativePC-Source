@@ -123,6 +123,25 @@ void NativeHavokBackend::InitializePoolTable() {
     }
 }
 
+NativeHavokBackend::PoolDescriptorView
+NativeHavokBackend::DescribePoolSlot(std::size_t slot) const noexcept {
+    if (slot >= slot_to_pool_.size()) {
+        return {};
+    }
+    const std::size_t index = slot_to_pool_[slot];
+    if (index >= pools_.size()) {
+        return {};
+    }
+    const Pool& pool = pools_[index];
+    return PoolDescriptorView{
+        index,
+        pool.stride,
+        pool.alignment,
+        pool.initial_page_bytes,
+        pool.minimum_page_bytes
+    };
+}
+
 std::size_t NativeHavokBackend::ResolvePool(std::size_t bytes) const noexcept {
     const std::size_t slot = PoolSlotFor(bytes);
     if (slot >= slot_to_pool_.size()) {

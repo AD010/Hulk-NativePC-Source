@@ -22,6 +22,14 @@ public:
     static constexpr std::size_t kPoolSlots = 33;
     static constexpr std::size_t kLargeAllocationThreshold = 512;
 
+    struct PoolDescriptorView {
+        std::size_t unique_pool_index = kPoolSlots;
+        std::size_t stride = 0;
+        std::size_t alignment = 0;
+        std::size_t initial_page_bytes = 0;
+        std::size_t minimum_page_bytes = 0;
+    };
+
     struct Statistics {
         std::size_t pool_count = 0;
         std::size_t active_pages = 0;
@@ -61,6 +69,8 @@ public:
     [[nodiscard]] std::shared_ptr<NativeHeap> Heap() const noexcept { return heap_; }
 
     [[nodiscard]] static std::size_t PoolSlotFor(std::size_t bytes) noexcept;
+    // Immutable descriptor view used by source-matching regression tests.
+    [[nodiscard]] PoolDescriptorView DescribePoolSlot(std::size_t slot) const noexcept;
 
 private:
     struct PoolPage {

@@ -1,6 +1,8 @@
 #include "eor_havok_native_backend.h"
 #include "eor_havok_native_packfile_image.h"
 
+#include <algorithm>
+
 #include <array>
 #include <atomic>
 #include <cassert>
