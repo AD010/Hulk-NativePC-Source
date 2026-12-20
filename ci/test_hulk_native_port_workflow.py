@@ -847,5 +847,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("ReadIndexed(", compat_header)
 
 
+    def test_native_havok_ctest_failure_report_is_limited_to_known_host_tests(self):
+        direct = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("Write-SafeNativeHavokCtestFailures", direct)
+        self.assertIn("eor_native_havok_heap_test", direct)
+        self.assertIn("eor_native_havok_backend_test", direct)
+        self.assertIn("eor_native_havok_packfile_image_test", direct)
+        self.assertIn("[HULK/CTEST-FAIL] failed-test=unclassified", direct)
+        self.assertNotIn("Write-Host $line", direct)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,33 @@ function Invoke-Checked {
     }
 }
 
+function Write-SafeNativeHavokCtestFailures {
+    $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
+    if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
+        Write-Host '[HULK/CTEST-FAIL] failed-test=unavailable'
+        return
+    }
+    $allowed = @(
+        'eor_native_havok_heap_test',
+        'eor_native_havok_backend_test',
+        'eor_native_havok_packfile_image_test'
+    )
+    $reported = @()
+    foreach ($line in Get-Content -LiteralPath $failedLog -ErrorAction Stop) {
+        if ($line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$') {
+            $name = $Matches[1]
+            if ($allowed -contains $name) { $reported += $name }
+        }
+    }
+    if ($reported.Count) {
+        foreach ($name in ($reported | Sort-Object -Unique)) {
+            Write-Host ("[HULK/CTEST-FAIL] failed-test=" + $name)
+        }
+    } else {
+        Write-Host '[HULK/CTEST-FAIL] failed-test=unclassified'
+    }
+}
+
 try {
     foreach ($command in @('git','cmake','ctest','ninja','clang-cl','clang++','python','dumpbin')) {
         if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
@@ -184,7 +211,12 @@ try {
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_heap_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_backend_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
-    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image)_test','--output-on-failure')
+    try {
+        Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image)_test','--output-on-failure')
+    } catch {
+        Write-SafeNativeHavokCtestFailures
+        throw
+    }
     Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend and immutable packfile ownership regressions passed.'
     # The production EoR Vulkan readback is still a hard gate before packaging.
     # Use two compiler workers for the heavy dependency graph; retry only the
