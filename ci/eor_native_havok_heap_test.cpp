@@ -1,6 +1,7 @@
 #include "eor_havok_native_heap.h"
 #include <array>
 #include <atomic>
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -10,8 +11,53 @@
 #include <random>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 using hulk::eor::havok::NativeHeap;
 namespace {
+void TestSourceSizeClassBoundaries(){
+    constexpr std::array<std::uint32_t,30> sizes{
+        0x00000000u,0x000000ffu,0x00000100u,0x0000017fu,0x00000180u,
+        0x000001ffu,0x00000200u,0x000002ffu,0x00000300u,0x000003ffu,
+        0x00000400u,0x000005ffu,0x00000600u,0x000007ffu,0x00000800u,
+        0x00000bffu,0x00000c00u,0x00000fffu,0x00001000u,0x000017ffu,
+        0x00001800u,0x0000ffffu,0x00010000u,0x00017fffu,0x00018000u,
+        0x007fffffu,0x00800000u,0x00c00000u,0x00ffffffu,0x01000000u
+    };
+    constexpr std::array<std::uint32_t,30> bins{
+        0u,0u,0u,0u,1u,1u,2u,2u,3u,3u,
+        4u,4u,5u,5u,6u,6u,7u,7u,8u,8u,
+        9u,15u,16u,16u,17u,29u,30u,31u,31u,31u
+    };
+    for(std::size_t i=0;i<sizes.size();++i)
+        assert(NativeHeap::SourceSizeClass(sizes[i])==bins[i]);
+    assert(NativeHeap::SourceSizeClass((std::numeric_limits<std::size_t>::max)())==31u);
+}
+void TestOriginalEqualSizeDuplicateRing(){
+    NativeHeap heap;
+    constexpr std::size_t count=64u,request=4096u;
+    std::vector<void*> original;original.reserve(count);
+    for(std::size_t i=0;i<count;++i){
+        void* memory=heap.Allocate(request);assert(memory);
+        assert(heap.UsableSize(memory)>=request);
+        original.push_back(memory);
+    }
+    std::unordered_set<void*> expected(original.begin(),original.end());
+    assert(expected.size()==count);
+    for(void* memory:original)assert(heap.Free(memory));
+    std::vector<void*> reused;reused.reserve(count);
+    for(std::size_t i=0;i<count;++i){
+        void* memory=heap.Allocate(request);assert(memory);
+        assert(expected.erase(memory)==1u);
+        reused.push_back(memory);
+    }
+    assert(expected.empty());
+    for(void* memory:reused)assert(heap.Free(memory));
+    const auto stats=heap.GetStatistics();
+    assert(stats.live_allocations==0u&&stats.active_chunk_bytes==0u);
+    (void)heap.Collect();
+    assert(heap.GetStatistics().segment_count==0u);
+}
 void TestBasicAllocationAndReuse(){
     NativeHeap heap;
     void* a=heap.Allocate(1);void* b=heap.Allocate(240);void* c=heap.Allocate(511);
@@ -136,6 +182,7 @@ void TestConcurrentAllocation(){
 }
 }
 int main(){
+    TestSourceSizeClassBoundaries();TestOriginalEqualSizeDuplicateRing();
     TestBasicAllocationAndReuse();TestBoundaryTagCoalescing();TestInvalidAndOverflowPointers();
     TestCollectKeepsLiveSegments();TestDeterministicFragmentation();TestConcurrentAllocation();
     return 0;

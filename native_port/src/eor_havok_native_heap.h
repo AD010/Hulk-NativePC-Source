@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -14,6 +15,9 @@ class NativeHeap final {
 public:
     static constexpr std::size_t kAlignment=16;
     static constexpr std::size_t kMinimumChunk=256;
+    static constexpr std::uint32_t kFreeBinCount=32;
+    // Exact USA hkFreeListMemory class map, ported to native size_t.
+    [[nodiscard]] static std::uint32_t SourceSizeClass(std::size_t bytes) noexcept;
     struct Statistics {
         std::size_t reserved_bytes=0, active_chunk_bytes=0;
         std::size_t live_allocations=0, segment_count=0;
@@ -40,10 +44,12 @@ private:
         BlockHeader* left=nullptr;
         BlockHeader* right=nullptr;
         BlockHeader* parent=nullptr;
-        std::uint32_t priority=0, state=0, magic=0, reserved=0;
+        BlockHeader* same_next=nullptr;
+        BlockHeader* same_prev=nullptr;
+        std::uint32_t bin=0, state=0, magic=0, flags=0;
     };
     static_assert(sizeof(void*)==8,"NativeHeap is x64-only");
-    static_assert(sizeof(BlockHeader)==64);
+    static_assert(sizeof(BlockHeader)==80);
     static_assert(alignof(BlockHeader)==kAlignment);
     struct Segment {
         std::byte* base=nullptr;
@@ -53,27 +59,23 @@ private:
     };
     enum : std::uint32_t { kFree=1, kAllocated=2, kTop=3, kFence=4 };
     static constexpr std::uint32_t kHeaderMagic=0x484B4841u;
+    static constexpr std::uint32_t kIndexedFreeNode=1u;
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Segment>> segments_;
-    BlockHeader* free_root_=nullptr;
+    std::array<BlockHeader*,kFreeBinCount> free_roots_{};
+    std::uint32_t nonempty_bins_=0;
     BlockHeader* top_=nullptr;
     std::size_t free_block_count_=0;
     [[nodiscard]] static std::size_t PageSize() noexcept;
     [[nodiscard]] static std::size_t AlignUp(std::size_t,std::size_t) noexcept;
     [[nodiscard]] static std::byte* AllocatePages(std::size_t) noexcept;
     static void ReleasePages(std::byte*) noexcept;
-    [[nodiscard]] static std::uint32_t PriorityFor(const BlockHeader*) noexcept;
-    [[nodiscard]] static bool Less(const BlockHeader*,const BlockHeader*) noexcept;
     static void InitializeBlock(BlockHeader*,std::size_t,std::size_t,Segment*,std::uint32_t) noexcept;
     [[nodiscard]] static BlockHeader* NextBlock(BlockHeader*) noexcept;
     [[nodiscard]] static const BlockHeader* NextBlock(const BlockHeader*) noexcept;
-    void RotateLeft(BlockHeader*) noexcept;
-    void RotateRight(BlockHeader*) noexcept;
     void InsertFree(BlockHeader*) noexcept;
     void RemoveFree(BlockHeader*) noexcept;
     [[nodiscard]] BlockHeader* FindBestFit(std::size_t) const noexcept;
-    [[nodiscard]] static BlockHeader* Minimum(BlockHeader*) noexcept;
-    [[nodiscard]] static BlockHeader* Successor(BlockHeader*) noexcept;
     [[nodiscard]] Segment* FindSegment(const void*) const noexcept;
     [[nodiscard]] bool AddSegment(std::size_t) noexcept;
     [[nodiscard]] void* AllocateFromTop(std::size_t) noexcept;

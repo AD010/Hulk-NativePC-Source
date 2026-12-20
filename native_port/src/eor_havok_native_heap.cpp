@@ -1,5 +1,6 @@
 #include "eor_havok_native_heap.h"
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <new>
 #include <utility>
@@ -27,7 +28,7 @@ NativeHeap::~NativeHeap() {
     std::lock_guard lock(mutex_);
     for(const auto& segment:segments_)
         if(segment&&segment->base)ReleasePages(segment->base);
-    segments_.clear();free_root_=nullptr;top_=nullptr;free_block_count_=0;
+    segments_.clear();free_roots_.fill(nullptr);nonempty_bins_=0;top_=nullptr;free_block_count_=0;
 }
 std::size_t NativeHeap::PageSize() noexcept {
 #if defined(_WIN32)
@@ -37,6 +38,15 @@ std::size_t NativeHeap::PageSize() noexcept {
     const long value=sysconf(_SC_PAGESIZE);
     return value>0?static_cast<std::size_t>(value):4096u;
 #endif
+}
+std::uint32_t NativeHeap::SourceSizeClass(std::size_t bytes) noexcept {
+    if(bytes>std::numeric_limits<std::uint32_t>::max())return 31u;
+    const auto size=static_cast<std::uint32_t>(bytes);
+    const std::uint32_t upper=size>>8u;
+    if(!upper)return 0u;
+    if(upper>0xffffu)return 31u;
+    const std::uint32_t leading=std::bit_width(upper)-1u;
+    return 2u*leading+((size>>(leading+7u))&1u);
 }
 std::size_t NativeHeap::AlignUp(std::size_t value,std::size_t alignment) noexcept {
     if(!alignment||(alignment&(alignment-1u)))return 0;
@@ -60,24 +70,12 @@ void NativeHeap::ReleasePages(std::byte* base) noexcept {
     std::free(base);
 #endif
 }
-std::uint32_t NativeHeap::PriorityFor(const BlockHeader* block) noexcept {
-    std::uint64_t value=static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(block));
-    value+=0x9E3779B97F4A7C15ull;
-    value=(value^(value>>30u))*0xBF58476D1CE4E5B9ull;
-    value=(value^(value>>27u))*0x94D049BB133111EBull;
-    value^=value>>31u;
-    return static_cast<std::uint32_t>(value^(value>>32u));
-}
-bool NativeHeap::Less(const BlockHeader* lhs,const BlockHeader* rhs) noexcept {
-    if(lhs->size!=rhs->size)return lhs->size<rhs->size;
-    return reinterpret_cast<std::uintptr_t>(lhs)<reinterpret_cast<std::uintptr_t>(rhs);
-}
 void NativeHeap::InitializeBlock(BlockHeader* block,std::size_t size,
     std::size_t previous_size,Segment* segment,std::uint32_t state) noexcept {
     block->size=size;block->previous_size=previous_size;block->segment=segment;
     block->left=nullptr;block->right=nullptr;block->parent=nullptr;
-    block->priority=PriorityFor(block);block->state=state;
-    block->magic=kHeaderMagic;block->reserved=0;
+    block->same_next=nullptr;block->same_prev=nullptr;
+    block->bin=0;block->state=state;block->magic=kHeaderMagic;block->flags=0;
 }
 NativeHeap::BlockHeader* NativeHeap::NextBlock(BlockHeader* block) noexcept {
     return reinterpret_cast<BlockHeader*>(reinterpret_cast<std::byte*>(block)+block->size);
@@ -85,69 +83,140 @@ NativeHeap::BlockHeader* NativeHeap::NextBlock(BlockHeader* block) noexcept {
 const NativeHeap::BlockHeader* NativeHeap::NextBlock(const BlockHeader* block) noexcept {
     return reinterpret_cast<const BlockHeader*>(reinterpret_cast<const std::byte*>(block)+block->size);
 }
-void NativeHeap::RotateLeft(BlockHeader* pivot) noexcept {
-    BlockHeader* child=pivot->right;pivot->right=child->left;
-    if(child->left)child->left->parent=pivot;
-    child->parent=pivot->parent;
-    if(!pivot->parent)free_root_=child;
-    else if(pivot==pivot->parent->left)pivot->parent->left=child;
-    else pivot->parent->right=child;
-    child->left=pivot;pivot->parent=child;
+namespace {
+constexpr std::uint32_t FreeIndexShift(std::uint32_t bin) noexcept {
+    return bin==31u?0u:25u-(bin>>1u);
 }
-void NativeHeap::RotateRight(BlockHeader* pivot) noexcept {
-    BlockHeader* child=pivot->left;pivot->left=child->right;
-    if(child->right)child->right->parent=pivot;
-    child->parent=pivot->parent;
-    if(!pivot->parent)free_root_=child;
-    else if(pivot==pivot->parent->left)pivot->parent->left=child;
-    else pivot->parent->right=child;
-    child->right=pivot;pivot->parent=child;
 }
 void NativeHeap::InsertFree(BlockHeader* block) noexcept {
+    if(!block)return;
+    const std::uint32_t bin=SourceSizeClass(block->size);
+    block->bin=bin;block->state=kFree;
     block->left=nullptr;block->right=nullptr;block->parent=nullptr;
-    block->priority=PriorityFor(block);block->state=kFree;
-    BlockHeader* parent=nullptr;BlockHeader* current=free_root_;
-    while(current){parent=current;current=Less(block,current)?current->left:current->right;}
-    block->parent=parent;
-    if(!parent)free_root_=block;
-    else if(Less(block,parent))parent->left=block;
-    else parent->right=block;
-    while(block->parent&&block->priority<block->parent->priority){
-        if(block==block->parent->left)RotateRight(block->parent);
-        else RotateLeft(block->parent);
+    block->same_next=block;block->same_prev=block;
+    block->flags=0;
+    BlockHeader* current=free_roots_[bin];
+    if(!current){
+        free_roots_[bin]=block;
+        nonempty_bins_|=(std::uint32_t{1}<<bin);
+        block->flags=kIndexedFreeNode;
+    }else{
+        std::uint32_t key=static_cast<std::uint32_t>(block->size)<<FreeIndexShift(bin);
+        while(current->size!=block->size){
+            BlockHeader** link=(key&0x80000000u)?&current->right:&current->left;
+            if(!*link){
+                *link=block;block->parent=current;
+                block->flags=kIndexedFreeNode;
+                current=nullptr;
+                break;
+            }
+            current=*link;
+            key<<=1u;
+        }
+        if(current){
+            BlockHeader* back=current->same_next;
+            back->same_prev=block;
+            current->same_next=block;
+            block->same_prev=current;
+            block->same_next=back;
+        }
     }
     ++free_block_count_;
 }
 void NativeHeap::RemoveFree(BlockHeader* block) noexcept {
-    while(block->left||block->right){
-        if(!block->right||(block->left&&block->left->priority<=block->right->priority))
-            RotateRight(block);
-        else RotateLeft(block);
+    if(!block||block->state!=kFree)return;
+    BlockHeader* replacement=nullptr;
+    if(block->same_prev&&block->same_prev!=block){
+        replacement=block->same_prev;
+        BlockHeader* next=block->same_next;
+        if(!next)return;
+        next->same_prev=replacement;
+        replacement->same_next=next;
+    }else{
+        BlockHeader** slot=block->right?&block->right:&block->left;
+        replacement=*slot;
+        if(replacement){
+            while(true){
+                BlockHeader** next_slot=replacement->right?
+                    &replacement->right:&replacement->left;
+                if(!*next_slot)break;
+                slot=next_slot;
+                replacement=*next_slot;
+            }
+            *slot=nullptr;
+        }
     }
+    if(!(block->flags&kIndexedFreeNode)){
+        if(free_block_count_)--free_block_count_;
+        block->left=block->right=block->parent=nullptr;
+        block->same_next=block->same_prev=nullptr;
+        return;
+    }
+    const std::uint32_t bin=block->bin;
     BlockHeader* parent=block->parent;
-    if(!parent)free_root_=nullptr;
-    else if(parent->left==block)parent->left=nullptr;
-    else parent->right=nullptr;
-    block->left=nullptr;block->right=nullptr;block->parent=nullptr;
+    if(!parent){
+        free_roots_[bin]=replacement;
+        if(!replacement)nonempty_bins_&=~(std::uint32_t{1}<<bin);
+    }else{
+        if(parent->left==block)parent->left=replacement;
+        else parent->right=replacement;
+        if(!replacement){
+            if(free_block_count_)--free_block_count_;
+            block->left=block->right=block->parent=nullptr;
+            block->same_next=block->same_prev=nullptr;
+            block->flags=0;
+            return;
+        }
+    }
+    if(replacement){
+        replacement->parent=parent;
+        replacement->flags|=kIndexedFreeNode;
+        if(block->left){
+            replacement->left=block->left;
+            block->left->parent=replacement;
+        }
+        if(block->right){
+            replacement->right=block->right;
+            block->right->parent=replacement;
+        }
+    }
     if(free_block_count_)--free_block_count_;
-}
-NativeHeap::BlockHeader* NativeHeap::Minimum(BlockHeader* block) noexcept {
-    if(!block)return nullptr;
-    while(block->left)block=block->left;
-    return block;
-}
-NativeHeap::BlockHeader* NativeHeap::Successor(BlockHeader* block) noexcept {
-    if(!block)return nullptr;
-    if(block->right)return Minimum(block->right);
-    BlockHeader* parent=block->parent;
-    while(parent&&block==parent->right){block=parent;parent=parent->parent;}
-    return parent;
+    block->left=block->right=block->parent=nullptr;
+    block->same_next=block->same_prev=nullptr;
+    block->flags=0;
 }
 NativeHeap::BlockHeader* NativeHeap::FindBestFit(std::size_t required) const noexcept {
-    BlockHeader* best=nullptr;BlockHeader* current=free_root_;
+    if(required>std::numeric_limits<std::uint32_t>::max())return nullptr;
+    const std::uint32_t bin=SourceSizeClass(required);
+    const std::uint32_t need=static_cast<std::uint32_t>(required);
+    std::uint32_t remaining=0u-need;
+    std::uint32_t key=need<<FreeIndexShift(bin);
+    BlockHeader* best=nullptr;
+    BlockHeader* current=free_roots_[bin];
+    BlockHeader* alternate=nullptr;
+    if(current){
+        while(true){
+            const std::uint32_t difference=static_cast<std::uint32_t>(current->size)-need;
+            if(difference<remaining){
+                remaining=difference;best=current;
+                if(!difference)break;
+            }
+            BlockHeader* right=current->right;
+            BlockHeader* next=(key&0x80000000u)?current->right:current->left;
+            if(right&&right!=next)alternate=right;
+            current=next;
+            if(!current){current=alternate;break;}
+            key<<=1u;
+        }
+    }
+    if(!current&&!best&&bin<31u){
+        const std::uint32_t later=nonempty_bins_&(~std::uint32_t{0}<<(bin+1u));
+        if(later)current=free_roots_[std::countr_zero(later)];
+    }
     while(current){
-        if(current->size>=required){best=current;current=current->left;}
-        else current=current->right;
+        const std::uint32_t difference=static_cast<std::uint32_t>(current->size)-need;
+        if(difference<remaining){remaining=difference;best=current;}
+        current=current->left?current->left:current->right;
     }
     return best;
 }
@@ -223,7 +292,8 @@ void* NativeHeap::AllocateFromFree(BlockHeader* block,std::size_t required) noex
 }
 void* NativeHeap::Allocate(std::size_t bytes) noexcept {
     constexpr std::size_t header_bytes=sizeof(BlockHeader);
-    if(bytes>std::numeric_limits<std::size_t>::max()-header_bytes-(kAlignment-1u))return nullptr;
+    constexpr std::size_t max_native_chunk=0xFFFFFF00u;
+    if(bytes>max_native_chunk-header_bytes-(kAlignment-1u))return nullptr;
     const std::size_t required=(std::max)(kMinimumRequest,
         AlignUp(bytes+header_bytes,kAlignment));
     if(!required)return nullptr;
@@ -309,8 +379,18 @@ std::size_t NativeHeap::UsableSize(const void* memory) const noexcept {
     return block->size-sizeof(BlockHeader);
 }
 void NativeHeap::RemoveSegmentFreeBlocks(Segment* segment) noexcept {
-    BlockHeader* block=Minimum(free_root_);
-    while(block){BlockHeader* next=Successor(block);if(block->segment==segment)RemoveFree(block);block=next;}
+    if(!segment||!segment->base||!segment->fence)return;
+    auto* block=reinterpret_cast<BlockHeader*>(segment->base);
+    while(block<segment->fence){
+        if(block->magic!=kHeaderMagic||block->segment!=segment||
+           block->size<sizeof(BlockHeader)||
+           block->size>static_cast<std::size_t>(
+               reinterpret_cast<std::byte*>(segment->fence)-reinterpret_cast<std::byte*>(block)))
+            break;
+        BlockHeader* next=NextBlock(block);
+        if(block->state==kFree)RemoveFree(block);
+        block=next;
+    }
 }
 std::size_t NativeHeap::CollectLocked() noexcept {
     std::size_t released=0;
@@ -318,15 +398,25 @@ std::size_t NativeHeap::CollectLocked() noexcept {
         Segment* segment=segments_[i].get();
         if(segment->live_allocations||segment->active_chunk_bytes){++i;continue;}
         if(top_&&top_->segment==segment)top_=nullptr;
-        RemoveSegmentFreeBlocks(segment);released+=segment->bytes;
+        RemoveSegmentFreeBlocks(segment);
+        released+=segment->bytes;
         ReleasePages(segment->base);
         segments_.erase(segments_.begin()+static_cast<std::ptrdiff_t>(i));
     }
     if(!top_){
         BlockHeader* best=nullptr;
-        for(BlockHeader* block=Minimum(free_root_);block;block=Successor(block))
-            if(block->segment&&NextBlock(block)==block->segment->fence&&
-               (!best||block->size>best->size))best=block;
+        for(const auto& entry:segments_){
+            Segment* segment=entry.get();
+            if(!segment||!segment->base||!segment->fence)continue;
+            auto* block=reinterpret_cast<BlockHeader*>(segment->base);
+            while(block<segment->fence){
+                if(block->magic!=kHeaderMagic||block->segment!=segment||
+                   block->size<sizeof(BlockHeader))break;
+                if(block->state==kFree&&NextBlock(block)==segment->fence&&
+                   (!best||block->size>best->size))best=block;
+                block=NextBlock(block);
+            }
+        }
         if(best){RemoveFree(best);best->state=kTop;top_=best;}
     }
     return released;
@@ -338,7 +428,7 @@ bool NativeHeap::ResetLocked() noexcept {
     for(const auto& segment:segments_)
         if(segment->live_allocations||segment->active_chunk_bytes)return false;
     for(const auto& segment:segments_)ReleasePages(segment->base);
-    segments_.clear();free_root_=nullptr;top_=nullptr;free_block_count_=0;
+    segments_.clear();free_roots_.fill(nullptr);nonempty_bins_=0;top_=nullptr;free_block_count_=0;
     return true;
 }
 bool NativeHeap::Reset() noexcept {
