@@ -1,5 +1,6 @@
 #include "eor_diligent_texture_residency.h"
 #include "eor_archive_texture_retention.h"
+#include "eor_diligent_xenos_textures.h"
 #include "RenderDevice.h"
 #include "RefCntAutoPtr.hpp"
 #include <stdexcept>
