@@ -72,6 +72,10 @@ static void verifyEmptyPalette(){
     assert(HasEmptyOriginalMeshPalette(read,mesh));
     header={0u,0u,1u};store(mesh+0x18,header);
     assert(!HasEmptyOriginalMeshPalette(read,mesh));
+    header={data|1u,0u,BoneMatrixCapacity+1u};store(mesh+0x18,header);
+    assert(!HasEmptyOriginalMeshPalette(read,mesh));
+    header={0x103f1u,0u,16u};store(mesh+0x18,header);
+    assert(!HasEmptyOriginalMeshPalette(read,mesh));
     header=saved;store(mesh+0x18,header);
     auto unstable=[&](uint32_t address,void* dst,size_t n){
         if(!read(address,dst,n))return false;
