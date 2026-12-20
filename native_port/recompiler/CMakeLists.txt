@@ -91,15 +91,9 @@ if(NOT eor_dispatch_test_status EQUAL 0)
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_make_space.py"
-    RESULT_VARIABLE native_make_space_test_status)
-if(NOT native_make_space_test_status EQUAL 0)
-    message(FATAL_ERROR "Native EoR USA MakeSpace patch regression failed")
-endif()
-execute_process(COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_native_make_space.py" "${SDK}"
-    RESULT_VARIABLE native_make_space_status)
-if(NOT native_make_space_status EQUAL 0)
-    message(FATAL_ERROR "Native EoR USA MakeSpace call-through patch rejected")
+    RESULT_VARIABLE native_make_space_cleanup_status)
+if(NOT native_make_space_cleanup_status EQUAL 0)
+    message(FATAL_ERROR "Legacy MakeSpace wrapper cleanup regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_tiling.py"
