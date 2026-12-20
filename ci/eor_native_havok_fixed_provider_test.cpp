@@ -1,4 +1,7 @@
 #include "eor_havok_native_heap.h"
+#include "eor_havok_native_memory_context.h"
+#include "eor_havok_native_backend.h"
+#include "eor_havok_native_packfile_image.h"
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -6,6 +9,7 @@
 #include <stdexcept>
 using hulk::eor::havok::FixedRegionProvider;
 using hulk::eor::havok::NativeHeap;
+using hulk::eor::havok::NativeHavokMemoryContext;
 namespace {
 void TestConstructorAndMinimumQuery(){
     alignas(4096) std::array<std::byte,16384> storage{};
@@ -60,6 +64,27 @@ void TestInvalidRanges(){
     catch(const std::invalid_argument&) { rejected=true; }
     assert(rejected);
 }
+void TestNativeHavokMemoryContextSharesOneRootHeap(){
+    std::vector<std::byte> root(NativeHavokMemoryContext::kRootMemoryBytes);
+    NativeHavokMemoryContext context(root);
+    const auto heap=context.Heap();
+    assert(heap);
+    assert(context.UpperOffsetBytes()==NativeHavokMemoryContext::kUsableUpperOffset);
+    assert(context.AvailableBytes()==NativeHavokMemoryContext::kUsableUpperOffset);
+    assert(context.Backend().Heap()==heap);
+    assert(context.Store().SharedHeap()==heap);
+
+    void* small=context.Backend().Allocate(64u);
+    assert(small);
+    const auto pools=context.Backend().GetStatistics();
+    assert(pools.live_small_allocations==1u&&pools.active_pages==1u);
+    assert(heap->GetStatistics().segment_count==1u);
+    assert(context.Backend().Free(small,64u));
+    assert(context.Backend().Reset());
+    assert(heap->GetStatistics().live_allocations==0u);
+    assert(heap->Collect()>=NativeHavokMemoryContext::kMinimumPoolPageBytes);
+    assert(heap->GetStatistics().segment_count==0u);
+}
 void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     alignas(4096) std::array<std::byte,16384> storage{};
     FixedRegionProvider provider(storage);
@@ -92,5 +117,6 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
 int main(){
     TestConstructorAndMinimumQuery();TestWholeRegionAcquireAndExactRelease();
     TestPrefixClaimAndUpperCursor();TestInvalidRanges();
-    TestNativeHeapUsesFixedProviderAndGrowsTopInPlace();return 0;
+    TestNativeHeapUsesFixedProviderAndGrowsTopInPlace();
+    TestNativeHavokMemoryContextSharesOneRootHeap();return 0;
 }

@@ -206,6 +206,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_native_heap.cpp
     src/eor_havok_native_backend.cpp
     src/eor_havok_native_packfile_image.cpp
+    src/eor_havok_native_memory_context.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
     src/native_pc_options_store.cpp
