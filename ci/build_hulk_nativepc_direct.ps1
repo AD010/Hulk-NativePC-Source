@@ -25,7 +25,7 @@ $StagedProjectAssets = $false
 function Invoke-Checked {
     param(
         [Parameter(Mandatory=$true)][string]$Executable,
-        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments,
         [string]$WorkingDirectory = $RepoRoot
     )
     Push-Location -LiteralPath $WorkingDirectory

@@ -121,6 +121,7 @@ jobs:
           }
           python ci/test_hulk_nativepc_exception_flags.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan exception-mode regression failed.' }
+          & ./ci/test_hulk_nativepc_invoke_checked.ps1
           $gammaTestSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
           $gammaTestExe = Join-Path $env:RUNNER_TEMP 'xenos-cube-gamma-curve-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG $gammaTestSource -o $gammaTestExe

@@ -58,15 +58,15 @@ class SourceGateTests(unittest.TestCase):
         header, jobs = workflow.split('\njobs:\n', 1)
         self.assertEqual(
             re.findall(r'(?m)^          - ([a-z_0-9]+)$', header),
-            ['native_port', 'xbox_nativepc', 'pc2008_asi'],
+            ['native_port', 'pc2008_asi'],
         )
         self.assertEqual(
             re.findall(r'(?m)^  ([a-z_0-9]+):[ \t]*$', jobs),
-            ['native_port', 'build', 'pc2008_asi'],
+            ['native_port', 'pc2008_asi'],
         )
         self.assertIn('default: native_port', header)
         self.assertIn("inputs.target == 'native_port'", jobs)
-        self.assertIn("inputs.target == 'xbox_nativepc'", jobs)
+        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
         self.assertIn("inputs.target == 'pc2008_asi'", jobs)
         self.assertNotIn('source_preflight', header)
 
