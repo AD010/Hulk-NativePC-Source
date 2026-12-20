@@ -8,8 +8,8 @@ std::optional<GraphicsArchivePaths> FindGraphicsArchives(
 namespace hulk::eor::world {
 ArchiveModelSource::ArchiveModelSource(const std::filesystem::path& index,
   const std::filesystem::path& archive)
-  : assets_(model::OriginalModelAssets::Open(Index::LoadPinnedUsaModelArchive(index),archive)) {}
-std::optional<model::LoadedNativeGeometry> ArchiveModelSource::Load(uint32_t hash) {
+  : assets_(::hulk::eor::model::OriginalModelAssets::Open(Index::LoadPinnedUsaModelArchive(index),archive)) {}
+std::optional<::hulk::eor::model::LoadedNativeGeometry> ArchiveModelSource::Load(uint32_t hash) {
   return assets_.LoadNativeGeometryHash(hash);
 }
 } // namespace hulk::eor::world

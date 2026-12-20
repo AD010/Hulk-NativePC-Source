@@ -14,8 +14,8 @@ class ArchiveModelSource final : public ModelSource {
  public:
   ArchiveModelSource(const std::filesystem::path& original_index,
                      const std::filesystem::path& original_archive);
-  std::optional<model::LoadedNativeGeometry> Load(uint32_t original_hash) override;
+  std::optional<::hulk::eor::model::LoadedNativeGeometry> Load(uint32_t original_hash) override;
  private:
-  model::OriginalModelAssets assets_;
+  ::hulk::eor::model::OriginalModelAssets assets_;
 };
 }
