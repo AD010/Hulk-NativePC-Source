@@ -107,12 +107,18 @@ jobs:
           $parseErrors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $env:GITHUB_WORKSPACE 'native_port/BUILD_WINDOWS.ps1'), [ref]$tokens, [ref]$parseErrors)
-          if ($parseErrors.Count) { throw 'native_port/BUILD_WINDOWS.ps1 syntax validation failed.' }
+          if ($parseErrors.Count) {
+            $parseErrors | ForEach-Object { Write-Host ("[HULK/POWERSHELL-PARSE] BUILD_WINDOWS.ps1 " + $_.Extent.StartLineNumber + ":" + $_.Extent.StartColumnNumber + " " + $_.Message) }
+            throw 'native_port/BUILD_WINDOWS.ps1 syntax validation failed.'
+          }
           $directTokens = $null
           $directErrors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $env:GITHUB_WORKSPACE 'ci/build_hulk_nativepc_direct.ps1'), [ref]$directTokens, [ref]$directErrors)
-          if ($directErrors.Count) { throw 'Direct NativePC builder syntax validation failed.' }
+          if ($directErrors.Count) {
+            $directErrors | ForEach-Object { Write-Host ("[HULK/POWERSHELL-PARSE] build_hulk_nativepc_direct.ps1 " + $_.Extent.StartLineNumber + ":" + $_.Extent.StartColumnNumber + " " + $_.Message) }
+            throw 'Direct NativePC builder syntax validation failed.'
+          }
           python ci/test_hulk_nativepc_exception_flags.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan exception-mode regression failed.' }
           $gammaTestSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/tests/xenos_cube_gamma_curve_test.cpp'
