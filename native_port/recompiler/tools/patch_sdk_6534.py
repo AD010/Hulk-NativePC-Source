@@ -381,7 +381,11 @@ def patch(source):
     # Accept the pristine pinned source, or the preceding verified
     # predication-only patch, or the complete current patch. Normalize
     # first, and reject all unrelated local SDK edits.
-    original = source
+    # Native call-through guards are applied after this base patch and its
+    # SDK checks. Remove only their verified wrappers on CMake reconfigure.
+    from patch_sdk_native_make_space import unpatch as unpatch_make_space
+    from patch_sdk_native_tiling import unpatch as unpatch_tiling
+    original = unpatch_tiling(unpatch_make_space(source))
     original = unpatch_eor_dispatch(original)
     for before, after in OCCLUSION_PAIRS:
         if original.count(after) == 1:

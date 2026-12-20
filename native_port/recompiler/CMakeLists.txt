@@ -81,6 +81,14 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+# Verify that the EoR HLE dispatcher can be removed from the SDK fixture
+# without depending on unrelated body text before compiling shader/UP tests.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_eor_dispatch.py" "${SDK}"
+    RESULT_VARIABLE eor_dispatch_test_status)
+if(NOT eor_dispatch_test_status EQUAL 0)
+    message(FATAL_ERROR "USA 6534 EoR HLE dispatch normalization regression failed")
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_make_space.py"
     RESULT_VARIABLE native_make_space_test_status)
@@ -93,13 +101,17 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT native_make_space_status EQUAL 0)
     message(FATAL_ERROR "Native EoR USA MakeSpace call-through patch rejected")
 endif()
-# Verify that the EoR HLE dispatcher can be removed from the SDK fixture
-# without depending on unrelated body text before compiling shader/UP tests.
 execute_process(COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_6534_eor_dispatch.py" "${SDK}"
-    RESULT_VARIABLE eor_dispatch_test_status)
-if(NOT eor_dispatch_test_status EQUAL 0)
-    message(FATAL_ERROR "USA 6534 EoR HLE dispatch normalization regression failed")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_tiling.py"
+    RESULT_VARIABLE native_tiling_test_status)
+if(NOT native_tiling_test_status EQUAL 0)
+    message(FATAL_ERROR "Native EoR USA tiling patch regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_native_tiling.py" "${SDK}"
+    RESULT_VARIABLE native_tiling_status)
+if(NOT native_tiling_status EQUAL 0)
+    message(FATAL_ERROR "Native EoR USA tiling call-through patch rejected")
 endif()
 # Enforce literal PPC_FUNC source-owner overrides, their original call-through
 # bodies, exact USA vtable/mesh evidence, and the shared NativePC/XEX TLS state.

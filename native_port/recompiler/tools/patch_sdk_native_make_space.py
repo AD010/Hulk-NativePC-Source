@@ -19,6 +19,22 @@ PPC_FUNC(GUEST(D3D_MakeSpace)) {
 END = "#endif // HULK_EOR_ONLY\n"
 
 
+def unpatch(source: str) -> str:
+    if NATIVE not in source:
+        return source
+    if source.count(NATIVE) != 1:
+        raise ValueError("duplicate native MakeSpace guards")
+    start = source.index(NATIVE)
+    body_start = start + len(NATIVE)
+    if not source.startswith(START, body_start):
+        raise ValueError("invalid native MakeSpace guard")
+    end = source.index("\n}\n", body_start) + 3
+    if (hashlib.sha256(source[body_start:end].encode()).hexdigest() != BODY_SHA256
+            or not source[end:].startswith(END)):
+        raise ValueError("invalid guarded MakeSpace body")
+    return source[:start] + source[body_start:end] + source[end+len(END):]
+
+
 def patch(source: str) -> str:
     if source.count(START) != 1:
         raise ValueError("expected exactly one USA MakeSpace HLE")
