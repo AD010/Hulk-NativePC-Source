@@ -29,7 +29,6 @@ public:
     [[nodiscard]] std::size_t Capacity() const noexcept;
     [[nodiscard]] const std::byte* Base() const noexcept;
 private:
-    FixedRegionProvider* provider_=nullptr; // caller-owned; must outlive this heap
     mutable std::mutex mutex_;
     std::uintptr_t base_=0,end_=0,upper_=0,lower_=0;
 };
@@ -88,6 +87,7 @@ private:
     enum : std::uint32_t { kFree=1, kAllocated=2, kTop=3, kFence=4 };
     static constexpr std::uint32_t kHeaderMagic=0x484B4841u;
     static constexpr std::uint32_t kIndexedFreeNode=1u;
+    FixedRegionProvider* provider_=nullptr; // caller-owned; must outlive this heap
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Segment>> segments_;
     std::array<BlockHeader*,kFreeBinCount> free_roots_{};
