@@ -254,3 +254,15 @@ at = 0x8287C800
 
 [[function]]
 at = 0x8287CDF0
+
+# USA switch at 0x82342A5C loads unsigned halfword offsets from
+# 0x8201FCB8, relative to 0x82342A60. The preceding dispatch bounds
+# the input to 0..21. These are the distinct destinations in that table.
+[[switch]]
+at = 0x82342A5C
+targets = [
+  0x82342A60, 0x82342AF4, 0x82342BA0, 0x82342C4C,
+  0x82342CE4, 0x82342D98, 0x82342E0C, 0x82342ED8,
+  0x82342A8C, 0x82342AD0, 0x82342A94, 0x82342AB0,
+  0x82342AA4, 0x82342ABC, 0x82342AC8,
+]
