@@ -857,5 +857,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("Write-Host $line", direct)
 
 
+    def test_native_xex_ctest_failure_summary_only_reports_xex_test_names(self):
+        direct = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("Write-SafeNativeXexCtestFailures", direct)
+        self.assertIn("[HULK/XEX-CTEST-FAIL] failed-test=unclassified", direct)
+        self.assertIn("hulk_xex_[A-Za-z0-9_]+", direct)
+        self.assertNotIn("Write-Host $line", direct)
+
+
 if __name__ == "__main__":
     unittest.main()

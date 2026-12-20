@@ -68,6 +68,27 @@ function Write-SafeNativeHavokCtestFailures {
     }
 }
 
+function Write-SafeNativeXexCtestFailures {
+    $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
+    if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
+        Write-Host '[HULK/XEX-CTEST-FAIL] failed-test=unavailable'
+        return
+    }
+    $reported = @()
+    foreach ($line in Get-Content -LiteralPath $failedLog -ErrorAction Stop) {
+        if ($line -match '^\s*\d+\s*:\s*(hulk_xex_[A-Za-z0-9_]+)\s*$') {
+            $reported += $Matches[1]
+        }
+    }
+    if ($reported.Count) {
+        foreach ($name in ($reported | Sort-Object -Unique)) {
+            Write-Host ("[HULK/XEX-CTEST-FAIL] failed-test=" + $name)
+        }
+    } else {
+        Write-Host '[HULK/XEX-CTEST-FAIL] failed-test=unclassified'
+    }
+}
+
 try {
     foreach ($command in @('git','cmake','ctest','ninja','clang-cl','clang++','python','dumpbin')) {
         if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
@@ -263,7 +284,12 @@ try {
     Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
 
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
+    try {
     Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
+    } catch {
+        Write-SafeNativeXexCtestFailures
+        throw
+    }
 
     # The USA scanner must finish before PPC recompilation. The custom target
     # performs the pinned symbol scan and verifies the original USA profile.
