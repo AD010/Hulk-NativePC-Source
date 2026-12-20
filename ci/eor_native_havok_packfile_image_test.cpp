@@ -68,6 +68,8 @@ std::vector<std::byte> Fixture(bool xbox) {
         Put32(bytes,p+20,static_cast<std::uint32_t>(208u+section*16u),xbox);
     }
     const std::size_t s0=marker+64,s1=s0+48,s2=s1+48;
+    // The 32-byte class-name section ends at 240; the data section follows it.
+    Put32(bytes,s1+20,240,xbox);
     for(std::size_t off=24;off<=44;off+=4)Put32(bytes,s0+off,32,xbox);
     Put32(bytes,s1+24,0x40,xbox);Put32(bytes,s1+28,0x50,xbox);
     Put32(bytes,s1+32,0x60,xbox);Put32(bytes,s1+36,0x70,xbox);
@@ -90,6 +92,11 @@ void TestOwnedImage(bool xbox) {
         auto image=store.Load(source,0xAABBAA11u,platform);
         assert(image.Header().platform==platform);
         assert(image.Header().indexed_hash==0xAABBAA11u);
+        assert(image.Header().section_table[1].absolute_start==240u);
+        assert(image.Header().section_table[0].absolute_start+
+               image.Header().section_table[0].end==image.Header().section_table[1].absolute_start);
+        assert(image.Header().section_table[1].absolute_start+
+               image.Header().section_table[1].end==image.Header().section_table[2].absolute_start);
         assert(image.Root()==(ObjectRef{1,8}));
         assert(image.RootType()=="hkpBoxShape");
         assert(image.Fixups().size()==3u&&image.Objects().size()==1u);
