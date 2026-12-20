@@ -29,6 +29,60 @@ void TestPoolSlotAndStrideAliases() {
 
     NativeHavokBackend backend;
     assert(backend.GetStatistics().pool_count == 19u);
+
+    // Source constructor 0x828EC520 initializes 33 slots in this order:
+    // explicit 512/256/tiny descriptors first, then descending 16-byte sizes.
+    // Equal strides alias the FIRST descriptor and retain its page policy.
+    struct ExpectedPool {
+        std::size_t unique_index;
+        std::size_t stride;
+        std::size_t alignment;
+        std::size_t initial_page_bytes;
+        std::size_t minimum_page_bytes;
+    };
+    constexpr std::array<ExpectedPool, NativeHavokBackend::kPoolSlots> expected{{
+        {2u,4u,4u,256u,4096u},
+        {18u,16u,16u,4096u,4096u},
+        {17u,32u,16u,4096u,4096u},
+        {16u,48u,16u,4096u,4096u},
+        {15u,64u,32u,4096u,4112u},
+        {14u,96u,32u,4096u,4112u},
+        {14u,96u,32u,4096u,4112u},
+        {13u,128u,32u,4096u,4112u},
+        {13u,128u,32u,4096u,4112u},
+        {12u,160u,32u,4096u,4112u},
+        {12u,160u,32u,4096u,4112u},
+        {11u,192u,32u,4096u,4112u},
+        {11u,192u,32u,4096u,4112u},
+        {10u,224u,32u,4096u,4112u},
+        {10u,224u,32u,4096u,4112u},
+        {1u,256u,32u,32768u,4112u},
+        {1u,256u,32u,32768u,4112u},
+        {9u,288u,32u,4608u,4112u},
+        {9u,288u,32u,4608u,4112u},
+        {8u,320u,32u,5120u,4112u},
+        {8u,320u,32u,5120u,4112u},
+        {7u,352u,32u,5632u,4112u},
+        {7u,352u,32u,5632u,4112u},
+        {6u,384u,32u,6144u,4112u},
+        {6u,384u,32u,6144u,4112u},
+        {5u,416u,32u,6656u,4112u},
+        {5u,416u,32u,6656u,4112u},
+        {4u,448u,32u,7168u,4112u},
+        {4u,448u,32u,7168u,4112u},
+        {3u,480u,32u,7680u,4112u},
+        {3u,480u,32u,7680u,4112u},
+        {0u,512u,128u,65536u,4208u},
+        {0u,512u,128u,65536u,4208u}
+    }};
+    for (std::size_t slot = 0; slot < expected.size(); ++slot) {
+        const auto actual = backend.DescribePoolSlot(slot);
+        assert(actual.unique_pool_index == expected[slot].unique_index);
+        assert(actual.stride == expected[slot].stride);
+        assert(actual.alignment == expected[slot].alignment);
+        assert(actual.initial_page_bytes == expected[slot].initial_page_bytes);
+        assert(actual.minimum_page_bytes == expected[slot].minimum_page_bytes);
+    }
     void* zero = backend.Allocate(0u);
     assert(zero && reinterpret_cast<std::uintptr_t>(zero) % 4u == 0u);
     assert(backend.Free(zero, 0u));
