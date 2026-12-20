@@ -8,9 +8,8 @@
 namespace hulk::eor::havok {
 // Independent host-side memory system for a future native Havok runtime.
 // Uses real x64 pointers and OS-backed segments; it never exposes the
-// original 32-bit guest heap layout. It preserves independently recovered
-// allocation invariants, but the native free index is a treap rather than a
-// byte-identical port of the original guest segregated tree.
+// original 32-bit guest heap layout. Its free index follows the recovered
+// 32-bin Xenos-era size trie and equal-size ring using native x64 pointers.
 class NativeHeap final {
 public:
     static constexpr std::size_t kAlignment=16;

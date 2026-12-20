@@ -114,11 +114,11 @@ void NativeHeap::InsertFree(BlockHeader* block) noexcept {
             key<<=1u;
         }
         if(current){
-            BlockHeader* back=current->same_next;
-            back->same_prev=block;
-            current->same_next=block;
-            block->same_prev=current;
-            block->same_next=back;
+            BlockHeader* back=current->same_prev;
+            back->same_next=block;
+            current->same_prev=block;
+            block->same_prev=back;
+            block->same_next=current;
         }
     }
     ++free_block_count_;
@@ -126,12 +126,12 @@ void NativeHeap::InsertFree(BlockHeader* block) noexcept {
 void NativeHeap::RemoveFree(BlockHeader* block) noexcept {
     if(!block||block->state!=kFree)return;
     BlockHeader* replacement=nullptr;
-    if(block->same_prev&&block->same_prev!=block){
-        replacement=block->same_prev;
-        BlockHeader* next=block->same_next;
-        if(!next)return;
-        next->same_prev=replacement;
-        replacement->same_next=next;
+    if(block->same_next&&block->same_next!=block){
+        replacement=block->same_next;
+        BlockHeader* previous=block->same_prev;
+        if(!previous)return;
+        previous->same_next=replacement;
+        replacement->same_prev=previous;
     }else{
         BlockHeader** slot=block->right?&block->right:&block->left;
         replacement=*slot;

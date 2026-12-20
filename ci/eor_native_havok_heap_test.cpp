@@ -48,6 +48,7 @@ void TestOriginalEqualSizeDuplicateRing(){
     std::vector<void*> reused;reused.reserve(count);
     for(std::size_t i=0;i<count;++i){
         void* memory=heap.Allocate(request);assert(memory);
+        assert(memory==original[i]);
         assert(expected.erase(memory)==1u);
         reused.push_back(memory);
     }
