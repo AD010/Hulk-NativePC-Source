@@ -107,7 +107,7 @@ int main() {
     std::atomic<bool> first_entered{false};
     std::atomic<bool> release_first{false};
     std::atomic<bool> first_inside{false};
-    std::atomic<bool> first_finished{false};
+    std::atomic<bool> first_capture_completed{false};
     std::atomic<bool> second_entered{false};
     std::atomic<int> first_result{-99};
     std::atomic<int> second_result{-99};
@@ -118,16 +118,16 @@ int main() {
             while(!release_first.load(std::memory_order_acquire))
                 std::this_thread::yield();
             first_inside.store(false,std::memory_order_release);
+            first_capture_completed.store(true,std::memory_order_release);
             return 1; // unhandled: restore the prior disabled state
         }),std::memory_order_release);
-        first_finished.store(true,std::memory_order_release);
     });
     while(!first_entered.load(std::memory_order_acquire))
         std::this_thread::yield();
     std::thread second_thread([&] {
         second_result.store(RunCapture([&] {
             assert(!first_inside.load(std::memory_order_acquire));
-            assert(first_finished.load(std::memory_order_acquire));
+            assert(first_capture_completed.load(std::memory_order_acquire));
             second_entered.store(true,std::memory_order_release);
             return 0; // success: leave direct EoR enabled
         }),std::memory_order_release);
