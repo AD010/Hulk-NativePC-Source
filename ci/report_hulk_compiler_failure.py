@@ -515,6 +515,42 @@ def diligent_replay_report(log: str, cap: int = 12) -> list[str]:
     return ["safe_diligent_replay=" + item for item in list(dict.fromkeys(findings))[:cap]]
 
 
+CTEST_MARKER = re.compile(
+    r"^\[HULK/(CTEST|XEX-CTEST)-FAIL\]\s+failed-test=([A-Za-z0-9_]+|unavailable|unclassified)\s*$"
+)
+NATIVE_CTEST_NAMES = {
+    "eor_native_havok_heap_test",
+    "eor_native_havok_backend_test",
+    "eor_native_havok_packfile_image_test",
+}
+
+
+def ctest_failure_report(log: str, cap: int = 8) -> list[str]:
+    """Publish only known CTest names emitted by the private build wrapper."""
+    findings = []
+    for line in log.splitlines():
+        match = CTEST_MARKER.fullmatch(line.strip())
+        if not match:
+            continue
+        family, name = match.groups()
+        if name in ("unavailable", "unclassified"):
+            findings.append(f"ctest_failed_test={family.lower()}-{name}")
+        elif family == "CTEST" and name in NATIVE_CTEST_NAMES:
+            findings.append("ctest_failed_test=" + name)
+        elif family == "XEX-CTEST" and re.fullmatch(r"hulk_xex_[A-Za-z0-9_]+", name):
+            findings.append("ctest_failed_test=" + name)
+        else:
+            # Never echo unrecognized/private names from a CTest failure log.
+            continue
+    if not findings and re.search(
+        r"(?i)Command failed with exit code [1-9]\d*: ctest(?:\.exe)?", log
+    ):
+        findings.append("ctest_failed_test=identity-not-emitted")
+    if not findings:
+        return ["ctest_failed_test=not-reached-or-not-failed"]
+    return list(dict.fromkeys(findings))[:cap]
+
+
 def safe_runtime_failures(log: str, cap: int = 8) -> list[str]:
     """Report only allowlisted build-stage failures; never expose private text."""
     findings = []
@@ -763,7 +799,7 @@ def main() -> int:
     # Large build logs are fine; output is capped. Not a log redistributor.
     log = args.log.read_text(encoding="utf-8-sig", errors="replace")
     for item in (summarize(log) + stage_report(log) + hint_report(log) +
-                 safe_runtime_failures(log) + diligent_replay_report(log) + failed_compile_context(log) +
+                 safe_runtime_failures(log) + ctest_failure_report(log) + diligent_replay_report(log) + failed_compile_context(log) +
                  safe_public_compiler_context(log) + private_diagnostic_class_report(log) + cpu_baseline_rejections(log) +
                  failed_source_tests(log) + public_error_locations(log) +
                  duplicate_linker_detail_report(log) + unresolved_linker_detail_report(log)):
