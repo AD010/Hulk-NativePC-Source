@@ -5,7 +5,7 @@ from report_hulk_compiler_failure import (
     summarize, stage_report, hint_report, failed_source_tests, public_error_locations,
     cpu_baseline_rejections, safe_runtime_failures, failed_compile_context,
     diligent_replay_report, safe_public_compiler_context, private_diagnostic_class_report,
-    duplicate_linker_detail_report, unresolved_linker_detail_report, ctest_failure_report,
+    duplicate_linker_detail_report, unresolved_linker_detail_report, ctest_failure_report, havok_image_failure_report,
 )
 
 class RedactionTests(unittest.TestCase):
@@ -187,6 +187,17 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(r"D:\a", out)
         self.assertNotIn("_work", out)
         self.assertNotIn("Private dependency", out)
+
+    def test_havok_image_failure_report_only_exposes_safe_case_and_line(self):
+        raw = (
+            "[HULK/HAVOK-IMAGE-ASSERT] case=owned-xbox line=91\n"
+            "[HULK/HAVOK-IMAGE-EXCEPTION] case=unknown-signature\n"
+            "[HULK/HAVOK-IMAGE-ASSERT] case=sub_824C1234 line=42\n"
+        )
+        out = " ".join(havok_image_failure_report(raw))
+        self.assertIn("havok_image_failure=owned-xbox:assert-line-91", out)
+        self.assertIn("havok_image_failure=unknown-signature:exception", out)
+        self.assertNotIn("sub_824C1234", out)
 
     def test_ctest_failure_report_only_exposes_allowlisted_test_names(self):
         raw = (
