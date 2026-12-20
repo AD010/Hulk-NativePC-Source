@@ -237,3 +237,20 @@ at = 0x8288D8F8
 # transitions needed to recover the still-programmed GPU fetch binding.
 [[function]]
 at = 0x82870A68
+
+# The first USA startup smoke reaches this XDK leaf through bctrl at
+# 0x82894B68 (LR 0x82894B6C). The saved original codegen contains the
+# callable body, but the current analysis omitted its entry between
+# 0x8287BFB0 and 0x8287BFE0. Seed the original body for indirect dispatch.
+[[function]]
+at = 0x8287BFC0
+
+# Original USA method pointers at 0x82E42198 and 0x82E4227C refer to
+# separate XDK leaf entries. The analyzer previously folded them into
+# surrounding code, leaving no indirect-dispatch entries. Their first
+# instructions are lwz r11,0x30A8(r3) and stw r4,0x2E6C(r3), respectively.
+[[function]]
+at = 0x8287C800
+
+[[function]]
+at = 0x8287CDF0

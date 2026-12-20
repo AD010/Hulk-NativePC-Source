@@ -107,6 +107,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn("The USA scanner must finish before PPC recompilation.", builder)
         self.assertIn("Generated USA code must exist before the host link starts.", builder)
+        self.assertLess(positions[-2], builder.index("test_hulk_indirect_dispatch_codegen.py"))
+        self.assertLess(builder.index("test_hulk_indirect_dispatch_codegen.py"), positions[-1])
 
     def test_incremental_compiler_cache_is_persisted_after_failed_builds(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
