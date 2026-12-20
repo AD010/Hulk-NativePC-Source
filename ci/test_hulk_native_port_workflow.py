@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guard the unified standalone NativePC Actions build."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
