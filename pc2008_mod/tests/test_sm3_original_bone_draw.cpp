@@ -46,6 +46,44 @@ static void verifyWriter(const BoneArrayLayout& layout){
         assert(!WriteEorBoneMatrices(layout,prev,0,bad,slots,valid)&&slots==saved&&valid==flags);
     }
 }
+static void verifyEmptyPalette(){
+    constexpr uint32_t mesh=0x10000,indirect=0x10100,data=0x10200;
+    std::array<uint8_t,1024> mem{};
+    auto store=[&](uint32_t address,const auto& value){
+        std::memcpy(mem.data()+address-mesh,&value,sizeof(value));
+    };
+    auto read=[&](uint32_t address,void* dst,size_t n){
+        if(address<mesh||address-mesh>=mem.size()||n>mem.size()-(address-mesh))return false;
+        std::memcpy(dst,mem.data()+address-mesh,n);return true;
+    };
+    store(mesh,0x008021a8u);
+    std::array<uint32_t,3> header{};
+    store(mesh+0x18,header);
+    assert(HasEmptyOriginalMeshPalette(read,mesh));
+    // An empty but reserved array is valid for both tagged pointer forms.
+    header={data|1u,0u,16u};store(mesh+0x18,header);
+    assert(HasEmptyOriginalMeshPalette(read,mesh));
+    store(indirect,data);header={indirect,0u,16u};store(mesh+0x18,header);
+    assert(HasEmptyOriginalMeshPalette(read,mesh));
+    auto saved=header;
+    header[1]=1;store(mesh+0x18,header);
+    assert(!HasEmptyOriginalMeshPalette(read,mesh));
+    header={indirect,0u,15u};store(mesh+0x18,header);
+    assert(HasEmptyOriginalMeshPalette(read,mesh));
+    header={0u,0u,1u};store(mesh+0x18,header);
+    assert(!HasEmptyOriginalMeshPalette(read,mesh));
+    header=saved;store(mesh+0x18,header);
+    auto unstable=[&](uint32_t address,void* dst,size_t n){
+        if(!read(address,dst,n))return false;
+        if(address==mesh+0x18){
+            static unsigned calls=0;
+            if(++calls==2)static_cast<uint32_t*>(dst)[2]++;
+        }
+        return true;
+    };
+    assert(!HasEmptyOriginalMeshPalette(unstable,mesh));
+    store(mesh,0x008021acu);
+}
 static void verifyPalette(std::span<const uint16_t> palette){
     constexpr uint32_t mesh=0x10000, indirect=0x10100,data=0x10200;
     std::array<uint8_t,1024> mem{};
@@ -94,6 +132,7 @@ static unsigned verifyPcRoute(const Schema& s,const PcRoutes& routes){
     return tests;
 }
 int main(int argc,char** argv){
+    verifyEmptyPalette();
     BoneArrayLayout layout{};std::vector<Field> empty;
     assert(!FindBoneArrayLayout(256,empty,layout));
     if(argc==1)return 0;

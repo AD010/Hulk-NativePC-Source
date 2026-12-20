@@ -14,12 +14,14 @@ enum RigidGeometryEvidence : std::uint32_t {
     RigidPcRouteSnapshot      = 1u << 9,
     RigidXboxRecordIsRigid    = 1u << 10,
     RigidPcVertexInputMatches = 1u << 11,
+    RigidOriginalPcMeshHasNoBones = 1u << 12,
 };
 inline constexpr std::uint32_t kRequiredRigidGeometryEvidence =
     RigidTriangleList | RigidZeroBaseAndMin | RigidUniqueLiveOwner |
     RigidOwnerStillValid | RigidPcSurfaceCrosswalk | RigidPcMeshCrosswalk |
     RigidCrosswalksAgree | RigidFactoryWitness | RigidPcMaterialSnapshot |
-    RigidPcRouteSnapshot | RigidXboxRecordIsRigid | RigidPcVertexInputMatches;
+    RigidPcRouteSnapshot | RigidXboxRecordIsRigid | RigidPcVertexInputMatches |
+    RigidOriginalPcMeshHasNoBones;
 [[nodiscard]] constexpr bool AllowsRigidGeometryReplacement(
     std::uint32_t evidence) noexcept {
     return (evidence & kRequiredRigidGeometryEvidence) ==

@@ -23,6 +23,7 @@ A Draw is eligible only when all of the following hold on the live original PC c
 - The original PC material and route snapshots are both valid, stable across double reads, and have the same live effect/wrapper/ordinal.
 - The authenticated authored-material catalog selects the same Xbox class and key.
 - `GeometryArchive::UploadRigid` validates the exact Xbox source record, model/group/mesh/class/key/effect and topology, and rejects any non-zero bone palette.
+- The live original PC mesh must independently expose a stable, structurally valid empty bone-palette array. That PC-side check is repeated immediately before the replacement draw; a skinned or ambiguous PC mesh remains on the original Draw path.
 - The current original PC D3D9 vertex shader input declaration can be mapped to the source geometry without guessing ordinal semantics. A shader change invalidates the cache key.
 
 Every required evidence bit is enforced by `Sm3RigidGeometryGate.h`. Unknown shaders, surfaces, classes, materials, skinned records, duplicate owners, missing crosswalks and any bounds/identity mismatch fall back to the original PC Draw.

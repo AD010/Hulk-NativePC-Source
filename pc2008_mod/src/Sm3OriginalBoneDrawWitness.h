@@ -33,6 +33,28 @@ bool ReadOriginalMeshPalette(Reader&& read,uint32_t mesh,OriginalMeshPalette& ou
     if(!capture(a)||!capture(b)||a!=b)return false;
     out=a;return true;
 }
+// Prove that the original PC mesh has no active bone palette. A zero count is
+// accepted only with a structurally consistent empty tagged array. If the
+// array retains capacity, its backing storage must still be a valid aligned
+// live pointer. Capture the complete header twice to reject concurrent edits.
+template<class Reader>
+bool HasEmptyOriginalMeshPalette(Reader&& read,uint32_t mesh){
+    auto capture=[&](std::array<uint32_t,3>& header){
+        uint32_t vtable=0;
+        if(mesh<0x10000u||mesh>0xffffffe7u||!read(mesh,&vtable,4)||
+           vtable!=0x008021a8u||!read(mesh+0x18,header.data(),sizeof(header)))return false;
+        const uint32_t encoded=header[0],count=header[1],capacity=header[2];
+        if(count||capacity>65535u||count>capacity)return false;
+        if(!capacity)return encoded==0;
+        uint32_t data=0;
+        if(encoded&1u)data=encoded&~1u;
+        else if(encoded>=0x10000u&&encoded<=0xfffffffbu&&read(encoded,&data,4)){}
+        else return false;
+        return data>=0x10000u&&!(data&1u)&&capacity<=(0xffffffffu-data)/2u;
+    };
+    std::array<uint32_t,3> first{},second{};
+    return capture(first)&&capture(second)&&first==second;
+}
 inline bool MatchesOriginalPalette(const OriginalMeshPalette& pc,std::span<const uint16_t> source)noexcept {
     return pc.count&&pc.count<=pc.bones.size()&&source.size()==pc.count&&
         std::equal(source.begin(),source.end(),pc.bones.begin());

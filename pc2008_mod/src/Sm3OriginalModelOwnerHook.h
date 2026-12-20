@@ -406,7 +406,8 @@ inline RigidGeometryDrawResult TryDrawRigidGeometry(
             return RigidGeometryDrawResult::NotHandled;
         auto read=&Read;
         OriginalModelReader reader(read);
-        if(!reader.Verify(row))return RigidGeometryDrawResult::NotHandled;
+        if(!reader.Verify(row)||!HasEmptyOriginalMeshPalette(read,ctx.mesh))
+            return RigidGeometryDrawResult::NotHandled;
         const uint32_t deviceAddress=static_cast<uint32_t>(
             reinterpret_cast<uintptr_t>(device));
         uint32_t effect=0,wrapper=0;
@@ -442,7 +443,7 @@ inline RigidGeometryDrawResult TryDrawRigidGeometry(
         uint32_t evidence=RigidTriangleList|RigidZeroBaseAndMin|
             RigidUniqueLiveOwner|RigidOwnerStillValid|RigidPcSurfaceCrosswalk|
             RigidPcMeshCrosswalk|RigidCrosswalksAgree|RigidFactoryWitness|
-            RigidPcMaterialSnapshot|RigidPcRouteSnapshot;
+            RigidPcMaterialSnapshot|RigidPcRouteSnapshot|RigidOriginalPcMeshHasNoBones;
 
         RigidGeometryCacheEntry* selected=nullptr;
         RigidGeometryCacheEntry* replacement=nullptr;
@@ -490,8 +491,22 @@ inline RigidGeometryDrawResult TryDrawRigidGeometry(
                 return RigidGeometryDrawResult::NotHandled;
         }
 
+        // Revalidate the native PC palette immediately before touching the
+        // D3D9 draw. A skinned PC mesh must never enter the rigid substitute.
+        if(!reader.Verify(row)||!HasEmptyOriginalMeshPalette(read,ctx.mesh))
+            return RigidGeometryDrawResult::NotHandled;
         RigidGeometryStateBlock state;
         if(!state.Begin(device))return RigidGeometryDrawResult::NotHandled;
+        if(!reader.Verify(row)||!HasEmptyOriginalMeshPalette(read,ctx.mesh)) {
+            const HRESULT restore=state.Restore();
+            if(FAILED(restore)) {
+                rigidGeometryReady.store(false,std::memory_order_release);
+                ClearRigidGeometryCacheLocked();
+                result=restore;
+                return RigidGeometryDrawResult::Fatal;
+            }
+            return RigidGeometryDrawResult::NotHandled;
+        }
         HRESULT drawHr=E_FAIL;
         try { drawHr=selected->geometry.Draw(device,selected->identity); }
         catch(...) { drawHr=E_FAIL; }
