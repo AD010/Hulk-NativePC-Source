@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 namespace hulk::eor::model {
-remove candidate structstd::vector<TextureReferenceCandidate> FirstSurfaceTextureCandidates(
+std::vector<TextureReferenceCandidate> FirstSurfaceTextureCandidates(
     std::span<const std::byte> original_model,
     const Index& matching_platform_index);
 }  // namespace hulk::eor::model

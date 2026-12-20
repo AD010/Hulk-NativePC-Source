@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 namespace hulk::eor::model {
-move loaded model structsclass OriginalModelAssets {
+class OriginalModelAssets {
  public:
   static OriginalModelAssets Open(Index index,const std::filesystem::path& archive);
   static OriginalModelAssets Open(const std::filesystem::path& index,

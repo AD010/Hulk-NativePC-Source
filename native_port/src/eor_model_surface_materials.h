@@ -9,6 +9,6 @@
 #include <string>
 #include <vector>
 namespace hulk::eor::model {
-remove surface typestd::vector<SurfaceMaterials> AllSurfaceMaterialCandidates(
+std::vector<SurfaceMaterials> AllSurfaceMaterialCandidates(
  std::span<const std::byte> original_model,const Index& matching_platform_index);
 }
