@@ -527,6 +527,7 @@ NATIVE_CTEST_NAMES = {
     "eor_native_havok_heap_test",
     "eor_native_havok_backend_test",
     "eor_native_havok_packfile_image_test",
+    "eor_native_havok_scheduler_test",
 }
 
 
