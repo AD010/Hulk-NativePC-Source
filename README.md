@@ -43,7 +43,7 @@ At the reviewed Hulk main snapshot, the tree had about 2,449 entries, including 
 
 - Windows Build #970, [Actions run 50777161373](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/50777161373), completed the configured compile/package job. That workflow did not launch the packaged EXE.
 - The subsequently supplied startup log shows the manual executable initializing the EoR Vulkan host, booting the embedded USA guest, opening USA game archives and starting guest threads. It also reports 38 unresolved XAM/Xbox kernel function imports. The log stops before a first original EoR frame and contains no process exit/exception code.
-- The 38 imports are not a proven cause of the next failure. Private CP271/CP272 caller inventories show that eight of the missing XAM imports have direct PPC `BL` callsites (11 callsites total); indirect call paths for the remaining imports still need review. Do not add guessed no-op stubs.
+- The 38 imports are not a proven cause of the next failure. Private CP271/CP272 caller inventories show that eight of the missing XAM imports have direct PPC `BL` callsites (11 callsites total); indirect call paths for the remaining imports still need review. The direct CMake import audit currently reports but does not fail on missing exports, and the pinned guest resolver binds a trap stub for each unresolved ordinal. Do not add guessed no-op stubs.
 - Read [startup log analysis](native_port/analysis/BUILD_LOG_2026-12-21.md), [direct runtime audit](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md), and [BUILD_STATUS.md](BUILD_STATUS.md) for the evidence boundary.
 
 ## Engineering and data policy

@@ -10,7 +10,7 @@ This directory is the repository's shared engineering/test area. It contains the
 - The parent `native_port/CMakeLists.txt` remains part of this composition: the direct configuration uses its Vulkan-only/host-library path. Its separate legacy ReXGlue/NativeX sections must not be confused with the direct target.
 - `run_hulk_source_preflight.py` extracts the existing source-validation workflow step; it is not a source-only Release or game launch.
 
-The direct target is currently a runtime candidate, not a fully certified native rewrite. Read `native_port/recompiler/NATIVEPC-RUNTIME-README.txt` and `native_port/analysis/BUILD_LOG_2026-12-21.md` for its actual boundaries and latest user-supplied startup evidence.
+The direct target currently has a report-only USA import audit: CMake invokes `audit_usa_import_surface.py --json` without `--require-zero`, so the build can complete while missing imports remain bound to runtime trap stubs. The pinned XEXRecomp `dispatch.cpp` assigns `MissingStub` for unresolved imports; a guest call logs its LR caller and traps/aborts. This gate must become fail-closed after the required native HLEs are implemented, not by adding empty stubs. The direct target is currently a runtime candidate, not a fully certified native rewrite. Read `native_port/recompiler/NATIVEPC-RUNTIME-README.txt` and `native_port/analysis/BUILD_LOG_2026-12-21.md` for its actual boundaries and latest user-supplied startup evidence.
 
 ## Main groups
 
