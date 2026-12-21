@@ -2,6 +2,7 @@
 // This is a host-API-independent boundary for future engine-level draw hooks.
 #pragma once
 #include "eor_native_present_contract.h"
+#include "eor_native_raster.h"
 #include "eor_xdk_guest_constants.h"
 #include <cstdint>
 #include <memory>
@@ -9,40 +10,6 @@
 #include <vector>
 
 namespace hulk::eor::native {
-struct HostRasterWindow {
-  float x, y, width, height, min_depth, max_depth;
-  Rect scissor;
-};
-std::optional<HostRasterWindow> MapOriginalRasterWindow(
-    const xdk::OriginalRasterWindow& source, Size guest, Rect destination) noexcept;
-// A scissor which contains the entire original viewport is equivalent
-// to disabled clipping for this full-output pass. Partial clipping is
-// never promoted to a fullscreen postprocess, even with a clip quad.
-inline bool CoversOriginalFullRaster(const xdk::OriginalRasterWindow& raster,
-    Size source) noexcept {
-  if(!source.width || !source.height || raster.x!=0 || raster.y!=0 ||
-     double(raster.width)!=double(source.width) ||
-     double(raster.height)!=double(source.height))return false;
-  return !raster.scissor_enabled ||
-      (raster.scissor[0]<=0 && raster.scissor[1]<=0 &&
-       int64_t(raster.scissor[2])>=source.width &&
-       int64_t(raster.scissor[3])>=source.height);
-}
-struct HostViewportLimits {
-  uint32_t max_width=0,max_height=0;
-  float lower=0,upper=0;
-};
-// Diligent's Vulkan backend converts y to y+height and negates height.
-// Check that exact floating-point conversion against the physical limits.
-inline bool FitsHostViewportLimits(const HostRasterWindow& raster,
-    const HostViewportLimits& limits) noexcept {
-  const float right=raster.x+raster.width,bottom=raster.y+raster.height;
-  return raster.width>0.f && raster.height>0.f &&
-      double(raster.width)<=limits.max_width && double(raster.height)<=limits.max_height &&
-      limits.lower<=raster.x && limits.lower<=raster.y &&
-      right<=limits.upper && bottom<=limits.upper;
-}
-
 struct FrameSetup {
   Size backbuffer;                    // Actual host swapchain extent.
   Size original_guest{1280, 720};   // Historical layout only, NEVER a host RT.

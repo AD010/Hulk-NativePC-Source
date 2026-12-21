@@ -69,7 +69,7 @@ if(HULK_DILIGENT_CORE)
         ../src/eor_model_surface_materials.cpp ../src/eor_native_mesh_geometry.cpp
         ../src/eor_original_model_assets.cpp ../src/eor_original_model_upload.cpp
         ../src/eor_native_shader_constants.cpp ../src/eor_spirv_texture_bindings.cpp
-        ../src/eor_native_frame.cpp ../src/eor_aot_draw_bridge.cpp ../src/eor_spirv_bank.cpp ../src/eor_native_font_geometry.cpp
+        ../src/eor_native_raster.cpp ../src/eor_native_frame.cpp ../src/eor_aot_draw_bridge.cpp ../src/eor_spirv_bank.cpp ../src/eor_native_font_geometry.cpp
         ../src/eor_native_attributes.cpp ../src/eor_xdk_draw_capture.cpp)
     target_compile_features(hulk_original_ui_vulkan_test PRIVATE cxx_std_23)
     target_include_directories(hulk_original_ui_vulkan_test PRIVATE ../src)

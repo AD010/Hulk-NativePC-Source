@@ -6252,7 +6252,7 @@ struct AutomaticEorOwner {
             pipeline.original_hud_clip_coordinates_verified=true;
             const auto& live=*call.observed_vs_matrices;
             const auto& raster=live.raster;
-            if(!pixel_ui && raster && native::CoversOriginalFullRaster(*raster,source) &&
+            if(!pixel_ui && raster && native::CoversFullRaster(*raster,source) &&
                call.observed_live_pixel_shader_header &&
                call.observed_live_pixel_shader_header->pixel_sampling) {
               const auto sampled=call.observed_live_pixel_shader_header->pixel_sampling->sampled_slots;

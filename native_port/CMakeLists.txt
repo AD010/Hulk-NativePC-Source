@@ -321,6 +321,7 @@ function(hulk_add_eor_native_resources_target)
         src/eor_font_pack.cpp
         src/eor_native_font_geometry.cpp
         src/eor_motion_vectors.cpp
+        src/eor_native_raster.cpp
         src/eor_native_frame.cpp
         src/eor_spirv_bank.cpp
         src/eor_original_virtual_shader_identity.cpp

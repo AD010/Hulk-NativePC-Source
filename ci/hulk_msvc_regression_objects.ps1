@@ -15,6 +15,7 @@ $script:HulkRegressionShared = @(
   'native_port/src/eor_model_surface_materials.cpp'
   'native_port/src/eor_model_surfaces.cpp'
   'native_port/src/eor_native_attributes.cpp'
+  'native_port/src/eor_native_raster.cpp'
   'native_port/src/eor_native_frame.cpp'
   'native_port/src/eor_native_lod.cpp'
   'native_port/src/eor_native_mesh_geometry.cpp'

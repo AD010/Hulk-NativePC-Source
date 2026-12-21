@@ -129,6 +129,20 @@ jobs:
           & $gammaTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Xenos PWL gamma/FP16 fetch-sign regression failed.' }
           Write-Host '[HULK/NATIVE-GAMMA] 256-byte PWL curve and signed-FP16 fetch separation passed.'
+          $rasterTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_raster_test.cpp'
+          $rasterSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_native_raster.cpp'
+          $rasterTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-raster-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -Wall -Wextra -Werror $rasterTestSource $rasterSource -o $rasterTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native raster regression did not compile.' }
+          & $rasterTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native raster regression failed.' }
+          $floatBankTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_float_bank_test.cpp'
+          $floatBankSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_native_shader_constants.cpp'
+          $floatBankTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-float-bank-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -Wall -Wextra -Werror $floatBankTestSource $floatBankSource -o $floatBankTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native float bank regression did not compile.' }
+          & $floatBankTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'Native float bank regression failed.' }
           $runtimeTextureTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_runtime_pixel_image_test.cpp'
           $runtimeTextureTestExe = Join-Path $env:RUNNER_TEMP 'eor-runtime-pixel-image-test.exe'
           $runtimeTextureDecoder = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_xenos_texture_mips.cpp'

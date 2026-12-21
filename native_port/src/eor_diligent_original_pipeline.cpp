@@ -422,7 +422,7 @@ OriginalVulkanPipeline CreateOriginalVulkanPipeline(
       throw std::invalid_argument("RECTLIST depth bias incompatible with host depth format or scale");
     graphics.RasterizerDesc.SlopeScaledDepthBias=*slope;
   }
-  // XDK always clips against the source viewport. MapOriginalRasterWindow
+  // XDK always clips against the source viewport. MapRasterWindow
   // additionally intersects the source scissor only when the game enables it.
   graphics.RasterizerDesc.ScissorEnable=true;
   // Font attributes are uploaded in separate arrays of float4. An

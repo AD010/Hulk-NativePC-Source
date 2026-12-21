@@ -1,11 +1,6 @@
-// Independent EoR source shader register -> native SPIR-V float UBO packer.
-// Xbox 360 XDK 6534 constant registers are ORIGINAL captured values, not
-// Xenos GPU PM4 command bytes. The shader compiler's verified float bitmap
-// identifies exactly which of the 256 VS/PS float4 registers the translated
-// shader consumes. Matches packed register order of the source translator.
+// Pack the verified float4 inputs consumed by a native shader in UBO order.
 #pragma once
 #include "eor_spirv_bank.h"
-#include "eor_xdk_guest_constants.h"
 #include "native_camera_projection.h"
 #include <array>
 #include <cstdint>
@@ -13,6 +8,7 @@
 #include <vector>
 
 namespace hulk::eor::aot {
+inline constexpr uint32_t kFloatRegisterCount=256;
 struct VerifiedOriginalFloatLayout {
   Stage stage=Stage::Vertex;
   Digest original_shader_sha256{};
@@ -26,8 +22,8 @@ struct VerifiedOriginalFloatLayout {
 // inventing an SPIR-V descriptor set or variable. That exact UBO variable
 // name, binding and shader-stage descriptor must be proved independently.
 // Used constants containing NaN/Inf fail; unused originals need not be finite.
-std::vector<float> PackOriginalXdkFloatConstants(
-    const xdk::OriginalShaderRegisters& captured,
+std::vector<float> PackFloatConstants(
+    std::span<const float> values,std::span<const uint64_t> finite_registers,
     const VerifiedOriginalFloatLayout& source_shader_layout,
     Stage expected_stage,const Digest& expected_original_shader_sha256);
 // Perform a true 16:10 VIEWPROJ rewrite in the NATIVE (not XEX/PM4)

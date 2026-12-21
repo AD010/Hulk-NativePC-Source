@@ -1,5 +1,5 @@
 #include <limits>
-#include "../native_port/src/eor_native_shader_constants.h"
+#include "../native_port/src/eor_xdk_shader_constants_adapter.h"
 #include "../native_port/src/eor_live_projection.h"
 #include "../native_port/src/eor_original_tone_texel.h"
 #include <cassert>

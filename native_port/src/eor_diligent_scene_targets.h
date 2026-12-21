@@ -1046,7 +1046,7 @@ inline bool OriginalFullColorOverwriteState(const xdk::OriginalVsMatrices& live,
     const xdk::OriginalXdkFixedGraphicsState& fixed,bool rect_list=false) noexcept {
   if(!live.original_color_extent || !live.raster ||
      live.original_guest_device!=fixed.original_guest_device ||
-     !native::CoversOriginalFullRaster(*live.raster,
+     !native::CoversFullRaster(*live.raster,
          {live.original_color_extent->width,live.original_color_extent->height}))return false;
   const auto mask=fixed.ReadOriginalXenosRegister(0x2104u);
   const auto depth=fixed.ReadOriginalXenosRegister(0x2200u);
@@ -1242,7 +1242,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
          (((*depth>>16u)&1u) && draw) ||
          (!independent_storage && (*surface&0x3fffu)<extent.width))
         return fail("detached depth surface format, pitch or samples unsupported");
-      if(draw && (!state.raster || !native::MapOriginalRasterWindow(*state.raster,
+      if(draw && (!state.raster || !native::MapRasterWindow(*state.raster,
           {extent.width,extent.height},{0,0,extent.width,extent.height})))
         return fail("original depth-only viewport or depth range invalid");
       const auto samples=1u<<((*surface>>16u)&3u);
@@ -1292,7 +1292,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
     if(!independent_storage && (*surface&0x3fffu)<extent.width)
       return fail("original surface pitch smaller than attachment");
     if(draw && (!state.raster ||
-        !native::MapOriginalRasterWindow(*state.raster,{extent.width,extent.height},
+        !native::MapRasterWindow(*state.raster,{extent.width,extent.height},
                                                {0,0,extent.width,extent.height})))
       return fail("original viewport or depth range invalid");
     if(!output.samples) {
@@ -1851,7 +1851,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           if(!offscreen_host.width || !offscreen_host.height)
             return reject("invalid physical offscreen sample extent");
         }
-        const auto raster=native::MapOriginalRasterWindow(*gpu.raster,
+        const auto raster=native::MapRasterWindow(*gpu.raster,
             {extent.width,extent.height},{0,0,offscreen_host.width,offscreen_host.height});
         if(raster) {
           const auto& r=raster->scissor;
@@ -1867,7 +1867,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
         if(!terminal_extent || extent!=*terminal_extent || !gpu.raster || !physical.width)return;
         const auto raster_rect=[&](native::Rect viewport)
             ->std::optional<OriginalClearCoverage::Rect> {
-          const auto mapped=native::MapOriginalRasterWindow(*gpu.raster,
+          const auto mapped=native::MapRasterWindow(*gpu.raster,
               {extent.width,extent.height},viewport);
           if(!mapped)return {};
           const auto& rect=mapped->scissor;
@@ -2139,7 +2139,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           if(!full) {
             if(!cmd.captured_resolve_raster)
               return reject("original depth Resolve lacks raster witness");
-            const auto raster=native::MapOriginalRasterWindow(*cmd.captured_resolve_raster,
+            const auto raster=native::MapRasterWindow(*cmd.captured_resolve_raster,
                 {src.width,src.height},{0,0,src.width,src.height});
             if(!raster)return reject("original depth Resolve raster unsupported");
             const auto& sc=raster->scissor;
@@ -2242,7 +2242,7 @@ inline std::optional<OriginalSourceTargetFormat> Plan(
           // An enabled full-target scissor is the same coverage as an
           // unscissored full viewport. Keep rejecting partial clipping:
           // it could change original XDK Resolve semantics.
-          if(!native::CoversOriginalFullRaster(raster,{extent.width,extent.height}))return {};
+          if(!native::CoversFullRaster(raster,{extent.width,extent.height}))return {};
           if(dest==front ||
              (graph.extents.contains(dest) && graph.extents.at(dest)!=destination) ||
              (graph.color_formats.contains(dest) &&

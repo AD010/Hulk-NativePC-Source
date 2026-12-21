@@ -769,7 +769,7 @@ try {
     'launcher/native_input_map.cpp', 'launcher/native_camera_direct.cpp',
     'launcher/native_input_win.cpp', 'launcher/input_hook.cpp',
     'eor_native_audio_xaudio2.cpp', 'native_pc_save_format.cpp',
-    'eor_native_frame.cpp', 'eor_aot_draw_bridge.cpp', 'eor_xdk_draw_capture.cpp')
+    'eor_native_raster.cpp', 'eor_native_frame.cpp', 'eor_aot_draw_bridge.cpp', 'eor_xdk_draw_capture.cpp')
   if (-not $NativeXLink) { $nativeSources += 'dev/legacy_native_x/pc_menu.cpp' }
   if ($NativeXLink) {
     $nativeSources += @('eor_xdk_hook_bridge.cpp', 'eor_diligent_aot_backend.cpp',

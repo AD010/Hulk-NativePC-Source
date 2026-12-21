@@ -4,8 +4,8 @@
 #include <stdexcept>
 
 namespace hulk::eor::aot {
-std::vector<float> PackOriginalXdkFloatConstants(
-    const xdk::OriginalShaderRegisters& captured,
+std::vector<float> PackFloatConstants(
+    std::span<const float> values,std::span<const uint64_t> finite_registers,
     const VerifiedOriginalFloatLayout& layout,
     Stage expected_stage,const Digest& shader_digest) {
   if((expected_stage!=Stage::Vertex && expected_stage!=Stage::Pixel) ||
@@ -14,14 +14,15 @@ std::vector<float> PackOriginalXdkFloatConstants(
      !std::any_of(shader_digest.begin(),shader_digest.end(),
                   [](uint8_t b){return b!=0;}) ||
      !layout.original_ucode_register_map_verified ||
-     !layout.translated_spirv_float_buffer_layout_verified)
+     !layout.translated_spirv_float_buffer_layout_verified ||
+     values.size()!=kFloatRegisterCount*4 || finite_registers.size()!=4)
     throw std::invalid_argument(
         "Original shader float constant bitmap and translation ABI not proven");
   unsigned count=0;
   for(const uint64_t bits:layout.original_register_bitmap)
     count+=std::popcount(bits);
   if(count!=layout.translated_ubo_float4_count ||
-     count>xdk::OriginalShaderRegisters::kRegisterCount)
+     count>kFloatRegisterCount)
     throw std::invalid_argument(
         "Translated SPIR-V float4 count differs from source Xenos bitmap");
   std::vector<float> packed;
@@ -29,18 +30,15 @@ std::vector<float> PackOriginalXdkFloatConstants(
   // As in XEX Recomp's CopyBanks, visit only set bits in ascending
   // register order. Keep EoR's independently authenticated compact UBO
   // ABI and finite-register checks; no foreign XDK offsets are imported.
-  const auto stage=expected_stage==Stage::Vertex ?
-      xdk::OriginalShaderStage::Vertex : xdk::OriginalShaderStage::Pixel;
   for(uint32_t group=0;group<layout.original_register_bitmap.size();++group) {
     uint64_t remaining=layout.original_register_bitmap[group];
     while(remaining) {
       const uint32_t i=group*64u+static_cast<uint32_t>(std::countr_zero(remaining));
       remaining&=remaining-1u;
-      const auto value=xdk::ReadOriginalShaderFloat4(captured,stage,i);
-      if(!value)
+      if(!(finite_registers[i/64] & (uint64_t(1)<<(i%64))))
         throw std::invalid_argument(
-            "Original XDK used VS/PS float4 register absent or non-finite");
-      packed.insert(packed.end(),value->begin(),value->end());
+            "Used shader float4 register absent or non-finite");
+      packed.insert(packed.end(),values.begin()+i*4,values.begin()+i*4+4);
     }
   }
   if(packed.size()!=size_t(count)*4)
@@ -53,7 +51,7 @@ std::vector<float> ExpandVerifiedOriginalViewProjection(
     uint32_t c0,double guest_aspect,uint32_t width,uint32_t height,
     const camera::SourceCameraProof& camera_proof,FloatRegisterOrder order) {
   const bool direct=order==FloatRegisterOrder::Original;
-  const size_t registers=direct ? xdk::OriginalShaderRegisters::kRegisterCount : layout.translated_ubo_float4_count;
+  const size_t registers=direct ? kFloatRegisterCount : layout.translated_ubo_float4_count;
   if(layout.stage!=Stage::Vertex ||
      !layout.original_ucode_register_map_verified ||
      (!direct && !layout.translated_spirv_float_buffer_layout_verified) ||

@@ -3,6 +3,7 @@
 // guest register snapshots and speculative shader states are not consulted.
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_native_shader_constants.h"
+#include "eor_xdk_shader_constants_adapter.h"
 #include "eor_effect_catalog.h"
 #include "eor_original_virtual_shader_identity.h"
 #include "PipelineState.h"

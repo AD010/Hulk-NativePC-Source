@@ -2516,7 +2516,7 @@ class NativeEorLinkCoverage(unittest.TestCase):
         render=source[start:end]
         preflight=source[source.index("bool DiligentEorDirectBackend::PreflightOriginalScene("):start]
         self.assertIn("VerifiedOriginalViewSpace::OriginalAspectHud",preflight)
-        self.assertIn("native::MapOriginalRasterWindow(",preflight)
+        self.assertIn("native::MapRasterWindow(",preflight)
         # The dense source-ordinal table replaces the old map iterator.
         # Keep exact source-frame ownership and per-Draw raster validation.
         self.assertIn("draw.source_frame!=s.prepared_frame",render)

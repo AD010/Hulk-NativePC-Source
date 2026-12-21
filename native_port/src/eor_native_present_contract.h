@@ -3,12 +3,9 @@
 // implementations and host-only regression tests use the same safety gate.
 // The policy never accepts a 720p upscale, MSAA surface, cross-format
 // blit or an unverified sampling-feedback path as an independent frame.
-#include <cstdint>
+#include "eor_native_geometry.h"
 
 namespace hulk::eor::native {
-struct Size { uint32_t width = 0, height = 0; };
-struct Rect { uint32_t left = 0, top = 0, width = 0, height = 0; };
-
 // A native EoR frame must reach the host swapchain at its REAL scene
 // pixel density. The original 1280x720 guest surface cannot silently
 // become a 2560x1440/2560x1600 host scene through a blit or stretch.

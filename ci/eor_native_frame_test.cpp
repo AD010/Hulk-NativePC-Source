@@ -134,42 +134,42 @@ int main() {
   // The original game can enable a full-target scissor during its
   // final resolved clip quad; that is not a HUD-sized postprocess.
   hulk::eor::xdk::OriginalRasterWindow full{0,0,1280,720,0,1,false,{}};
-  assert(CoversOriginalFullRaster(full,{1280,720}));
+  assert(CoversFullRaster(full,{1280,720}));
   full.scissor_enabled=true;full.scissor={0,0,1280,720};
-  assert(CoversOriginalFullRaster(full,{1280,720}));
+  assert(CoversFullRaster(full,{1280,720}));
   full.scissor={-10,-10,1400,800};
-  assert(CoversOriginalFullRaster(full,{1280,720}));
+  assert(CoversFullRaster(full,{1280,720}));
   full.scissor={0,0,1279,720};
-  assert(!CoversOriginalFullRaster(full,{1280,720}));
+  assert(!CoversFullRaster(full,{1280,720}));
   full.scissor={1,0,1280,720};
-  assert(!CoversOriginalFullRaster(full,{1280,720}));
+  assert(!CoversFullRaster(full,{1280,720}));
   full.scissor_enabled=false;full.x=1;
-  assert(!CoversOriginalFullRaster(full,{1280,720}));
+  assert(!CoversFullRaster(full,{1280,720}));
   hulk::eor::xdk::OriginalRasterWindow v{64,32,800,400,0.25f,0.75f,true,{96,48,400,296}};
   const Rect hud{0,80,2560,1440};
-  auto raster=MapOriginalRasterWindow(v,{1280,720},hud);
+  auto raster=MapRasterWindow(v,{1280,720},hud);
   assert(raster && raster->x==128 && raster->y==144 && raster->width==1600 && raster->height==800);
   assert(raster->min_depth==0.25f && raster->max_depth==0.75f);
   assert(raster->scissor.left==192 && raster->scissor.top==176 &&
          raster->scissor.width==608 && raster->scissor.height==496);
   v.scissor={-50,-10,2000,3000};
-  raster=MapOriginalRasterWindow(v,{1280,720},hud);
+  raster=MapRasterWindow(v,{1280,720},hud);
   assert(raster && raster->scissor.left==128 && raster->scissor.width==1600);
   v.scissor={900,32,950,40};
-  assert(MapOriginalRasterWindow(v,{1280,720},hud)->scissor.width==0);
+  assert(MapRasterWindow(v,{1280,720},hud)->scissor.width==0);
   v.scissor_enabled=false;
-  assert(MapOriginalRasterWindow(v,{1280,720},hud)->scissor.width==1600);
+  assert(MapRasterWindow(v,{1280,720},hud)->scissor.width==1600);
   v.width=0;
-  raster=MapOriginalRasterWindow(v,{1280,720},hud);
+  raster=MapRasterWindow(v,{1280,720},hud);
   assert(raster && raster->width>0 && !raster->scissor.width);
   v.width=2000;
-  raster=MapOriginalRasterWindow(v,{1280,720},hud);
+  raster=MapRasterWindow(v,{1280,720},hud);
   assert(raster && raster->width==4000 && raster->scissor.left==128 &&
          raster->scissor.width==2432);
   // Keep the original coordinate transform when a smaller intermediate
   // RT retains the previous main-screen viewport; clip only fragments.
   v={-20,-10,200,100,0,1,false,{}};
-  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  raster=MapRasterWindow(v,{100,50},{0,0,200,100});
   assert(raster && raster->x==-40 && raster->y==-20 &&
          raster->width==400 && raster->height==200 &&
          raster->scissor.left==0 && raster->scissor.top==0 &&
@@ -179,34 +179,34 @@ int main() {
   assert(!FitsHostViewportLimits(*raster,{4096,4096,-39,4095}));
   assert(!FitsHostViewportLimits(*raster,{4096,4096,-4096,359}));
   v.scissor_enabled=true;v.scissor={10,5,30,20};
-  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  raster=MapRasterWindow(v,{100,50},{0,0,200,100});
   assert(raster && raster->x==-40 && raster->width==400 &&
          raster->scissor.left==20 && raster->scissor.top==10 &&
          raster->scissor.width==40 && raster->scissor.height==30);
   v={200,0,30,20,0,1,false,{}};
-  raster=MapOriginalRasterWindow(v,{100,50},{0,0,200,100});
+  raster=MapRasterWindow(v,{100,50},{0,0,200,100});
   assert(raster && raster->x==400 && raster->scissor.left==200 && !raster->scissor.width);
   v.x=std::numeric_limits<float>::infinity();
-  assert(!MapOriginalRasterWindow(v,{100,50},{0,0,200,100}));
+  assert(!MapRasterWindow(v,{100,50},{0,0,200,100}));
   v={0,0,4,4,0,1,true,{0,0,1,4}};
-  assert(MapOriginalRasterWindow(v,{4,4},{0,0,6,6})->scissor.width==1);
+  assert(MapRasterWindow(v,{4,4},{0,0,6,6})->scissor.width==1);
   v.scissor={1,0,4,4};
-  const auto adjacent=MapOriginalRasterWindow(v,{4,4},{0,0,6,6});
+  const auto adjacent=MapRasterWindow(v,{4,4},{0,0,6,6});
   assert(adjacent && adjacent->scissor.left==1 && adjacent->scissor.width==5);
   // Real UI/font viewports can start and end between source pixels:
   // convert source edges directly to host pixel centres instead of
   // truncating both coordinates before scaling.
   v={0.75f,0.f,5.5f,4.f,0.f,1.f,false,{}};
-  auto glyph=MapOriginalRasterWindow(v,{10,10},{0,0,10,10});
+  auto glyph=MapRasterWindow(v,{10,10},{0,0,10,10});
   assert(glyph && glyph->scissor.left==1 && glyph->scissor.width==5);
-  glyph=MapOriginalRasterWindow(v,{10,10},{0,0,20,20});
+  glyph=MapRasterWindow(v,{10,10},{0,0,20,20});
   assert(glyph && glyph->scissor.left==1 && glyph->scissor.width==11);
   v.scissor_enabled=true;
   v.scissor={2,0,5,10};
-  glyph=MapOriginalRasterWindow(v,{10,10},{0,0,20,20});
+  glyph=MapRasterWindow(v,{10,10},{0,0,20,20});
   assert(glyph && glyph->scissor.left==4 && glyph->scissor.width==6);
   v.min_depth=std::numeric_limits<float>::quiet_NaN();
-  assert(!MapOriginalRasterWindow(v,{10,10},{0,0,20,20}));
+  assert(!MapRasterWindow(v,{10,10},{0,0,20,20}));
   // A zero-pixel source raster is not necessarily empty at native scale.
   // Only a geometrically empty intersection can waive destination reads.
   {
@@ -215,7 +215,7 @@ int main() {
     const hulk::eor::xdk::OriginalSurfaceExtent extent{1280,720};
     OriginalRasterWindow clip{0,0,1280,720,0,1,true,{1280,0,1300,720}};
     assert(OriginalRasterHasNoCoverage(clip,extent));
-    assert(!MapOriginalRasterWindow(clip,{1280,720},{0,80,2560,1440})->scissor.width);
+    assert(!MapRasterWindow(clip,{1280,720},{0,80,2560,1440})->scissor.width);
     clip.scissor={0,720,1280,740};
     assert(OriginalRasterHasNoCoverage(clip,extent));
     clip.scissor={20,10,20,30};
@@ -226,8 +226,8 @@ int main() {
     assert(OriginalRasterHasNoCoverage(clip,extent));
     clip={0.1f,0,0.2f,20,0,1,false,{}};
     assert(!OriginalRasterHasNoCoverage(clip,extent));
-    assert(!MapOriginalRasterWindow(clip,{1280,720},{0,0,1280,720})->scissor.width);
-    assert(MapOriginalRasterWindow(clip,{1280,720},{0,0,2560,1600})->scissor.width==1);
+    assert(!MapRasterWindow(clip,{1280,720},{0,0,1280,720})->scissor.width);
+    assert(MapRasterWindow(clip,{1280,720},{0,0,2560,1600})->scissor.width==1);
     clip.width=0;
     assert(OriginalRasterHasNoCoverage(clip,extent));
     clip.width=-1;

@@ -1275,7 +1275,7 @@ bool DiligentEorDirectBackend::PreflightOriginalDrawBatch(
         viewport_area={fitted.x,fitted.y,fitted.width,fitted.height};
       }
       if(!d.guest_vs_matrices->raster)return false;
-      const auto raster=native::MapOriginalRasterWindow(
+      const auto raster=native::MapRasterWindow(
           *d.guest_vs_matrices->raster,source_extent,viewport_area);
       if(!raster)return false;
       if(selected->pipeline.original_view_space==VerifiedOriginalViewSpace::NoRasterCoverage &&

@@ -10,17 +10,15 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include "eor_native_raster.h"
 #include "eor_original_blend.h"
 #include "eor_original_surface_object.h"
 #include "eor_original_register_window.h"
 #include "eor_native_depth_control.h"
 
 namespace hulk::eor::xdk {
-struct OriginalRasterWindow {
-  float x=0, y=0, width=0, height=0, min_depth=0, max_depth=1;
-  bool scissor_enabled=false;
-  std::array<int32_t,4> scissor{};
-};
+// Decoded viewport values use the native raster contract.
+using OriginalRasterWindow=native::RasterWindow;
 struct OriginalColorAttachment {
   uint32_t guest_object=0;
   std::optional<OriginalSurfaceExtent> extent;

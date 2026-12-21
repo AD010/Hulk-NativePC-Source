@@ -1040,7 +1040,7 @@ int main() {
     // A subpixel region that might grow into a visible fragment is NOT.
     OriginalRasterWindow raster{0,0,1280,720,0,1,true,{10,0,10,720}};
     assert(gpu::OriginalRasterHasNoCoverage(raster,{1280,720}));
-    auto mapped=native::MapOriginalRasterWindow(raster,{1280,720},{0,0,2560,1600});
+    auto mapped=native::MapRasterWindow(raster,{1280,720},{0,0,2560,1600});
     assert(mapped && !mapped->scissor.width);
     raster.scissor={10,0,11,720};
     assert(!gpu::OriginalRasterHasNoCoverage(raster,{1280,720}));
