@@ -8,7 +8,7 @@ This document is the first file a new engineer or agent must read. It is a navig
 
 ## Current repository identities
 
-- Public `main` HEAD at snapshot: `1113e2a49c8df9c94c24f71e43f4721c836601b6`.
+- Public `main` HEAD at the December 21 runtime-audit update: `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5`. The earlier `1113e2a49c8df9c94c24f71e43f4721c836601b6` is the SHA used by Build #970; the commits since it are documentation-only.
 - Private `main` latest observed HEAD: `be93df685af717edc0dab01f682dfdfc64610436` (2026-12-21 11:08:10 UTC).
 - Public root continuity index: [HULK_CONTINUITY_INDEX.md](HULK_CONTINUITY_INDEX.md).
 - Public project rules: [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), [BRANCH_POLICY.md](BRANCH_POLICY.md).
@@ -31,6 +31,21 @@ Always re-fetch both default-branch HEADs before doing work. These SHAs are a da
 - No downloadable Actions artifact was returned by the artifact endpoint. Do not invent or publish a ZIP URL.
 - This is compile/package evidence for that workflow revision only. It does **not** certify first complete in-game EoR frame, graphical correctness, gameplay, complete native independence, physics, audio, saves or final release acceptance.
 - Build run and current source HEAD are separate identities; verify the run's exact head SHA before attributing it to current code.
+
+
+## Direct NativePC runtime audit — 2026-12-21
+
+The current direct-path source review is recorded in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md). Important points for the next session:
+
+- Build #970 compiled/packaged but did not spawn the final EXE. Current C++ and build sources remain the same as #970; only later documentation commits changed main.
+- The EoR owner contains a physical Vulkan Present route, but no current-revision game Present is proven.
+- The target-history planner has a synthetic regression but its capture/reuse state is not wired into live owner/Drain paths.
+- The Direct XEXRecomp path links native FMOD/XMA compatibility code but has no verified FMOD-service activation/update hook; legacy NativeX hook generation is not active in the Vulkan-only direct configuration.
+- Havok root allocator work is complete as a bounded subtask; native world/solver/TLS are still not gameplay physics.
+- Keyboard/Raw Input and PC prompts are connected; mouse camera is right-stick emulation; the PC Settings tick helper has no live direct call site.
+- The USA SDK save patch is present but no real save/reload run has been observed.
+
+Do not start a Release build or publish another ZIP to test these gaps. The exact source preflight still needs its required local runner (Python 3.12, Git, PowerShell 7 and clang++). Distinguish source tests, compile/package, EXE process launch, Vulkan frame acceptance and real gameplay.
 
 ## Immediate engineering priority
 

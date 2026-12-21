@@ -11,6 +11,20 @@
 - PC-native menu, keyboard/mouse, display/Alt+Tab, audio, saves and final dependency/package acceptance must be tested as actual integrated game behavior, not inferred from source or tests.
 - The earlier Vulkan `VK_ERROR_INCOMPATIBLE_DRIVER`, shader rejection, black-screen/partial-title and render-target issues are historical reports. Verify whether each reproduces on the exact current build before treating it as an active defect.
 
+
+### Direct-path source audit additions (2026-12-21)
+
+The exact call sites and evidence boundaries are in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md). Specifically:
+
+- The planner's successful-Present target-content history has no runtime capture/reuse call sites in the direct EoR owner paths.
+- Direct CMake links the FMOD/XMA compatibility adapter, but the FMOD update service is initialized only from a legacy setup path; direct-host activation/update hooks are not established.
+- The root Havok provider is tested, but native world/solver/root-thread TLS are not installed as gameplay physics.
+- PC Settings helpers/regressions are not connected to a live direct guest frame/input callback.
+- Keyboard/Raw Input and PC prompt switching are connected. Mouse-to-camera is still Xbox right-stick emulation with hard-coded sensitivity, not a certified USA camera ABI.
+- USA SDK save redirection is present, but a real current-build save/reload cycle has not been observed.
+
+Do not treat these source findings as a proven cause of the most recent unlaunched EXE. The immediate launch failure remains untriaged until a log from that exact executable is available.
+
 ## Original PC2008 bridge
 
 - This is a separate Win32/x86/D3D9 product path. Offline resource cataloging, archive matching and candidate conversions do not equal a live asset replacement.

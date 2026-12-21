@@ -1,5 +1,13 @@
 # Hulk project continuity index
 
+
+## Direct XEXRecomp runtime audit — 2026-12-21
+
+A source-level audit of public `main` `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5` is recorded in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md). It distinguishes the active direct XEXRecomp path from the legacy NativeX/NativePort path and records confirmed gaps: target-content history is implemented and unit-tested but not wired to live owner lifecycles; the native FMOD service is linked but not activated by the direct host; Havok world/solver/TLS are not installed as the physics runtime; PC Settings tick helpers have no active direct call site; mouse camera remains guest right-stick emulation. The direct input bridge, PC prompt switch, and physical Vulkan Present implementation are connected in source, but no current-revision game launch/gameplay result exists.
+
+Build #970 `50777161373` was compared with the current HEAD: subsequent public commits are documentation-only, so the direct C++/CMake source is unchanged from the tested build revision. The workflow compiled and packaged the executable but did not spawn `incredible_hulk.exe`; it is not a launch or gameplay pass.
+
+
 ## Native Havok root-memory ownership — 2026-12-21
 
 The fixed provider can own aligned root storage retained by the shared heap.
@@ -15,7 +23,7 @@ regions report zero available bytes. No image bytes are included in the test.
 The native world, solver and root-thread TLS integration remain
 unverified and are not installed as the game's physics runtime.
 
-**Last verified:** 2026-12-13 (UTC)  
+**Last verified:** 2026-12-21 (UTC)  
 **Purpose:** durable resume pointer for ChatGPT chats, coding agents, and human contributors. This file is an index, not a replacement for the source repositories or private evidence archives.
 
 ## Non-negotiable resume rule
