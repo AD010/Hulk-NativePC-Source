@@ -1,0 +1,111 @@
+# USA PPC segment/virtual-memory allocator — instruction matching
+
+Date: 2026-12-21  
+Target: pinned The Incredible Hulk Xbox 360 USA PE, continuing the existing checkpoint; no retail XEX, ARC, IND, XEXP or other asset was re-extracted or modified.
+
+## 1. Input identity and address correction
+
+The analysis uses the already extracted USA PE from the private decompilation checkpoint:
+
+- Extracted PE SHA-256: `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`
+- Reconstructed loaded image SHA-256: `26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05`
+- Machine: PowerPC32/BE, image base `0x82000000`, SizeOfImage `0x0140E200`.
+
+The original raw PE section table must be applied before disassembly. In particular, `.xidata`, `.text` and `PSFD00` have a `+0xBA00` raw-offset-to-RVA correction; `.data` has `+0x12000`; `.rdata` and `.pdata` have no correction. Running `llvm-objdump` on the reconstructed flat loaded image as if it were still a PE gives misleading instruction bytes because the PE header still describes the original raw-file pointers. For this analysis, the verified loaded `.text` range was extracted at VA `0x821B2000` and disassembled through a minimal ELF32 big-endian PPC wrapper that assigns the section that exact virtual address. Extracted `.text` SHA-256: `f0d06fa50abc0f53a4e1b770e7cad4df7c600e5dcffa70db10387a4dd8aa664c`.
+
+All function addresses below are loaded-image VAs, not raw-file-offset aliases.
+
+## 2. Recovered function map and call graph
+
+| Loaded VA | Recovered role | Evidence |
+|---|---|---|
+| `0x824D2EC8` | Region/metadata-page acquisition | Calls `NtAllocateVirtualMemory`; maintains the region-manager lists. |
+| `0x824D30B0` | Attach or obtain a free range descriptor | Searches the manager's range list; obtains metadata from `0x824D2EC8` when needed. |
+| `0x824D31D0` | Find a suitable descriptor/range | Called from the segment allocation path and descriptor path. |
+| `0x824D34B8` | Adjust/split/coalesce neighbouring block descriptors | Updates descriptor links, size fields, bitmap/list state and manager accounting. |
+| `0x824D38C0` | Return/link a free range and update its accounting | Called from allocation, merge and decommit cleanup paths. |
+| `0x824D41F0` | Initialize a newly committed segment descriptor | Writes the segment record and its range metadata; calls `0x824D30B0` and `0x824D38C0`. |
+| `0x824D4358` | Main segment allocation | Searches up to 64 segment slots; falls back to reserve, commit and initialization. |
+| `0x824D4598` | Decommit eligible interior pages of a segment | Calls region acquisition and `NtFreeVirtualMemory` with decommit type. |
+
+The main path is not an isolated function. The recovered edges include:
+
+- `0x824D4358 → 0x824D31D0 → 0x824D34B8 → 0x824D38C0` for reuse of an existing free range.
+- `0x824D4358 → NtAllocateVirtualMemory → 0x824D41F0 → 0x824D30B0 → 0x824D2EC8` when a new segment and its metadata are needed.
+- `0x824D4598 → 0x824D2EC8 → NtFreeVirtualMemory → 0x824D30B0` on its decommit path, with the failure path returning through `0x824D38C0`.
+- The higher-level free paths call `0x824D34B8` at `0x824D622C` and `0x824D655C`, then conditionally call `0x824D4598` at `0x824D62D8` and `0x824D658C`.
+
+The direct relative-branch scan of the loaded `.text` found 13 direct `bl` callsites to `NtAllocateVirtualMemory` (`0x821ABE20`), 11 to `NtFreeVirtualMemory` (`0x821ABE50`) and 4 to `NtQueryVirtualMemory` (`0x821ABE90`). This is a direct-`bl` census only; it does not count `bctrl`, tail branches, function pointers or runtime reachability.
+
+## 3. PPC ABI and allocator behavior
+
+### 3.1 Main segment allocation — `0x824D4358`
+
+The prologue is real and the entry ABI is confirmed from the original instructions and its two direct callers:
+
+- `r3`: manager pointer (copied to nonvolatile `r31`).
+- `r4`: requested byte count (copied to nonvolatile `r28`).
+
+The routine initializes a 64-slot scan. Slot pointers are read from the manager's table beginning at `manager + 0x60`; the four-byte slot stride and 64-entry bound are explicit in the loop. For an existing segment, it checks the descriptor's current extent/available count, then asks `0x824D31D0` for a suitable range. A successful candidate is passed through `0x824D34B8` and `0x824D38C0` before its returned address is published.
+
+When no existing segment works, the code checks the low manager flag bit represented by value `0x2`. It computes a reserve candidate from the requested size plus `0x10000`, applies the manager's recorded reserve bounds, and calls the NT allocation import with:
+
+- reserve: `AllocationType = 0x60002000`, `Protect = 4`, debug argument `0`;
+- retry: on failure, halve the candidate while preserving the required minimum;
+- commit: `AllocationType = 0x60001000`, `Protect = 4`, debug argument `0`;
+- rollback after a failed commit/initialization: `NtFreeVirtualMemory` with `FreeType = 0x8000`.
+
+The newly committed region is passed to `0x824D41F0`, which constructs the segment descriptor, writes the manager slot and links the initial free range. This is the segment allocator, not the separate fixed-size object pool.
+
+### 3.2 Region metadata — `0x824D2EC8` and `0x824D30B0`
+
+`0x824D2EC8` operates through the nested object referenced at `manager + 0x18`. Its linked metadata is maintained around the nested object's `+0x48` and `+0x4C) fields. If an existing metadata region has room, the routine commits another `0x10000` bytes with allocation type `0x60001000). Otherwise it reserves `0x100000) bytes with `0x60002000`, commits the first `0x10000) bytes with `0x60001000`, and creates a chain of 16-byte metadata nodes. If the initial commit fails, it releases the reservation with `0x8000`.
+
+`0x824D30B0` searches the manager's free-range list beginning at `manager + 0x38`. It can consume or split an existing range descriptor; when it needs a new metadata descriptor it calls `0x824D2EC8`. On the new-descriptor path, the routine writes the range fields and links the descriptor into the manager's list while updating the descriptor count/high-water fields. The exact semantic names of every field remain intentionally unresolved.
+
+### 3.3 Descriptor adjustment — `0x824D34B8`
+
+The observed input contract is:
+
+- `r3`: manager;
+- `r4`: descriptor being adjusted;
+- `r5`: pointer to a 32-bit size/count value, which the routine may update;
+- `r6`: caller-supplied mode/flag (the recovered higher-level free paths pass zero).
+
+The body derives an adjacent descriptor from the 16-bit extent field, checks descriptor state and extent bounds, unlinks/relinks doubly linked nodes, updates the manager's free-unit accounting at `+0x30), and updates the small-range bitmap/list structures where the corresponding flag and size thresholds apply. It handles both the previous and next adjacent descriptor sides; this is why replacing it with a single free-list push would not preserve source behavior.
+
+### 3.4 Free-range insertion/coalescing — `0x824D38C0`
+
+The routine receives the manager in `r3`, a descriptor in `r4`, and an extent/count in `r5`. The first accounting operation adds `r5` to the manager counter at `+0x30). It resolves the owning segment through the descriptor's owner/index byte and the 64-slot table, then updates descriptor linkage and range metadata. This is a shared cleanup primitive reached from allocation, descriptor merge and decommit failure/success paths; it is not interchangeable with the fixed-size slab pool.
+
+### 3.5 Segment initialization — `0x824D41F0`
+
+The initializer writes the source segment-record layout rather than allocating a C++ object with a guessed layout. Confirmed written fields include 16-bit extent/count fields at `+0/+2`, owner/index and state bytes at `+4/+5`, a source magic value at `+0x10`, manager/region references at `+0x14/+0x18`, and base/extent-related values in the `+0x20..+0x30` range. The exact semantic names of all of these members have not been proven and should stay as offsets in a native translation until additional owners/callers confirm them.
+
+### 3.6 Decommit — `0x824D4598`
+
+The entry ABI is `r3 = manager`, `r4 = range descriptor`, `r5 = extent/count`. It computes 64-KiB boundaries and the interior range eligible for decommit, asks `0x824D2EC8` for the required metadata/region support, and calls `NtFreeVirtualMemory` with `FreeType = 0x4000` and debug argument zero.
+
+Ordering matters: after the NT call, the function links the returned descriptor into the nested manager chain and clears descriptor `+4/+8) before branching on the returned NTSTATUS. The successful and failed paths then diverge; the failure path calls `0x824D38C0`. A native implementation must retain this instruction order or prove an equivalent transactional rewrite against both paths.
+
+The high-level callers establish the argument lineage. At `0x824D622C` and `0x824D655C`, the caller obtains/adjusts a descriptor through `0x824D34B8`; after the bounds checks it enters `0x824D4598` at `0x824D62D8` or `0x824D658C`. This is the real caller path that the next differential harness must exercise.
+
+## 4. Existing bounded-execution evidence and its limits
+
+The private checkpoint `AD010/hulk-cloud/research/2026-12-21/segment_allocator/` contains `run_segment_allocator.py`, `SCENARIO_RESULTS.json) and `STATIC_REVIEW.md`. Its recorded results are tied to the raw and loaded-image hashes above.
+
+The harness starts at `0x824D4358). The disassembled prologue at that VA confirms this is a valid function entry, with `r3) copied to `r31) and `r4) copied to `r28); the previous suspicion that it started in the middle of a function was incorrect and is withdrawn.
+
+The bounded harness uses Unicorn PPC32 big-endian mode because the available Unicorn PPC64 backend rejected the original `std/ld` host save/restore shim. It patches only that known shim to low-word `stw/lwz` equivalents at the helper and the two region-acquisition save/restore pairs; the allocator functions under test remain byte-identical. NT reserve/commit/decommit imports are modeled by a fixture. The recorded cases cover basic segment allocation, metadata-region creation, reserve retry/exhaustion, commit rollback, and direct execution of the decommit routine with modeled success/failure statuses.
+
+**Important limit:** the existing decommit scenarios call `0x824D4598` directly with a fixture descriptor. They do not yet run the authentic higher-level `0x824D34B8` → conditional `0x824D4598` free path at `0x824D622C/0x824D62D8` or `0x824D655C/0x824D658C`. Therefore they confirm the decommit routine's arguments and status-branch ordering, but not the complete user-block release lifecycle or authentic manager accounting after a failed decommit. They also do not model the Xbox kernel, Windows VirtualAlloc, concurrency, or a live game trace.
+
+## 5. NativePC matching boundary
+
+The existing `native_port/src/eor_allocator_pool_core.h` is a separate fixed-size pool/slab implementation matched to other USA routines (including `0x826E56B0` and `0x826B23E8`). It allocates small fixed-stride blocks from 4-KiB slabs. It is **not** the `0x824D4358` segment/virtual-memory manager. Similarly, `native_port/docs/NATIVE_HAVOK_MEMORY_PORT.md` describes a distinct host-native Havok heap. Neither can be cited as an implementation of this allocator.
+
+The next native implementation must preserve the 64-slot segment manager, range-descriptor split/merge semantics, 16-byte metadata-node provider, reserve/commit/release/decommit boundaries, 64-KiB granularity, descriptor ownership/bitmap updates and error-path ordering. It needs a source-derived Win64 implementation, unit/differential tests that exercise the two authentic high-level free call paths, and an actual runtime owner/call-site replacement. Until those are integrated and run, this subsystem remains recovered PPC logic plus bounded research evidence; it is not a native Win64 implementation.
+
+## 6. Build/runtime status boundary
+
+This reverse-engineering checkpoint does not make the current NativePC executable independent of Xbox code. The active direct build still translates and executes the embedded USA PPC guest image and supplies guest XDK/XAM/kernel compatibility. The current direct-runtime audit remains the authority for the live renderer, input, audio, settings, Havok and save integration gaps. No C++ runtime, import binding, workflow or Release configuration was modified by this research checkpoint. No Windows build or gameplay test was run here.

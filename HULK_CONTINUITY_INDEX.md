@@ -230,3 +230,15 @@ The following root documents were added to make the existing evidence navigable 
 **Snapshot identities:** public `main` was `1113e2a49c8df9c94c24f71e43f4721c836601b6` before these documentation commits; private `AD010/hulk-cloud/main` was observed at `be93df685af717edc0dab01f682dfdfc64610436`. Re-fetch both branches before continuing. The six documentation commits are recorded in the public Git history after the snapshot.
 
 The December 21 private PPC segment allocator and provider cursor work is research/test evidence only; it does not establish native Havok/game runtime integration. The successful Build #970 proves the configured compile/package job only, not a complete EoR game frame or gameplay acceptance.
+
+
+## 2026-12-21 — USA segment allocator instruction matching
+
+Added [USA_SEGMENT_ALLOCATOR_MATCHING_2026-12-21.md](native_port/analysis/USA_SEGMENT_ALLOCATOR_MATCHING_2026-12-21.md). This is a source-addressed reverse-engineering checkpoint on the existing authenticated mapped USA image, not a new extraction and not a native runtime implementation.
+
+- Raw mapped PE SHA-256: `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`; reconstructed loaded image SHA-256: `26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05`.
+- Matched the segment allocation path `0x824D4358`, region metadata provider `0x824D2EC8/0x824D30B0`, descriptor adjust/merge `0x824D34B8`, free-range update `0x824D38C0`, segment initialization `0x824D41F0`, and decommit `0x824D4598`.
+- Confirmed the two high-level free call paths: `0x824D622C → 0x824D62D8` and `0x824D655C → 0x824D658C`, passing through `0x824D34B8` before the conditional decommit.
+- The private bounded-execution fixtures already cover segment create, metadata allocation, retry/exhaustion and commit rollback. Their direct decommit cases still do not execute the authentic higher-level free path. Do not count them as full free/decommit lifecycle verification.
+- `eor_allocator_pool_core.h` and the native Havok heap are different allocators; they do not implement this segment manager. A Win64 source-derived implementation and its caller-level differential tests remain open.
+- The current direct executable still embeds and executes translated PPC guest code and has XDK/XAM/kernel compatibility. This matching result does not satisfy the owner's Xbox-independence acceptance criteria.
