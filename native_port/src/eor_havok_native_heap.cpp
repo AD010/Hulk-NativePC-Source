@@ -18,6 +18,16 @@
 #include <unistd.h>
 #endif
 namespace hulk::eor::havok {
+std::shared_ptr<FixedRegionProvider> FixedRegionProvider::CreateOwned(std::size_t bytes) {
+    if(!bytes||bytes>std::numeric_limits<std::uint32_t>::max())
+        throw std::invalid_argument("Havok fixed provider requires a nonempty 32-bit-sized region");
+    auto backing=std::shared_ptr<std::byte>(
+        static_cast<std::byte*>(::operator new(bytes,std::align_val_t{16})),
+        [](std::byte* p) noexcept { ::operator delete(p,std::align_val_t{16}); });
+    auto provider=std::make_shared<FixedRegionProvider>(std::span<std::byte>(backing.get(),bytes));
+    provider->backing_owner_=std::move(backing);
+    return provider;
+}
 FixedRegionProvider::FixedRegionProvider(std::span<std::byte> region) {
     if(region.empty()||!region.data())
         throw std::invalid_argument("Havok fixed provider requires a non-empty caller-owned region");
@@ -35,11 +45,12 @@ FixedRegionProvider::FixedRegionProvider(std::span<std::byte> region) {
 bool FixedRegionProvider::Ready() const noexcept { return true; }
 std::size_t FixedRegionProvider::MinimumAvailable(std::size_t requested) const noexcept {
     std::lock_guard lock(mutex_);
+    if(lower_<base_)return requested;
     return (std::max)(static_cast<std::size_t>(upper_-lower_),requested);
 }
 bool FixedRegionProvider::AcquireWholeRegion(std::size_t requested,Region& out) noexcept {
     std::lock_guard lock(mutex_);out={};
-    if(lower_<base_)return false;
+    if(lower_!=base_)return false;
     const auto bytes=static_cast<std::size_t>(upper_-base_);
     if(bytes<requested)return false;
     lower_=upper_;
@@ -48,7 +59,7 @@ bool FixedRegionProvider::AcquireWholeRegion(std::size_t requested,Region& out) 
 }
 bool FixedRegionProvider::ReleaseWholeRegion(std::size_t claimed_size) noexcept {
     std::lock_guard lock(mutex_);
-    if(lower_==base_||lower_-base_!=claimed_size)return false;
+    if(lower_<=base_||lower_-base_!=claimed_size)return false;
     lower_=0;return true;
 }
 bool FixedRegionProvider::ClaimPrefix(const std::byte* requested_base,
@@ -61,7 +72,8 @@ bool FixedRegionProvider::ClaimPrefix(const std::byte* requested_base,
     lower_=target;claimed_size=static_cast<std::size_t>(target-base_);return true;
 }
 std::size_t FixedRegionProvider::AvailableBytes() const noexcept {
-    std::lock_guard lock(mutex_);return static_cast<std::size_t>(upper_-lower_);
+    std::lock_guard lock(mutex_);
+    return lower_<base_?0u:static_cast<std::size_t>(upper_-lower_);
 }
 std::size_t FixedRegionProvider::ReportedUpperOffset() const noexcept {
     std::lock_guard lock(mutex_);
@@ -310,13 +322,20 @@ bool NativeHeap::AddSegment(std::size_t required) noexcept {
     std::size_t bytes=0;
     bool owns_pages=true;
     if(provider_){
-        // USA +0x0c consumes the complete currently exposed [base, upper) region.
+        // USA +0x0c requires lower==base and consumes the complete [base, upper) region.
         if(!segments_.empty())return false;
+        if(provider_released_){
+            // +0x10 clears the cursor. Restore an empty prefix through +0x14
+            // before the next acquisition, after all old blocks are retired.
+            std::size_t claimed=0;
+            if(!provider_->ClaimPrefix(provider_->Base(),0u,claimed))return false;
+            provider_released_=false;
+        }
         FixedRegionProvider::Region region{};
         if(!provider_->AcquireWholeRegion(minimum,region))return false;
         raw=region.base;bytes=region.size;owns_pages=false;
         if(!raw||bytes<minimum||(reinterpret_cast<std::uintptr_t>(raw)&(kAlignment-1u))){
-            (void)provider_->ReleaseWholeRegion(bytes);return false;
+            provider_released_=provider_->ReleaseWholeRegion(bytes);return false;
         }
     }else{
         bytes=AlignUp(minimum,page);
@@ -332,7 +351,7 @@ bool NativeHeap::AddSegment(std::size_t required) noexcept {
         segments_.push_back(std::move(segment));
     }catch(...){
         if(owns_pages)ReleasePages(raw);
-        else (void)provider_->ReleaseWholeRegion(bytes);
+        else provider_released_=provider_->ReleaseWholeRegion(bytes);
         return false;
     }
     Segment* owner=segments_.back().get();
@@ -519,6 +538,7 @@ std::size_t NativeHeap::CollectLocked() noexcept {
         if(!segment->owns_pages&&(!provider_||!provider_->ReleaseWholeRegion(segment->bytes))){
             ++i;continue;
         }
+        if(!segment->owns_pages)provider_released_=true;
         if(top_&&top_->segment==segment)top_=nullptr;
         RemoveSegmentFreeBlocks(segment);
         released+=segment->bytes;
@@ -552,6 +572,7 @@ bool NativeHeap::ResetLocked() noexcept {
     for(const auto& segment:segments_){
         if(!segment->owns_pages&&(!provider_||!provider_->ReleaseWholeRegion(segment->bytes)))
             return false;
+        if(!segment->owns_pages)provider_released_=true;
     }
     for(const auto& segment:segments_)
         if(segment->owns_pages)ReleasePages(segment->base);

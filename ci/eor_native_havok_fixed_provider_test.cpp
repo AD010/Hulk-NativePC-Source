@@ -32,12 +32,13 @@ void TestWholeRegionAcquireAndExactRelease(){
     assert(provider.AcquireWholeRegion(4096u,region));
     assert(region.base==provider.Base()&&region.size==4096u&&provider.AvailableBytes()==0u);
     FixedRegionProvider::Region repeated{};
-    assert(provider.AcquireWholeRegion(1u,repeated));
-    assert(repeated.base==region.base&&repeated.size==region.size);
+    assert(!provider.AcquireWholeRegion(1u,repeated));
     assert(provider.AvailableBytes()==0u);
     assert(!provider.ReleaseWholeRegion(region.size+16u));
     assert(provider.ReleaseWholeRegion(region.size));
     assert(provider.Ready());
+    assert(provider.AvailableBytes()==0u);
+    assert(!provider.ReleaseWholeRegion(region.size));
     assert(!provider.AcquireWholeRegion(1u,repeated));
 }
 void TestPrefixClaimAndUpperCursor(){
@@ -58,6 +59,26 @@ void TestPrefixClaimAndUpperCursor(){
     assert(provider.SetUpperOffset(8192u));
     assert(provider.ClaimPrefix(provider.Base(),4096u,claimed));
     assert(claimed==4096u&&provider.AvailableBytes()==4096u);
+}
+void TestProviderUpperBoundCallbacks(){
+    alignas(4096) std::array<std::byte,8192> storage{};
+    FixedRegionProvider provider(storage);
+    std::size_t claimed=0;
+    assert(provider.ClaimPrefix(provider.Base(),1024u,claimed));
+    assert(provider.SetUpperOffset(4096u));
+    assert(provider.ReportedUpperOffset()==4096u&&provider.AvailableBytes()==3072u);
+    assert(!provider.SetUpperOffset(512u));
+    assert(!provider.SetUpperOffset(8193u));
+    assert(provider.ReportedUpperOffset()==4096u);
+    assert(provider.SetUpperOffset(0u));
+    assert(provider.ReportedUpperOffset()==0u&&provider.AvailableBytes()==7168u);
+    FixedRegionProvider::Region region{};
+    assert(!provider.AcquireWholeRegion(1u,region));
+    assert(provider.ClaimPrefix(provider.Base(),8192u,claimed));
+    assert(provider.ReleaseWholeRegion(8192u));
+    assert(provider.ClaimPrefix(provider.Base(),0u,claimed));
+    assert(provider.AcquireWholeRegion(8192u,region));
+    assert(region.base==storage.data()&&region.size==8192u);
 }
 void TestInvalidRanges(){
     std::array<std::byte,15> too_small{};
@@ -116,6 +137,36 @@ void TestSharedHeapRetainsProviderAfterContextDestruction(){
     catch(const std::invalid_argument&) { rejected=true; }
     assert(rejected);
 }
+void TestOwnedRootSurvivesContextAndStore(){
+    std::shared_ptr<NativeHeap> heap;
+    {
+        NativeHavokMemoryContext context;
+        heap=context.Heap();
+        assert(context.UpperOffsetBytes()==NativeHavokMemoryContext::kUsableUpperOffset);
+        assert(context.Store().SharedHeap()==heap);
+        void* small=context.Backend().Allocate(64u);
+        assert(small&&context.Backend().Free(small,64u));
+    }
+    // The provider owns the root until the last shared heap is destroyed.
+    for(unsigned i=0;i<4;++i){
+        void* p=heap->Allocate(4096u+i*16u);
+        assert(p&&heap->UsableSize(p)>=4096u+i*16u);
+        static_cast<std::byte*>(p)[0]=std::byte{0x5a};
+        assert(heap->Free(p));
+    }
+    (void)heap->Collect();
+    void* reused=heap->Allocate(8192u);
+    assert(reused&&heap->Free(reused));
+    assert(heap->Reset());
+    reused=heap->Allocate(512u);
+    assert(reused&&heap->Free(reused));
+    (void)heap->Collect();
+    heap.reset();
+    bool rejected=false;
+    try { (void)FixedRegionProvider::CreateOwned(0); }
+    catch(const std::invalid_argument&) { rejected=true; }
+    assert(rejected);
+}
 void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     alignas(4096) std::array<std::byte,16384> storage{};
     FixedRegionProvider provider(storage);
@@ -125,8 +176,7 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
     const auto initial=heap.GetStatistics();
     assert(initial.segment_count==1u&&initial.live_allocations==1u&&initial.reserved_bytes==4096u);
     FixedRegionProvider::Region initial_region{};
-    assert(provider.AcquireWholeRegion(initial.reserved_bytes,initial_region));
-    assert(initial_region.base==provider.Base()&&initial_region.size==initial.reserved_bytes);
+    assert(!provider.AcquireWholeRegion(initial.reserved_bytes,initial_region));
     assert(provider.AvailableBytes()==0u);
     assert(provider.SetUpperOffset(8192u));
     void* second=heap.Allocate(4000u);assert(second&&second!=first);
@@ -148,7 +198,9 @@ void TestNativeHeapUsesFixedProviderAndGrowsTopInPlace(){
 int main(){
     TestConstructorAndMinimumQuery();TestWholeRegionAcquireAndExactRelease();
     TestPrefixClaimAndUpperCursor();TestInvalidRanges();
+    TestProviderUpperBoundCallbacks();
     TestNativeHeapUsesFixedProviderAndGrowsTopInPlace();
     TestNativeHavokMemoryContextSharesOneRootHeap();
-    TestSharedHeapRetainsProviderAfterContextDestruction();return 0;
+    TestSharedHeapRetainsProviderAfterContextDestruction();
+    TestOwnedRootSurvivesContextAndStore();return 0;
 }

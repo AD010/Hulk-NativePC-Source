@@ -9,10 +9,10 @@
 
 namespace hulk::eor::havok {
 
-// Non-owning root-memory composition recovered from USA root-thread setup.
-// The caller owns the backing span and must keep it alive until all shared
-// heaps and packfile images have been released. The heap retains the provider.
-// OS allocation and per-thread TLS callbacks are separate work.
+// Root-memory composition recovered from USA root-thread setup. The default
+// constructor owns the backing through the provider and shared heap. The span
+// overload borrows storage, which must outlive all heaps and packfile images.
+// Per-thread TLS callbacks are separate work.
 class NativeHavokMemoryContext final {
 public:
     static constexpr std::size_t kRootMemoryBytes=0x01A00000u;
@@ -21,6 +21,7 @@ public:
         kRootMemoryBytes-kRootGuardBytes;
     static constexpr std::size_t kMinimumPoolPageBytes=4096u;
 
+    NativeHavokMemoryContext();
     explicit NativeHavokMemoryContext(std::span<std::byte> root_memory);
     NativeHavokMemoryContext(const NativeHavokMemoryContext&)=delete;
     NativeHavokMemoryContext& operator=(const NativeHavokMemoryContext&)=delete;
@@ -40,6 +41,7 @@ public:
     }
 
 private:
+    explicit NativeHavokMemoryContext(std::shared_ptr<FixedRegionProvider> provider);
     // The shared heap may outlive this context through a packfile image.
     std::shared_ptr<FixedRegionProvider> provider_;
     std::shared_ptr<NativeHeap> heap_;

@@ -8,18 +8,21 @@
 #include <vector>
 namespace hulk::eor::havok {
 // Native x64 implementation of USA hkFixedMemoryBlockServer vtable slots
-// +0x04 through +0x20. The caller owns the backing region and outlives users.
+// +0x04 through +0x20. A provider can own its backing or borrow it.
+// A heap using a provider requires exclusive ownership of its cursor.
 class FixedRegionProvider final {
 public:
     static constexpr std::uint32_t kSourceFlags=0x8000u;
     struct Region { std::byte* base=nullptr; std::size_t size=0; };
     explicit FixedRegionProvider(std::span<std::byte> region);
+    // The backing remains alive until the last provider (and shared heap) dies.
+    [[nodiscard]] static std::shared_ptr<FixedRegionProvider> CreateOwned(std::size_t bytes);
     FixedRegionProvider(const FixedRegionProvider&)=delete;
     FixedRegionProvider& operator=(const FixedRegionProvider&)=delete;
     [[nodiscard]] bool Ready() const noexcept;
     [[nodiscard]] std::uint32_t SourceFlags() const noexcept { return kSourceFlags; }
     [[nodiscard]] std::size_t MinimumAvailable(std::size_t requested) const noexcept;
-    // USA vtable +0x0c: acquire the complete [base,upper) region and set lower=upper.
+    // USA vtable +0x0c requires lower==base, then acquires [base,upper).
     [[nodiscard]] bool AcquireWholeRegion(std::size_t requested,Region& out) noexcept;
     [[nodiscard]] bool ReleaseWholeRegion(std::size_t claimed_size) noexcept;
     [[nodiscard]] bool ClaimPrefix(const std::byte* requested_base,
@@ -30,6 +33,7 @@ public:
     [[nodiscard]] std::size_t Capacity() const noexcept;
     [[nodiscard]] const std::byte* Base() const noexcept;
 private:
+    std::shared_ptr<std::byte> backing_owner_;
     mutable std::mutex mutex_;
     std::uintptr_t base_=0,end_=0,upper_=0,lower_=0;
 };
@@ -92,6 +96,8 @@ private:
     static constexpr std::uint32_t kIndexedFreeNode=1u;
     std::shared_ptr<FixedRegionProvider> provider_owner_;
     FixedRegionProvider* provider_=nullptr; // owned above or caller-owned
+    // Only reopen a region that this heap itself released.
+    bool provider_released_=false;
     mutable std::mutex mutex_;
     std::vector<std::unique_ptr<Segment>> segments_;
     std::array<BlockHeader*,kFreeBinCount> free_roots_{};

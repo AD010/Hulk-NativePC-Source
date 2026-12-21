@@ -1,5 +1,20 @@
 # Hulk project continuity index
 
+## Native Havok root-memory ownership — 2026-12-21
+
+The fixed provider can own aligned root storage retained by the shared heap.
+The heap reopens only regions it previously released, using the recovered
+prefix operation. Rechecking the USA PPC instructions corrected whole-region
+acquisition to require the lower cursor to equal the base. Upper-bound queries
+and updates at slots +0x1c and +0x20 follow those instructions. The borrowed-span
+constructor remains available.
+The fixed-provider regression covers destruction, reuse, reset and cursor
+boundaries. `ci/diff_hulk_havok_provider_cursor.py` compared 10,030 cases
+against the SHA-verified USA PPC image using the native probe. Released host
+regions report zero available bytes. No image bytes are included in the test.
+The native world, solver and root-thread TLS integration remain
+unverified and are not installed as the game's physics runtime.
+
 **Last verified:** 2026-12-13 (UTC)  
 **Purpose:** durable resume pointer for ChatGPT chats, coding agents, and human contributors. This file is an index, not a replacement for the source repositories or private evidence archives.
 

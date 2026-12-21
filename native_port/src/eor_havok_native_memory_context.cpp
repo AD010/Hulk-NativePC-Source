@@ -5,9 +5,15 @@
 
 namespace hulk::eor::havok {
 
+NativeHavokMemoryContext::NativeHavokMemoryContext()
+    :NativeHavokMemoryContext(FixedRegionProvider::CreateOwned(kRootMemoryBytes)) {}
+
+NativeHavokMemoryContext::NativeHavokMemoryContext(std::span<std::byte> root_memory)
+    :NativeHavokMemoryContext(std::make_shared<FixedRegionProvider>(root_memory)) {}
+
 NativeHavokMemoryContext::NativeHavokMemoryContext(
-    std::span<std::byte> root_memory)
-    :provider_(std::make_shared<FixedRegionProvider>(root_memory)),
+    std::shared_ptr<FixedRegionProvider> provider)
+    :provider_(std::move(provider)),
      heap_(std::make_shared<NativeHeap>(provider_)),
      backend_(heap_),
      store_(heap_) {
