@@ -8,7 +8,7 @@ This document is the first file a new engineer or agent must read. It is a navig
 
 ## Current repository identities
 
-- Public `main` HEAD at the December 21 runtime-audit update: `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5`. The earlier `1113e2a49c8df9c94c24f71e43f4721c836601b6` is the SHA used by Build #970; the commits since it are documentation-only.
+- Public `main` is authoritative; re-fetch it before each session or write. The previous source baseline `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5` is the parent of the December 21 documentation audit. Build #970 used `1113e2a49c8df9c94c24f71e43f4721c836601b6`; subsequent commits to the previous baseline were documentation-only.
 - Private `main` latest observed HEAD: `be93df685af717edc0dab01f682dfdfc64610436` (2026-12-21 11:08:10 UTC).
 - Public root continuity index: [HULK_CONTINUITY_INDEX.md](HULK_CONTINUITY_INDEX.md).
 - Public project rules: [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), [BRANCH_POLICY.md](BRANCH_POLICY.md).
@@ -46,6 +46,13 @@ The current direct-path source review is recorded in [DIRECT_RUNTIME_AUDIT_2026-
 - The USA SDK save patch is present but no real save/reload run has been observed.
 
 Do not start a Release build or publish another ZIP to test these gaps. The exact source preflight still needs its required local runner (Python 3.12, Git, PowerShell 7 and clang++). Distinguish source tests, compile/package, EXE process launch, Vulkan frame acceptance and real gameplay.
+
+
+## Latest supplied startup log — 2026-12-21
+
+The owner supplied `hulk.log` from a manual launch. It confirms the app initialized SDL, native input and the standalone EoR Vulkan window, loaded the embedded USA guest, resolved the USA data root, opened the primary ARC banks and started the title plus two guest threads. It also reports 38 missing XAM/Xbox kernel function imports. The log stops before the first EoR Draw/Present and contains no process exit or exception code, so it does not identify a fatal import or prove a crash cause.
+
+Use [native_port/analysis/BUILD_LOG_2026-12-21.md](native_port/analysis/BUILD_LOG_2026-12-21.md) as the exact log interpretation. Reuse private import/callsite evidence CP271/CP272/CP273/CP282 in `AD010/hulk-cloud`; do not re-extract the USA XEX. The log has no EXE SHA-256, so do not claim a cryptographic match to Build #970.
 
 ## Immediate engineering priority
 

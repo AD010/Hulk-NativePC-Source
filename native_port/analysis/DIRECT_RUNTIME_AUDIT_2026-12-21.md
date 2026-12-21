@@ -82,3 +82,10 @@ The available authoring runtime had Python 3.13 rather than the required Python 
 - [FMOD adapter](https://github.com/AD010/Hulk-NativePC-Source/blob/main/native_port/src/eor_xdk_fmod_bridge.cpp)
 - [PC menu regression](https://github.com/AD010/Hulk-NativePC-Source/blob/main/ci/eor_original_pc_menu_input_test.cpp)
 - [Havok continuity index](https://github.com/AD010/Hulk-NativePC-Source/blob/main/HULK_CONTINUITY_INDEX.md)
+
+
+## Superseding manual-start evidence — 2026-12-21
+
+A later user-supplied `hulk.log` is now available and is analysed in [BUILD_LOG_2026-12-21.md](BUILD_LOG_2026-12-21.md). It proves manual startup reached USA guest thread creation and opened the USA ARC resource set; it does not record a first authentic EoR Draw/Present, an exception or a process exit code. It also reports 38 unresolved import ordinals.
+
+The previous private import-callsite research was located and reused: CP271/CP272/CP273/CP282 in `AD010/hulk-cloud`. In particular, eight of the logged missing XAM imports have 11 direct PPC relative-`BL` callsites in CP271/CP272. This does not establish that those calls executed during the supplied run. The four unresolved kernel imports are not in the CP271 direct-`BL` list, but indirect references remain outside that scan's scope. Do not infer a crash cause or add no-op imports from this log alone.

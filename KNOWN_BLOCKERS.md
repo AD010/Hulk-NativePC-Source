@@ -4,6 +4,15 @@
 
 ## NativePC XEX recomp / EoR Vulkan
 
+### USA guest import resolution — 2026-12-21 startup log
+
+The supplied log reports 274 bound and 38 missing function imports (34 `xam.xex`, 4 `xboxkrnl.exe`). The exact ordinal list, secondary name crosswalk, boot timeline and unknowns are recorded in [BUILD_LOG_2026-12-21.md](native_port/analysis/BUILD_LOG_2026-12-21.md).
+
+Private CP271/CP272 evidence already exists in `AD010/hulk-cloud`: CP271 measured 312 function thunks and 1,502 direct relative PPC `BL` callsites; CP272 identified missing SDK HLE registrations and the MissingStub trap behavior if a missing import is reached. Eight of the currently logged missing XAM imports have direct `BL` evidence (11 callsites total): `0x135`, `0x1D7`, `0x217`, `0x218`, `0x2C3`, `0x2CA`, `0x2F5`, `0x30A`. The four missing kernel ordinals are not listed in that direct-`BL` inventory, but CP271 excludes indirect calls, function pointers, tail branches and data-driven dispatch; they cannot be called unused.
+
+The supplied log itself does **not** contain a `ppc_trap`, exception, process exit code or explicit crash reason. It ends after guest threads start and USA archives open. Therefore unresolved imports are a confirmed compatibility gap, but not a proven explanation for the next failure. Reuse the private CP271/CP272/CP273/CP282 checkpoints; do not re-extract the XEX or add no-op exports.
+ 
+
 - A successful Windows build and source-free ZIP do not yet establish a complete authentic EoR in-game frame or a playable retail runtime.
 - The complete Draw/material/shader/texture/depth/blend/resolve/Present path must be demonstrated with authentic game resources and a captured scene.
 - Transitional guest/runtime dependencies and XDK service boundaries require source-level inventory and replacement/verification. Do not assume build success proves they are gone.
@@ -23,7 +32,7 @@ The exact call sites and evidence boundaries are in [DIRECT_RUNTIME_AUDIT_2026-1
 - Keyboard/Raw Input and PC prompt switching are connected. Mouse-to-camera is still Xbox right-stick emulation with hard-coded sensitivity, not a certified USA camera ABI.
 - USA SDK save redirection is present, but a real current-build save/reload cycle has not been observed.
 
-Do not treat these source findings as a proven cause of the most recent unlaunched EXE. The immediate launch failure remains untriaged until a log from that exact executable is available.
+Do not treat these source findings as a proven cause of the most recent unlaunched EXE. The user-supplied log now confirms early manual startup and guest thread creation, but it still has no first-frame record, executable hash or process exit/exception. The later termination point remains untriaged.
 
 ## Original PC2008 bridge
 

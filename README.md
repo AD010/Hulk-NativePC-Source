@@ -1,52 +1,56 @@
-# The Incredible Hulk — Windows dual-runtime project
+# The Incredible Hulk — Windows NativePC and PC2008 projects
 
-This repository contains source code, reverse-engineering tools and build scripts for two separate Windows entrypoints. Original game executables, PC/Xbox archives, mapped images, private shader banks and other copyrighted game-derived bytes remain in owner-controlled private storage.
+This repository contains two separate Windows game workstreams plus their reverse-engineering evidence and reproducible engineering tools. It is not a single small installer repository. The two game targets have different executable formats, ABIs, renderers, asset paths and physics/audio boundaries; keep them separate.
 
 ## Start here
 
-**New contributors and agents must read [MASTER_HANDOFF.md](MASTER_HANDOFF.md) first.** It links the durable cross-chat record, latest build evidence, decompilation and PC2008 resumes, research locations, known blockers and no-repeat rules.
+**New contributors and coding agents must read [MASTER_HANDOFF.md](MASTER_HANDOFF.md) first.**
 
 - [Master handoff](MASTER_HANDOFF.md)
 - [Cross-session continuity index](HULK_CONTINUITY_INDEX.md)
 - [Research/evidence index](RESEARCH_INDEX.md)
-- [Decompilation status](DECOMPILATION_STATUS.md)
 - [Build status](BUILD_STATUS.md)
 - [Known blockers](KNOWN_BLOCKERS.md)
+- [Decompilation status](DECOMPILATION_STATUS.md)
 - [No-repeat protocol](NO_REPEAT.md)
-- [Agent instructions](AGENTS.md) · [branch policy](BRANCH_POLICY.md)
+- [Agent instructions](AGENTS.md) · [single-branch policy](BRANCH_POLICY.md)
 
-## Product architecture
+## Product workstreams
 
-- **Classic PC — Win32/x86, Direct3D 9:** original HULK.EXE and the `pc2008_mod/` ASI/input-proxy route. It retains the original PC resource format and x86 calling conventions.
-- **NativePC — Win64/x64, Edge of Reality Vulkan:** `native_port/` owns the Windows host and EoR Vulkan renderer, separate from the x86 ASI process.
+- **NativePC — Windows x64, translated USA PPC guest + Edge of Reality Vulkan host:** the direct guest project is `native_port/recompiler/`; the host/renderer is under `native_port/src/`. This remains a runtime candidate with unfinished XDK/Havok/audio/menu/import integration.
+- **Classic PC2008 Bridge — Windows x86, original D3D9 game:** `pc2008_mod/` contains the ASI/input-proxy and resource bridge. This is not the XEX recomp and must not share guest layouts or raw Xenos shader paths.
+- **Reverse engineering and asset matching:** source evidence, callsite inventories, decompilation ledgers, binary/ABI reproducers and asset-cooking tools support the two products. They are evidence/tooling, not additional game executables.
 
-The code paths remain separate at executable, runtime, ABI, shader and physics boundaries. Shared work is limited to metadata/evidence and separately validated target-specific cooked outputs. See [dual-runtime delivery contract](pc2008_mod/docs/DUAL_RUNTIME_DELIVERY_CONTRACT.md).
-
-## Matching, decompilation and asset cooking
-
-Continue from saved extraction inventories, mapped-image checkpoints, archive manifests and matching ledgers. Do not repeat completed extraction or regenerate existing banks because another target needs them. A PC D3D9 shader candidate is not a Vulkan shader; a PPC/XDK object layout is not an x86 PC layout.
-
-## Current verified build snapshot — 2026-12-21
-
-- Windows Build #970, [Actions run 50777161373](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/50777161373), completed successfully for the configured NativePC compile/package job.
-- The job authenticated private USA inputs, built the direct XEXRecomp guest with the existing EoR Vulkan host, and verified the source-free runtime ZIP and provenance before private delivery.
-- This is build/package evidence for that run's exact source revision. It is **not** proof of a complete authentic EoR in-game frame, correct rendering, playable game, fully independent runtime, physics/audio/save integration or final release acceptance.
-- No public Actions artifact URL is claimed. See [BUILD_STATUS.md](BUILD_STATUS.md) for the evidence boundary.
-
-## Source layout
+## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `native_port/` | x64 NativePC application, EoR Vulkan renderer, Windows host and guest/runtime migration |
-| `pc2008_mod/` | x86 original-PC D3D9 ASI bridge, matching and target-specific resource conversion |
-| `ci/` | source gates, conversion tests, package/import audits and private-input staging |
-| `tools/` | reverse-engineering and inspection utilities |
+| `native_port/` | NativePC host/renderer, direct XEXRecomp guest project, older NativePort/NativeX engineering path, resumes and technical evidence. |
+| `pc2008_mod/` | Separate original-PC x86/D3D9 bridge, its profiles, source, tests, tools and delivery docs. |
+| `ci/` | Shared source gates, regression tests/fixtures, import/package audits, reverse-engineering utilities and private build orchestration. See [ci/README.md](ci/README.md). |
+| `tools/` | Repository-level inspection and engineering utilities. |
+| `.github/workflows/` | The existing single Windows workflow; do not add duplicate build workflows. |
+
+The CI folder is intentionally kept at its existing paths for now: the workflow, CMake projects, build scripts and Python test imports reference these files directly. Its contents are now indexed in `ci/README.md`; a mass move without a complete path migration and source-preflight pass would break the build.
+
+## Why this tree is larger than Project Gamma
+
+[Project-Gamma](https://github.com/GenryTheFox0/Project-Gamma) has a much smaller, product-facing tree (101 tree entries at the reviewed main snapshot). Its own [BUILD.md](https://github.com/GenryTheFox0/Project-Gamma/blob/main/BUILD.md) states that it is a Windows frontend, offline importer/updater and renderer patch for an already existing recompilation; it does not include the game executable, original archives or generated PPC sources and builds against another repository's game base and ReXGlue SDK. It is therefore not a like-for-like replacement for this repository.
+
+At the reviewed Hulk main snapshot, the tree had about 2,449 entries, including roughly 941 under `native_port/`, 708 under `ci/` and 716 under `pc2008_mod/`. Much of `ci/` is small regression code and paired patch fixtures, not duplicate game implementations. The immediate cleanup is to make the active/legacy paths and test ownership explicit; physical moves/deletions require a full reference migration and passing source preflight. No research or test files are deleted merely to imitate a smaller frontend repository.
+
+## Latest NativePC evidence — 2026-12-21
+
+- Windows Build #970, [Actions run 50777161373](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/50777161373), completed the configured compile/package job. That workflow did not launch the packaged EXE.
+- The subsequently supplied startup log shows the manual executable initializing the EoR Vulkan host, booting the embedded USA guest, opening USA game archives and starting guest threads. It also reports 38 unresolved XAM/Xbox kernel function imports. The log stops before a first original EoR frame and contains no process exit/exception code.
+- The 38 imports are not a proven cause of the next failure. Private CP271/CP272 caller inventories show that eight of the missing XAM imports have direct PPC `BL` callsites (11 callsites total); indirect call paths for the remaining imports still need review. Do not add guessed no-op stubs.
+- Read [startup log analysis](native_port/analysis/BUILD_LOG_2026-12-21.md), [direct runtime audit](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md), and [BUILD_STATUS.md](BUILD_STATUS.md) for the evidence boundary.
 
 ## Engineering and data policy
 
-- `main` is the only writable branch. Follow [BRANCH_POLICY.md](BRANCH_POLICY.md); do not create branches, worktrees, duplicate repositories or parallel workflows.
-- No placeholder/no-op behavior, fake-success returns, guessed layouts, fake resources, hidden hooks or weakened tests.
-- Keep proprietary game bytes, credentials and game-bearing captures private.
-- A test, successful compile or ZIP is not gameplay proof. Keep static evidence, test evidence, Windows build, GPU validation and gameplay acceptance separate.
-- Do not apply an incompatible European Title Update blindly to the pinned USA executable.
-- Do not dispatch expensive/manual Release jobs without owner approval.
+- `main` is the only writable branch. Follow [BRANCH_POLICY.md](BRANCH_POLICY.md); do not create task branches, worktrees, duplicate repositories or parallel workflows.
+- Keep proprietary game bytes, XEX/XEXP, ARC/IND files, mapped images, private shader banks, game-bearing captures and credentials in owner-controlled private storage.
+- Do not repeat extraction or matching already recorded in the continuity/research indexes. Restore authenticated outputs from their exact private locator and verify hashes.
+- Do not add fake-success HLEs, placeholder resources, guessed ABIs or weakened tests.
+- A static scan, unit test, compile/ZIP or process start is not gameplay acceptance. Label each evidence level precisely.
+- Do not dispatch a manual Release or publish an unvalidated ZIP to investigate a startup gap.

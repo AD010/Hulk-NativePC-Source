@@ -33,6 +33,18 @@ Important known private continuation locations already referenced by the public 
 - Earlier Havok MemoryReader / heap / fixed-region work and tests are recorded in dated private checkpoints. Unit/probe success is not a live Havok integration claim.
 - EoR shader/material/model/texture matching, Xenos render-target semantics, gamma format work and archive inventories have many dedicated public notes under `native_port/analysis/` and private research. Use their manifests and exact source commits; do not infer current coverage from aggregate counts.
 
+
+## USA XEX import/caller research — immediate reuse for startup diagnostics
+
+The private repository already contains the exact import inventory needed to continue the 2026-12-21 startup investigation. Do not re-extract or remap the USA XEX.
+
+- **CP271 (2026-12-18):** `research/2026-12-18/usa_xex_import_inventory_271/` — original USA module/ordinal/thunk inventory, direct relative PPC `BL` crosswalk CSV/JSON and verifier. Uses the pinned USA XEX identity and prior authenticated mapped image. Scope excludes indirect `bctrl`, function pointers, tail branches and data-driven dispatch.
+- **CP272 (2026-12-18):** `research/2026-12-18/host_import_coverage_gaps_272/STATIC_REVIEW.md` — missing HLE export-registration inventory and MissingStub trap semantics.
+- **CP273 (2026-12-18):** `research/2026-12-18/missing_import_caller_abi_273/STATIC_REVIEW.md` — caller/register/stack ABI witnesses for memory, object, events, XMA and XAudio render-driver operations.
+- **CP282 (2026-12-19):** `research/2026-12-19/usa_kernel_missing_imports_282/STATIC_REVIEW.md` — USA caller witnesses for four additional kernel imports and matching semantic tests.
+
+The public interpretation of the owner's startup log, including its 38 unresolved import ordinals and the eight direct-BL XAM imports, is in [native_port/analysis/BUILD_LOG_2026-12-21.md](native_port/analysis/BUILD_LOG_2026-12-21.md). Xenia labels are secondary ordinal names; the authenticated module/ordinal and PPC caller bytes remain authoritative.
+
 ## Evidence hierarchy
 
 For every claim, label it as one of:

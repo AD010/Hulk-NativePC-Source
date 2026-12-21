@@ -1,9 +1,16 @@
 # Hulk project continuity index
 
+## Supplied NativePC startup log and import gaps — 2026-12-21
+
+The owner-supplied `hulk.log` records successful early startup: standalone EoR Vulkan host initialization, USA guest boot from the embedded image, USA INDEX/ARC reads and three guest threads. It reports 38 unresolved XAM/Xbox kernel function imports and ends before the first original EoR frame or process exit/exception. It does not prove that a particular missing import caused termination. See [native_port/analysis/BUILD_LOG_2026-12-21.md](native_port/analysis/BUILD_LOG_2026-12-21.md).
+
+Reuse the private authenticated research in `AD010/hulk-cloud`: CP271 `research/2026-12-18/usa_xex_import_inventory_271/`, CP272 `research/2026-12-18/host_import_coverage_gaps_272/STATIC_REVIEW.md`, CP273 `research/2026-12-18/missing_import_caller_abi_273/STATIC_REVIEW.md`, and CP282 `research/2026-12-19/usa_kernel_missing_imports_282/STATIC_REVIEW.md`. CP271 records 1,502 direct relative PPC `BL` callsites and explicitly excludes indirect `bctrl`, function pointers, tail branches and data-driven dispatch. Eight currently missing XAM ordinals have 11 direct-BL callsites. Do not re-extract the XEX or add no-op HLE exports.
+
+
 
 ## Direct XEXRecomp runtime audit — 2026-12-21
 
-A source-level audit of public `main` `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5` is recorded in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md). It distinguishes the active direct XEXRecomp path from the legacy NativeX/NativePort path and records confirmed gaps: target-content history is implemented and unit-tested but not wired to live owner lifecycles; the native FMOD service is linked but not activated by the direct host; Havok world/solver/TLS are not installed as the physics runtime; PC Settings tick helpers have no active direct call site; mouse camera remains guest right-stick emulation. The direct input bridge, PC prompt switch, and physical Vulkan Present implementation are connected in source, but no current-revision game launch/gameplay result exists.
+A source-level audit of public `main` `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5` is recorded in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md). It distinguishes the active direct XEXRecomp path from the legacy NativeX/NativePort path and records confirmed gaps: target-content history is implemented and unit-tested but not wired to live owner lifecycles; the native FMOD service is linked but not activated by the direct host; Havok world/solver/TLS are not installed as the physics runtime; PC Settings tick helpers have no active direct call site; mouse camera remains guest right-stick emulation. The direct input bridge, PC prompt switch, and physical Vulkan Present implementation are connected in source. The newly supplied manual-run log confirms early guest startup and archive reads, but no first EoR frame or gameplay acceptance.
 
 Build #970 `50777161373` was compared with the current HEAD: subsequent public commits are documentation-only, so the direct C++/CMake source is unchanged from the tested build revision. The workflow compiled and packaged the executable but did not spawn `incredible_hulk.exe`; it is not a launch or gameplay pass.
 
