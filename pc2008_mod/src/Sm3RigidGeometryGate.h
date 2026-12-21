@@ -1,6 +1,21 @@
 #pragma once
 #include <cstdint>
 namespace hulkpc::sm3 {
+struct RigidIndexedDrawContract {
+    bool indexed = false;
+    bool triangle_list = false;
+    std::int32_t base_vertex = 0;
+    std::uint32_t min_vertex = 0;
+    std::uint32_t start_index = 0;
+    std::uint32_t triangle_count = 0;
+    std::uint32_t vertex_count = 0;
+};
+[[nodiscard]] constexpr bool AllowsRigidIndexedDraw(
+    const RigidIndexedDrawContract& draw) noexcept {
+    return draw.indexed && draw.triangle_list && draw.base_vertex == 0 &&
+           draw.min_vertex == 0 && draw.start_index == 0 &&
+           draw.triangle_count != 0 && draw.vertex_count != 0;
+}
 enum RigidGeometryEvidence : std::uint32_t {
     RigidTriangleList         = 1u << 0,
     RigidZeroBaseAndMin       = 1u << 1,

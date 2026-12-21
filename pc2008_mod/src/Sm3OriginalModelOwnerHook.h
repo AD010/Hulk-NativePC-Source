@@ -375,8 +375,12 @@ struct RigidGeometryStateBlock {
 };
 
 inline RigidGeometryDrawResult TryDrawRigidGeometry(
-    const OriginalDrawContext& ctx,uint32_t triangles,uint32_t vertices,
+    const OriginalDrawContext& ctx,const RigidIndexedDrawContract& drawContract,
     IDirect3DDevice9* device,HRESULT& result) noexcept {
+    if(!AllowsRigidIndexedDraw(drawContract))
+        return RigidGeometryDrawResult::NotHandled;
+    const uint32_t triangles=drawContract.triangle_count;
+    const uint32_t vertices=drawContract.vertex_count;
     if(!active.load(std::memory_order_acquire)||
        !rigidGeometryReady.load(std::memory_order_acquire)||!device)
         return RigidGeometryDrawResult::NotHandled;

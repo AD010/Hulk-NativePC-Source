@@ -346,7 +346,11 @@ bool TryScreenRect(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,U
 template<class Draw>
 bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT base,UINT min,UINT start,UINT triangles,
              Draw&& draw,HRESULT& result,UINT vertices=0)noexcept{
-    if(!Enabled()||!dev||type!=D3DPT_TRIANGLELIST||base||min||start||!triangles)return false;
+    const RigidIndexedDrawContract rigidDraw{
+        true, type==D3DPT_TRIANGLELIST, static_cast<std::int32_t>(base),
+        min, start, triangles, vertices
+    };
+    if(!Enabled()||!dev||!AllowsRigidIndexedDraw(rigidDraw))return false;
     OriginalDrawContext ctx{};if(!OriginalDrawScope::Take(caller,ctx))return false;
     auto read=[](uint32_t a,void* p,size_t n){SIZE_T done=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(uintptr_t(a)),p,n,&done)&&done==n;};
     bool attempted=false,restored=true;
@@ -371,7 +375,7 @@ bool TryDraw(IDirect3DDevice9* dev,uint32_t caller,D3DPRIMITIVETYPE type,INT bas
         }
         originalstream::Observe(ctx.mesh,ctx.item,ctx.shader,triangles,vertices);
         originalowner::Observe(ctx,triangles,dev);
-        const auto rigid=originalowner::TryDrawRigidGeometry(ctx,triangles,vertices,dev,result);
+        const auto rigid=originalowner::TryDrawRigidGeometry(ctx,rigidDraw,dev,result);
         if(rigid==originalowner::RigidGeometryDrawResult::Drawn||
            rigid==originalowner::RigidGeometryDrawResult::Fatal)return true;
         // Capture-only never opens shader programs, changes state or submits a draw.
