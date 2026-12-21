@@ -134,3 +134,20 @@ Next exact work:
 3. Enable the option on a private test generation and capture whether any original PC Draw reaches the replacement. Confirm the exact model/mesh/effect and state restoration from the log and a visual frame. Keep unsupported Draws on the original path.
 4. Expand coverage only after exact per-owner/per-shader matches: next is independently proven skinned/bone-matrix producer, not a guessed palette mapping.
 5. Keep the private geometry banks and source assets private. No new workflow, branch, release or game ZIP without owner approval.
+
+
+## 2026-12-21 — Retail rigid Draw call-contract hardening
+
+Public `main` commit: `b7b9aafacc3899887c8c193a9c66a7e6736b32b7`.
+
+The source-gated rigid geometry path now carries the actual indexed D3D9 draw parameters
+through `RigidIndexedDrawContract`. Both the outer `TryDraw` hook and the inner
+`TryDrawRigidGeometry` owner check the same contract: indexed triangle list, zero base,
+minimum and start indices, plus nonzero triangle and vertex counts. No new model or
+shader family was enabled, and the default-off activation policy is unchanged.
+
+The new portable regression passed with GCC 14.2 and Clang 17 under C++20 strict warnings.
+No Windows x86 build or live game run was available in this session, so the ASI candidate
+is still not installation-certified. The remaining first gate is a clean existing
+Windows/MSVC Win32 build; the following gate is private-copy original-game testing with
+the option disabled first, then opt-in live D3D9 capture and visual/state verification.

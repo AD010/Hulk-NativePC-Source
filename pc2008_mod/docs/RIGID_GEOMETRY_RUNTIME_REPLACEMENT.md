@@ -41,3 +41,19 @@ The D3D9 geometry cache is bounded to eight entries. It is keyed by device, full
 ## Validation boundary
 
 The pure evidence-mask regression is compiled and run with GCC and Clang. This does not compile the complete x86 ASI, validate the retail executable's live vtables, or prove an in-game frame. No Windows/MSVC build, live scene replacement, visual acceptance, mission regression, device-loss test or sustained gameplay test has yet been performed. Keep this switch off until the original PC game is tested with a complete private resource generation.
+
+## 2026-12-21 — draw-call admission hardening
+
+The replacement boundary now receives a `RigidIndexedDrawContract` built from the actual
+`DrawIndexedPrimitive` call arguments. The owner function independently rejects the
+request unless it is indexed `D3DPT_TRIANGLELIST`, base vertex/min vertex/start index
+are zero, and both triangle and vertex counts are nonzero. This repeats the admission
+check immediately inside the rigid replacement path rather than relying only on its
+current caller.
+
+The regression now tests each rejected field independently as well as the existing
+owner/material/source evidence mask. The portable test was compiled and executed with
+GCC 14.2 and Clang 17 using C++20, `-O2 -Wall -Wextra -Werror -Wshadow -pedantic`.
+Both passed. This is a portable source regression only: no Win32/MSVC x86 ASI build,
+live D3D9 call, visual acceptance, device-loss test, or gameplay regression is claimed.
+The experimental option remains off by default.
