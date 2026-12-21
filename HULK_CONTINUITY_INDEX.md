@@ -199,3 +199,19 @@ Then continue the first unpassed gate. If access is genuinely missing, state the
 ## Important limitation
 
 This index makes continuity durable and discoverable; it cannot force every new ChatGPT conversation or third-party agent to automatically load private Library files or inherit every connector permission. Each new session must read this index and resolve its private pointers. Do not promise automatic access where the platform has not granted it.
+
+
+## 2026-12-21 — consolidated handoff documents
+
+The following root documents were added to make the existing evidence navigable for a new engineer/agent. They summarize and link to existing records; they do not replace detailed resumes or private evidence:
+
+- [MASTER_HANDOFF.md](MASTER_HANDOFF.md) — first-read handoff, repository identities, architecture boundaries, current build snapshot and continuation sequence.
+- [RESEARCH_INDEX.md](RESEARCH_INDEX.md) — public/private evidence locations, dated research folders and evidence hierarchy.
+- [DECOMPILATION_STATUS.md](DECOMPILATION_STATUS.md) — scoped known results and precise limitations.
+- [BUILD_STATUS.md](BUILD_STATUS.md) — latest observed Windows Build #970 / run 50777161373 and what it does and does not prove.
+- [KNOWN_BLOCKERS.md](KNOWN_BLOCKERS.md) — conservative list of unpassed or unverified integration gates.
+- [NO_REPEAT.md](NO_REPEAT.md) — mandatory reuse-first protocol for all agents.
+
+**Snapshot identities:** public `main` was `1113e2a49c8df9c94c24f71e43f4721c836601b6` before these documentation commits; private `AD010/hulk-cloud/main` was observed at `be93df685af717edc0dab01f682dfdfc64610436`. Re-fetch both branches before continuing. The six documentation commits are recorded in the public Git history after the snapshot.
+
+The December 21 private PPC segment allocator and provider cursor work is research/test evidence only; it does not establish native Havok/game runtime integration. The successful Build #970 proves the configured compile/package job only, not a complete EoR game frame or gameplay acceptance.
