@@ -46,7 +46,7 @@ The prologue is real and the entry ABI is confirmed from the original instructio
 - `r3`: manager pointer (copied to nonvolatile `r31`).
 - `r4`: requested byte count (copied to nonvolatile `r28`).
 
-The routine initializes a 64-slot scan. Slot pointers are read from the manager's table beginning at `manager + 0x60`; the four-byte slot stride and 64-entry bound are explicit in the loop. For an existing segment, it checks the descriptor's current extent/available count, then asks `0x824D31D0` for a suitable range. A successful candidate is passed through `0x824D34B8` and `0x824D38C0` before its returned address is published.
+The routine initializes a 64-slot scan. Slot pointers are read from a 64-entry table beginning at `manager + 0x18`, with a four-byte stride; the loop initializes index 0 and scans through index 63. The region-metadata provider also loads the manager's slot-0 pointer from `manager + 0x18`. In the saved synthetic allocator fixture, the first separately initialized segment descriptor was published at `manager + 0x60`, which is table index 18, not the table base. For an existing segment, it checks the descriptor's current extent/available count, then asks `0x824D31D0` for a suitable range. A successful candidate is passed through `0x824D34B8` and `0x824D38C0` before its returned address is published.
 
 When no existing segment works, the code checks the low manager flag bit represented by value `0x2`. It computes a reserve candidate from the requested size plus `0x10000`, applies the manager's recorded reserve bounds, and calls the NT allocation import with:
 
@@ -76,7 +76,7 @@ The body derives an adjacent descriptor from the 16-bit extent field, checks des
 
 ### 3.4 Free-range insertion/coalescing — `0x824D38C0`
 
-The routine receives the manager in `r3`, a descriptor in `r4`, and an extent/count in `r5`. The first accounting operation adds `r5` to the manager counter at `+0x30). It resolves the owning segment through the descriptor's owner/index byte and the 64-slot table, then updates descriptor linkage and range metadata. This is a shared cleanup primitive reached from allocation, descriptor merge and decommit failure/success paths; it is not interchangeable with the fixed-size slab pool.
+The routine receives the manager in `r3`, a descriptor in `r4`, and an extent/count in `r5`. The first accounting operation adds `r5` to the manager counter at `+0x30`. It resolves the owning segment through the descriptor's owner/index byte and the 64-slot table, then updates descriptor linkage and range metadata. This is a shared cleanup primitive reached from allocation, descriptor merge and decommit failure/success paths; it is not interchangeable with the fixed-size slab pool.
 
 ### 3.5 Segment initialization — `0x824D41F0`
 
@@ -109,3 +109,6 @@ The next native implementation must preserve the 64-slot segment manager, range-
 ## 6. Build/runtime status boundary
 
 This reverse-engineering checkpoint does not make the current NativePC executable independent of Xbox code. The active direct build still translates and executes the embedded USA PPC guest image and supplies guest XDK/XAM/kernel compatibility. The current direct-runtime audit remains the authority for the live renderer, input, audio, settings, Havok and save integration gaps. No C++ runtime, import binding, workflow or Release configuration was modified by this research checkpoint. No Windows build or gameplay test was run here.
+
+
+**Slot-address correction:** the original `0x824D4358` code executes `addi r10,r30,24`, then multiplies the slot index by four and loads through `manager+r10`. Therefore the actual 64-entry pointer table starts at `manager+0x18`. The synthetic CP fixture's `manager+0x60` descriptor pointer is at index 18. Earlier wording that called `manager+0x60` the table base was incorrect; this correction is based on the original instruction bytes and supersedes that wording.
