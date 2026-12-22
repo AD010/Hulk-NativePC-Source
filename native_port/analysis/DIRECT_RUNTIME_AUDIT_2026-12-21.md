@@ -89,3 +89,18 @@ The available authoring runtime had Python 3.13 rather than the required Python 
 A later user-supplied `hulk.log` is now available and is analysed in [BUILD_LOG_2026-12-21.md](BUILD_LOG_2026-12-21.md). It proves manual startup reached USA guest thread creation and opened the USA ARC resource set; it does not record a first authentic EoR Draw/Present, an exception or a process exit code. It also reports 38 unresolved import ordinals.
 
 The previous private import-callsite research was located and reused: CP271/CP272/CP273/CP282 in `AD010/hulk-cloud`. In particular, eight of the logged missing XAM imports have 11 direct PPC relative-`BL` callsites in CP271/CP272. This does not establish that those calls executed during the supplied run. The four unresolved kernel imports are not in the CP271 direct-`BL` list, but indirect references remain outside that scan's scope. Do not infer a crash cause or add no-op imports from this log alone.
+
+
+## Superseding source verification — direct FMOD hook is integrated
+
+A full repository-tree inspection found `native_port/recompiler/src/game/fmod_hooks.cpp`, which the earlier audit's targeted file list omitted. The statement in the original Audio subsection and the former implementation-order item 2 saying that the direct runtime lacks its FMOD update hook is withdrawn.
+
+Verified current source path:
+
+- `native_port/recompiler/src/common/hulk_native_eor_host.cpp` calls `StartNativeFmodUpdateService()` and `ConfigureNativeFmodSource(*assets)` after installing the authenticated USA asset root, and calls `StopNativeFmodUpdateService()` during shutdown.
+- `native_port/recompiler/src/game/fmod_hooks.cpp` implements a literal `PPC_FUNC(sub_82841DB0)`: it captures the original EventSystem owner from guest `r3`, calls `__imp__sub_82841DB0(ctx, base)` once, and finishes the native update using the original result. The pinned `add_xex_image()` source collection includes the `src/game/*.cpp` files.
+- `ci/test_hulk_xex_eor_bridge_source_ownership.py` verifies the FMOD API, pinned update-body verification, the capture → original call → finish order and host start/configure/stop sites. The existing Windows workflow runs this check at its NativePC validation stage.
+
+This establishes source integration and a source-test gate for the FMOD update adapter. It does **not** establish successful Windows compilation of this revision, live native audio output, complete replacement of the guest XMA/XDK audio path, or gameplay playback. The direct CMake target still builds the XMA/Xbox audio compatibility adapter; full Xbox-free audio is therefore still unfinished.
+
+No C++ source change is made by this correction. It supersedes only the stale audio conclusion above and the stale next-step item that asked to add a direct FMOD update hook. The remaining independent blockers and the no-gameplay-evidence qualification are unchanged.

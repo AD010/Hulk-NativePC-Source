@@ -249,3 +249,8 @@ Added [USA_SEGMENT_ALLOCATOR_MATCHING_2026-12-21.md](native_port/analysis/USA_SE
 The direct XEXRecomp host now starts and configures the existing native FMOD/XAudio2 observation/output service against the same authenticated USA asset root. The direct PPC hook wraps the source-verified USA EventSystem update at `0x82841DB0`: it captures a verified update stamp, calls the original guest body exactly once, then passes the post-call state to the native adapter. Shutdown disables the service with the host lifecycle. Original guest FMOD playback remains authoritative; no guest event or playback function is replaced by this hook.
 
 Source-level regression checks cover the direct hook order and host start/configure/stop wiring. Windows compilation/build and actual audio playback remain pending the current Actions run and in-game validation.
+
+
+## Direct FMOD source-integration correction — 2026-12-22
+
+The 2026-12-21 direct runtime audit was corrected after full-tree inspection. The direct host already starts/configures/stops the native FMOD service, and `native_port/recompiler/src/game/fmod_hooks.cpp` wraps the source-authenticated USA EventSystem update `0x82841DB0` with capture → original PPC call once → finish. `ci/test_hulk_xex_eor_bridge_source_ownership.py` checks this and is run by the existing Windows workflow. This is source integration, not proof of a live audio pass or replacement of all guest XMA/XDK audio. See the superseding section in `native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md`.
