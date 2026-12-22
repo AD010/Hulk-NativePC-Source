@@ -1953,8 +1953,13 @@ int main() {
     const auto physical_plan=gpu::PlanOriginalNativeTargets(frame,1280,720,
         nullptr,nullptr,nullptr,{1280,720});
     assert(physical_plan);
-    const auto history=gpu::CapturePresentedOriginalTargetContent(
-        physical_plan->format,{1280,720},{1280,720},physical_plan->samples);
+    gpu::PresentedOriginalTargetContentStore history_store;
+    assert(!history_store.RecordAfterPresent(false,physical_plan->format,
+        {1280,720},{1280,720},physical_plan->samples));
+    assert(!history_store.Get()); // no failed submission may publish contents
+    assert(history_store.RecordAfterPresent(true,physical_plan->format,
+        {1280,720},{1280,720},physical_plan->samples));
+    const auto* history=history_store.Get();
     assert(history && history->valid);
     assert(history->content.initialized_color.contains(4u));
     assert(history->content.completed_resolves.contains(3u));
@@ -1970,7 +1975,7 @@ int main() {
         (std::string_view(content_rejection)=="Resolve requires initialized color target" ||
          std::string_view(content_rejection)=="Draw blends with uninitialized RT0"));
     const auto inherited=gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,
-        nullptr,nullptr,{1280,720},&*history);
+        nullptr,nullptr,{1280,720},history);
     if(!inherited || !inherited->format.inherited_target_content)
       std::cerr<<"Content inheritance rejected: "<<(content_rejection?content_rejection:"no reason")<<'\n';
     assert(inherited && inherited->format.inherited_target_content);
@@ -1979,8 +1984,13 @@ int main() {
     // A resolution transition changes the physical image generation. Old
     // initialization evidence cannot authorize pixels in the resized image.
     const auto resized=gpu::PlanOriginalNativeTargets(next,0,0,&content_rejection,
-        nullptr,nullptr,{2560,1440},&*history);
+        nullptr,nullptr,{2560,1440},history);
     assert(!resized);
+    auto invalid_format=physical_plan->format;
+    invalid_format.original_screen.final_resolve_to_front_buffer_verified=false;
+    assert(!history_store.RecordAfterPresent(true,invalid_format,
+        {1280,720},{1280,720},physical_plan->samples));
+    assert(!history_store.Get()); // failed proof invalidates prior generation
   }
   // Re-resolve a region into an already initialized intermediate.
   // A full-cover scissor does not alter the source's pixel lattice.

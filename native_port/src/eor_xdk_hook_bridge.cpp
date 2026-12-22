@@ -5801,6 +5801,7 @@ struct AutomaticEorOwner {
   const OfflineShaderPack& pack;
   AutomaticSceneContract contract;
   gpu::DiligentSceneTargets scene;
+  gpu::PresentedOriginalTargetContentStore presented_target_content;
   gpu::DiligentMeshUploadBackend& meshes;
   gpu::DiligentAotShaderModules& shaders;
   gpu::DiligentOriginalTextureResidency& textures;
@@ -5937,6 +5938,11 @@ struct AutomaticEorOwner {
         host.device(),host.context(),backend.get());
 #endif
   }
+  void RecordPresentedTargetContent(bool presented) noexcept {
+    const auto& output=contract.output;
+    (void)presented_target_content.RecordAfterPresent(
+        presented,contract.format,output.original_guest,output.backbuffer,output.samples);
+  }
   bool SameWorkerHandles() const noexcept {
     return owner_swapchain && owner_swapchain==worker_host.swap_chain() &&
         backend && backend->UsesNativeHostGpu(worker_host.device(),worker_host.context());
@@ -5970,7 +5976,8 @@ struct AutomaticEorOwner {
     // the current shader generation and physical extent. Reuse that plan.
     std::optional<AutomaticSceneContract> computed;
     if(!planned) {
-      computed=OriginalTargetContract(frame,size,pack);
+      computed=OriginalTargetContract(frame,size,pack,nullptr,nullptr,
+          presented_target_content.Get());
       if(!computed)return false;
       planned=&*computed;
     }
@@ -6672,7 +6679,8 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
          },gpu::OriginalFullColorOverwriteState)!=source)
         throw std::runtime_error("Live source final epoch or surface identity changed");
       const auto physical=owner->contract.output.backbuffer;
-      const auto closed=OriginalTargetContract(*source,physical,owner->pack);
+      const auto closed=OriginalTargetContract(*source,physical,owner->pack,
+          nullptr,nullptr,owner->presented_target_content.Get());
       if(!closed)throw std::runtime_error("Live terminal graph not independently proven");
       const auto front=source->commands.back().gpr[1];
       const auto terminal=std::find_if(source->commands.begin(),source->commands.end(),
@@ -6693,9 +6701,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         host->SetCloudFrameEvidence(live_perspective_,live_archive_models_);
       const auto result=owner->native_executor->FinishLive(*source,closed->format.full_color_overwrites);
       if(result!=gpu::NativeFrameSubmission::Submitted) {
+        owner->RecordPresentedTargetContent(false);
         RejectLiveOwner(sequence,owner->native_executor->LastFailure(),true);return;
       }
       owner->contract=*closed;
+      owner->RecordPresentedTargetContent(true);
       live_skip_through_=(std::max)(live_skip_through_,sequence);
       last_rejection_.clear();
       {
@@ -7157,7 +7167,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       frame=replay_frame;
-      const auto contract=OriginalTargetContract(*frame,physical,*current,&target_rejection,&target_witness);
+      const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
+          resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
+          resources && resources->MatchesShaderPack(*current));
+      const auto* previous_content=(update==gpu::NativeResourceUpdate::Reuse && owner) ?
+          owner->presented_target_content.Get():nullptr;
+      auto contract=OriginalTargetContract(*frame,physical,*current,
+          &target_rejection,&target_witness,previous_content);
       if(!contract) {
         const auto detail=std::string("original target contract incomplete: ")+
             (target_rejection?target_rejection:"unknown");
@@ -7311,9 +7327,6 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         return;
       }
       profile.Mark(2);
-      const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-          resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
-          resources && resources->MatchesShaderPack(*current));
       if(update==gpu::NativeResourceUpdate::Recreate) {
         // Destroy the executor before its GPU and archive owners. Resources
         // allocated on a previous VkDevice cannot be reused on a replacement.
@@ -7331,6 +7344,16 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         if(owner && !owner->checked_rebuild) {
           ReportRejected(frame->sequence,"existing target owner rejected source frame");
           return;
+        }
+        // Retained target contents belong to the previous native scene owner.
+        // If that owner must be rebuilt, the new scene starts uninitialized.
+        if(owner && owner->checked_rebuild && contract->format.inherited_target_content) {
+          contract=OriginalTargetContract(*frame,physical,*current,
+              &target_rejection,&target_witness,nullptr);
+          if(!contract) {
+            ReportRejected(frame->sequence,"rebuilt scene cannot prove its initial target contents",frame.get());
+            return;
+          }
         }
         owner=std::make_unique<AutomaticEorOwner>(
             OriginalFrameGpu{nullptr,host.get()},resources,*contract);
@@ -7388,6 +7411,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       profile.Mark(4);
       const auto result=owner->native_executor->Submit(
           owner->contract.output,draws,*frame,std::move(retained));
+      owner->RecordPresentedTargetContent(result==gpu::NativeFrameSubmission::Submitted);
       const auto native_timing=owner->native_executor->LastTiming();
       profile.native_wait_ms=native_timing.gpu_wait_ms;
       profile.native_segment_wait_ms=native_timing.segment_wait_ms;
@@ -7526,6 +7550,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
     for(const auto& model:models)retained.emplace_back(model);
     const auto submitted=owned->native_executor->Submit(
         owned->contract.output,draws,frame,std::move(retained));
+    owned->RecordPresentedTargetContent(submitted==gpu::NativeFrameSubmission::Submitted);
     switch(submitted) {
       case gpu::NativeFrameSubmission::Submitted:return Result::kBackbufferReady;
       case gpu::NativeFrameSubmission::FailedAfterGpu:return Result::kFailedAfterGpu;

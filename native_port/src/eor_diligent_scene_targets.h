@@ -880,6 +880,32 @@ inline bool MatchesPresentedOriginalTargetContent(
       SameOriginalTargetStorage(prior.graph,graph);
 }
 
+class PresentedOriginalTargetContentStore final {
+ public:
+  const OriginalTargetContentHistory* Get() const noexcept {
+    return history_ ? &*history_ : nullptr;
+  }
+  void Reset() noexcept { history_.reset(); }
+  // Call only after the native executor has completed the original Present.
+  // Any failed/ambiguous submission invalidates the retained image contents.
+  bool RecordAfterPresent(bool presented,const VerifiedSceneFormat& format,
+      native::Size logical,native::Size physical,uint32_t samples) noexcept {
+    if(!presented) { Reset(); return false; }
+    try {
+      auto captured=CapturePresentedOriginalTargetContent(
+          format,logical,physical,samples);
+      if(!captured) { Reset(); return false; }
+      history_=std::move(*captured);
+      return true;
+    } catch(...) {
+      Reset();
+      return false;
+    }
+  }
+ private:
+  std::optional<OriginalTargetContentHistory> history_;
+};
+
 inline std::optional<OriginalSourceTargetFormat>
 ResolveOriginalXdkSurfaceFormats(
     const xdk::OriginalVsMatrices& guest,
