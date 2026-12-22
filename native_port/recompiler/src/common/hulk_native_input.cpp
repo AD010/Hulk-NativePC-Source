@@ -9,13 +9,53 @@
 #include "hulk_native_input.h"
 #include "core/log.h"
 #include "launcher/native_input_map.h"
+#include "native_pc_bindings.h"
 #include "eor_native_ui_prompts.h"
+#include <rex/cvar.h>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdint>
 #include <limits>
+
+
+ // Direct NativePC has a separate GameInfo::pad callback from the legacy
+ // launcher bridge. Register its settings here so the same TOML keys have
+ // typed defaults before LoadNativePcSettings applies persisted values.
+REXCVAR_DEFINE_DOUBLE(hulk_mouse_sensitivity, 4.0, "Hulk/PC Controls",
+                      "Mouse look sensitivity").range(0.1, 20.0);
+REXCVAR_DEFINE_DOUBLE(hulk_mouse_horizontal_multiplier, 1.0, "Hulk/PC Controls",
+                      "Horizontal mouse sensitivity multiplier").range(0.25, 4.0);
+REXCVAR_DEFINE_DOUBLE(hulk_mouse_vertical_multiplier, 1.0, "Hulk/PC Controls",
+                      "Vertical mouse sensitivity multiplier").range(0.25, 4.0);
+REXCVAR_DEFINE_BOOL(hulk_mouse_invert_x, false, "Hulk/PC Controls", "Invert horizontal mouse look");
+REXCVAR_DEFINE_BOOL(hulk_mouse_invert_y, false, "Hulk/PC Controls", "Invert vertical mouse look");
+REXCVAR_DEFINE_STRING(hulk_bind_forward, "W", "Hulk/PC Controls/Keys", "Move forward");
+REXCVAR_DEFINE_STRING(hulk_bind_backward, "S", "Hulk/PC Controls/Keys", "Move backward");
+REXCVAR_DEFINE_STRING(hulk_bind_left, "A", "Hulk/PC Controls/Keys", "Move left");
+REXCVAR_DEFINE_STRING(hulk_bind_right, "D", "Hulk/PC Controls/Keys", "Move right");
+REXCVAR_DEFINE_STRING(hulk_bind_menu_up, "Up", "Hulk/PC Controls/Keys", "Menu up");
+REXCVAR_DEFINE_STRING(hulk_bind_menu_down, "Down", "Hulk/PC Controls/Keys", "Menu down");
+REXCVAR_DEFINE_STRING(hulk_bind_menu_left, "Left", "Hulk/PC Controls/Keys", "Menu left");
+REXCVAR_DEFINE_STRING(hulk_bind_menu_right, "Right", "Hulk/PC Controls/Keys", "Menu right");
+REXCVAR_DEFINE_STRING(hulk_bind_confirm, "Space", "Hulk/PC Controls/Keys", "Confirm");
+REXCVAR_DEFINE_STRING(hulk_bind_back, "F", "Hulk/PC Controls/Keys", "Back");
+REXCVAR_DEFINE_STRING(hulk_bind_primary, "MouseLeft", "Hulk/PC Controls/Keys", "Primary attack");
+REXCVAR_DEFINE_STRING(hulk_bind_secondary, "MouseRight", "Hulk/PC Controls/Keys", "Secondary attack");
+REXCVAR_DEFINE_STRING(hulk_bind_alt_back, "E", "Hulk/PC Controls/Keys", "Alternate back");
+REXCVAR_DEFINE_STRING(hulk_bind_lb, "Q", "Hulk/PC Controls/Keys", "Left ability");
+REXCVAR_DEFINE_STRING(hulk_bind_rb, "R", "Hulk/PC Controls/Keys", "Right ability");
+REXCVAR_DEFINE_STRING(hulk_bind_lt, "Shift", "Hulk/PC Controls/Keys", "Left trigger");
+REXCVAR_DEFINE_STRING(hulk_bind_rt, "Ctrl", "Hulk/PC Controls/Keys", "Right trigger");
+REXCVAR_DEFINE_STRING(hulk_bind_start, "Enter", "Hulk/PC Controls/Keys", "Pause");
+REXCVAR_DEFINE_STRING(hulk_bind_select, "Tab", "Hulk/PC Controls/Keys", "Select / Back");
+REXCVAR_DEFINE_STRING(hulk_bind_rstick_click, "MouseMiddle", "Hulk/PC Controls/Keys", "Right stick click");
+REXCVAR_DEFINE_STRING(hulk_bind_walk, "C", "Hulk/PC Controls/Keys", "Hold to walk");
+REXCVAR_DEFINE_INT32(hulk_move_speed_level, 4, "Hulk/PC Controls/Movement",
+                     "Keyboard movement speed level").range(0, 4);
+REXCVAR_DEFINE_DOUBLE(hulk_walk_min_strength, 0.36, "Hulk/PC Controls/Movement",
+                      "Analog stick strength at walking level").range(0.26, 0.95);
 
 namespace hulk::xexrecomp::native_input {
 namespace {
@@ -74,32 +114,64 @@ bool CaptureMouse(HWND hwnd) noexcept {
     return true;
 }
 
+int VirtualKeyFor(std::string_view token) noexcept {
+    if(token.size()==1u) {
+        char key=token.front();
+        if(key>='a'&&key<='z')key=static_cast<char>(key-'a'+'A');
+        if((key>='A'&&key<='Z')||(key>='0'&&key<='9'))return static_cast<unsigned char>(key);
+        return 0;
+    }
+    if(hulk::options::KeyNameEquals(token,"Space"))return VK_SPACE;
+    if(hulk::options::KeyNameEquals(token,"Enter"))return VK_RETURN;
+    if(hulk::options::KeyNameEquals(token,"Tab"))return VK_TAB;
+    if(hulk::options::KeyNameEquals(token,"Shift"))return VK_SHIFT;
+    if(hulk::options::KeyNameEquals(token,"Ctrl"))return VK_CONTROL;
+    if(hulk::options::KeyNameEquals(token,"Alt"))return VK_MENU;
+    if(hulk::options::IsEscapeKey(token))return VK_ESCAPE;
+    if(hulk::options::KeyNameEquals(token,"Up"))return VK_UP;
+    if(hulk::options::KeyNameEquals(token,"Down"))return VK_DOWN;
+    if(hulk::options::KeyNameEquals(token,"Left"))return VK_LEFT;
+    if(hulk::options::KeyNameEquals(token,"Right"))return VK_RIGHT;
+    if(hulk::options::KeyNameEquals(token,"MouseLeft"))return VK_LBUTTON;
+    if(hulk::options::KeyNameEquals(token,"MouseRight"))return VK_RBUTTON;
+    if(hulk::options::KeyNameEquals(token,"MouseMiddle"))return VK_MBUTTON;
+    return 0;
+}
+bool BindingDown(std::string_view binding) {
+    return hulk::options::AnyBindingKey(binding,[](std::string_view token) noexcept {
+        const int key=VirtualKeyFor(token);
+        return key!=0&&(GetAsyncKeyState(key)&0x8000)!=0;
+    });
+}
 uint32_t ReadKeys() noexcept {
-    uint32_t keys=0;
-    const auto down=[](int vk) noexcept {
-        return (GetAsyncKeyState(vk)&0x8000)!=0;
-    };
-    if(down('W'))keys|=hulk::input::W;
-    if(down('A'))keys|=hulk::input::A;
-    if(down('S'))keys|=hulk::input::S;
-    if(down('D'))keys|=hulk::input::D;
-    if(down(VK_UP))keys|=hulk::input::Up;
-    if(down(VK_DOWN))keys|=hulk::input::Down;
-    if(down(VK_LEFT))keys|=hulk::input::Left;
-    if(down(VK_RIGHT))keys|=hulk::input::Right;
-    if(down(VK_SPACE))keys|=hulk::input::Space;
-    if(down('E')||down(VK_ESCAPE))keys|=hulk::input::E;
-    if(down('F'))keys|=hulk::input::F;
-    if(down('Q'))keys|=hulk::input::Q;
-    if(down('R'))keys|=hulk::input::R;
-    if(down(VK_SHIFT))keys|=hulk::input::Shift;
-    if(down(VK_CONTROL))keys|=hulk::input::Ctrl;
-    if(down(VK_TAB))keys|=hulk::input::Tab;
-    if(down(VK_RETURN))keys|=hulk::input::Enter;
-    if(down(VK_LBUTTON))keys|=hulk::input::MouseLeft;
-    if(down(VK_RBUTTON))keys|=hulk::input::MouseRight;
-    if(down(VK_MBUTTON))keys|=hulk::input::MouseMiddle;
-    return keys;
+    try {
+        uint32_t keys=0;
+        if(BindingDown(REXCVAR_GET(hulk_bind_forward)))keys|=hulk::input::W;
+        if(BindingDown(REXCVAR_GET(hulk_bind_left)))keys|=hulk::input::A;
+        if(BindingDown(REXCVAR_GET(hulk_bind_backward)))keys|=hulk::input::S;
+        if(BindingDown(REXCVAR_GET(hulk_bind_right)))keys|=hulk::input::D;
+        if(BindingDown(REXCVAR_GET(hulk_bind_menu_up)))keys|=hulk::input::Up;
+        if(BindingDown(REXCVAR_GET(hulk_bind_menu_down)))keys|=hulk::input::Down;
+        if(BindingDown(REXCVAR_GET(hulk_bind_menu_left)))keys|=hulk::input::Left;
+        if(BindingDown(REXCVAR_GET(hulk_bind_menu_right)))keys|=hulk::input::Right;
+        if(BindingDown(REXCVAR_GET(hulk_bind_confirm)))keys|=hulk::input::Space;
+        if(BindingDown(REXCVAR_GET(hulk_bind_back)))keys|=hulk::input::F;
+        if(BindingDown(REXCVAR_GET(hulk_bind_alt_back)))keys|=hulk::input::E;
+        if(BindingDown(REXCVAR_GET(hulk_bind_lb)))keys|=hulk::input::Q;
+        if(BindingDown(REXCVAR_GET(hulk_bind_rb)))keys|=hulk::input::R;
+        if(BindingDown(REXCVAR_GET(hulk_bind_lt)))keys|=hulk::input::Shift;
+        if(BindingDown(REXCVAR_GET(hulk_bind_rt)))keys|=hulk::input::Ctrl;
+        if(BindingDown(REXCVAR_GET(hulk_bind_start)))keys|=hulk::input::Enter;
+        if(BindingDown(REXCVAR_GET(hulk_bind_select)))keys|=hulk::input::Tab;
+        if(BindingDown(REXCVAR_GET(hulk_bind_primary)))keys|=hulk::input::MouseLeft;
+        if(BindingDown(REXCVAR_GET(hulk_bind_secondary)))keys|=hulk::input::MouseRight;
+        if(BindingDown(REXCVAR_GET(hulk_bind_rstick_click)))keys|=hulk::input::MouseMiddle;
+        return keys;
+    } catch(...) {
+        // A transient allocation failure while copying a binding must not
+        // unwind through the XEXRecomp pad callback.
+        return 0;
+    }
 }
 
 int16_t ReadBE16(const uint8_t* bytes) noexcept {
@@ -216,8 +288,16 @@ void ApplyPad(int port,::input::Pad& pad) noexcept {
         ?g_mouse_dx.exchange(0,std::memory_order_acq_rel):0;
     frame.mouse_dy=focused&&g_captured.load(std::memory_order_acquire)
         ?g_mouse_dy.exchange(0,std::memory_order_acq_rel):0;
-    frame.sensitivity=4.0f; // original host default; expose through PC menu settings later
-    frame.move_stick_strength=hulk::input::MovementStrength(4,0.36f);
+    hulk::input::ConfigureMouse(frame,
+        REXCVAR_GET(hulk_mouse_sensitivity),
+        REXCVAR_GET(hulk_mouse_horizontal_multiplier),
+        REXCVAR_GET(hulk_mouse_vertical_multiplier),
+        REXCVAR_GET(hulk_mouse_invert_x),
+        REXCVAR_GET(hulk_mouse_invert_y));
+    const int speed=std::clamp(REXCVAR_GET(hulk_move_speed_level),0,4);
+    const float walk_min=static_cast<float>(REXCVAR_GET(hulk_walk_min_strength));
+    frame.move_stick_strength=hulk::input::MovementStrength(
+        BindingDown(REXCVAR_GET(hulk_bind_walk))?0:speed,walk_min);
     frame.mouse_as_right_stick=true; // no USA direct-camera memory layout is certified yet
 
     uint8_t encoded[16]{};

@@ -27,6 +27,11 @@ struct Frame {
 // Does not access guest memory outside the 16-byte state. Pure and independently testable.
 // Five user-selected walking/running levels, calculated without guest memory.
 float MovementStrength(int level, float min_strength);
+// Apply validated PC sensitivity multipliers and inversion to the raw mouse snapshot.
+// Axis values are effective sensitivities; invalid values fall back to NativePC defaults.
+void ConfigureMouse(Frame& frame, double sensitivity, double horizontal_multiplier,
+                    double vertical_multiplier, bool invert_horizontal,
+                    bool invert_vertical) noexcept;
 // Host action snapshot: no Xbox button mask, guest pointer, packet counter
 // or source endian layout. Raw look motion remains separate from movement.
 struct NativeActionState {

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 namespace hulk::input {
 namespace {
 void StoreBE16(uint8_t* data, uint32_t off, uint16_t v) {
@@ -42,6 +43,28 @@ float MovementStrength(int level, float min_strength) {
   min_strength = std::clamp(min_strength, 0.26f, 0.95f);
   const float t = static_cast<float>(std::clamp(level, 0, 4)) / 4.0f;
   return min_strength + (1.0f - min_strength) * t;
+}
+void ConfigureMouse(Frame& frame, double sensitivity, double horizontal_multiplier,
+                    double vertical_multiplier, bool invert_horizontal,
+                    bool invert_vertical) noexcept {
+  const auto bounded = [](double value, double minimum, double maximum,
+                          double fallback) noexcept {
+    if (!std::isfinite(value)) value = fallback;
+    return static_cast<float>(std::clamp(value, minimum, maximum));
+  };
+  frame.sensitivity = bounded(sensitivity, 0.1, 20.0, 4.0);
+  const float horizontal = bounded(horizontal_multiplier, 0.25, 4.0, 1.0);
+  const float vertical = bounded(vertical_multiplier, 0.25, 4.0, 1.0);
+  frame.sensitivity_x = frame.sensitivity * horizontal;
+  frame.sensitivity_y = frame.sensitivity * vertical;
+  const auto negate_saturated = [](int32_t value) noexcept {
+    const int64_t negated = -static_cast<int64_t>(value);
+    return static_cast<int32_t>(std::clamp<int64_t>(
+        negated, std::numeric_limits<int32_t>::min(),
+        std::numeric_limits<int32_t>::max()));
+  };
+  if (invert_horizontal) frame.mouse_dx = negate_saturated(frame.mouse_dx);
+  if (invert_vertical) frame.mouse_dy = negate_saturated(frame.mouse_dy);
 }
 NativeActionState ResolveNativeActions(const Frame& f) noexcept {
   const auto pressed=[&](uint32_t bit){return (f.keys&bit)!=0;};

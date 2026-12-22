@@ -7,6 +7,7 @@
 #include <iostream>
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL: " #x << " at line " << __LINE__ << "\n"; std::exit(1); } } while (0)
 #include <cstdint>
+#include <limits>
 using namespace hulk::input;
 static int16_t be(const std::array<uint8_t,16>& s, int at) {
  return static_cast<int16_t>((s[at]<<8)|s[at+1]);
@@ -211,6 +212,33 @@ int main() {
  CHECK(MovementStrength(99, 0.36f)==1.0f);
  CHECK(MovementStrength(0, 0.0f)>=0.26f);
  CHECK(MovementStrength(0, 1.0f)<=0.95f);
+ // NativePC mouse options keep an independent effective scale for each axis.
+ Frame configured{};
+ configured.mouse_dx=3; configured.mouse_dy=-3;
+ ConfigureMouse(configured,8.0,0.5,2.0,false,false);
+ CHECK(configured.sensitivity==8.0f);
+ CHECK(configured.sensitivity_x==4.0f);
+ CHECK(configured.sensitivity_y==16.0f);
+ ApplyFrame(configured,s.data());
+ CHECK(be(s,14)>be(s,12) && be(s,12)>8689);
+ // Non-finite settings fall back independently; legal values are clamped.
+ ConfigureMouse(configured,std::numeric_limits<double>::quiet_NaN(),
+                std::numeric_limits<double>::infinity(),100.0,false,false);
+ CHECK(configured.sensitivity==4.0f);
+ CHECK(configured.sensitivity_x==4.0f);
+ CHECK(configured.sensitivity_y==16.0f);
+ ConfigureMouse(configured,100.0,0.0,1.0,false,false);
+ CHECK(configured.sensitivity==20.0f);
+ CHECK(configured.sensitivity_x==5.0f);
+ CHECK(configured.sensitivity_y==20.0f);
+ // Axis inversion is applied before conversion. Saturating negation avoids
+ // signed overflow for the extreme Raw Input accumulator value.
+ configured.mouse_dx=3; configured.mouse_dy=-3;
+ ConfigureMouse(configured,4.0,1.0,1.0,true,false);
+ CHECK(configured.mouse_dx==-3 && configured.mouse_dy==-3);
+ configured.mouse_dx=std::numeric_limits<int32_t>::min();
+ ConfigureMouse(configured,4.0,1.0,1.0,true,false);
+ CHECK(configured.mouse_dx==std::numeric_limits<int32_t>::max());
  // The packet number is owned by the XInput hook, not the pure mapping layer.
  CHECK(s[0]==0xCC && s[3]==0xCC);
  return 0;
