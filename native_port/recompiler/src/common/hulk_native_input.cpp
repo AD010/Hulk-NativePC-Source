@@ -288,16 +288,24 @@ void ApplyPad(int port,::input::Pad& pad) noexcept {
         ?g_mouse_dx.exchange(0,std::memory_order_acq_rel):0;
     frame.mouse_dy=focused&&g_captured.load(std::memory_order_acquire)
         ?g_mouse_dy.exchange(0,std::memory_order_acq_rel):0;
-    hulk::input::ConfigureMouse(frame,
-        REXCVAR_GET(hulk_mouse_sensitivity),
-        REXCVAR_GET(hulk_mouse_horizontal_multiplier),
-        REXCVAR_GET(hulk_mouse_vertical_multiplier),
-        REXCVAR_GET(hulk_mouse_invert_x),
-        REXCVAR_GET(hulk_mouse_invert_y));
-    const int speed=std::clamp(REXCVAR_GET(hulk_move_speed_level),0,4);
-    const float walk_min=static_cast<float>(REXCVAR_GET(hulk_walk_min_strength));
-    frame.move_stick_strength=hulk::input::MovementStrength(
-        BindingDown(REXCVAR_GET(hulk_bind_walk))?0:speed,walk_min);
+    try {
+        hulk::input::ConfigureMouse(frame,
+            REXCVAR_GET(hulk_mouse_sensitivity),
+            REXCVAR_GET(hulk_mouse_horizontal_multiplier),
+            REXCVAR_GET(hulk_mouse_vertical_multiplier),
+            REXCVAR_GET(hulk_mouse_invert_x),
+            REXCVAR_GET(hulk_mouse_invert_y));
+        const int speed=std::clamp(REXCVAR_GET(hulk_move_speed_level),0,4);
+        const float walk_min=static_cast<float>(REXCVAR_GET(hulk_walk_min_strength));
+        const bool walking=BindingDown(REXCVAR_GET(hulk_bind_walk));
+        frame.move_stick_strength=hulk::input::MovementStrength(
+            walking?0:speed,walk_min);
+    } catch(...) {
+        // Native host input is a no-throw callback. If a settings read fails,
+        // preserve the raw input and use deterministic defaults for this poll.
+        hulk::input::ConfigureMouse(frame,4.0,1.0,1.0,false,false);
+        frame.move_stick_strength=hulk::input::MovementStrength(4,0.36f);
+    }
     frame.mouse_as_right_stick=true; // no USA direct-camera memory layout is certified yet
 
     uint8_t encoded[16]{};
