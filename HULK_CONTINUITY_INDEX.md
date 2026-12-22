@@ -254,3 +254,8 @@ Source-level regression checks cover the direct hook order and host start/config
 ## Direct FMOD source-integration correction — 2026-12-22
 
 The 2026-12-21 direct runtime audit was corrected after full-tree inspection. The direct host already starts/configures/stops the native FMOD service, and `native_port/recompiler/src/game/fmod_hooks.cpp` wraps the source-authenticated USA EventSystem update `0x82841DB0` with capture → original PPC call once → finish. `ci/test_hulk_xex_eor_bridge_source_ownership.py` checks this and is run by the existing Windows workflow. This is source integration, not proof of a live audio pass or replacement of all guest XMA/XDK audio. See the superseding section in `native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md`.
+
+
+## Latest verified Windows source build — 2026-12-22
+
+Build #974 / Actions run `51113975501` succeeded on source `7c106034282bc119165214c577b9e5742f248632`. The current `main` `9cd278950a1862fe99359fbacd60a04220ed8fb9` differs from that build only by documentation changes, so current C++/CMake source is Windows compile/package verified. The job includes the direct FMOD update wrapper added in `native_port/recompiler/src/game/fmod_hooks.cpp` and its source ownership guard. It still does not launch the game or prove Draw/Present/gameplay. See [BUILD_STATUS.md](BUILD_STATUS.md) and the superseding evidence in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md).
