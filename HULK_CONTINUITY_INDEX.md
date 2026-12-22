@@ -281,3 +281,18 @@ Confirmed caller-side details include: `XNetLogonGetMachineID` receives a stack 
 
 Xenia is only a secondary ordinal/signature crosswalk here. Its `XamParseGamerTileKey` and `XamReadTileToTexture` examples are explicitly stub-like and their fabricated marker/white-fill behavior is not copied. Five of the eleven direct caller sites still have no containing `.pdata` range, and the import calls' runtime reachability is not established. This does not prove that a missing import caused the old startup log to stop.
 
+
+
+## 2026-12-22 — pinned XEXRecomp gap-fill and missing-import pointer scan (CP288–CP289)
+
+Private research pointers:
+
+- CP288: `AD010/hulk-cloud/main/research/2026-12-22/xexrecomp_gapfill_coverage_288/STATIC_REVIEW.md` (private commit `9b3354d8a3f3ee774a0e202aa44cc122d0e957b0`).
+- CP289: `AD010/hulk-cloud/main/research/2026-12-22/missing_import_pointer_scan_289/STATIC_REVIEW.md` and `verify_missing_import_indirect_refs.py` (private commit `50cc3b7447cf1fad182b63f1ccce67273f5b3e3d`).
+
+CP288 verified the exact pinned XEXRecomp revision used by the current CMake build (`f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e`). The Hulk USA profile scans `.xidata`, `.text`, and `PSFD00`; pinned analyzer defaults are `gap_fill=true` and `pointer_seeds=true`. Therefore a callsite outside decoded `.pdata` ranges is not necessarily absent from generated PPC code: the analyzer's later `GapFill()` can discover remaining decodable instructions. The exact Build #974 generated function mapping was not available, so no per-address generated-output claim is made.
+
+CP289 used the same SHA-verified mapped PE and rechecked all 38 imports logged unresolved by the supplied December 21 startup log. It reproduced 11 direct relative PPC `BL` callsites across eight XAM imports, found zero exact 32-bit thunk pointers in non-executable PE sections, and zero adjacent `lis` + `addi/ori` thunk-address pairs in executable sections. These are bounded negative static scans, not proof that the remaining 30 imports are unused; split pointer constructions, relative-offset tables, loaded indirection, API lookup, `bctrl`, and data-driven dispatch remain outside scope. The scans do not identify a startup termination cause.
+
+Correction retained from CP287: `XNetLogonGetMachineID` callers test CR0.LT (`bt 0`) after `cmpwi r3,0`; negative return statuses enter the error path. Zero is not treated as the error condition.
+
