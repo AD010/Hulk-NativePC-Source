@@ -239,23 +239,23 @@ void TraceFmodChannelStart(uint8_t* base,uint32_t child) noexcept {
   (void)base;(void)child;
 #endif
 }
-std::optional<audio::FmodUpdateStamp> CaptureOriginalFmodUpdate(const PPCContext& ctx,uint8_t* base) noexcept {
+std::optional<audio::FmodUpdateStamp> CaptureOriginalFmodUpdate(uint32_t owner,uint8_t* base) noexcept {
 #ifdef _WIN32
   if(!base||!g_native_fmod_enabled.load(std::memory_order_acquire))return {};
   const auto read=[&](uint32_t address,std::byte* data,size_t size){return ReadGuest(base,address,data,size);};
   if(!audio::VerifyFmodUpdateBody(read))return {};
-  return audio::CaptureFmodUpdateStamp(ctx.r3.u32,read);
+  return audio::CaptureFmodUpdateStamp(owner,read);
 #else
-  (void)ctx;(void)base;return {};
+  (void)owner;(void)base;return {};
 #endif
 }
-void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const PPCContext& ctx,uint8_t* base) noexcept try {
+void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,uint32_t original_result,uint8_t* base) noexcept try {
 #ifdef _WIN32
   if(!stamp||!base||!g_native_fmod_enabled.load(std::memory_order_acquire))return;
   const auto read=[&](uint32_t address,std::byte* data,size_t size){return ReadGuest(base,address,data,size);};
   const auto after=audio::CaptureFmodUpdateStamp(stamp->owner,read);
   if(!after)return;
-  const auto delta=audio::FmodUpdateDelta(*stamp,*after,ctx.r3.u32);
+  const auto delta=audio::FmodUpdateDelta(*stamp,*after,original_result);
   if(!delta)return;
   std::lock_guard lock(g_native_fmod_mutex);
   if(!g_native_fmod_mixer)return;
@@ -478,7 +478,7 @@ void FinishOriginalFmodUpdate(std::optional<audio::FmodUpdateStamp> stamp,const 
     // Diagnostic allocation or read failure must not affect original audio.
   }
 #else
-  (void)stamp;(void)ctx;(void)base;
+  (void)stamp;(void)original_result;(void)base;
 #endif
 } catch (...) {
   // Lock acquisition, initial owner publication and host logging are

@@ -721,8 +721,10 @@ PPC_FUNC(sub_825F8A50) {
  // Original FMOD playback remains authoritative; this does not replace it.
 PPC_EXTERN_FUNC(__imp__sub_82841DB0);
 PPC_FUNC(sub_82841DB0) {
-    auto stamp = ::hulk::eor::xdk::CaptureOriginalFmodUpdate(ctx, base);
+    auto stamp = ::hulk::eor::xdk::CaptureOriginalFmodUpdate(
+        static_cast<uint32_t>(ctx.r[3]), base);
     __imp__sub_82841DB0(ctx, base);
-    ::hulk::eor::xdk::FinishOriginalFmodUpdate(stamp, ctx, base);
+    ::hulk::eor::xdk::FinishOriginalFmodUpdate(
+        stamp, static_cast<uint32_t>(ctx.r[3]), base);
 }
 

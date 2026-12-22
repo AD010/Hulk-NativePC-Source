@@ -137,9 +137,9 @@ hook_match = re.search(
 assert hook_match, "direct XEX must wrap the authenticated EventSystem update"
 body = hook_match.group(1)
 sequence = (
-    "CaptureOriginalFmodUpdate(ctx, base)",
+    "CaptureOriginalFmodUpdate(",
     "__imp__sub_82841DB0(ctx, base)",
-    "FinishOriginalFmodUpdate(stamp, ctx, base)",
+    "FinishOriginalFmodUpdate(",
 )
 positions = [body.find(token) for token in sequence]
 assert all(p >= 0 for p in positions) and positions == sorted(positions), (
@@ -152,3 +152,7 @@ assert "StopNativeFmodUpdateService()" in host_text
 assert host_text.index("InstallOriginalEorGameAssetRoot(*assets)") < host_text.index(
     "ConfigureNativeFmodSource(*assets)"
 ), "FMOD catalog must use the authenticated USA game-data root"
+
+assert "static_cast<uint32_t>(ctx.r[3])" in body, (
+    "direct XEX hook must pass the guest ABI owner/result words, not a foreign PPCContext layout"
+)
