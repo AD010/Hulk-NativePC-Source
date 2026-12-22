@@ -259,3 +259,15 @@ The 2026-12-21 direct runtime audit was corrected after full-tree inspection. Th
 ## Latest verified Windows source build — 2026-12-22
 
 Build #974 / Actions run `51113975501` succeeded on source `7c106034282bc119165214c577b9e5742f248632`. The current `main` `9cd278950a1862fe99359fbacd60a04220ed8fb9` differs from that build only by documentation changes, so current C++/CMake source is Windows compile/package verified. The job includes the direct FMOD update wrapper added in `native_port/recompiler/src/game/fmod_hooks.cpp` and its source ownership guard. It still does not launch the game or prove Draw/Present/gameplay. See [BUILD_STATUS.md](BUILD_STATUS.md) and the superseding evidence in [DIRECT_RUNTIME_AUDIT_2026-12-21.md](native_port/analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md).
+
+
+## 2026-12-22 — corrections to the December 21 direct runtime audit
+
+The source-level `DIRECT_RUNTIME_AUDIT_2026-12-21.md` is a historical snapshot. Two of its identified integration gaps were closed after the audited `098dafe46c13d02601ebd3e2de6ff0bfa0b050e5` revision. Do not carry those two gaps forward as current blockers:
+
+1. **Original target-content history is wired into live owners.** Commit `33edce3c49` adds `gpu::PresentedOriginalTargetContentStore` to `AutomaticEorOwner`. `Accepts()` and the live terminal-contract path pass only the retained history into `OriginalTargetContract`; the ordinary executor path and the live `FinishLive` path record it after the executor reports `NativeFrameSubmission::Submitted`, and invalidate it on failed/ambiguous submission. Recreated scene owners are not authorized to inherit history from the retired owner. `ci/eor_original_target_graph_test.cpp` now covers failed submission invalidation, successful record/inheritance, incompatible resize and failed content proof. This change is included in the source revision used by Build #974.
+
+2. **The native FMOD update service is connected to the direct XEX host.** Commits `4ba24f7e91` and `6461824556` connect the service and correct the guest owner/return ABI; `7c10603428` moves the verified USA EventSystem update wrapper into `native_port/recompiler/src/game/fmod_hooks.cpp` and extends the source ownership check. The direct host starts/configures the native service against the authenticated USA asset root and stops it on shutdown. The wrapper captures state, calls the original guest body exactly once, then finishes the native update. Build #974 compiles this source. This remains source/compile evidence, not proof of live audio playback or complete replacement of XMA/XDK audio.
+
+These corrections do **not** close the first-frame gate. Build #974 still did not launch `incredible_hulk.exe`; no current-revision authentic guest Draw plus successful EoR Vulkan Present, gameplay, visual acceptance, Havok world/solver/TLS, menu, camera, save/reload or full Xbox-runtime removal is established. The December 21 manual startup log is not bound to the #974 executable hash and has no exception, trap or process exit record. The unresolved import intersection must not be treated as a proven termination cause.
+
