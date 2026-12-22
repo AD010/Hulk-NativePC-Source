@@ -106,3 +106,49 @@ for source in ("src/eor_archive.cpp", "src/eor_usa_index.cpp",
 assert "target_link_libraries(incredible_hulk PRIVATE hulk_xex_eor_bridge)" in RECOMP
 
 print("[HULK/XEX-EOR-SOURCE-OWNERSHIP] bridge sources have one owner; generated hooks remain linked.")
+
+
+# The direct XEX executable must start/stop the already implemented native
+# FMOD/XAudio2 observation service and update it only after the authenticated
+# original EventSystem body has run exactly once.
+FMOD_HEADER = ROOT / "native_port/src/eor_xdk_fmod_bridge.h"
+FMOD_BRIDGE = ROOT / "native_port/src/eor_xdk_fmod_bridge.cpp"
+DIRECT_HOOKS = ROOT / "native_port/recompiler/src/game/tu1_hooks.cpp"
+DIRECT_HOST = ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp"
+assert FMOD_HEADER.is_file(), "direct FMOD bridge API header is missing"
+header_text = FMOD_HEADER.read_text(encoding="utf-8")
+for api in (
+    "StartNativeFmodUpdateService",
+    "ConfigureNativeFmodSource",
+    "StopNativeFmodUpdateService",
+    "CaptureOriginalFmodUpdate",
+    "FinishOriginalFmodUpdate",
+):
+    assert api in header_text, f"direct FMOD bridge API is incomplete: {api}"
+fmod_text = FMOD_BRIDGE.read_text(encoding="utf-8")
+assert "VerifyFmodUpdateBody(read)" in fmod_text
+assert "g_native_fmod_enabled.store(true" in fmod_text
+hook_text = DIRECT_HOOKS.read_text(encoding="utf-8")
+hook_match = re.search(
+    r"PPC_FUNC\(sub_82841DB0\)\s*\{(.*?)\n\}",
+    hook_text,
+    re.S,
+)
+assert hook_match, "direct XEX must wrap the authenticated EventSystem update"
+body = hook_match.group(1)
+sequence = (
+    "CaptureOriginalFmodUpdate(ctx, base)",
+    "__imp__sub_82841DB0(ctx, base)",
+    "FinishOriginalFmodUpdate(stamp, ctx, base)",
+)
+positions = [body.find(token) for token in sequence]
+assert all(p >= 0 for p in positions) and positions == sorted(positions), (
+    "FMOD observation must capture before and finish after exactly one original call"
+)
+host_text = DIRECT_HOST.read_text(encoding="utf-8")
+assert "StartNativeFmodUpdateService()" in host_text
+assert "ConfigureNativeFmodSource(*assets)" in host_text
+assert "StopNativeFmodUpdateService()" in host_text
+assert host_text.index("InstallOriginalEorGameAssetRoot(*assets)") < host_text.index(
+    "ConfigureNativeFmodSource(*assets)"
+), "FMOD catalog must use the authenticated USA game-data root"

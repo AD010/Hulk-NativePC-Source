@@ -242,3 +242,10 @@ Added [USA_SEGMENT_ALLOCATOR_MATCHING_2026-12-21.md](native_port/analysis/USA_SE
 - The private bounded-execution fixtures already cover segment create, metadata allocation, retry/exhaustion and commit rollback. Their direct decommit cases still do not execute the authentic higher-level free path. Do not count them as full free/decommit lifecycle verification.
 - `eor_allocator_pool_core.h` and the native Havok heap are different allocators; they do not implement this segment manager. A Win64 source-derived implementation and its caller-level differential tests remain open.
 - The current direct executable still embeds and executes translated PPC guest code and has XDK/XAM/kernel compatibility. This matching result does not satisfy the owner's Xbox-independence acceptance criteria.
+
+
+## 2026-12-22 — direct NativePC FMOD/XAudio2 update service connection
+
+The direct XEXRecomp host now starts and configures the existing native FMOD/XAudio2 observation/output service against the same authenticated USA asset root. The direct PPC hook wraps the source-verified USA EventSystem update at `0x82841DB0`: it captures a verified update stamp, calls the original guest body exactly once, then passes the post-call state to the native adapter. Shutdown disables the service with the host lifecycle. Original guest FMOD playback remains authoritative; no guest event or playback function is replaced by this hook.
+
+Source-level regression checks cover the direct hook order and host start/configure/stop wiring. Windows compilation/build and actual audio playback remain pending the current Actions run and in-game validation.

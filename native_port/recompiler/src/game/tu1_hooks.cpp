@@ -4,6 +4,7 @@
 #include "sdk/hulk_eor_guest_bridge.h"
 #include "eor_guest_memory.h"
 #include "eor_original_item_draw_owner.h"
+#include "eor_xdk_fmod_bridge.h"
 #include "eor_xdk_source_scope_state.h"
 #include <array>
 #include <cstddef>
@@ -712,5 +713,16 @@ PPC_EXTERN_FUNC(__imp__sub_825F8A50);
 PPC_FUNC(sub_825F8A50) {
     ::hulk::xex6534::ObserveDirectEorMaterialDescriptor(ctx,base);
     __imp__sub_825F8A50(ctx,base);
+}
+
+ // The original USA EventSystem update is the native FMOD adapter's only
+ // clock/lifecycle boundary. Verify its body and owner before the call,
+ // execute the guest function exactly once, then sample its actual delta.
+ // Original FMOD playback remains authoritative; this does not replace it.
+PPC_EXTERN_FUNC(__imp__sub_82841DB0);
+PPC_FUNC(sub_82841DB0) {
+    auto stamp = ::hulk::eor::xdk::CaptureOriginalFmodUpdate(ctx, base);
+    __imp__sub_82841DB0(ctx, base);
+    ::hulk::eor::xdk::FinishOriginalFmodUpdate(stamp, ctx, base);
 }
 

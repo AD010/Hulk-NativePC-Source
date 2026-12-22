@@ -1,4 +1,5 @@
 #include "eor_xdk_hook_bridge.h"
+#include "eor_xdk_fmod_bridge.h"
 #include "eor_xdk_guest_memory.h"
 #include "eor_original_archive_layout.h"
 #include "eor_native_audio_xaudio2.h"

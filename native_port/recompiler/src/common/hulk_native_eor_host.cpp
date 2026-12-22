@@ -15,6 +15,7 @@
 #include "eor_native_archive_source.h"
 #include "native_game_data_root_store.h"
 #include "eor_xdk_hook_bridge.h"
+#include "eor_xdk_fmod_bridge.h"
 #include "xex_guest_runtime_api.h"
 #include "launcher/native_input_map.h"
 #include "hulk_native_input.h"
@@ -49,6 +50,7 @@ std::mutex g_dispatch_mutex;
 std::deque<std::function<void()>> g_dispatch_queue;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_stopping{false};
+std::atomic<bool> g_native_fmod_service_started{false};
 
 std::wstring WidenStartupMessage(std::string_view message) noexcept {
     try {
@@ -127,6 +129,8 @@ void DisableBridge() noexcept {
     // callback already inside the EoR capture bridge before the renderer dies.
     (void)HulkXexRuntimeDisableHostServicesV1();
     (void)HulkNativeDisableXexHostServicesV1();
+    if(g_native_fmod_service_started.exchange(false,std::memory_order_acq_rel))
+        hulk::eor::xdk::StopNativeFmodUpdateService();
     hulk::eor::xdk::StopExclusiveEorFrames();
     hulk::eor::xdk::ClearOriginalEorGameAssetRoot();
     g_started.store(false,std::memory_order_release);
@@ -266,6 +270,13 @@ void OnNativeWindow(void* native_window) {
         if(!assets)
             FailStartup(hwnd,L"Original USA game data was not found or could not be verified. Select the original USA index and keep its matching MODELS.ARC/TEXTURES.ARC files together.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
+        if(hulk::eor::xdk::StartNativeFmodUpdateService()) {
+            g_native_fmod_service_started.store(true,std::memory_order_release);
+            hulk::eor::xdk::ConfigureNativeFmodSource(*assets);
+            LOGR("[HULK/FMOD-NATIVE] direct XEX EventSystem update adapter connected; original playback retained");
+        } else {
+            LOGW("[HULK/FMOD-NATIVE] XAudio2 native event service unavailable; original guest audio remains active");
+        }
         const auto source=app::ExeDir()/L"eor_offline";
         if(!hulk::StartNativeEorHost(std::move(services),cache,source)) {
             auto detail=WidenStartupMessage(startup_failure);
