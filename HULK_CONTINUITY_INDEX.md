@@ -271,3 +271,13 @@ The source-level `DIRECT_RUNTIME_AUDIT_2026-12-21.md` is a historical snapshot. 
 
 These corrections do **not** close the first-frame gate. Build #974 still did not launch `incredible_hulk.exe`; no current-revision authentic guest Draw plus successful EoR Vulkan Present, gameplay, visual acceptance, Havok world/solver/TLS, menu, camera, save/reload or full Xbox-runtime removal is established. The December 21 manual startup log is not bound to the #974 executable hash and has no exception, trap or process exit record. The unresolved import intersection must not be treated as a proven termination cause.
 
+
+
+## 2026-12-22 — USA missing-XAM caller ABI recovery (CP287)
+
+Private research pointer: `AD010/hulk-cloud/main/research/2026-12-22/usa_missing_xam_callsite_abi_287/STATIC_REVIEW.md` (private commit `d46c3e54f3e41ddc028d9dfe7744ed1ffcdda071`). It disassembles the exact 11 direct PPC `BL` callsites from the 2026-12-21 startup-log / CP286 intersection using the existing SHA-verified USA mapped image; no new extraction.
+
+Confirmed caller-side details include: `XNetLogonGetMachineID` receives a stack output-area pointer in `r3`; after the call, `cmpwi r3,0; bt 0,...` tests CR0.LT, so a negative status enters the error path (zero is **not** treated as the error case). `XamUserGetOnlineCountryFromXUID` and `XamUserGetMembershipTierFromXUID` receive the same 64-bit XUID from `r3`, with low-byte results stored at object offsets `+8` and `+0x1C`. `XamParseGamerTileKey` receives one input key pointer and three output pointers; its selected outputs feed two `XamReadTileToTexture` calls. Both tile-read callsites match the secondary eight-argument prototype shape, with 64-bit tile ID in one PPC GPR. Message-box forwarding preserves `r3`–`r10` plus the ninth stack argument. The `Refresh` calls have distinct argument forms and are not assigned guessed semantics.
+
+Xenia is only a secondary ordinal/signature crosswalk here. Its `XamParseGamerTileKey` and `XamReadTileToTexture` examples are explicitly stub-like and their fabricated marker/white-fill behavior is not copied. Five of the eleven direct caller sites still have no containing `.pdata` range, and the import calls' runtime reachability is not established. This does not prove that a missing import caused the old startup log to stop.
+
