@@ -296,3 +296,13 @@ CP289 used the same SHA-verified mapped PE and rechecked all 38 imports logged u
 
 Correction retained from CP287: `XNetLogonGetMachineID` callers test CR0.LT (`bt 0`) after `cmpwi r3,0`; negative return statuses enter the error path. Zero is not treated as the error condition.
 
+
+
+## 2026-12-22 — USA XDK DrawVerticesUP replay gate audit (CP290)
+
+Private research pointer: `AD010/hulk-cloud/main/research/2026-12-22/xdk_draw_entry_xrefs_290/STATIC_REVIEW.md` and `verify_xdk_draw_entry_xrefs.py` (private commit `69e5adb6671ceefeca5d155cdaa15d3060201f73`).
+
+The current direct capture path deliberately rejects `DrawVerticesUP` from full Vulkan replay: `CapturePpcDrawWithContext` marks the frame incomplete for that kind, `ValidateOriginalTimelineImpl` rejects it, `MatchesOriginalXdkDraw` says “Never accept UP”, and the native resource resolver has no UP-owned source-geometry decoder. If an actual Present epoch contains one such Draw, that epoch cannot be accepted by the ordinary all-or-nothing replay path.
+
+However, a bounded static scan of the existing USA mapped PE found no direct B/BL, exact `.xidata` veneer, adjacent `lis`+`addi/ori` construction, or non-`.pdata` exact pointer references to `0x8288D908` (`DrawVerticesUP`), `0x8288DF30` (`DrawVertices`) or `0x8288E318` (`DrawIndexedVertices`). It recognized 32,657 exact `.xidata` veneers. This does not rule out dynamic vtables/computed pointers or prove the methods are unused. Therefore UP is a **conditional known replay blocker**, not an evidenced first-frame cause. Keep the fail-closed gate until a runtime frame record demonstrates `up > 0` or a source-proven caller is recovered. Do not remove the guard alone.
+
