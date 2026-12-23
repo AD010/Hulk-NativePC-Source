@@ -90,3 +90,18 @@ The deeper packaging/source audit is recorded in [ZERO_XBOX_RUNTIME_EXIT_CRITERI
 - The verified native `models.hpk`/`textures.hpk` outputs are not added by `package_runtime.py`, and the production startup source inspected here does not instantiate `NativePcGameDataCatalog`. Those packages remain conversion artifacts rather than a verified replacement for the original archive-backed live path.
 
 The audit lists subsystem-level exit conditions and explicitly refuses an overall completion percentage. It does not claim an implementation change or gameplay acceptance.
+
+
+## Zero-Xbox release policy added — 2026-12-23
+
+The existing XEXRecomp executable is now classified explicitly as a **transitional research harness, not a game release**. Its README no longer describes it as NativePC product software.
+
+New fail-closed gate:
+- `native_port/recompiler/tools/zero_xbox_gate.py` rejects AMD64 PE files containing known guest/PPC/XEXRecomp/Xbox/XDK/Xenos/EDRAM/PM4 markers.
+- Runtime packages must include validated `models.hpk` (`HULKMPK1` v1) and `textures.hpk` (`HULKTPK1` v1); both directory/payload extents are checked.
+- Runtime ZIPs reject `.xex/.xbe/.iso/.xiso/.arc/.ind` and original `DATA/`, `assets/`, `xbox/`, and `xbox360/` trees.
+- The same gate is run by the package builder, archive verifier, Windows CMake setup tests and the existing Windows workflow's Python regression stage.
+
+This intentionally means the previous #982 archive is **not acceptable as the requested game**. The current transitional executable still contains the guest image and the production source still uses Xbox runtime/resource interfaces, so the new gate should reject it. The converted HPK packages have been validated in offline checkpoints, but are not yet staged into the production runtime path. No later clean NativePC release is claimed.
+
+Relevant run before the latest gate commits: [#995](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51443677206), source revision `0c453fed5722306b80bda4f8bf33213edac5135f`. It was created while the final test and packaging edits were still being committed; re-check the newest run for the final gate revision rather than attributing its result to the current HEAD.
