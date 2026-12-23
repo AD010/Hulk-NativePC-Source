@@ -3,7 +3,7 @@
 import argparse, hashlib, json, re, struct, zipfile
 from pathlib import Path, PurePosixPath
 
-from zero_xbox_gate import audit_archive_members, audit_executable_bytes
+from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,\n                            audit_native_asset_package_header, audit_native_asset_packages)
 
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -77,6 +77,12 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package is missing required single-EXE dependencies')
         audit_executable_bytes(archive.read('incredible_hulk.exe'))
         audit_archive_members(names)
+        for package_name, magic in (('models.hpk', b'HULKMPK1'),
+                                     ('textures.hpk', b'HULKTPK1')):
+            info = archive.getinfo(package_name)
+            with archive.open(package_name) as stream:
+                header = stream.read(32)
+            audit_native_asset_package_header(header, info.file_size, magic)
         if FORBIDDEN_RUNTIME_NAMES.intersection(names):
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):
@@ -121,6 +127,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
     # XDK/XAM/Xenos runtime. Reject it before staging any release files.
     executable_path = build / 'incredible_hulk.exe'
     audit_executable_bytes(executable_path.read_bytes())
+    audit_native_asset_packages(build / 'models.hpk', build / 'textures.hpk')
     if (build / 'HulkXexNative.exe').exists():
         raise ValueError('Internal XEXRecomp target leaked as a second product executable')
     files = {}
