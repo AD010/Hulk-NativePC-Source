@@ -86,7 +86,8 @@ NativePcUploadedTexture UploadNativePcDdsTexture(
  host_device->CreateTexture(desc,&data,&out.texture);
  if(format==TEX_FORMAT_R8_UNORM && !out.InitializeReplicatedR8View())
   throw std::runtime_error("Native PC R8 replicated shader view unavailable");
- if(!out.host_texture || !out.SRV())
+ if(!out.texture || !out.SRV() ||
+    out.texture->GetDesc().MipLevels!=out.mip_levels)
   throw std::runtime_error("Vulkan/DiligentCore rejected native PC DDS texture");
  return out;
 }

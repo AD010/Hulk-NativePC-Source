@@ -60,6 +60,18 @@ def main() -> int:
             raise SystemExit(f"NativePC package GPU target is not linked by production: {line}")
     print("[HULK/NATIVE-PC-ASSETS] package GPU library is part of the production Windows game target")
 
+    dds_upload = (Path(__file__).resolve().parents[1] /
+                  "native_port/src/eor_diligent_pc_dds_upload.cpp").read_text(encoding="utf-8")
+    dds_type = (Path(__file__).resolve().parents[1] /
+                "native_port/src/eor_diligent_pc_texture.h").read_text(encoding="utf-8")
+    if "RefCntAutoPtr<Diligent::ITexture> texture;" not in dds_type:
+        raise SystemExit("NativePC DDS texture owner type changed")
+    if "host_device->CreateTexture(desc,&data,&out.texture);" not in dds_upload:
+        raise SystemExit("NativePC DDS upload no longer writes the declared texture owner")
+    if "if(!out.texture || !out.SRV()" not in dds_upload or "out.host_texture" in dds_upload:
+        raise SystemExit("NativePC DDS upload result validation references the wrong owner")
+    print("[HULK/NATIVE-PC-ASSETS] DDS uploader validates the declared texture owner and mip count")
+
     measured = {
         "Diligent include dependency": DILIGENT_ROOT + INCLUDE_WITNESS,
         "Diligent object output": BUILD_DIR + OBJECT_WITNESS,
