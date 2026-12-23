@@ -465,7 +465,7 @@ jobs:
           if ($rc -ne 0) {
             if (Test-Path -LiteralPath $log -PathType Leaf) {
               python ci/report_hulk_compiler_failure.py $log
-              $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|TEST)\\]' | Select-Object -First 80)
+              $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|TEST)\]' | Select-Object -First 80)
               if ($safeMarkers.Count) {
                 foreach ($marker in $safeMarkers) {
                   Write-Host ("[HULK/CHILD-DIAGNOSTIC] " + $marker.Line)
