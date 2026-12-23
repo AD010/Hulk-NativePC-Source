@@ -74,6 +74,18 @@ def main() -> int:
         if token not in builder:
             raise SystemExit(f"independent root provider regression source/marker missing: {token}")
 
+    for test_marker in (
+        "Invoke-CheckedWithSafeDiagnostics 'clang++'",
+        "-FailureLabel 'Native x64 Havok thread-memory regression compile'",
+        "-FailureLabel 'Native x64 Havok thread-memory regression execution'",
+        "-FailureLabel 'Native x64 Havok root-provider regression compile'",
+        "-FailureLabel 'Native x64 Havok root-provider regression execution'",
+        "[HULK/NATIVE-COMPILE]",
+        "[HULK/NATIVE-COMPILE-CONTEXT]",
+    ):
+        if test_marker not in builder:
+            raise SystemExit(f"safe native Havok diagnostic path missing: {test_marker}")
+
     cmake = (Path(__file__).resolve().parents[1] / "native_port/CMakeLists.txt").read_text(
         encoding="utf-8"
     )
