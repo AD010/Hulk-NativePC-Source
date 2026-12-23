@@ -275,8 +275,9 @@ void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
     assert(initial.base == static_cast<std::uintptr_t>(-1));
     assert(initial.end == 0u);
 
-    // USA onStackOverflow reports the missing external stack area but still
-    // creates a class-22 overflow segment and returns its payload.
+    // USA onStackOverflow emits hkError::MESSAGE_ERROR (3), ID 0x02BEBA62,
+    // for the missing external stack area, then still creates a class-22
+    // overflow segment and returns its payload.
     void* root = memory.AllocateStack(64u);
     assert(root);
     auto state = memory.GetStackAreaState();
