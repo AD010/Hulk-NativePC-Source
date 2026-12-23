@@ -174,7 +174,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokExe
     ) -FailureLabel 'Native x64 Havok thread-memory regression compile'
-    Invoke-Checked $NativeHavokExe @()
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokExe @() -FailureLabel 'Native x64 Havok thread-memory regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-STACK] x64 cache ownership, worker stack prefix, setStackArea, overflow/underflow and bump allocation regressions passed.'
 
     # Also compile the real root provider/context composition and its
@@ -192,7 +192,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokProviderExe
     ) -FailureLabel 'Native x64 Havok root-provider regression compile'
-    Invoke-Checked $NativeHavokProviderExe @()
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() -FailureLabel 'Native x64 Havok root-provider regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
 
     if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
