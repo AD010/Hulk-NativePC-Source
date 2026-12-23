@@ -164,7 +164,6 @@ std::size_t NativeHavokThreadMemory::RowForBytes(
 
 void* NativeHavokThreadMemory::AllocateChunk(
     std::size_t bytes, std::uint32_t memory_class) noexcept {
-    (void)memory_class; // NativeHavokBackend currently has no memory-class ABI.
     if (!OnOwnerThread() || bytes == 0u) {
         return nullptr;
     }
@@ -174,8 +173,11 @@ void* NativeHavokThreadMemory::AllocateChunk(
         return nullptr;
     }
     if (row >= kCacheRowCount) {
+        // USA hkMemory::allocateChunk receives the caller's memory class
+        // only on this >8192-byte direct-provider route. Cache refill uses
+        // allocateChunkBatch and deliberately has no class argument.
         ++statistics_.direct_allocations;
-        return backend_.Allocate(bytes);
+        return backend_.Allocate(bytes, memory_class);
     }
 
     auto& free_list = free_lists_[row];
@@ -250,7 +252,6 @@ bool NativeHavokThreadMemory::FlushRow(
 
 bool NativeHavokThreadMemory::DeallocateChunk(
     void* memory, std::size_t bytes, std::uint32_t memory_class) noexcept {
-    (void)memory_class; // Retained in the API; provider memory classes are not ported yet.
     if (!memory) {
         return true;
     }
@@ -263,8 +264,10 @@ bool NativeHavokThreadMemory::DeallocateChunk(
         return false;
     }
     if (row >= kCacheRowCount) {
+        // Pair the provider's deallocateChunk(ptr,size,class) with the exact
+        // memory class recorded by the matching direct allocation.
         ++statistics_.direct_allocations;
-        return backend_.Free(memory, bytes);
+        return backend_.Free(memory, bytes, memory_class);
     }
 
     const std::size_t row_bytes = kRowBlockBytes[row];

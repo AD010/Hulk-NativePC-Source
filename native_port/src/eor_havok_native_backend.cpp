@@ -290,7 +290,8 @@ void* NativeHavokBackend::AllocateFromPage(
     return page.first_slot + index * page.stride;
 }
 
-void* NativeHavokBackend::Allocate(std::size_t bytes) noexcept {
+void* NativeHavokBackend::Allocate(
+    std::size_t bytes, std::uint32_t memory_class) noexcept {
     std::lock_guard lock(mutex_);
     if (bytes >= kLargeAllocationThreshold) {
         void* memory = heap_->Allocate(bytes);
@@ -300,7 +301,7 @@ void* NativeHavokBackend::Allocate(std::size_t bytes) noexcept {
         const std::size_t usable = heap_->UsableSize(memory);
         try {
             large_allocations_.emplace(memory,
-                LargeAllocation{bytes, usable});
+                LargeAllocation{bytes, usable, memory_class});
         } catch (...) {
             (void)heap_->Free(memory);
             return nullptr;
@@ -418,14 +419,17 @@ bool NativeHavokBackend::FreeSmall(
 }
 
 bool NativeHavokBackend::Free(
-    void* memory, std::size_t original_bytes) noexcept {
+    void* memory, std::size_t original_bytes,
+    std::uint32_t memory_class) noexcept {
     if (!memory) {
         return true;
     }
     std::lock_guard lock(mutex_);
     if (original_bytes >= kLargeAllocationThreshold) {
         const auto it = large_allocations_.find(memory);
-        if (it == large_allocations_.end()) {
+        if (it == large_allocations_.end() ||
+            it->second.requested_bytes != original_bytes ||
+            it->second.memory_class != memory_class) {
             return false;
         }
         if (!heap_->Free(memory)) {

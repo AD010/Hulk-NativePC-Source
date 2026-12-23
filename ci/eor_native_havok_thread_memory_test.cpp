@@ -224,6 +224,34 @@ void TestNestedStackUnderflowFailsClosedOnStaleEnd() {
     assert(backend.GetStatistics().live_large_allocations == 0u);
 }
 
+void TestDirectProviderMemoryClassRoundTrip() {
+    NativeHavokBackend backend;
+    NativeHavokThreadMemory memory(backend);
+    assert(memory.InstallCurrentThread());
+
+    // The original ThreadMemory row map is strict: exactly 8192 bytes uses
+    // row 16/batch operations, while 8193 bytes reaches hkMemory's direct
+    // allocateChunk/deallocateChunk pair with the caller's memory class.
+    assert(NativeHavokThreadMemory::RowForBytes(8192u) == 16u);
+    assert(NativeHavokThreadMemory::RowForBytes(8193u) == 17u);
+
+    void* direct = memory.AllocateChunk(8193u, 26u);
+    assert(direct);
+    assert(backend.GetStatistics().live_large_allocations == 1u);
+    assert(!memory.DeallocateChunk(direct, 8193u, 22u));
+    assert(backend.GetStatistics().live_large_allocations == 1u);
+    assert(memory.DeallocateChunk(direct, 8193u, 26u));
+    assert(backend.GetStatistics().live_large_allocations == 0u);
+
+    // Class zero remains the exact default for unclassified/native batch
+    // clients and ordinary page backing.
+    void* default_class = backend.Allocate(8193u);
+    assert(default_class);
+    assert(!backend.Free(default_class, 8193u, 1u));
+    assert(backend.Free(default_class, 8193u, 0u));
+    assert(memory.UninstallCurrentThread());
+}
+
 void TestStackBumpAllocationAndShrink() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory memory(backend);
@@ -376,6 +404,7 @@ int main() {
     TestNestedStackUnderflowFailsClosedOnStaleEnd();
     TestStackBumpAllocationAndShrink();
     TestRootThreadAllocatesOverflowWithoutExternalStackArea();
+    TestDirectProviderMemoryClassRoundTrip();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
     return 0;

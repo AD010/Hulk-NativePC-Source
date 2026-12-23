@@ -53,7 +53,8 @@ public:
 
     // Requests below 512 bytes use the original 33-slot pool mapping.
     // Requests >= 512 bytes go directly to the independent native heap.
-    [[nodiscard]] void* Allocate(std::size_t bytes) noexcept;
+    [[nodiscard]] void* Allocate(
+        std::size_t bytes, std::uint32_t memory_class = 0u) noexcept;
 
     // Host batch boundary for the recovered hkMemory allocateChunkBatch call.
     // Partial allocation is rolled back and all output entries are nulled.
@@ -62,7 +63,9 @@ public:
 
     // The caller supplies the original allocation size, as the recovered
     // Havok backend does. Aliased slots share one pool when their strides match.
-    [[nodiscard]] bool Free(void* memory, std::size_t original_bytes) noexcept;
+    [[nodiscard]] bool Free(
+        void* memory, std::size_t original_bytes,
+        std::uint32_t memory_class = 0u) noexcept;
 
     // Returns the number of leading entries successfully released.
     [[nodiscard]] std::size_t FreeBatch(
@@ -114,6 +117,7 @@ private:
     struct LargeAllocation {
         std::size_t requested_bytes = 0;
         std::size_t usable_bytes = 0;
+        std::uint32_t memory_class = 0;
     };
 
     std::shared_ptr<NativeHeap> heap_;
