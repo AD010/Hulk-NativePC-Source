@@ -92,7 +92,9 @@ function Write-SafeNativeHavokCtestFailures {
         'eor_native_havok_backend_test',
         'eor_native_havok_packfile_image_test',
         'eor_native_havok_scheduler_test',
-        'eor_native_havok_fixed_provider_test'
+        'eor_native_havok_fixed_provider_test',
+        'eor_native_havok_thread_memory_test',
+        'eor_native_havok_job_queue_test'
     )
     $reported = @()
     foreach ($line in Get-Content -LiteralPath $failedLog -ErrorAction Stop) {
