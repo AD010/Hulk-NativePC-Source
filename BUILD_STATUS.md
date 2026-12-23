@@ -81,3 +81,12 @@ A source test, PE/ZIP audit, compile, early process start or thread creation is 
 - The job's success is Windows compile/package and source-gate evidence. It **did not launch** `incredible_hulk.exe` or record a first guest Draw/Present, gameplay, physics, save/reload or audio playback. The package was delivered to the private release; the Actions artifact endpoint returned no downloadable artifacts.
 
 Build #974 supersedes #970 as the latest verified Windows build/package. It does not alter the known limitation that the executable still uses the embedded XEXRecomp PPC guest and XDK/XAM/kernel compatibility; it is not the final fully native, Xbox-independent game.
+
+## Zero-Xbox architecture audit — 2026-12-23
+
+The deeper packaging/source audit is recorded in [ZERO_XBOX_RUNTIME_EXIT_CRITERIA_2026-12-23.md](native_port/analysis/ZERO_XBOX_RUNTIME_EXIT_CRITERIA_2026-12-23.md). It confirms two additional important distinctions:
+
+- The runtime ZIP omits the original Xbox DATA/ARC/IND files, but the production host still requires a separately installed USA `INDEX.IND` plus matching `MODELS.ARC`/`TEXTURES.ARC` and registers that archive root for the EoR path. Therefore the current build is still dependent on Xbox-format game data at runtime.
+- The verified native `models.hpk`/`textures.hpk` outputs are not added by `package_runtime.py`, and the production startup source inspected here does not instantiate `NativePcGameDataCatalog`. Those packages remain conversion artifacts rather than a verified replacement for the original archive-backed live path.
+
+The audit lists subsystem-level exit conditions and explicitly refuses an overall completion percentage. It does not claim an implementation change or gameplay acceptance.
