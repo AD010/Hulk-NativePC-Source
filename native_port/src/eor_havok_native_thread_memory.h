@@ -32,6 +32,17 @@ public:
         std::size_t released_blocks = 0;
     };
 
+    // Host-pointer state corresponding to the USA hkThreadMemory fields:
+    // current +0x20, previous raw segment +0x24, base +0x28,
+    // end +0x2C and external stack byte count +0x30. Base starts at -1.
+    struct StackAreaState {
+        std::uintptr_t current = 0;
+        std::uintptr_t previous_allocation = 0;
+        std::uintptr_t base = static_cast<std::uintptr_t>(-1);
+        std::uintptr_t end = 0;
+        std::uint32_t size_bytes = 0;
+    };
+
     explicit NativeHavokThreadMemory(
         NativeHavokBackend& backend,
         std::uint32_t max_cached_blocks_per_row = kDefaultCacheLimit);
@@ -72,6 +83,22 @@ public:
         std::uint32_t memory_class = 0) noexcept;
     [[nodiscard]] bool DeallocateAligned(void* aligned_memory) noexcept;
 
+    // The game's worker stack uses a distinct fixed +16-byte header format.
+    // This is intentionally separate from the generic aligned allocator above.
+    [[nodiscard]] void* AllocateStackArea(
+        std::size_t bytes, std::uint32_t memory_class = 1u) noexcept;
+    [[nodiscard]] bool DeallocateStackArea(void* stack_memory) noexcept;
+    [[nodiscard]] bool SetStackArea(void* stack_memory, std::size_t bytes) noexcept;
+    [[nodiscard]] bool OverflowStack(
+        std::size_t requested_bytes, std::uint32_t memory_class = 22u) noexcept;
+    [[nodiscard]] bool UnderflowStack() noexcept;
+    [[nodiscard]] StackAreaState GetStackAreaState() const noexcept {
+        return stack_area_;
+    }
+    [[nodiscard]] std::size_t ActiveStackSegments() const noexcept {
+        return stack_segments_.size();
+    }
+
     [[nodiscard]] Statistics GetStatistics() const noexcept;
     [[nodiscard]] std::uint32_t MaxCachedBlocksPerRow() const noexcept {
         return max_cached_blocks_per_row_;
@@ -95,6 +122,23 @@ private:
         std::uint32_t raw_to_header_offset = 0;
     };
 
+    struct StackAreaAllocation {
+        void* raw_memory = nullptr;
+        std::size_t requested_bytes = 0;
+        std::uint32_t memory_class = 0;
+    };
+
+    struct StackOverflowSegment {
+        void* raw_memory = nullptr;
+        std::uintptr_t payload = 0;
+        std::size_t allocation_bytes = 0;
+        std::size_t capacity_bytes = 0;
+        std::size_t requested_bytes = 0;
+        std::uint32_t memory_class = 22u;
+        std::uintptr_t previous_current = 0;
+        std::uintptr_t previous_base = static_cast<std::uintptr_t>(-1);
+    };
+
     static constexpr std::uint32_t kAlignedHeaderMagic = 0x02345656u;
     static constexpr std::uint32_t kAlignedHeaderDead = 0xDEADBEEFu;
 
@@ -103,6 +147,10 @@ private:
     std::uint32_t max_cached_blocks_per_row_ = 0;
     std::array<std::vector<void*>, kCacheRowCount> free_lists_{};
     std::unordered_map<void*, AlignedAllocation> aligned_allocations_;
+    std::unordered_map<void*, StackAreaAllocation> stack_area_allocations_;
+    std::vector<StackOverflowSegment> stack_segments_;
+    StackAreaState stack_area_{};
+    void* attached_stack_area_ = nullptr;
     Statistics statistics_{};
     bool installed_ = false;
 

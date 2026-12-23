@@ -79,3 +79,25 @@ The direct Windows build explicitly builds and runs eor_native_havok_heap_test, 
 ## Verified serialized class extents
 
 A source-derived catalog records 18 USA Havok 5.1 class signatures and serialized guest extents, including `hkpBoxShape`, `hkpRigidBody`, `hkpMoppCode`, `hkpMoppBvTreeShape` and storage mesh classes. Matching requires both exact class name and endian-correct signature prefix with tag 9 before the name. These are serialized 32-bit guest object extents only, not host `sizeof`, C++ layouts, constructors or solver-ready state. Known objects receive bounded serialized views; unknown signatures remain catalogued but their object view is not exposed.
+
+
+## Corrected USA worker stack contract — 2026-12-24
+
+The prior CP296 stack addresses were written in the pre-rebase raw-offset space. The retained mapped USA PE has SHA-256
+`aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`;
+its executable `.text` raw-to-loaded adjustment is `+0xBA00`. The stack addresses below are corrected loaded VAs, not the old raw aliases.
+
+- `0x824DAE00`: `hkThreadMemory::setStackArea`. Writes size at `+0x30`, sentinel `-1` at `+0x28`, and the source arithmetic for current `+0x20` and end `+0x2C`. It does not write `+0x24`.
+- `0x824DAE48`: refcounted per-thread owner publication through `r13+0x104`.
+- `0x824DAEB0`: `hkThreadMemory` constructor.
+- `0x824DB408` / `0x824DB488`: thread allocation/free chunk entries. The host backend still does not reproduce every provider memory-class contract.
+- `0x824DB528` / `0x824DB608`: stack overflow/underflow vtable entries.
+- `0x824DB638` / `0x824DB690`: fixed 16-byte worker-stack allocate/free pair. The allocator requests `bytes+16`, returns `raw+16`, and stores magic `0x02345656`, original byte count and memory class in the prefix.
+- `0x828F42B8` / `0x828F42E0`: worker owner/profile attach and detach wrappers.
+- Worker setup callsites: `0x82977198` constructs the thread owner, `0x829771A4` publishes it, `0x829771C0` allocates the external stack, `0x829771D4` attaches it. Teardown clears the stack at `0x82977484`, frees it at `0x82977490`, and detaches at `0x82977494`.
+
+The thread vtable found at `0x820470EC` has seven entries. Its source aliases for set-stack, cache release, overflow and underflow each require the same `+0xBA00` correction. This also explains why the overflow/underflow routines do not appear in a direct-`bl` caller scan: they are reached through virtual slots.
+
+The native implementation now separates the fixed worker stack header from the generic aligned allocator and models stack current/base/end/previous state with host pointers. It reproduces the corrected `setStackArea` arithmetic, the overflow capacity rule `max(request+1024,4096)`, the saved 64-bit current/base pair, and the literal underflow writes. The PPC underflow does **not** restore `+0x24` or `+0x2C`. A nested-underflow mismatch is rejected rather than freeing an outer segment using the stale child end pointer. This is deliberately fail-closed; it does not claim nested overflow lifecycle closure or worker/job dispatch integration.
+
+The worker's class-1 external stack allocation and class-22 overflow allocation are passed through the host thread allocator API, but `NativeHavokBackend` still lacks the source provider's full memory-class semantics. No real `hkpWorld`, collision/constraint/contact solver or gameplay physics has been established by this stack implementation. The stack regressions validate only the recovered memory transitions and ownership checks.

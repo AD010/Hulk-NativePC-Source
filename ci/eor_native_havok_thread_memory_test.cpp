@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <thread>
@@ -138,6 +139,109 @@ void TestAlignedOwnedHeaderAndValidation() {
     assert(backend.GetStatistics().live_small_allocations == 0u);
 }
 
+void TestSourceWorkerStackAreaAndOverflowUnderflow() {
+    NativeHavokBackend backend;
+    {
+        NativeHavokThreadMemory memory(backend);
+        assert(memory.InstallCurrentThread());
+        void* stack = memory.AllocateStackArea(32u * 1024u, 1u);
+        assert(stack);
+        assert(reinterpret_cast<std::uintptr_t>(stack) % 16u == 0u);
+        auto* header = reinterpret_cast<const std::uint32_t*>(
+            reinterpret_cast<const std::byte*>(stack) - 16u);
+        assert(header[0] == 0x02345656u);
+        assert(header[1] == 32u * 1024u);
+        assert(header[2] == 1u);
+
+        assert(memory.SetStackArea(stack, 32u * 1024u));
+        const auto initial = memory.GetStackAreaState();
+        assert(initial.current == reinterpret_cast<std::uintptr_t>(stack));
+        assert(initial.previous_allocation == 0u);
+        assert(initial.base == static_cast<std::uintptr_t>(-1));
+        assert(initial.end == initial.current + 32u * 1024u);
+        assert(initial.size_bytes == 32u * 1024u);
+
+        assert(memory.OverflowStack(128u, 22u));
+        const auto overflow = memory.GetStackAreaState();
+        assert(overflow.base != initial.base);
+        assert(overflow.current == overflow.base + 128u);
+        assert(overflow.end == overflow.base + 4096u);
+        assert(overflow.previous_allocation == overflow.base - 16u);
+        std::array<std::uintptr_t, 2> saved{};
+        std::memcpy(saved.data(),
+            reinterpret_cast<const void*>(overflow.previous_allocation),
+            sizeof(saved));
+        assert(saved[0] == initial.current && saved[1] == initial.base);
+
+        assert(memory.UnderflowStack());
+        const auto restored = memory.GetStackAreaState();
+        assert(restored.current == initial.current);
+        assert(restored.base == initial.base);
+        assert(restored.size_bytes == initial.size_bytes);
+        // Literal source behavior: underflow does not restore +0x24/+0x2C.
+        assert(restored.previous_allocation == overflow.previous_allocation);
+        assert(restored.end == overflow.end);
+        assert(memory.ActiveStackSegments() == 0u);
+        assert(!memory.UnderflowStack());
+
+        assert(memory.SetStackArea(nullptr, 0u));
+        assert(memory.GetStackAreaState().current == 0u);
+        assert(memory.GetStackAreaState().base ==
+               static_cast<std::uintptr_t>(-1));
+        assert(memory.DeallocateStackArea(stack));
+        assert(!memory.DeallocateStackArea(stack));
+        assert(memory.UninstallCurrentThread());
+    }
+    assert(backend.GetStatistics().live_small_allocations == 0u);
+    assert(backend.GetStatistics().live_large_allocations == 0u);
+}
+
+void TestNestedStackUnderflowFailsClosedOnStaleEnd() {
+    NativeHavokBackend backend;
+    {
+        NativeHavokThreadMemory memory(backend);
+        assert(memory.InstallCurrentThread());
+        void* stack = memory.AllocateStackArea(32u * 1024u, 1u);
+        assert(stack && memory.SetStackArea(stack, 32u * 1024u));
+        assert(memory.OverflowStack(128u, 22u));
+        const auto outer = memory.GetStackAreaState();
+        assert(memory.OverflowStack(5000u, 22u));
+        const auto inner = memory.GetStackAreaState();
+        assert(memory.UnderflowStack());
+        const auto after_inner = memory.GetStackAreaState();
+        assert(after_inner.current == outer.current);
+        assert(after_inner.base == outer.base);
+        assert(after_inner.end == inner.end);
+        // The source PPC body leaves the child end in +0x2C. Reusing that
+        // end for the outer free would supply the wrong provider size.
+        assert(!memory.UnderflowStack());
+        assert(memory.ActiveStackSegments() == 1u);
+    }
+    // The owner destructor releases the still-live outer segment and stack
+    // allocation; no invalid guessed-size free is issued.
+    assert(backend.GetStatistics().live_small_allocations == 0u);
+    assert(backend.GetStatistics().live_large_allocations == 0u);
+}
+
+void TestUnalignedStackAreaSetMatchesSourceArithmetic() {
+    NativeHavokBackend backend;
+    NativeHavokThreadMemory memory(backend);
+    assert(memory.InstallCurrentThread());
+    alignas(16) std::array<std::byte, 256> storage{};
+    void* unaligned = storage.data() + 3u;
+    assert(memory.SetStackArea(unaligned, 64u));
+    const auto state = memory.GetStackAreaState();
+    const auto start = reinterpret_cast<std::uintptr_t>(unaligned);
+    const auto remainder = start & 15u;
+    const auto expected_current = (start - remainder) + 16u;
+    const auto expected_end = expected_current - remainder + 64u;
+    assert(state.current == expected_current);
+    assert(state.end == expected_end);
+    assert(state.base == static_cast<std::uintptr_t>(-1));
+    assert(memory.SetStackArea(nullptr, 0u));
+    assert(memory.UninstallCurrentThread());
+}
+
 void TestBindingIsPerThreadAndCrossThreadFree() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory main_memory(backend);
@@ -178,6 +282,9 @@ int main() {
     TestRetailSixteenEntryFlushPolicy();
     TestZeroCacheAndStrict8192Boundary();
     TestAlignedOwnedHeaderAndValidation();
+    TestSourceWorkerStackAreaAndOverflowUnderflow();
+    TestNestedStackUnderflowFailsClosedOnStaleEnd();
+    TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
     return 0;
 }

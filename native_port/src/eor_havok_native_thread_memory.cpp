@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <new>
@@ -54,12 +55,28 @@ NativeHavokThreadMemory::~NativeHavokThreadMemory() {
     }
     installed_ = false;
 
-    // Outstanding aligned allocations are still client-owned. The owner is
-    // being destroyed, so return their raw blocks directly to the shared
-    // backend rather than leaving them in a cache that is about to disappear.
+    // Release any still-owned overflow segments through the same thread
+    // allocator path used at the source callsites. DeallocateChunk preserves
+    // the row-size mapping; a raw backend Free with the requested byte count
+    // would be wrong for cached rows whose physical block is larger.
+    for (auto it = stack_segments_.rbegin(); it != stack_segments_.rend(); ++it) {
+        (void)DeallocateChunk(it->raw_memory, it->allocation_bytes,
+                              it->memory_class);
+    }
+    stack_segments_.clear();
+
+    for (const auto& [user_pointer, allocation] : stack_area_allocations_) {
+        (void)user_pointer;
+        (void)DeallocateChunk(allocation.raw_memory,
+                              allocation.requested_bytes + 16u,
+                              allocation.memory_class);
+    }
+    stack_area_allocations_.clear();
+
     for (const auto& [user_pointer, allocation] : aligned_allocations_) {
         (void)user_pointer;
-        (void)backend_.Free(allocation.raw_memory, allocation.raw_bytes);
+        (void)DeallocateChunk(allocation.raw_memory, allocation.raw_bytes,
+                              allocation.memory_class);
     }
     aligned_allocations_.clear();
 
@@ -93,10 +110,12 @@ bool NativeHavokThreadMemory::InstallCurrentThread() noexcept {
 }
 
 bool NativeHavokThreadMemory::UninstallCurrentThread() noexcept {
-    if (!OnOwnerThread() || !installed_ || current_thread_memory_ != this) {
+    if (!OnOwnerThread() || !installed_ || current_thread_memory_ != this ||
+        attached_stack_area_ != nullptr || !stack_segments_.empty()) {
         return false;
     }
-    // The USA worker teardown releases every row before clearing its owner.
+    // The USA worker teardown clears its external stack, drains overflow
+    // segments, releases cached rows, and only then clears the TLS owner.
     if (!ReleaseCachedMemory()) {
         return false;
     }
@@ -405,6 +424,223 @@ bool NativeHavokThreadMemory::DeallocateAligned(
         return false;
     }
     aligned_allocations_.erase(found);
+    return true;
+}
+
+void* NativeHavokThreadMemory::AllocateStackArea(
+    std::size_t bytes, std::uint32_t memory_class) noexcept {
+    if (!OnOwnerThread() || !installed_ || bytes == 0u ||
+        bytes > (std::numeric_limits<std::uint32_t>::max)() ||
+        AddWouldOverflow(bytes, 16u)) {
+        return nullptr;
+    }
+    const std::size_t raw_bytes = bytes + 16u;
+    void* raw_memory = AllocateChunk(raw_bytes, memory_class);
+    if (!raw_memory) {
+        return nullptr;
+    }
+    const auto raw_address = reinterpret_cast<std::uintptr_t>(raw_memory);
+    if ((raw_address & 15u) != 0u ||
+        raw_address > (std::numeric_limits<std::uintptr_t>::max)() - 16u) {
+        (void)DeallocateChunk(raw_memory, raw_bytes, memory_class);
+        return nullptr;
+    }
+
+    // USA 0x824DB638 writes exactly these first three words at raw+0.
+    // The fourth word in the 16-byte prefix is not initialized by that body.
+    const std::array<std::uint32_t, 3> header{{
+        kAlignedHeaderMagic, static_cast<std::uint32_t>(bytes), memory_class}};
+    std::memcpy(raw_memory, header.data(), sizeof(header));
+    void* user_memory = reinterpret_cast<void*>(raw_address + 16u);
+    try {
+        const auto [it, inserted] = stack_area_allocations_.emplace(
+            user_memory, StackAreaAllocation{raw_memory, bytes, memory_class});
+        (void)it;
+        if (!inserted) {
+            auto* magic = static_cast<std::uint32_t*>(raw_memory);
+            *magic = kAlignedHeaderDead;
+            (void)DeallocateChunk(raw_memory, raw_bytes, memory_class);
+            return nullptr;
+        }
+    } catch (...) {
+        auto* magic = static_cast<std::uint32_t*>(raw_memory);
+        *magic = kAlignedHeaderDead;
+        (void)DeallocateChunk(raw_memory, raw_bytes, memory_class);
+        return nullptr;
+    }
+    return user_memory;
+}
+
+bool NativeHavokThreadMemory::DeallocateStackArea(void* stack_memory) noexcept {
+    if (!OnOwnerThread() || !installed_ || !stack_memory ||
+        stack_memory == attached_stack_area_ || !stack_segments_.empty()) {
+        return false;
+    }
+    const auto found = stack_area_allocations_.find(stack_memory);
+    if (found == stack_area_allocations_.end()) {
+        return false;
+    }
+    const StackAreaAllocation allocation = found->second;
+    const auto user_address = reinterpret_cast<std::uintptr_t>(stack_memory);
+    if (user_address < 16u ||
+        reinterpret_cast<std::uintptr_t>(allocation.raw_memory) !=
+            user_address - 16u) {
+        return false;
+    }
+    std::array<std::uint32_t, 3> header{};
+    std::memcpy(header.data(), allocation.raw_memory, sizeof(header));
+    if (header[0] != kAlignedHeaderMagic ||
+        header[1] != allocation.requested_bytes ||
+        header[2] != allocation.memory_class) {
+        return false;
+    }
+
+    auto* magic = static_cast<std::uint32_t*>(allocation.raw_memory);
+    *magic = kAlignedHeaderDead;
+    if (!DeallocateChunk(allocation.raw_memory,
+                         allocation.requested_bytes + 16u,
+                         allocation.memory_class)) {
+        *magic = kAlignedHeaderMagic;
+        return false;
+    }
+    stack_area_allocations_.erase(found);
+    return true;
+}
+
+bool NativeHavokThreadMemory::SetStackArea(
+    void* stack_memory, std::size_t bytes) noexcept {
+    if (!OnOwnerThread() || !installed_ || !stack_segments_.empty()) {
+        return false;
+    }
+    constexpr auto kSentinel = static_cast<std::uintptr_t>(-1);
+    if (!stack_memory) {
+        if (bytes != 0u) {
+            return false;
+        }
+        stack_area_.current = 0u;
+        stack_area_.base = kSentinel;
+        stack_area_.end = 0u;
+        stack_area_.size_bytes = 0u;
+        attached_stack_area_ = nullptr;
+        // The source routine does not write +0x24 when the stack is cleared.
+        return true;
+    }
+    if (bytes == 0u ||
+        bytes > (std::numeric_limits<std::uint32_t>::max)()) {
+        return false;
+    }
+
+    const auto start = reinterpret_cast<std::uintptr_t>(stack_memory);
+    const auto maximum = (std::numeric_limits<std::uintptr_t>::max)();
+    const std::uintptr_t remainder = start & 15u;
+    if (start > maximum - 16u ||
+        bytes > maximum - start - 16u) {
+        return false;
+    }
+    // Literal source arithmetic from USA 0x824DAE00. The normal worker
+    // path is 16-byte aligned; the non-aligned branch is retained as well.
+    const std::uintptr_t current =
+        (start - remainder) + (remainder ? 16u : 0u);
+    if (remainder > current || bytes > maximum - (current - remainder)) {
+        return false;
+    }
+    const std::uintptr_t end = current - remainder + bytes;
+    if (end < current) {
+        return false;
+    }
+    stack_area_.current = current;
+    stack_area_.base = kSentinel;
+    stack_area_.end = end;
+    stack_area_.size_bytes = static_cast<std::uint32_t>(bytes);
+    attached_stack_area_ = stack_memory;
+    return true;
+}
+
+bool NativeHavokThreadMemory::OverflowStack(
+    std::size_t requested_bytes, std::uint32_t memory_class) noexcept {
+    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
+        stack_area_.current == 0u || requested_bytes == 0u ||
+        requested_bytes >
+            (std::numeric_limits<std::uint32_t>::max)() - 1024u) {
+        return false;
+    }
+    try {
+        stack_segments_.reserve(stack_segments_.size() + 1u);
+    } catch (...) {
+        return false;
+    }
+
+    const std::size_t capacity =
+        (std::max)(requested_bytes + 1024u, std::size_t{4096u});
+    if (AddWouldOverflow(capacity, 16u)) {
+        return false;
+    }
+    const std::size_t allocation_bytes = capacity + 16u;
+    void* raw_memory = AllocateChunk(allocation_bytes, memory_class);
+    if (!raw_memory) {
+        return false;
+    }
+    const auto raw_address = reinterpret_cast<std::uintptr_t>(raw_memory);
+    if ((raw_address & 15u) != 0u ||
+        raw_address > (std::numeric_limits<std::uintptr_t>::max)() -
+                          allocation_bytes) {
+        (void)DeallocateChunk(raw_memory, allocation_bytes, memory_class);
+        return false;
+    }
+
+    const std::uintptr_t payload = raw_address + 16u;
+    const std::uintptr_t previous_current = stack_area_.current;
+    const std::uintptr_t previous_base = stack_area_.base;
+    const std::array<std::uintptr_t, 2> saved{{previous_current, previous_base}};
+    std::memcpy(raw_memory, saved.data(), sizeof(saved));
+
+    stack_segments_.push_back(StackOverflowSegment{
+        raw_memory, payload, allocation_bytes, capacity, requested_bytes,
+        memory_class, previous_current, previous_base});
+    stack_area_.base = payload;
+    stack_area_.current = payload + requested_bytes;
+    stack_area_.end = payload + capacity;
+    stack_area_.previous_allocation = raw_address;
+    return true;
+}
+
+bool NativeHavokThreadMemory::UnderflowStack() noexcept {
+    if (!OnOwnerThread() || !installed_ || stack_segments_.empty()) {
+        return false;
+    }
+    const StackOverflowSegment& segment = stack_segments_.back();
+    if (stack_area_.base != segment.payload ||
+        stack_area_.end < stack_area_.base ||
+        stack_area_.end - stack_area_.base != segment.capacity_bytes ||
+        stack_area_.current != segment.payload + segment.requested_bytes ||
+        segment.payload < 16u ||
+        segment.payload - 16u !=
+            reinterpret_cast<std::uintptr_t>(segment.raw_memory)) {
+        // The original PPC underflow restores +0x20 and +0x28 but does not
+        // restore +0x2C/+0x24. After a nested underflow this can leave the
+        // outer segment's end pointer mismatched. Never free it with a
+        // size derived from another segment's stale end pointer.
+        return false;
+    }
+
+    std::array<std::uintptr_t, 2> saved{};
+    std::memcpy(saved.data(), segment.raw_memory, sizeof(saved));
+    if (saved[0] != segment.previous_current ||
+        saved[1] != segment.previous_base) {
+        return false;
+    }
+    const auto previous_current = saved[0];
+    const auto previous_base = saved[1];
+    if (!DeallocateChunk(segment.raw_memory, segment.allocation_bytes,
+                         segment.memory_class)) {
+        return false;
+    }
+
+    // Match the USA body: restore only current (+0x20) and base (+0x28).
+    // Do not synthesize writes to previous allocation (+0x24) or end (+0x2C).
+    stack_area_.current = previous_current;
+    stack_area_.base = previous_base;
+    stack_segments_.pop_back();
     return true;
 }
 
