@@ -45,6 +45,21 @@ def main() -> int:
         if line not in builder:
             raise SystemExit(f"direct build path policy missing: {line}")
 
+    cmake = (Path(__file__).resolve().parents[1] / "native_port/CMakeLists.txt").read_text(
+        encoding="utf-8"
+    )
+    production_anchor = "    hulk_add_eor_native_gpu_target()\n    if(WIN32 AND HULK_EOR_ONLY)"
+    if production_anchor not in cmake:
+        raise SystemExit("production EoR CMake path anchor missing")
+    production = cmake.split(production_anchor, 1)[1].split("    if(NOT WIN32)", 1)[0]
+    for line in (
+        "hulk_add_eor_native_pc_gpu_target()",
+        "target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)",
+    ):
+        if line not in production:
+            raise SystemExit(f"NativePC package GPU target is not linked by production: {line}")
+    print("[HULK/NATIVE-PC-ASSETS] package GPU library is part of the production Windows game target")
+
     measured = {
         "Diligent include dependency": DILIGENT_ROOT + INCLUDE_WITNESS,
         "Diligent object output": BUILD_DIR + OBJECT_WITNESS,

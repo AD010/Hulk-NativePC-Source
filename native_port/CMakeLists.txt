@@ -997,6 +997,12 @@ if(HULK_WITH_NATIVE_X)
     endif()
     hulk_add_eor_native_gpu_target()
     if(WIN32 AND HULK_EOR_ONLY)
+        # Compile and link the NativePC host-package loader/residency layer
+        # into the shipping executable. Its catalog is not instantiated by
+        # the current EoR worker yet; this makes the package ABI a production
+        # build dependency rather than an isolated alternate CMake mode.
+        hulk_add_eor_native_pc_gpu_target()
+        target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)
         # Optional cloud QA, never part of the default build or game ZIP.
         add_executable(hulk_cloud_vulkan_probe EXCLUDE_FROM_ALL ../ci/hulk_cloud_vulkan_probe.cpp)
         target_link_libraries(hulk_cloud_vulkan_probe PRIVATE hulk_eor_native_gpu user32)
