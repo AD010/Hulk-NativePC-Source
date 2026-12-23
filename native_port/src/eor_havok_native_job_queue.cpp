@@ -76,7 +76,7 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(ThreadType th
     for(auto type:kTypeOrder[ThreadIndex(thread)]) {
         auto& q=data_.queues[QueueIndex(type)];
         if(q.Empty())continue;
-        const auto candidate=q.PopFront();
+        auto candidate=q.PopFront();
         PopResult result=PopResult::PopQueueEntry;
         if(pop_)result=pop_(context_,ViewLocked(),candidate,output);else output=candidate;
         if(result==PopResult::DoNotPopQueueEntry)q.PushFront(candidate);

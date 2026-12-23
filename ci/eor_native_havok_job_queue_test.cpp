@@ -11,8 +11,8 @@ namespace {
 void Check(bool x){if(!x)std::abort();}
 Q::JobQueueEntry Job(std::uint32_t id){Q::JobQueueEntry e{};std::memcpy(e.data.data(),&id,4);return e;}
 std::uint32_t Id(const Q::JobQueueEntry& e){std::uint32_t x=0;std::memcpy(&x,e.data.data(),4);return x;}
-Q::PopResult Keep(void*,const Q::DynamicDataView&,const Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
-    out=in;auto id=Id(out)+1;std::memcpy(out.data.data(),&id,4);return Q::PopResult::DoNotPopQueueEntry;
+Q::PopResult Keep(void*,const Q::DynamicDataView&,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+    auto id=Id(in)+1;std::memcpy(in.data.data(),&id,4);out=in;return Q::PopResult::DoNotPopQueueEntry;
 }
 Q::PopResult Transform(void*,const Q::DynamicDataView&,const Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     out=in;auto id=Id(out)+100;std::memcpy(out.data.data(),&id,4);return Q::PopResult::PopQueueEntry;
@@ -49,6 +49,9 @@ void TestCallbacks() {
     Q q(&Keep);Check(q.AddJob(Job(41),Q::JobPriority::High,Q::JobType::Cpu));
     Q::JobQueueEntry out{};Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     auto v=q.GetDynamicData();Check(Id(out)==42&&v.queued_by_type[0]==1&&v.active_jobs==1);
+    Q::JobQueueEntry requeued{};
+    Check(q.GetNextJob(Q::ThreadType::Cpu,requeued,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(requeued)==42);
     FinishContext context{};Q q2(&Transform,&Finish,&context);
     Check(q2.AddJob(Job(1),Q::JobPriority::High,Q::JobType::Cpu));
     Check(q2.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==101);

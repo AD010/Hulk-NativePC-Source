@@ -28,7 +28,7 @@ public:
     };
     static_assert(offsetof(JobQueueEntryInput,job)==8u);
     // Native callback adapters, deliberately separate from the original PPC ABI.
-    using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,const JobQueueEntry&,JobQueueEntry&) noexcept;
+    using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,JobQueueEntry&,JobQueueEntry&) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,const JobQueueEntry&,JobQueueEntryInput&) noexcept;
     struct Statistics {
         std::size_t total_queued=0u;

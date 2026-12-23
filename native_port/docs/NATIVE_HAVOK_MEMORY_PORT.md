@@ -156,3 +156,8 @@ This is the generic queue core only. The two callbacks installed by the USA
 task handlers, native worker entry points, source world/job producers, and
 live native world integration remain separate requirements. Compiling this
 core does not certify gameplay physics.
+
+
+### Job-pop callback mutability correction
+
+The public 5.1 `hkJobQueue::JobPopFunc` takes `JobQueueEntry& jobIn`, not a const reference. Its `DO_NOT_POP_QUEUE_ENTRY` result means the callback has modified the input and leaves that modified record on the queue. The native callback signature and requeue implementation now preserve that mutation; a regression test pops the requeued record and verifies the changed payload.
