@@ -50,3 +50,18 @@ Do not treat these source findings as a proven cause of the most recent unlaunch
 ## Release acceptance
 
 No final acceptance claim until the exact package is audited for runtime dependencies and proprietary inputs, then launched and validated in authentic gameplay across rendering, input/menu, display, physics, audio, saves and stability.
+
+
+## Superseding verification — 2026-12-23, Build #982
+
+The exact early AV-pack termination path identified in private CP322 is now patched in the pinned XAM SDK integration: NativePC's `XGetAVPack` returns `8` (digital HDMI), which is accepted by the USA startup gate. The previous SDK default `1` was rejected and led the title to call `XamLoaderTerminateTitle`. Build #982 successfully compiled and packaged this patch. This is a statically verified correction; the build workflow did not launch the executable, so a new user-run log is still required before calling the black-window exit fixed in practice.
+
+The following are still active final-acceptance blockers, not historical defects presumed fixed:
+
+- **Xbox independence:** the EXE still embeds the USA PPC image as `HULK_PC_GUEST_IMAGE`; `hulk_builtin_guest_image.cpp` loads it from the PE resource. CMake still fetches pinned `TGP482/Xbox360XEXRecomp`; runtime execution uses recompiled PPC guest code and XDK/XAM/kernel compatibility. The ZIP has no loose XEX, but the executable is not independent of Xbox execution/runtime architecture.
+- **First authentic frame:** no current-revision launch evidence proves an original guest Draw, completed EoR render path, or successful Vulkan Present. Build #982 is compile/package-only.
+- **Guest API coverage:** the last supplied startup log reported 38 unresolved XAM/kernel import slots. It did not prove that a particular slot was called or that one caused the termination. Reuse CP271/CP272/CP273/CP282; don't add no-op exports. Build #982 did not produce a new runtime import trace.
+- **Gameplay integration:** native Havok world/solver/TLS/job integration, live original scene rendering, PC settings/menu and camera controls, complete guest-free audio, and a full Documents save/reload cycle remain unverified or incomplete.
+- **Assets:** converted archive coverage and package-generation tests do not prove every model, material, effect, animation, collision resource and texture is correctly decoded and consumed by the live native renderer.
+
+The latest verified Windows package and exact acceptance boundaries are recorded in [BUILD_STATUS.md](BUILD_STATUS.md), with run [Build #982](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51438610654). Do not mark the project complete or remove the current guest runtime until equivalent native Win64 implementations replace the guest services/logic and all runtime acceptance gates pass.
