@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import package_runtime
 from package_runtime import package, verify_archive
-from zero_xbox_gate import audit_archive_members, audit_executable_bytes
+from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
+                            audit_native_asset_package_bytes)
 
 
 def synthetic_amd64_pe(payload=b""):
@@ -20,6 +21,11 @@ def synthetic_amd64_pe(payload=b""):
     struct.pack_into("<H", image, 0x84, 0x8664)
     image[0x100:0x100 + len(payload)] = payload
     return bytes(image)
+
+
+def synthetic_asset_package(magic):
+    payload = b"host"
+    return magic + struct.pack("<IIQ", 1, 1, len(payload)) + bytes(8) + bytes(24) + payload
 
 
 class PackageTests(unittest.TestCase):
@@ -81,9 +87,10 @@ class PackageTests(unittest.TestCase):
 
             put(build, (
                 "dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt "
-                "avcodec-62.dll avutil-60.dll swresample-6.dll "
-                "models.hpk textures.hpk"
+                "avcodec-62.dll avutil-60.dll swresample-6.dll"
             ))
+            (build / "models.hpk").write_bytes(synthetic_asset_package(b"HULKMPK1"))
+            (build / "textures.hpk").write_bytes(synthetic_asset_package(b"HULKTPK1"))
             (build / "incredible_hulk.exe").write_bytes(synthetic_amd64_pe())
             put(crt, "msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll")
             put(project, "LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt")
