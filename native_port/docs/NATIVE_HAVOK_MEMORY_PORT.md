@@ -42,11 +42,16 @@ the owner record before releasing a raw allocation.
 
 The class is deliberately not installed by an unverified game callback.
 Its current-thread binding is an explicit host API and the test covers only
-its allocator contract. The native backend has no source memory-class
-provider ABI yet, so memory-class values are retained by the aligned header
-but do not select different native providers. The overflow stack-segment
-chain, source-specific root/worker entry points, Havok task queue callbacks,
-and integration with a native physics world remain separate gates.
+its allocator contract. For direct requests strictly larger than 8192 bytes,
+the source `hkMemory::allocateChunk(size,class)` / `deallocateChunk(ptr,size,class)`
+class argument now crosses `NativeHavokThreadMemory` and is retained by the
+backend allocation record; a mismatched class or size is rejected on free.
+The 8192-byte row and all cache refill/flush operations deliberately remain
+unclassified because the recovered batch API has no memory-class argument.
+The host heap still does not reproduce the source memory-class accounting,
+listener propagation or class-specific provider diagnostics. The source
+root/worker entry points, Havok task queue callbacks, and integration with a
+native physics world remain separate gates.
 
 The Windows direct build now compiles and executes
 `eor_native_havok_thread_memory_test` alongside the existing native Havok
@@ -57,9 +62,9 @@ solver behavior.
 ## Not yet implemented
 
 - Exact original size-bin tree/bitmap and guest allocation order.
-- Original page-provider vtable and its OS allocation/protection semantics.
-- The original fixed-region provider (hkFixedMemoryBlockServer), caller-supplied root-thread region ownership, its vtable ABI and per-thread arena binding. The current heap still acquires OS-backed segments.
-- Memory-pressure listeners, in-place provider growth/shrink and provider-exhaustion recovery.
+- The fixed-region cursor provider and 26 MiB root-memory composition now have host implementations and source-derived regression coverage. What is still missing is wiring that context into the real root-thread/service lifetime and all native physics consumers; the test context is not yet the authoritative live-game memory owner.
+- The source platform's exact OS backing allocation/reservation policy and its failure/pressure behavior; the host `NativeHeap` currently uses its own Windows segment allocator when no fixed provider is supplied.
+- Memory-pressure listeners, source class-statistics propagation, provider exhaustion callbacks and full in-place growth/shrink recovery through the live root service.
 - Original root-thread and worker entrypoint installation, OS worker creation, profile-context lifecycle, queue/task callback registration and continuation dispatch. The current owner exposes explicit host TLS install/clear but is not wired into the game's worker/task entrypoints.
 - Full source provider memory-class semantics. The fixed worker-stack wrapper preserves class tags, but the current NativeHavokBackend still ignores distinct provider classes.
 - A proven nested stack-overflow/underflow lifecycle. The literal PPC body leaves `+0x24` and `+0x2C` unchanged; after nested underflow the host refuses a size-mismatched outer free rather than guessing.
@@ -122,3 +127,8 @@ The production implementation now accepts the authentic root-thread initial stat
 ### Root-thread initial stack error path
 
 The first call to `hkThreadMemory::allocateStack()` with no external area does not switch to a second allocator. USA overflow VA `0x824DB528` formats the recovered error text into a 512-byte `hkErrStream` buffer and calls the `hkError::message` virtual with `MESSAGE_ERROR=3`, ID `0x02BEBA62`, source `\\Memory\\hkThreadMemory.cpp`, line 301. The exact message says a local stack area should be set via `hkThreadMemory::setStackArea()`; after reporting it, the original function continues to allocate a normal class-22 overflow segment through `allocateChunk`. The native stack owner now supports this no-external-area initial state. The host error-report callback is not yet wired, so only the allocation/state transition is covered.
+
+
+## Direct large-block memory-class route — 2026-12-24
+
+The source API distinction is explicit: cache rows at and below 8192 bytes refill/flush through batch functions with no class parameter; only requests strictly greater than 8192 bytes go through `hkMemory::allocateChunk(size, class)` and the matching `deallocateChunk(ptr, size, class)`. The native thread owner now passes the class only on that direct path. `NativeHavokBackend` records the class alongside requested/usable sizes and rejects a free whose size or class differs. A regression covers 8192 versus 8193 and a class mismatch. This verifies the direct call contract; it does not implement Havok memory-class accounting or multiple class-specific heaps.
