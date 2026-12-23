@@ -45,6 +45,21 @@ def main() -> int:
         if line not in builder:
             raise SystemExit(f"direct build path policy missing: {line}")
 
+    stack_test_sources = (
+        "ci/eor_native_havok_thread_memory_test.cpp",
+        "eor_havok_native_thread_memory.cpp",
+        "eor_havok_native_backend.cpp",
+        "eor_havok_native_heap.cpp",
+        "[HULK/NATIVE-HAVOK-STACK]",
+    )
+    stack_test_position = builder.find(stack_test_sources[0])
+    xex_config_position = builder.find("Copy-Item -LiteralPath $GameXex")
+    if stack_test_position < 0 or xex_config_position < 0 or stack_test_position >= xex_config_position:
+        raise SystemExit("independent Havok stack regression must run before XEX guest staging")
+    for token in stack_test_sources[1:]:
+        if token not in builder:
+            raise SystemExit(f"independent Havok stack regression source/marker missing: {token}")
+
     cmake = (Path(__file__).resolve().parents[1] / "native_port/CMakeLists.txt").read_text(
         encoding="utf-8"
     )
