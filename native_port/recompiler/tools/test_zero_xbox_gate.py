@@ -4,7 +4,8 @@ import unittest
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,\n                            audit_native_asset_package_bytes)
+from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
+                            audit_native_asset_package_bytes)
 
 
 def minimal_pe(payload=b""):
