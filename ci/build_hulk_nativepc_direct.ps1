@@ -41,6 +41,46 @@ function Invoke-Checked {
     }
 }
 
+function Invoke-CheckedWithSafeDiagnostics {
+    param(
+        [Parameter(Mandatory=$true)][string]$Executable,
+        [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory=$true)][string]$FailureLabel,
+        [string]$WorkingDirectory = $RepoRoot
+    )
+    Push-Location -LiteralPath $WorkingDirectory
+    try {
+        Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
+        $output = @(& $Executable @Arguments 2>&1)
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            $reported = 0
+            foreach ($item in $output) {
+                $line = [string]$item
+                if ($line -match '(?i)(fatal error:|error:|warning:|note:|undefined reference|unresolved external|linker command failed)') {
+                    # Preserve source file/line and diagnostic text, but remove
+                    # runner-specific absolute paths and environment locations.
+                    $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
+                    Write-Host ("[HULK/NATIVE-COMPILE] " + $safe)
+                    $reported++
+                    if ($reported -ge 40) { break }
+                }
+            }
+            if ($reported -eq 0) {
+                Write-Host ("[HULK/NATIVE-COMPILE] no allowlisted diagnostic lines; output-lines=" + $output.Count)
+                foreach ($item in ($output | Select-Object -Last 8)) {
+                    $line = [string]$item
+                    $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
+                    Write-Host ("[HULK/NATIVE-COMPILE-CONTEXT] " + $safe)
+                }
+            }
+            throw ($FailureLabel + " failed with exit code " + $code)
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 function Write-SafeNativeHavokCtestFailures {
     $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
     if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
@@ -125,7 +165,7 @@ try {
     $NativeHavokSource = Join-Path $RepoRoot 'native_port/src'
     $NativeHavokTest = Join-Path $RepoRoot 'ci/eor_native_havok_thread_memory_test.cpp'
     $NativeHavokExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-thread-memory-test.exe'
-    Invoke-Checked 'clang++' @(
+    Invoke-CheckedWithSafeDiagnostics 'clang++' @(
         '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
         '-I',$NativeHavokSource,
         $NativeHavokTest,
@@ -133,7 +173,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokExe
-    )
+    ) -FailureLabel 'Native x64 Havok thread-memory regression compile'
     Invoke-Checked $NativeHavokExe @()
     Write-Host '[HULK/NATIVE-HAVOK-STACK] x64 cache ownership, worker stack prefix, setStackArea, overflow/underflow and bump allocation regressions passed.'
 
@@ -141,7 +181,7 @@ try {
     # provider/heap/TLS regressions independently of the transitional EXE.
     $NativeHavokProviderTest = Join-Path $RepoRoot 'ci/eor_native_havok_fixed_provider_test.cpp'
     $NativeHavokProviderExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-root-provider-test.exe'
-    Invoke-Checked 'clang++' @(
+    Invoke-CheckedWithSafeDiagnostics 'clang++' @(
         '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
         '-I',$NativeHavokSource,
         $NativeHavokProviderTest,
@@ -151,7 +191,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokProviderExe
-    )
+    ) -FailureLabel 'Native x64 Havok root-provider regression compile'
     Invoke-Checked $NativeHavokProviderExe @()
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
 
