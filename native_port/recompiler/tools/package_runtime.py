@@ -179,8 +179,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
             for name, path in sorted(files.items()):
                 archive.write(path, name)
-            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '
-')
+            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '\n')
         verify_archive(temp, revision, source_tree)
         temp.replace(output)
     finally:
