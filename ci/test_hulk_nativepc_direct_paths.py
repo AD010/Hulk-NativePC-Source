@@ -60,6 +60,20 @@ def main() -> int:
         if token not in builder:
             raise SystemExit(f"independent Havok stack regression source/marker missing: {token}")
 
+    provider_test_sources = (
+        "ci/eor_native_havok_fixed_provider_test.cpp",
+        "eor_havok_native_memory_context.cpp",
+        "eor_havok_native_packfile_image.cpp",
+        "eor_havok_native_thread_memory.cpp",
+        "[HULK/NATIVE-HAVOK-ROOT]",
+    )
+    provider_test_position = builder.find(provider_test_sources[0])
+    if provider_test_position < stack_test_position or provider_test_position >= xex_config_position:
+        raise SystemExit("root provider regression must run after stack tests and before XEX staging")
+    for token in provider_test_sources[1:]:
+        if token not in builder:
+            raise SystemExit(f"independent root provider regression source/marker missing: {token}")
+
     cmake = (Path(__file__).resolve().parents[1] / "native_port/CMakeLists.txt").read_text(
         encoding="utf-8"
     )

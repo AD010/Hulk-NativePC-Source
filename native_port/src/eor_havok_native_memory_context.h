@@ -2,6 +2,7 @@
 
 #include "eor_havok_native_backend.h"
 #include "eor_havok_native_packfile_image.h"
+#include "eor_havok_native_thread_memory.h"
 
 #include <cstddef>
 #include <memory>
@@ -30,6 +31,14 @@ public:
 
     [[nodiscard]] NativeHavokBackend& Backend() noexcept { return backend_; }
     [[nodiscard]] NativeHavokStore& Store() noexcept { return store_; }
+
+    // Bind the source root thread-memory/cache owner to this root provider.
+    // This is explicit: the call must occur on the actual host root/game thread.
+    [[nodiscard]] bool InstallRootThreadOwner() noexcept;
+    [[nodiscard]] bool UninstallRootThreadOwner() noexcept;
+    [[nodiscard]] NativeHavokThreadMemory* RootThreadMemory() noexcept {
+        return root_thread_memory_.get();
+    }
     [[nodiscard]] const std::shared_ptr<NativeHeap>& Heap() const noexcept {
         return heap_;
     }
@@ -47,6 +56,8 @@ private:
     std::shared_ptr<NativeHeap> heap_;
     NativeHavokBackend backend_;
     NativeHavokStore store_;
+    // Declared after backend/store so it is destroyed before either dependency.
+    std::unique_ptr<NativeHavokThreadMemory> root_thread_memory_;
 };
 
 } // namespace hulk::eor::havok

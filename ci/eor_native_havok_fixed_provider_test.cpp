@@ -107,6 +107,26 @@ void TestNativeHavokMemoryContextSharesOneRootHeap(){
     assert(heap->GetStatistics().live_allocations==0u);
     assert(heap->Collect()>=NativeHavokMemoryContext::kMinimumPoolPageBytes);
     assert(heap->GetStatistics().segment_count==0u);
+
+    // The root context installs one source-shaped thread owner over this
+    // exact root backend; it must not create a second heap/provider.
+    assert(context.InstallRootThreadOwner());
+    auto* root_owner=context.RootThreadMemory();
+    assert(root_owner&&NativeHavokThreadMemory::Current()==root_owner);
+    void* direct=NativeHavokThreadMemory::AllocateCurrentThread(8193u,26u);
+    assert(direct&&heap->GetStatistics().live_allocations==1u);
+    assert(!NativeHavokThreadMemory::DeallocateCurrentThread(direct,8193u,22u));
+    assert(NativeHavokThreadMemory::DeallocateCurrentThread(direct,8193u,26u));
+
+    // The root thread begins without a caller-supplied stack area. The USA
+    // error path still allocates a class-22 overflow segment and can unwind it.
+    void* root_stack=root_owner->AllocateStack(64u);
+    assert(root_stack&&root_owner->ActiveStackSegments()==1u);
+    assert(root_owner->DeallocateStack(root_stack));
+    assert(root_owner->ActiveStackSegments()==0u);
+    assert(context.UninstallRootThreadOwner());
+    assert(context.RootThreadMemory()==nullptr);
+    assert(NativeHavokThreadMemory::Current()==nullptr);
 }
 void TestSharedHeapRetainsProviderAfterContextDestruction(){
     std::vector<std::byte> root(NativeHavokMemoryContext::kRootMemoryBytes);

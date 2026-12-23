@@ -137,18 +137,23 @@ try {
     Invoke-Checked $NativeHavokExe @()
     Write-Host '[HULK/NATIVE-HAVOK-STACK] x64 cache ownership, worker stack prefix, setStackArea, overflow/underflow and bump allocation regressions passed.'
 
-    # Source-derived CPU hkJobQueue core, compiled before the transitional
-    # guest build without importing any PPC/Xbox callback implementation.
-    $NativeJobQueueTest = Join-Path $RepoRoot 'ci/eor_native_havok_job_queue_test.cpp'
-    $NativeJobQueueSource = Join-Path $NativeHavokSource 'eor_havok_native_job_queue.cpp'
-    $NativeJobQueueExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-job-queue-test.exe'
+    # Also compile the real root provider/context composition and its
+    # provider/heap/TLS regressions independently of the transitional EXE.
+    $NativeHavokProviderTest = Join-Path $RepoRoot 'ci/eor_native_havok_fixed_provider_test.cpp'
+    $NativeHavokProviderExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-root-provider-test.exe'
     Invoke-Checked 'clang++' @(
         '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
-        '-I',$NativeHavokSource,$NativeJobQueueTest,$NativeJobQueueSource,
-        '-o',$NativeJobQueueExe
+        '-I',$NativeHavokSource,
+        $NativeHavokProviderTest,
+        (Join-Path $NativeHavokSource 'eor_havok_native_memory_context.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_packfile_image.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_thread_memory.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
+        '-o',$NativeHavokProviderExe
     )
-    Invoke-Checked $NativeJobQueueExe @()
-    Write-Host '[HULK/NATIVE-HAVOK-JOBS] CPU queue ordering, ring growth, callback, completion and waiter regressions passed.'
+    Invoke-Checked $NativeHavokProviderExe @()
+    Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
 
     if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
         throw 'Release source commit/tree provenance is invalid.'

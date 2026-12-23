@@ -25,4 +25,34 @@ NativeHavokMemoryContext::NativeHavokMemoryContext(
             "Native Havok root backing span cannot apply the original 0x4000 upper guard");
 }
 
+bool NativeHavokMemoryContext::InstallRootThreadOwner() noexcept {
+    if (root_thread_memory_) {
+        return NativeHavokThreadMemory::Current() == root_thread_memory_.get();
+    }
+    try {
+        auto owner = std::make_unique<NativeHavokThreadMemory>(
+            backend_, NativeHavokThreadMemory::kDefaultCacheLimit);
+        if (!owner->InstallCurrentThread()) {
+            return false;
+        }
+        root_thread_memory_ = std::move(owner);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool NativeHavokMemoryContext::UninstallRootThreadOwner() noexcept {
+    if (!root_thread_memory_) {
+        return true;
+    }
+    if (NativeHavokThreadMemory::Current() != root_thread_memory_.get() ||
+        !root_thread_memory_->ReleaseCachedMemory() ||
+        !root_thread_memory_->UninstallCurrentThread()) {
+        return false;
+    }
+    root_thread_memory_.reset();
+    return true;
+}
+
 } // namespace hulk::eor::havok
