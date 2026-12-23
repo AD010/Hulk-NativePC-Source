@@ -12,6 +12,8 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
     b"hulkpc01",
     b"xexrecomp",
     b"xbox360xexrecomp",
+    b"xbox",
+    b"xdk",
     b"xboxkrnl",
     b"xam.xex",
     b"xamloader",
@@ -23,6 +25,7 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
     b"rexgpu-xenos",
     b"xenos",
     b"edram",
+    b"pm4",
 )
 
 FORBIDDEN_PACKAGE_SUFFIXES = {
@@ -88,6 +91,8 @@ def audit_native_asset_package_bytes(data: bytes, expected_magic: bytes) -> None
 def audit_native_asset_packages(model_path, texture_path) -> None:
     import os
     for path, magic in ((model_path, b"HULKMPK1"), (texture_path, b"HULKTPK1")):
+        if not os.path.isfile(path) or os.path.islink(path):
+            raise ValueError("Required converted NativePC asset package is missing or invalid: " + str(path))
         total_size = os.path.getsize(path)
         with open(path, "rb") as stream:
             header = stream.read(32)
