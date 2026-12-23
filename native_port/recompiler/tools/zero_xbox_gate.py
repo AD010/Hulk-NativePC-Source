@@ -57,34 +57,41 @@ def audit_executable_bytes(executable: bytes) -> None:
             )
 
 
-def audit_native_asset_package_bytes(data: bytes, expected_magic: bytes) -> None:
-    """Validate a converted HULKMPK1/HULKTPK1 v1 package envelope and exact extent."""
-    if not isinstance(data, (bytes, bytearray, memoryview)):
-        raise ValueError("NativePC asset package bytes are unavailable")
-    package = bytes(data)
-    if len(expected_magic) != 8 or len(package) < 32:
+def audit_native_asset_package_header(
+    header: bytes, total_size: int, expected_magic: bytes
+) -> None:
+    """Validate a converted HULKMPK1/HULKTPK1 v1 package header and exact extent."""
+    if not isinstance(header, (bytes, bytearray, memoryview)) or len(header) < 32:
         raise ValueError("NativePC asset package header is truncated")
-    if package[:8] != expected_magic:
+    package_header = bytes(header[:32])
+    if len(expected_magic) != 8 or package_header[:8] != expected_magic:
         raise ValueError(
             "NativePC asset package has the wrong host format: "
             + expected_magic.decode("ascii", errors="replace")
         )
-    version, entry_count, payload_bytes = struct.unpack_from("<IIQ", package, 8)
+    version, entry_count, payload_bytes = struct.unpack_from("<IIQ", package_header, 8)
     if version != 1 or entry_count == 0 or payload_bytes == 0:
         raise ValueError("NativePC asset package has an invalid version or empty directory/payload")
     expected_size = 32 + entry_count * 24 + payload_bytes
-    if expected_size != len(package):
+    if expected_size != total_size:
         raise ValueError(
             "NativePC asset package directory/payload extent mismatch "
-            f"(expected {expected_size}, got {len(package)})"
+            f"(expected {expected_size}, got {total_size})"
         )
 
 
+def audit_native_asset_package_bytes(data: bytes, expected_magic: bytes) -> None:
+    package = bytes(data)
+    audit_native_asset_package_header(package[:32], len(package), expected_magic)
+
+
 def audit_native_asset_packages(model_path, texture_path) -> None:
-    with open(model_path, "rb") as stream:
-        audit_native_asset_package_bytes(stream.read(32 + 24), b"HULKMPK1")
-    with open(texture_path, "rb") as stream:
-        audit_native_asset_package_bytes(stream.read(32 + 24), b"HULKTPK1")
+    import os
+    for path, magic in ((model_path, b"HULKMPK1"), (texture_path, b"HULKTPK1")):
+        total_size = os.path.getsize(path)
+        with open(path, "rb") as stream:
+            header = stream.read(32)
+        audit_native_asset_package_header(header, total_size, magic)
 
 
 def audit_archive_members(names: Iterable[str]) -> None:
