@@ -118,6 +118,25 @@ try {
         Write-Host ("[HULK/DIRECT-PATHS] " + $entry.Key + ": " + $entry.Value.Length + "/" + $PathBudget)
     }
 
+    # Compile and execute the source-derived x64 Havok thread-memory owner
+    # before any Xbox/XEX SDK configure, codegen or game build. This keeps the
+    # worker-stack/cache regression independently verifiable even though the
+    # transitional executable is intentionally rejected by the zero-Xbox gate.
+    $NativeHavokSource = Join-Path $RepoRoot 'native_port/src'
+    $NativeHavokTest = Join-Path $RepoRoot 'ci/eor_native_havok_thread_memory_test.cpp'
+    $NativeHavokExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-thread-memory-test.exe'
+    Invoke-Checked 'clang++' @(
+        '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
+        '-I',$NativeHavokSource,
+        $NativeHavokTest,
+        (Join-Path $NativeHavokSource 'eor_havok_native_thread_memory.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
+        '-o',$NativeHavokExe
+    )
+    Invoke-Checked $NativeHavokExe @()
+    Write-Host '[HULK/NATIVE-HAVOK-STACK] x64 cache ownership, worker stack prefix, setStackArea, overflow/underflow and bump allocation regressions passed.'
+
     if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
         throw 'Release source commit/tree provenance is invalid.'
     }
