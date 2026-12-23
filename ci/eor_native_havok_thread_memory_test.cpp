@@ -293,10 +293,43 @@ void TestStackBumpAllocationAndShrink() {
     assert(backend.GetStatistics().live_large_allocations == 0u);
 }
 
+struct RootStackErrorProbe {
+    std::size_t calls = 0;
+    std::uint32_t type = 0;
+    std::uint32_t id = 0;
+    std::int32_t line = 0;
+    bool description_matches = false;
+    bool file_matches = false;
+};
+
+bool CaptureRootStackError(void* context, std::uint32_t type,
+    std::uint32_t id, const char* description, const char* file,
+    std::int32_t line) noexcept {
+    auto* probe = static_cast<RootStackErrorProbe*>(context);
+    if (!probe || !description || !file) {
+        return false;
+    }
+    ++probe->calls;
+    probe->type = type;
+    probe->id = id;
+    probe->line = line;
+    probe->description_matches =
+        std::strcmp(description,
+            "The system needs to use a local stack for simulation.\n"
+            "You need to call hkThreadMemory::setStackArea() to set up a buffer "
+            "for this stack. Failure to do this results in lots of heap "
+            "allocations which can lead to large slowdowns.") == 0;
+    probe->file_matches =
+        std::strcmp(file, ".\\Memory\\hkThreadMemory.cpp") == 0;
+    return true;
+}
+
 void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory memory(backend);
     assert(memory.InstallCurrentThread());
+    RootStackErrorProbe error_probe{};
+    assert(memory.SetErrorReporter(&CaptureRootStackError, &error_probe));
 
     const auto initial = memory.GetStackAreaState();
     assert(initial.current == 0u);
@@ -308,6 +341,12 @@ void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
     // overflow segment and returns its payload.
     void* root = memory.AllocateStack(64u);
     assert(root);
+    assert(error_probe.calls == 1u);
+    assert(error_probe.type == NativeHavokThreadMemory::kSourceMessageError);
+    assert(error_probe.id ==
+           NativeHavokThreadMemory::kMissingRootStackAreaErrorId);
+    assert(error_probe.line == 301);
+    assert(error_probe.description_matches && error_probe.file_matches);
     auto state = memory.GetStackAreaState();
     assert(reinterpret_cast<std::uintptr_t>(root) == state.base);
     assert(state.previous_allocation == state.base - 16u);

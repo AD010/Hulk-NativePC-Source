@@ -59,6 +59,17 @@ public:
     [[nodiscard]] bool UninstallCurrentThread() noexcept;
     [[nodiscard]] static NativeHavokThreadMemory* Current() noexcept;
 
+    // Optional host adapter for the original hkError::message call made by
+    // root-thread stack overflow. The callback receives the recovered message
+    // type, identifier, description, source file and line without PPC objects.
+    using ErrorReporter = bool (*)(void* context, std::uint32_t message_type,
+        std::uint32_t message_id, const char* description,
+        const char* file, std::int32_t line) noexcept;
+    static constexpr std::uint32_t kSourceMessageError = 3u;
+    static constexpr std::uint32_t kMissingRootStackAreaErrorId = 0x02BEBA62u;
+    [[nodiscard]] bool SetErrorReporter(
+        ErrorReporter reporter, void* context) noexcept;
+
     [[nodiscard]] static void* AllocateCurrentThread(
         std::size_t bytes, std::uint32_t memory_class = 0) noexcept;
     [[nodiscard]] static bool DeallocateCurrentThread(
@@ -159,10 +170,13 @@ private:
     bool stack_extent_valid_ = false;
     Statistics statistics_{};
     bool installed_ = false;
+    ErrorReporter error_reporter_ = nullptr;
+    void* error_reporter_context_ = nullptr;
 
     static thread_local NativeHavokThreadMemory* current_thread_memory_;
 
     [[nodiscard]] bool OnOwnerThread() const noexcept;
+    void ReportMissingRootStackArea() noexcept;
     [[nodiscard]] bool FlushRow(std::size_t row, std::size_t count) noexcept;
 };
 

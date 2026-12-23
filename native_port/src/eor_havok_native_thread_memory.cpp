@@ -129,6 +129,30 @@ NativeHavokThreadMemory* NativeHavokThreadMemory::Current() noexcept {
     return current_thread_memory_;
 }
 
+bool NativeHavokThreadMemory::SetErrorReporter(
+    ErrorReporter reporter, void* context) noexcept {
+    if (!OnOwnerThread() || !installed_) {
+        return false;
+    }
+    error_reporter_ = reporter;
+    error_reporter_context_ = context;
+    return true;
+}
+
+void NativeHavokThreadMemory::ReportMissingRootStackArea() noexcept {
+    if (!error_reporter_) {
+        return;
+    }
+    static constexpr char kDescription[] =
+        "The system needs to use a local stack for simulation.\n"
+        "You need to call hkThreadMemory::setStackArea() to set up a buffer "
+        "for this stack. Failure to do this results in lots of heap "
+        "allocations which can lead to large slowdowns.";
+    static constexpr char kSourceFile[] = ".\\Memory\\hkThreadMemory.cpp";
+    (void)error_reporter_(error_reporter_context_, kSourceMessageError,
+        kMissingRootStackAreaErrorId, kDescription, kSourceFile, 301);
+}
+
 void* NativeHavokThreadMemory::AllocateCurrentThread(
     std::size_t bytes, std::uint32_t memory_class) noexcept {
     return current_thread_memory_
@@ -578,6 +602,11 @@ bool NativeHavokThreadMemory::OverflowStack(
             (std::numeric_limits<std::uint32_t>::max)() - 1024u) {
         return false;
     }
+    if (first_root_overflow) {
+        // USA hkError::message(MESSAGE_ERROR, 0x02BEBA62, ..., line 301)
+        // is reported before the ordinary class-22 overflow block is created.
+        ReportMissingRootStackArea();
+    }
     try {
         stack_segments_.reserve(stack_segments_.size() + 1u);
     } catch (...) {
@@ -638,7 +667,7 @@ void* NativeHavokThreadMemory::AllocateStack(
     }
 
     // The retail root-thread path starts with current == 0 and base == -1.
-    // Its onStackOverflow emits a warning that no external area was set, then
+    // Its onStackOverflow emits MESSAGE_ERROR 0x02BEBA62 if a sink is set, then
     // still obtains a class-22 overflow segment from allocateChunk().
     if (root_without_external_area) {
         if (!OverflowStack(actual_bytes, memory_class)) {
