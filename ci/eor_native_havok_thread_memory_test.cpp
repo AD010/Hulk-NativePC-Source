@@ -174,7 +174,7 @@ void TestSourceWorkerStackAreaAndOverflowUnderflow() {
             sizeof(saved));
         assert(saved[0] == initial.current && saved[1] == initial.base);
 
-        assert(memory.UnderflowStack());
+        assert(memory.DeallocateStack(reinterpret_cast<void*>(overflow.base)));
         const auto restored = memory.GetStackAreaState();
         assert(restored.current == initial.current);
         assert(restored.base == initial.base);
@@ -208,18 +208,59 @@ void TestNestedStackUnderflowFailsClosedOnStaleEnd() {
         const auto outer = memory.GetStackAreaState();
         assert(memory.OverflowStack(5000u, 22u));
         const auto inner = memory.GetStackAreaState();
-        assert(memory.UnderflowStack());
+        assert(memory.DeallocateStack(reinterpret_cast<void*>(inner.base)));
         const auto after_inner = memory.GetStackAreaState();
         assert(after_inner.current == outer.current);
         assert(after_inner.base == outer.base);
         assert(after_inner.end == inner.end);
         // The source PPC body leaves the child end in +0x2C. Reusing that
         // end for the outer free would supply the wrong provider size.
-        assert(!memory.UnderflowStack());
+        assert(!memory.DeallocateStack(reinterpret_cast<void*>(outer.base)));
         assert(memory.ActiveStackSegments() == 1u);
     }
     // The owner destructor releases the still-live outer segment and stack
     // allocation; no invalid guessed-size free is issued.
+    assert(backend.GetStatistics().live_small_allocations == 0u);
+    assert(backend.GetStatistics().live_large_allocations == 0u);
+}
+
+void TestStackBumpAllocationAndShrink() {
+    NativeHavokBackend backend;
+    NativeHavokThreadMemory memory(backend);
+    assert(memory.InstallCurrentThread());
+    void* stack = memory.AllocateStackArea(64u, 1u);
+    assert(stack && memory.SetStackArea(stack, 64u));
+
+    void* first = memory.AllocateStack(1u);
+    void* second = memory.AllocateStack(16u);
+    assert(first == stack);
+    assert(second == static_cast<std::byte*>(stack) + 16u);
+    auto state = memory.GetStackAreaState();
+    assert(state.current == reinterpret_cast<std::uintptr_t>(stack) + 48u);
+
+    assert(memory.ShrinkAllocatedStack(first, 0u));
+    state = memory.GetStackAreaState();
+    assert(state.current == reinterpret_cast<std::uintptr_t>(stack) + 16u);
+    assert(memory.DeallocateStack(first));
+    assert(memory.GetStackAreaState().current ==
+           reinterpret_cast<std::uintptr_t>(stack));
+
+    // 64 payload bytes cannot satisfy the 80-byte rounded stack request.
+    void* overflow = memory.AllocateStack(64u);
+    assert(overflow);
+    state = memory.GetStackAreaState();
+    assert(reinterpret_cast<std::uintptr_t>(overflow) == state.base);
+    assert(state.current == state.base + 80u);
+    assert(state.end == state.base + 4096u);
+    assert(memory.DeallocateStack(overflow));
+    state = memory.GetStackAreaState();
+    assert(state.current == reinterpret_cast<std::uintptr_t>(stack));
+    assert(state.base == static_cast<std::uintptr_t>(-1));
+    assert(!memory.AllocateStack(1u));
+
+    assert(memory.SetStackArea(nullptr, 0u));
+    assert(memory.DeallocateStackArea(stack));
+    assert(memory.UninstallCurrentThread());
     assert(backend.GetStatistics().live_small_allocations == 0u);
     assert(backend.GetStatistics().live_large_allocations == 0u);
 }
@@ -285,6 +326,7 @@ int main() {
     TestAlignedOwnedHeaderAndValidation();
     TestSourceWorkerStackAreaAndOverflowUnderflow();
     TestNestedStackUnderflowFailsClosedOnStaleEnd();
+    TestStackBumpAllocationAndShrink();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
     return 0;

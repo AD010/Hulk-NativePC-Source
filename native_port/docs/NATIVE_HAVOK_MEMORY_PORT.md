@@ -103,3 +103,10 @@ The thread vtable found at `0x820470EC` has seven entries. Its source aliases fo
 The native implementation now separates the fixed worker stack header from the generic aligned allocator and models stack current/base/end/previous state with host pointers. It reproduces the corrected `setStackArea` arithmetic, the overflow capacity rule `max(request+1024,4096)`, the saved 64-bit current/base pair, and the literal underflow writes. The PPC underflow does **not** restore `+0x24` or `+0x2C`. A nested-underflow mismatch is rejected rather than freeing an outer segment using the stale child end pointer. This is deliberately fail-closed; it does not claim nested overflow lifecycle closure or worker/job dispatch integration.
 
 The worker's class-1 external stack allocation and class-22 overflow allocation are passed through the host thread allocator API, but `NativeHavokBackend` still lacks the source provider's full memory-class semantics. No real `hkpWorld`, collision/constraint/contact solver or gameplay physics has been established by this stack implementation. The stack regressions validate only the recovered memory transitions and ownership checks.
+
+
+## Source inline stack API completion
+
+The native thread owner now includes the source allocateStack, shrinkAllocatedStack and deallocateStack wrappers. Requests use the exact Havok 5.1 rule (nbytes + 16) & ~15. In-range allocations advance the current pointer; an overflow call returns the new segment payload. Shrink rewinds current to ptr plus the rounded request. Deallocation rewinds current to ptr before entering underflow when ptr equals the current segment base.
+
+The USA underflow body restores only current (+0x20) and base (+0x28); it leaves end (+0x2C) unchanged. The host implementation therefore marks the stack extent unusable after underflow and rejects further bump allocations until a fresh setStackArea call. This is a deliberate fail-closed guard around the source's stale end field, not an assertion that nested worker-stack lifetimes are complete.

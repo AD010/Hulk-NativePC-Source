@@ -89,6 +89,11 @@ public:
         std::size_t bytes, std::uint32_t memory_class = 1u) noexcept;
     [[nodiscard]] bool DeallocateStackArea(void* stack_memory) noexcept;
     [[nodiscard]] bool SetStackArea(void* stack_memory, std::size_t bytes) noexcept;
+    [[nodiscard]] void* AllocateStack(
+        std::size_t requested_bytes, std::uint32_t memory_class = 22u) noexcept;
+    [[nodiscard]] bool ShrinkAllocatedStack(
+        void* allocation, std::size_t new_bytes) noexcept;
+    [[nodiscard]] bool DeallocateStack(void* allocation) noexcept;
     [[nodiscard]] bool OverflowStack(
         std::size_t requested_bytes, std::uint32_t memory_class = 22u) noexcept;
     [[nodiscard]] bool UnderflowStack() noexcept;
@@ -151,6 +156,7 @@ private:
     std::vector<StackOverflowSegment> stack_segments_;
     StackAreaState stack_area_{};
     void* attached_stack_area_ = nullptr;
+    bool stack_extent_valid_ = false;
     Statistics statistics_{};
     bool installed_ = false;
 

@@ -523,6 +523,7 @@ bool NativeHavokThreadMemory::SetStackArea(
         stack_area_.end = 0u;
         stack_area_.size_bytes = 0u;
         attached_stack_area_ = nullptr;
+        stack_extent_valid_ = false;
         // The source routine does not write +0x24 when the stack is cleared.
         return true;
     }
@@ -554,13 +555,14 @@ bool NativeHavokThreadMemory::SetStackArea(
     stack_area_.end = end;
     stack_area_.size_bytes = static_cast<std::uint32_t>(bytes);
     attached_stack_area_ = stack_memory;
+    stack_extent_valid_ = true;
     return true;
 }
 
 bool NativeHavokThreadMemory::OverflowStack(
     std::size_t requested_bytes, std::uint32_t memory_class) noexcept {
     if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
-        stack_area_.current == 0u || requested_bytes == 0u ||
+        !stack_extent_valid_ || stack_area_.current == 0u || requested_bytes == 0u ||
         requested_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 1024u) {
         return false;
@@ -605,6 +607,76 @@ bool NativeHavokThreadMemory::OverflowStack(
     return true;
 }
 
+void* NativeHavokThreadMemory::AllocateStack(
+    std::size_t requested_bytes, std::uint32_t memory_class) noexcept {
+    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
+        !stack_extent_valid_ ||
+        requested_bytes >
+            (std::numeric_limits<std::uint32_t>::max)() - 16u) {
+        return nullptr;
+    }
+    const std::size_t actual_bytes =
+        (requested_bytes + 16u) & ~std::size_t{15u};
+    if (actual_bytes == 0u || stack_area_.current > stack_area_.end) {
+        return nullptr;
+    }
+    const std::uintptr_t start = stack_area_.current;
+    const std::size_t available =
+        static_cast<std::size_t>(stack_area_.end - start);
+    if (actual_bytes <= available) {
+        stack_area_.current = start + actual_bytes;
+        return reinterpret_cast<void*>(start);
+    }
+    if (!OverflowStack(actual_bytes, memory_class)) {
+        return nullptr;
+    }
+    return reinterpret_cast<void*>(stack_area_.base);
+}
+
+bool NativeHavokThreadMemory::ShrinkAllocatedStack(
+    void* allocation, std::size_t new_bytes) noexcept {
+    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
+        !stack_extent_valid_ || !allocation ||
+        new_bytes >
+            (std::numeric_limits<std::uint32_t>::max)() - 16u) {
+        return false;
+    }
+    const std::size_t actual_bytes =
+        (new_bytes + 16u) & ~std::size_t{15u};
+    const std::uintptr_t start =
+        reinterpret_cast<std::uintptr_t>(allocation);
+    const std::uintptr_t lower_bound = stack_segments_.empty()
+        ? reinterpret_cast<std::uintptr_t>(attached_stack_area_)
+        : stack_area_.base;
+    if (start < lower_bound || start > stack_area_.end ||
+        actual_bytes > stack_area_.end - start) {
+        return false;
+    }
+    stack_area_.current = start + actual_bytes;
+    return true;
+}
+
+bool NativeHavokThreadMemory::DeallocateStack(void* allocation) noexcept {
+    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
+        !stack_extent_valid_ || !allocation) {
+        return false;
+    }
+    const std::uintptr_t address =
+        reinterpret_cast<std::uintptr_t>(allocation);
+    const std::uintptr_t lower_bound = stack_segments_.empty()
+        ? reinterpret_cast<std::uintptr_t>(attached_stack_area_)
+        : stack_area_.base;
+    if (address < lower_bound || address > stack_area_.end) {
+        return false;
+    }
+    // hkThreadMemory::deallocateStack rewinds current before testing base.
+    stack_area_.current = address;
+    if (!stack_segments_.empty() && address == stack_area_.base) {
+        return UnderflowStack();
+    }
+    return true;
+}
+
 bool NativeHavokThreadMemory::UnderflowStack() noexcept {
     if (!OnOwnerThread() || !installed_ || stack_segments_.empty()) {
         return false;
@@ -613,7 +685,6 @@ bool NativeHavokThreadMemory::UnderflowStack() noexcept {
     if (stack_area_.base != segment.payload ||
         stack_area_.end < stack_area_.base ||
         stack_area_.end - stack_area_.base != segment.capacity_bytes ||
-        stack_area_.current != segment.payload + segment.requested_bytes ||
         segment.payload < 16u ||
         segment.payload - 16u !=
             reinterpret_cast<std::uintptr_t>(segment.raw_memory)) {
@@ -642,6 +713,9 @@ bool NativeHavokThreadMemory::UnderflowStack() noexcept {
     stack_area_.current = previous_current;
     stack_area_.base = previous_base;
     stack_segments_.pop_back();
+    // The title does not restore +0x2C. Do not permit further bump allocations
+    // against that stale end until the owner explicitly resets the stack area.
+    stack_extent_valid_ = false;
     return true;
 }
 
