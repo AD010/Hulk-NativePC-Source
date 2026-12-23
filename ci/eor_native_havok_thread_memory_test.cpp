@@ -154,6 +154,7 @@ void TestSourceWorkerStackAreaAndOverflowUnderflow() {
         assert(header[2] == 1u);
 
         assert(memory.SetStackArea(stack, 32u * 1024u));
+        assert(!memory.UninstallCurrentThread());
         const auto initial = memory.GetStackAreaState();
         assert(initial.current == reinterpret_cast<std::uintptr_t>(stack));
         assert(initial.previous_allocation == 0u);

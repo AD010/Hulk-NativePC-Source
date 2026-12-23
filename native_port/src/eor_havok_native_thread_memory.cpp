@@ -111,7 +111,8 @@ bool NativeHavokThreadMemory::InstallCurrentThread() noexcept {
 
 bool NativeHavokThreadMemory::UninstallCurrentThread() noexcept {
     if (!OnOwnerThread() || !installed_ || current_thread_memory_ != this ||
-        attached_stack_area_ != nullptr || !stack_segments_.empty()) {
+        attached_stack_area_ != nullptr || !stack_area_allocations_.empty() ||
+        !stack_segments_.empty()) {
         return false;
     }
     // The USA worker teardown clears its external stack, drains overflow
