@@ -369,7 +369,7 @@ try {
     }
     Expand-Archive -LiteralPath $OutputZip -DestinationPath $auditRoot -Force
     Invoke-Checked 'python' @('ci/audit_hulk_runtime_imports.py',$auditRoot,'--strict')
-    Write-Host '[HULK/NATIVEPC-DIRECT] Static USA guest, production EoR Vulkan, USA data, EoR banks, PE imports and manifest verified.'
+    Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Host-only Win64 PE, converted model/texture packages, dependency audit and package manifest verified.'
 } finally {
     if ($StagedProjectAssets -and (Test-Path -LiteralPath $XexAssets)) {
         Remove-Item -LiteralPath $XexAssets -Recurse -Force
