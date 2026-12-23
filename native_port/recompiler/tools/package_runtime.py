@@ -3,6 +3,8 @@
 import argparse, hashlib, json, re, struct, zipfile
 from pathlib import Path, PurePosixPath
 
+from zero_xbox_gate import audit_archive_members, audit_executable_bytes
+
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
     'HEORMAT2.bin': (187000, 'a0ca20fce21a1eb9a5159a40205e0d7f92c970fdf7506a0834432e2d4e20b03d'),
@@ -27,161 +29,6 @@ def sha256_file(path: Path) -> str:
 def valid_sha(value: str) -> bool:
     return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{40}', value) is not None
 
-
-
-def verify_embedded_guest_image_resource(executable: bytes) -> None:
-    """Verify the statically embedded USA image in the final Windows PE file.
-
-    This checks the final EXE, not an intermediate .bin or a build declaration.
-    The Windows post-link helper performs the full HULKPC01 decode; this
-    independent package gate verifies the PE resource directory, exact numeric
-    resource ID, type name, and serialized header.
-    """
-    if not isinstance(executable, (bytes, bytearray, memoryview)):
-        raise ValueError('NativePC executable bytes are unavailable')
-    image = memoryview(executable)
-
-    def need(offset: int, size: int, limit: int | None = None) -> None:
-        end_limit = len(image) if limit is None else min(len(image), limit)
-        if offset < 0 or size < 0 or offset > end_limit or size > end_limit - offset:
-            raise ValueError('PE resource structure points outside the executable')
-
-    def u16(offset: int) -> int:
-        need(offset, 2)
-        return struct.unpack_from('<H', image, offset)[0]
-
-    def u32(offset: int) -> int:
-        need(offset, 4)
-        return struct.unpack_from('<I', image, offset)[0]
-
-    if len(image) < 0x40 or bytes(image[:2]) != b'MZ':
-        raise ValueError('NativePC executable is not a valid DOS/PE image')
-    pe_offset = u32(0x3C)
-    need(pe_offset, 24)
-    if bytes(image[pe_offset:pe_offset + 4]) != b'PE\0\0':
-        raise ValueError('NativePC executable has no PE signature')
-
-    coff = pe_offset + 4
-    section_count = u16(coff + 2)
-    optional_size = u16(coff + 16)
-    if not section_count or section_count > 96:
-        raise ValueError('NativePC PE section count is invalid')
-    optional = coff + 20
-    need(optional, optional_size)
-    magic = u16(optional)
-    if magic == 0x20B:
-        directory_offset, directory_count_offset = 112, 108
-    elif magic == 0x10B:
-        directory_offset, directory_count_offset = 96, 92
-    else:
-        raise ValueError('NativePC PE optional-header format is unsupported')
-    if optional_size < directory_offset + (3 * 8):
-        raise ValueError('NativePC PE optional header omits the resource directory')
-    if u32(optional + directory_count_offset) <= 2:
-        raise ValueError('NativePC PE declares no resource data directory')
-    resource_rva = u32(optional + directory_offset + 2 * 8)
-    resource_size = u32(optional + directory_offset + 2 * 8 + 4)
-    if not resource_rva or resource_size < 16 or resource_size > (768 << 20):
-        raise ValueError('NativePC PE has no valid resource directory')
-
-    section_table = optional + optional_size
-    need(section_table, section_count * 40)
-    sections = []
-    for index in range(section_count):
-        offset = section_table + index * 40
-        virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from(
-            '<IIII', image, offset + 8
-        )
-        sections.append((virtual_address, virtual_size, raw_size, raw_pointer))
-
-    def rva_to_offset(rva: int, size: int) -> int:
-        for virtual_address, virtual_size, raw_size, raw_pointer in sections:
-            if rva < virtual_address:
-                continue
-            delta = rva - virtual_address
-            if delta <= raw_size and size <= raw_size - delta:
-                file_offset = raw_pointer + delta
-                need(file_offset, size)
-                return file_offset
-        raise ValueError('PE resource RVA is not backed by section file data')
-
-    root = rva_to_offset(resource_rva, resource_size)
-
-    def resource_span(relative: int, size: int) -> int:
-        if relative < 0 or size < 0 or relative > resource_size or size > resource_size - relative:
-            raise ValueError('PE resource directory contains an out-of-range relative offset')
-        offset = root + relative
-        need(offset, size)
-        return offset
-
-    def directory_entries(relative: int) -> list[tuple[int, int]]:
-        offset = resource_span(relative, 16)
-        named, identifiers = struct.unpack_from('<HH', image, offset + 12)
-        count = named + identifiers
-        if count > 8192:
-            raise ValueError('PE resource directory entry count exceeds the safety bound')
-        entries_offset = resource_span(relative + 16, count * 8)
-        return [
-            struct.unpack_from('<II', image, entries_offset + index * 8)
-            for index in range(count)
-        ]
-
-    def component_name(raw_name: int) -> str | int:
-        if raw_name & 0x80000000:
-            relative = raw_name & 0x7FFFFFFF
-            offset = resource_span(relative, 2)
-            length = u16(offset)
-            data_offset = resource_span(relative + 2, length * 2)
-            try:
-                return bytes(image[data_offset:data_offset + length * 2]).decode('utf-16le')
-            except UnicodeDecodeError as exc:
-                raise ValueError('PE resource type/name is not valid UTF-16') from exc
-        return raw_name & 0xFFFF
-
-    type_directory = None
-    for raw_name, target in directory_entries(0):
-        if component_name(raw_name) == 'HULK_PC_GUEST_IMAGE':
-            if not (target & 0x80000000):
-                raise ValueError('HULK_PC_GUEST_IMAGE PE resource type has no name directory')
-            type_directory = target & 0x7FFFFFFF
-            break
-    if type_directory is None:
-        raise ValueError('incredible_hulk.exe has no HULK_PC_GUEST_IMAGE PE resource type')
-
-    name_directory = None
-    for raw_name, target in directory_entries(type_directory):
-        if component_name(raw_name) == 101:
-            if not (target & 0x80000000):
-                raise ValueError('HULK_PC_GUEST_IMAGE/101 has no language directory')
-            name_directory = target & 0x7FFFFFFF
-            break
-    if name_directory is None:
-        raise ValueError('incredible_hulk.exe has no HULK_PC_GUEST_IMAGE resource ID 101')
-
-    data_entry = None
-    for language_name, target in directory_entries(name_directory):
-        if component_name(language_name) != 0:
-            continue
-        if target & 0x80000000:
-            raise ValueError('HULK_PC_GUEST_IMAGE/101 neutral-language entry is unexpectedly nested')
-        data_entry = resource_span(target, 16)
-        break
-    if data_entry is None:
-        raise ValueError('HULK_PC_GUEST_IMAGE/101 has no neutral-language data entry')
-
-    data_rva, data_size, _, _ = struct.unpack_from('<IIII', image, data_entry)
-    if data_size < 52 or data_size > (768 << 20):
-        raise ValueError('embedded USA guest image resource has an invalid size')
-    data_offset = rva_to_offset(data_rva, data_size)
-    header = bytes(image[data_offset:data_offset + 52])
-    if header[:8] != b'HULKPC01' or struct.unpack_from('<I', header, 8)[0] != 1:
-        raise ValueError('embedded USA guest image resource has an invalid HULKPC01 header')
-    try:
-        source_sha1 = header[12:52].decode('ascii')
-    except UnicodeDecodeError as exc:
-        raise ValueError('embedded USA guest image fingerprint is not ASCII') from exc
-    if not valid_sha(source_sha1):
-        raise ValueError('embedded USA guest image fingerprint is malformed')
 
 
 def validate_archive_path(name: str) -> None:
@@ -218,7 +65,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
                 or manifest.get('source_commit') != revision
                 or manifest.get('source_tree') != source_tree
                 or manifest.get('gameplay_certified') is not False
-                or manifest.get('runtime_status') != 'single_executable_static_xexrecomp_eor_vulkan_candidate_no_bundled_xbox_data'):
+                or manifest.get('runtime_status') != 'zero_xbox_native_win64_candidate'):
             raise ValueError('Runtime package provenance/status mismatch')
         hashes = manifest.get('sha256')
         if not isinstance(hashes, dict) or set(hashes) != set(names) - {'NATIVEPC-MANIFEST.json'}:
@@ -228,10 +75,8 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
                     'msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll'}
         if not required.issubset(names):
             raise ValueError('Runtime package is missing required single-EXE dependencies')
-        try:
-            verify_embedded_guest_image_resource(archive.read('incredible_hulk.exe'))
-        except ValueError as error:
-            raise ValueError('Runtime executable guest-image resource verification failed: ' + str(error)) from error
+        audit_executable_bytes(archive.read('incredible_hulk.exe'))
+        audit_archive_members(names)
         if FORBIDDEN_RUNTIME_NAMES.intersection(names):
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):
@@ -272,10 +117,10 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         raise ValueError('Runtime build tree contains forbidden game image files: ' + ', '.join(build_images[:8]))
     if not (build / 'incredible_hulk.exe').is_file():
         raise ValueError('Direct XEXRecomp build did not produce incredible_hulk.exe')
-    try:
-        verify_embedded_guest_image_resource((build / 'incredible_hulk.exe').read_bytes())
-    except ValueError as error:
-        raise ValueError('Refusing to package an EXE without its authenticated USA guest image: ' + str(error)) from error
+    # A build is not NativePC if it embeds a PPC/Xbox guest or retains its
+    # XDK/XAM/Xenos runtime. Reject it before staging any release files.
+    executable_path = build / 'incredible_hulk.exe'
+    audit_executable_bytes(executable_path.read_bytes())
     if (build / 'HulkXexNative.exe').exists():
         raise ValueError('Internal XEXRecomp target leaked as a second product executable')
     files = {}
@@ -283,7 +128,8 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         if name in files or not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
             raise ValueError(f'Missing, duplicate or invalid runtime member: {name}')
         files[name] = path
-    for name in ('incredible_hulk.exe','dxcompiler.dll','dxil.dll','FFmpeg-LICENSE.txt'):
+    for name in ('incredible_hulk.exe','dxcompiler.dll','dxil.dll','FFmpeg-LICENSE.txt',
+                 'models.hpk','textures.hpk'):
         add(name, build / name)
     for pattern in ('avcodec-*.dll','avutil-*.dll','swresample-*.dll'):
         matches = sorted(build.glob(pattern))
@@ -313,10 +159,11 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
             raise ValueError(f'Authenticated EoR source bank fingerprint mismatch: {name}')
         add('eor_offline/' + name, path)
 
+    audit_archive_members(files.keys())
     hashes = {name: sha256_file(path) for name, path in files.items()}
     manifest = {
         'schema': 1, 'source_commit': revision, 'source_tree': source_tree,
-        'runtime_status': 'single_executable_static_xexrecomp_eor_vulkan_candidate_no_bundled_xbox_data',
+        'runtime_status': 'zero_xbox_native_win64_candidate',
         'gameplay_certified': False, 'sha256': hashes,
     }
     output.parent.mkdir(parents=True, exist_ok=True)
