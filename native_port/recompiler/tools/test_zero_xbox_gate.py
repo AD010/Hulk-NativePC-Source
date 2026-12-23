@@ -4,7 +4,7 @@ import unittest
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from zero_xbox_gate import audit_archive_members, audit_executable_bytes
+from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,\n                            audit_native_asset_package_bytes)
 
 
 def minimal_pe(payload=b""):
@@ -51,6 +51,17 @@ class ZeroXboxGateTests(unittest.TestCase):
             "incredible_hulk.exe", "models.hpk", "textures.hpk",
             "NATIVEPC-MANIFEST.json",
         ])
+
+    def test_validates_native_asset_package_headers_and_exact_extents(self):
+        def make(magic, count=1, payload=b"host"):
+            directory = bytes(count * 24)
+            return magic + struct.pack("<IIQ", 1, count, len(payload)) + bytes(8) + directory + payload
+        audit_native_asset_package_bytes(make(b"HULKMPK1"), b"HULKMPK1")
+        audit_native_asset_package_bytes(make(b"HULKTPK1"), b"HULKTPK1")
+        with self.assertRaisesRegex(ValueError, "wrong host format"):
+            audit_native_asset_package_bytes(make(b"HULKMPK1"), b"HULKTPK1")
+        with self.assertRaisesRegex(ValueError, "extent mismatch"):
+            audit_native_asset_package_bytes(make(b"HULKMPK1") + b"extra", b"HULKMPK1")
 
     def test_requires_both_native_asset_packages(self):
         with self.assertRaisesRegex(ValueError, "models.hpk"):
