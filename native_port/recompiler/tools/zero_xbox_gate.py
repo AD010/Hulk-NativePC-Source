@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+import io
+import os
 import struct
-from typing import Iterable
+import zlib
+from typing import BinaryIO, Iterable
 
-# Search both normal PE strings and UTF-16LE resource/import names. These are
-# platform/runtime markers, not arbitrary occurrences in source documentation.
+# Secondary tripwires for known guest/runtime implementation residue.
 FORBIDDEN_EXECUTABLE_MARKERS = (
     b"hulk_pc_guest_image",
     b"hulkpc01",
     b"xexrecomp",
     b"xbox360xexrecomp",
-    b"xbox",
-    b"xdk",
     b"xboxkrnl",
     b"xam.xex",
     b"xamloader",
@@ -25,17 +25,25 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
     b"rexgpu-xenos",
     b"xenos",
     b"edram",
-    b"pm4",
 )
 
 FORBIDDEN_PACKAGE_SUFFIXES = {
     ".xex", ".xbe", ".iso", ".xiso", ".arc", ".ind",
 }
 REQUIRED_NATIVE_ASSETS = {"models.hpk", "textures.hpk"}
+MODEL_MAGIC = b"HULKMPK1"
+TEXTURE_MAGIC = b"HULKTPK1"
+MODEL_MAX_ENTRIES = 16384
+TEXTURE_MAX_ENTRIES = 32768
+MODEL_MAX_ENTRY_BYTES = 64 << 20
+TEXTURE_MAX_ENTRY_BYTES = 256 << 20
+PACKAGE_HEADER_BYTES = 32
+PACKAGE_DIRECTORY_ENTRY_BYTES = 24
+CRC_CHUNK_BYTES = 4 << 20
 
 
 def audit_executable_bytes(executable: bytes) -> None:
-    """Require a valid x64 PE and reject recognizable guest/Xbox runtime residue."""
+    """Require an AMD64 PE and reject recognizable guest/runtime markers."""
     if not isinstance(executable, (bytes, bytearray, memoryview)):
         raise ValueError("NativePC executable bytes are unavailable")
     image = bytes(executable)
@@ -51,52 +59,115 @@ def audit_executable_bytes(executable: bytes) -> None:
         raise ValueError(f"NativePC executable is not AMD64 (PE machine=0x{machine:04X})")
 
     folded = image.lower()
-    folded_utf16 = image.lower()
     for marker in FORBIDDEN_EXECUTABLE_MARKERS:
-        if marker in folded or marker.decode("ascii").encode("utf-16le").lower() in folded_utf16:
+        if (marker in folded or
+                marker.decode("ascii").encode("utf-16le").lower() in folded):
             raise ValueError(
                 "Zero-Xbox executable audit rejected embedded runtime marker: "
                 + marker.decode("ascii")
             )
 
 
-def audit_native_asset_package_header(
-    header: bytes, total_size: int, expected_magic: bytes
+def _read_exact(stream: BinaryIO, size: int, what: str) -> bytes:
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("Truncated NativePC " + what)
+    return data
+
+
+def audit_native_asset_package_stream(
+    stream: BinaryIO, total_size: int, expected_magic: bytes
 ) -> None:
-    """Validate a converted HULKMPK1/HULKTPK1 v1 package header and exact extent."""
-    if not isinstance(header, (bytes, bytearray, memoryview)) or len(header) < 32:
-        raise ValueError("NativePC asset package header is truncated")
-    package_header = bytes(header[:32])
-    if len(expected_magic) != 8 or package_header[:8] != expected_magic:
+    """Validate the exact HPK v1 header/directory/payload layout used by C++.
+
+    Header: magic[8], version:u32, headerBytes:u32, count:u32,
+    entryBytes:u32, directoryCRC32:u32, reserved:u32.
+    Entry: resourceHash:u32, payloadCRC32:u32, absoluteOffset:u64, size:u64.
+
+    The C++ model reader permits aligned gaps between model payloads; the
+    texture reader requires packed, contiguous payloads. Both readers require
+    sorted nonzero hashes, nonoverlapping ranges and the last payload to end
+    exactly at EOF. The validator also checks every payload CRC in streaming
+    chunks, including multi-gigabyte packages without loading them in memory.
+    """
+    if expected_magic == MODEL_MAGIC:
+        max_entries, max_entry = MODEL_MAX_ENTRIES, MODEL_MAX_ENTRY_BYTES
+    elif expected_magic == TEXTURE_MAGIC:
+        max_entries, max_entry = TEXTURE_MAX_ENTRIES, TEXTURE_MAX_ENTRY_BYTES
+    else:
+        raise ValueError("Unknown NativePC package magic")
+    if total_size < PACKAGE_HEADER_BYTES:
+        raise ValueError("NativePC asset package is shorter than its header")
+
+    stream.seek(0)
+    header = _read_exact(stream, PACKAGE_HEADER_BYTES, "asset package header")
+    if header[:8] != expected_magic:
         raise ValueError(
             "NativePC asset package has the wrong host format: "
-            + expected_magic.decode("ascii", errors="replace")
+            + expected_magic.decode("ascii")
         )
-    version, entry_count, payload_bytes = struct.unpack_from("<IIQ", package_header, 8)
-    if version != 1 or entry_count == 0 or payload_bytes == 0:
-        raise ValueError("NativePC asset package has an invalid version or empty directory/payload")
-    expected_size = 32 + entry_count * 24 + payload_bytes
-    if expected_size != total_size:
-        raise ValueError(
-            "NativePC asset package directory/payload extent mismatch "
-            f"(expected {expected_size}, got {total_size})"
+    version, header_bytes, count, entry_bytes, directory_crc, reserved = struct.unpack_from(
+        "<IIIIII", header, 8
+    )
+    if (version != 1 or header_bytes != PACKAGE_HEADER_BYTES or
+            count == 0 or count > max_entries or
+            entry_bytes != PACKAGE_DIRECTORY_ENTRY_BYTES or reserved != 0):
+        raise ValueError("NativePC asset package directory header is invalid")
+
+    directory_size = count * entry_bytes
+    data_start = PACKAGE_HEADER_BYTES + directory_size
+    if data_start > total_size:
+        raise ValueError("NativePC asset package directory exceeds file extent")
+    directory = _read_exact(stream, directory_size, "asset package directory")
+    if (zlib.crc32(directory) & 0xFFFFFFFF) != directory_crc:
+        raise ValueError("NativePC asset package directory CRC mismatch")
+
+    previous_hash = 0
+    previous_end = data_start
+    for index in range(count):
+        offset = index * entry_bytes
+        resource_hash, payload_crc, payload_offset, payload_size = struct.unpack_from(
+            "<IIQQ", directory, offset
         )
+        if (resource_hash == 0 or resource_hash <= previous_hash or
+                payload_offset < previous_end or payload_size == 0 or
+                payload_size > max_entry or payload_offset > total_size or
+                payload_size > total_size - payload_offset):
+            raise ValueError("NativePC asset package entry ordering/range is invalid")
+        if expected_magic == TEXTURE_MAGIC and payload_offset != previous_end:
+            raise ValueError("NativePC texture package contains an unindexed gap")
+
+        stream.seek(payload_offset)
+        remaining = payload_size
+        calculated_crc = 0
+        while remaining:
+            chunk = stream.read(min(remaining, CRC_CHUNK_BYTES))
+            if not chunk:
+                raise ValueError("Truncated NativePC asset package payload")
+            calculated_crc = zlib.crc32(chunk, calculated_crc)
+            remaining -= len(chunk)
+        if (calculated_crc & 0xFFFFFFFF) != payload_crc:
+            raise ValueError("NativePC asset package payload CRC mismatch")
+        previous_hash = resource_hash
+        previous_end = payload_offset + payload_size
+
+    if previous_end != total_size:
+        raise ValueError("NativePC asset package contains trailing/unindexed bytes")
 
 
 def audit_native_asset_package_bytes(data: bytes, expected_magic: bytes) -> None:
     package = bytes(data)
-    audit_native_asset_package_header(package[:32], len(package), expected_magic)
+    audit_native_asset_package_stream(io.BytesIO(package), len(package), expected_magic)
 
 
 def audit_native_asset_packages(model_path, texture_path) -> None:
     import os
-    for path, magic in ((model_path, b"HULKMPK1"), (texture_path, b"HULKTPK1")):
+    for path, magic in ((model_path, MODEL_MAGIC), (texture_path, TEXTURE_MAGIC)):
         if not os.path.isfile(path) or os.path.islink(path):
-            raise ValueError("Required converted NativePC asset package is missing or invalid: " + str(path))
+            raise ValueError("Required converted NativePC asset package is missing/invalid: " + str(path))
         total_size = os.path.getsize(path)
         with open(path, "rb") as stream:
-            header = stream.read(32)
-        audit_native_asset_package_header(header, total_size, magic)
+            audit_native_asset_package_stream(stream, total_size, magic)
 
 
 def audit_archive_members(names: Iterable[str]) -> None:

@@ -4,7 +4,7 @@ import argparse, hashlib, json, re, struct, zipfile
 from pathlib import Path, PurePosixPath
 
 from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
-                            audit_native_asset_package_header, audit_native_asset_packages)
+                            audit_native_asset_package_stream, audit_native_asset_packages)
 
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -82,8 +82,7 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
                                      ('textures.hpk', b'HULKTPK1')):
             info = archive.getinfo(package_name)
             with archive.open(package_name) as stream:
-                header = stream.read(32)
-            audit_native_asset_package_header(header, info.file_size, magic)
+                audit_native_asset_package_stream(stream, info.file_size, magic)
         if FORBIDDEN_RUNTIME_NAMES.intersection(names):
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):

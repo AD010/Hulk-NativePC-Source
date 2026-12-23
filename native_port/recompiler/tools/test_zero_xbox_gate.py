@@ -53,16 +53,37 @@ class ZeroXboxGateTests(unittest.TestCase):
             "NATIVEPC-MANIFEST.json",
         ])
 
-    def test_validates_native_asset_package_headers_and_exact_extents(self):
-        def make(magic, count=1, payload=b"host"):
-            directory = bytes(count * 24)
-            return magic + struct.pack("<IIQ", 1, count, len(payload)) + bytes(8) + directory + payload
-        audit_native_asset_package_bytes(make(b"HULKMPK1"), b"HULKMPK1")
-        audit_native_asset_package_bytes(make(b"HULKTPK1"), b"HULKTPK1")
+    def test_validates_native_asset_package_directory_and_payload_crcs(self):
+        import zlib
+        def make(magic, hash_value=1, payload=b"host"):
+            directory = struct.pack("<IIQQ", hash_value, zlib.crc32(payload), 56, len(payload))
+            header = magic + struct.pack("<IIIIII", 1, 32, 1, 24, zlib.crc32(directory), 0)
+            return header + directory + payload
+
+        for magic in (b"HULKMPK1", b"HULKTPK1"):
+            audit_native_asset_package_bytes(make(magic), magic)
+
+        bad_dir = bytearray(make(b"HULKMPK1"))
+        bad_dir[24] ^= 1
+        with self.assertRaisesRegex(ValueError, "directory CRC"):
+            audit_native_asset_package_bytes(bad_dir, b"HULKMPK1")
+
+        bad_payload = bytearray(make(b"HULKTPK1"))
+        bad_payload[-1] ^= 1
+        with self.assertRaisesRegex(ValueError, "payload CRC"):
+            audit_native_asset_package_bytes(bad_payload, b"HULKTPK1")
+
+        bad_range = bytearray(make(b"HULKMPK1"))
+        struct.pack_into("<Q", bad_range, 40, 0xFFFFFFFFFFFFFFFF)
+        directory = bytes(bad_range[32:56])
+        struct.pack_into("<I", bad_range, 24, zlib.crc32(directory))
+        with self.assertRaisesRegex(ValueError, "range"):
+            audit_native_asset_package_bytes(bad_range, b"HULKMPK1")
+
         with self.assertRaisesRegex(ValueError, "wrong host format"):
             audit_native_asset_package_bytes(make(b"HULKMPK1"), b"HULKTPK1")
-        with self.assertRaisesRegex(ValueError, "extent mismatch"):
-            audit_native_asset_package_bytes(make(b"HULKMPK1") + b"extra", b"HULKMPK1")
+        with self.assertRaisesRegex(ValueError, "trailing/unindexed"):
+            audit_native_asset_package_bytes(make(b"HULKMPK1") + b"x", b"HULKMPK1")
 
     def test_requires_both_native_asset_packages(self):
         with self.assertRaisesRegex(ValueError, "models.hpk"):

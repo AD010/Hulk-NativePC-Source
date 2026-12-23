@@ -24,8 +24,11 @@ def synthetic_amd64_pe(payload=b""):
 
 
 def synthetic_asset_package(magic):
+    import zlib
     payload = b"host"
-    return magic + struct.pack("<IIQ", 1, 1, len(payload)) + bytes(8) + bytes(24) + payload
+    directory = struct.pack("<IIQQ", 1, zlib.crc32(payload), 56, len(payload))
+    header = magic + struct.pack("<IIIIII", 1, 32, 1, 24, zlib.crc32(directory), 0)
+    return header + directory + payload
 
 
 class PackageTests(unittest.TestCase):
