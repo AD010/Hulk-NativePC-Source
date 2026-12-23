@@ -81,6 +81,27 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+# Map the Windows host's digital desktop output to a supported USA XAVPACK.
+# The original USA startup explicitly rejects AVPACK=1; the SDK default was
+# incorrectly set to 1 and caused the title to call XamLoaderTerminateTitle.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nativepc_avpack.py"
+    RESULT_VARIABLE nativepc_avpack_fixture_test_status)
+if(NOT nativepc_avpack_fixture_test_status EQUAL 0)
+    message(FATAL_ERROR "NativePC XGetAVPack fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_nativepc_avpack.py" "${SDK}"
+    RESULT_VARIABLE nativepc_avpack_patch_status)
+if(NOT nativepc_avpack_patch_status EQUAL 0)
+    message(FATAL_ERROR "NativePC digital AV-pack compatibility patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nativepc_avpack.py" "${SDK}"
+    RESULT_VARIABLE nativepc_avpack_sdk_test_status)
+if(NOT nativepc_avpack_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "NativePC XGetAVPack SDK integration regression failed")
+endif()
 # Verify that the EoR HLE dispatcher can be removed from the SDK fixture
 # without depending on unrelated body text before compiling shader/UP tests.
 execute_process(COMMAND "${Python3_EXECUTABLE}"
