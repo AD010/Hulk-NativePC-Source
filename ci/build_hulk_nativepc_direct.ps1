@@ -221,6 +221,7 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_patch_sdk_xmsg_system_process_call.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_eor_source_scope_hooks.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_zero_xbox_gate.py')
 
     # Follow the previously used staged build order: validate the ABI first,
     # complete the XDK scanner, compile the PPC recompiler, generate the USA
