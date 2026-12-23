@@ -1,58 +1,62 @@
-HULK NATIVEPC — INTEGRATED WINDOWS X64 RUNTIME CANDIDATE
-==================================================================
+HULK NATIVEPC — TRANSITIONAL RESEARCH HARNESS (NOT A GAME RELEASE)
+======================================================================
 
-PACKAGE CONTENTS
-----------------
-The package contains the single Windows x64 executable, the matching TOML
-configuration, the runtime dependencies required by the linked PE imports,
-license notices, and the authenticated EoR source banks in eor_offline/.
+STATUS
+------
+This build tree is a transitional reverse-engineering and renderer/ABI
+validation harness. It is NOT the requested standalone NativePC game.
+Do not install it as the finished port and do not label its executable or
+ZIP as a native Windows release.
 
-It does NOT contain the original Xbox DATA/ARC/IND game-data tree,
-default.xex, XEX/XBE loaders, ISO/XISO images, Xenia, Xenos GPU plug-ins,
-generated C++ sources, compiler tools, or the private build workspace.
+The current harness still contains and executes translated USA PPC guest code,
+uses the XEXRecomp runtime and implements guest Xbox kernel/XAM/XDK contracts.
+It also still resolves the original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC
+resource root for the active guest/EoR capture path. The presence of a Win32
+window, Vulkan host, Windows PE, or ZIP without loose XEX files does not remove
+those dependencies.
 
-WINDOWS RUNTIME DEPENDENCY INVENTORY
-------------------------------------
-Only the following non-OS runtime DLL groups are packaged:
+PRODUCT REQUIREMENT
+-------------------
+The final product is a genuinely native Windows x64 game. It must contain no:
 
-* dxcompiler.dll and dxil.dll: Microsoft's DXC compiler used by the Diligent
-  EoR Vulkan shader pipeline. The Vulkan loader and GPU driver are supplied
-  by the player's installed graphics driver; vulkan-1.dll is not bundled.
-* avcodec-62.dll, avutil-60.dll and swresample-6.dll: the pinned LGPL FFmpeg
-  shared build. The translated XDK compatibility path still uses its WMA Pro/
-  WMA v2 decoder; the independent NativeXAudio2 path now also uses WMA Pro
-  decoding for original FSB3 XMA samples. Removing these DLLs requires
-  replacing and validating both codec paths, not merely deleting the files.
-* The four app-local VC143 runtime DLLs are the exact MSVC runtime group
-  required by this Windows build, including msvcp140_atomic_wait.dll for
-  the MSVC standard-library atomic-wait implementation.
+* embedded USA guest image, PPC translation units or PPC dispatcher;
+* XEXRecomp SDK/runtime, guest address space, guest thread/runtime bridge;
+* Xbox kernel, XAM, XDK or Xenos/EDRAM/PM4 compatibility layer;
+* launch-time lookup or dependency on INDEX.IND, DATA/ARC, MODELS.ARC,
+  TEXTURES.ARC, TEXSTREA.ARC or any original Xbox-format resource container.
 
-Windows inbox imports (for example bcryptprimitives.dll, d2d1.dll,
-dnsapi.dll, dwrite.dll, iphlpapi.dll, msimg32.dll and usp10.dll) are never
-copied into the ZIP. The strict PE audit classifies them as Windows system
-libraries. SDL3 is linked statically in this target, so no SDL3.dll is shipped.
-The system Vulkan loader/driver and Windows XAudio2 APIs are also not bundled.
+The Xbox 360 executable is a reverse-engineering reference only. Recovered
+behavior, schemas and content may be used to produce native Windows code and
+converted host asset packages, but the final game must not execute or depend
+on Xbox binaries, services, memory layouts, APIs, containers or runtime
+components.
 
-BUILD-TIME INPUT BOUNDARY
+NATIVE ASSET REQUIREMENTS
 -------------------------
-The integrated guest recompiler still consumes the authenticated USA
-default.xex privately as a build-time PPC translation input and embeds the
-normalized guest image in the PE resource. It is embedded in the resulting single EXE; it is not copied into the release
-ZIP or opened as a loose file at launch.
+The product installer must contain validated host packages:
+* models.hpk (HULKMPK1 v1)
+* textures.hpk (HULKTPK1 v1)
 
-This is not yet a hand-written native replacement of all original EoR
-gameplay logic. The executable still contains translated PPC guest code and
-host implementations of guest kernel/XAM/XDK contracts. It must not be
-described as a completed pure-native EoR rewrite.
+Their directory counts, payload extents, hashes, and decoded resources must
+be validated. The live production game must load them without fallback to the
+original archive provider. Any required collision, animation, effects, UI,
+audio, skeleton, world, destruction or other resource classes must likewise
+have native host representations and be consumed by production code.
 
-RUNTIME DATA BOUNDARY
----------------------
-The runtime ZIP does not bundle the original Xbox DATA/ARC/IND tree. The
-current game-data locator still expects a separately installed, matching
-USA resource root. The converted PC-format asset provider is not yet proven
-to replace every live EoR archive lookup, so this remains a compact runtime
-candidate, not a certified self-contained retail installation.
+PACKAGE GATE
+------------
+The release package builder now fails closed unless:
+* incredible_hulk.exe is a valid AMD64 PE with no known guest/Xbox/XDK/Xenos
+  runtime markers;
+* models.hpk and textures.hpk are present and their HULKMPK1/HULKTPK1 v1
+  headers and exact directory/payload extents are valid;
+* no .xex/.xbe/.iso/.xiso/.arc/.ind files or original game-data trees occur
+  in the package.
 
-The executable has no launch-time dependency on a separate default.xex file.
-This candidate does not certify full gameplay, visual parity, Havok behavior,
-audio event coverage, save compatibility, or sustained frame-rate stability.
+These static checks are necessary, not sufficient. They do not prove complete
+gameplay, renderer parity, physics, audio, UI/input, saves or stability. The
+release must additionally pass full target-system gameplay acceptance.
+
+Until those conditions are met, only source analysis and internal research
+harness testing are permitted. A successful transitional harness build is
+not a NativePC release.
