@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -54,9 +55,18 @@ public:
     // Requests >= 512 bytes go directly to the independent native heap.
     [[nodiscard]] void* Allocate(std::size_t bytes) noexcept;
 
+    // Host batch boundary for the recovered hkMemory allocateChunkBatch call.
+    // Partial allocation is rolled back and all output entries are nulled.
+    [[nodiscard]] bool AllocateBatch(
+        std::size_t bytes, std::span<void*> output) noexcept;
+
     // The caller supplies the original allocation size, as the recovered
     // Havok backend does. Aliased slots share one pool when their strides match.
     [[nodiscard]] bool Free(void* memory, std::size_t original_bytes) noexcept;
+
+    // Returns the number of leading entries successfully released.
+    [[nodiscard]] std::size_t FreeBatch(
+        std::span<void*> memories, std::size_t original_bytes) noexcept;
 
     // Rebuild the pool-wide free list and move wholly empty pages to the spare
     // list, matching the recovered 828EE970 collector's ownership semantics.

@@ -338,6 +338,29 @@ void* NativeHavokBackend::Allocate(std::size_t bytes) noexcept {
     return AllocateFromPage(pool, *page);
 }
 
+bool NativeHavokBackend::AllocateBatch(
+    std::size_t bytes, std::span<void*> output) noexcept {
+    for (void*& entry : output) {
+        entry = nullptr;
+    }
+    std::size_t allocated = 0u;
+    for (; allocated < output.size(); ++allocated) {
+        output[allocated] = Allocate(bytes);
+        if (!output[allocated]) {
+            break;
+        }
+    }
+    if (allocated == output.size()) {
+        return true;
+    }
+    while (allocated > 0u) {
+        --allocated;
+        (void)Free(output[allocated], bytes);
+        output[allocated] = nullptr;
+    }
+    return false;
+}
+
 bool NativeHavokBackend::ContainsSlot(
     const PoolPage& page, const void* memory,
     std::size_t& index) noexcept {
@@ -417,6 +440,18 @@ bool NativeHavokBackend::Free(
         return false;
     }
     return FreeSmall(pools_[pool_index], memory);
+}
+
+std::size_t NativeHavokBackend::FreeBatch(
+    std::span<void*> memories, std::size_t original_bytes) noexcept {
+    std::size_t released = 0u;
+    for (void* memory : memories) {
+        if (!Free(memory, original_bytes)) {
+            break;
+        }
+        ++released;
+    }
+    return released;
 }
 
 std::size_t NativeHavokBackend::RecycleEmptyPages() noexcept {

@@ -35,8 +35,8 @@ The repository contains earlier host-side GCC/Clang sanitizer validation for the
 `NativeHavokThreadMemory` is now a separate x64 host owner layered over
 `NativeHavokBackend`. It preserves the title's 17-row table (row zero remains
 unused), the 512/8192 byte boundaries, the strict greater-than-8192 direct
-path, retail cache limit 16, batch-of-four refill, LIFO reuse, half-full
-batch flush, and explicit current-thread install/clear. It also implements
+path, retail cache limit 16, explicit provider batch calls with rollback on failed refill, batch-of-four refill, LIFO reuse, half-full
+batch flush (including chunked cache release), 16-bit constructor clamping, and explicit current-thread install/clear. It also implements
 the 16-byte owned header used by the aligned-allocation/free pair and validates
 the owner record before releasing a raw allocation.
 

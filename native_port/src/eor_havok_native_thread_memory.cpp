@@ -33,7 +33,10 @@ NativeHavokThreadMemory::NativeHavokThreadMemory(
     NativeHavokBackend& backend, std::uint32_t max_cached_blocks_per_row)
     : backend_(backend),
       owner_thread_(std::this_thread::get_id()),
-      max_cached_blocks_per_row_(max_cached_blocks_per_row) {}
+      max_cached_blocks_per_row_(max_cached_blocks_per_row) {
+    // hkThreadMemory clamps this constructor value to an unsigned 16-bit row limit.
+    max_cached_blocks_per_row_ = (std::min)(max_cached_blocks_per_row_, 0xFFFFu);
+}
 
 NativeHavokThreadMemory::~NativeHavokThreadMemory() {
     // A bound thread owner must be destroyed on the thread whose TLS slot it
@@ -43,9 +46,13 @@ NativeHavokThreadMemory::~NativeHavokThreadMemory() {
     }
     if (installed_ && current_thread_memory_ == this) {
         (void)UninstallCurrentThread();
-    } else if (current_thread_memory_ == this) {
+    }
+    // Even if a provider free failed during teardown, never leave a dangling
+    // thread_local pointer to an object whose lifetime is ending.
+    if (current_thread_memory_ == this) {
         current_thread_memory_ = nullptr;
     }
+    installed_ = false;
 
     // Outstanding aligned allocations are still client-owned. The owner is
     // being destroyed, so return their raw blocks directly to the shared
@@ -169,26 +176,18 @@ void* NativeHavokThreadMemory::AllocateChunk(
     }
 
     std::array<void*, kRefillBatchSize> blocks{};
-    for (std::size_t index = 0; index < batch_count; ++index) {
-        blocks[index] = backend_.Allocate(row_bytes);
-        if (!blocks[index]) {
-            for (std::size_t rollback = 0; rollback < index; ++rollback) {
-                (void)backend_.Free(blocks[rollback], row_bytes);
-            }
-            return nullptr;
-        }
+    try {
+        free_list.reserve(free_list.size() + batch_count - 1u);
+    } catch (...) {
+        return nullptr;
+    }
+    if (!backend_.AllocateBatch(
+            row_bytes, std::span<void*>(blocks.data(), batch_count))) {
+        return nullptr;
     }
 
     // out[0] is returned to the caller; out[1..n-1] are pushed in order,
     // making the last batch element the next LIFO cache hit.
-    try {
-        free_list.reserve(free_list.size() + batch_count - 1u);
-    } catch (...) {
-        for (std::size_t index = 0; index < batch_count; ++index) {
-            (void)backend_.Free(blocks[index], row_bytes);
-        }
-        return nullptr;
-    }
     for (std::size_t index = 1u; index < batch_count; ++index) {
         free_list.push_back(blocks[index]);
     }
@@ -206,15 +205,27 @@ bool NativeHavokThreadMemory::FlushRow(
         return false;
     }
     const std::size_t row_bytes = kRowBlockBytes[row];
-    for (std::size_t index = 0; index < count; ++index) {
-        void* memory = free_list.back();
-        if (!backend_.Free(memory, row_bytes)) {
+    std::size_t remaining = count;
+    while (remaining != 0u) {
+        const std::size_t batch_count =
+            (std::min)(remaining, kRefillBatchSize);
+        std::array<void*, kRefillBatchSize> batch{};
+        for (std::size_t index = 0; index < batch_count; ++index) {
+            batch[index] = free_list[free_list.size() - 1u - index];
+        }
+        const std::size_t released = backend_.FreeBatch(
+            std::span<void*>(batch.data(), batch_count), row_bytes);
+        for (std::size_t index = 0; index < released; ++index) {
+            free_list.pop_back();
+            ++statistics_.released_blocks;
+        }
+        if (released != batch_count) {
             return false;
         }
-        free_list.pop_back();
-        ++statistics_.released_blocks;
+        ++statistics_.flush_batches;
+        remaining -= released;
     }
-    return count == 0u || (statistics_.flush_batches++, true);
+    return true;
 }
 
 bool NativeHavokThreadMemory::DeallocateChunk(

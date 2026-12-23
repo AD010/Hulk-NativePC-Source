@@ -1,9 +1,11 @@
 #include "eor_havok_native_thread_memory.h"
 
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 using hulk::eor::havok::NativeHavokBackend;
@@ -136,16 +138,36 @@ void TestAlignedOwnedHeaderAndValidation() {
     assert(backend.GetStatistics().live_small_allocations == 0u);
 }
 
-void TestBindingIsPerThreadAndRejectsReplacement() {
+void TestBindingIsPerThreadAndCrossThreadFree() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory main_memory(backend);
-    NativeHavokThreadMemory second_memory(backend);
     assert(main_memory.InstallCurrentThread());
-    assert(!second_memory.InstallCurrentThread());
+    assert(NativeHavokThreadMemory::Current() == &main_memory);
+    void* allocation = main_memory.AllocateChunk(32u);
+    assert(allocation);
+
+    std::atomic<bool> worker_passed{false};
+    std::thread worker([&] {
+        NativeHavokThreadMemory worker_memory(backend);
+        const bool installed = worker_memory.InstallCurrentThread();
+        const bool owns_tls =
+            installed && NativeHavokThreadMemory::Current() == &worker_memory;
+        const bool freed = owns_tls && worker_memory.DeallocateChunk(allocation, 32u);
+        const bool detached = worker_memory.UninstallCurrentThread();
+        worker_passed.store(owns_tls && freed && detached &&
+                            NativeHavokThreadMemory::Current() == nullptr,
+                            std::memory_order_release);
+    });
+    worker.join();
+
+    assert(worker_passed.load(std::memory_order_acquire));
+    // The main thread's TLS binding was not overwritten by the worker.
     assert(NativeHavokThreadMemory::Current() == &main_memory);
     assert(main_memory.UninstallCurrentThread());
-    assert(second_memory.InstallCurrentThread());
-    assert(second_memory.UninstallCurrentThread());
+    assert(backend.GetStatistics().live_small_allocations == 0u);
+
+    NativeHavokThreadMemory clamped(backend, 0xFFFFFFFFu);
+    assert(clamped.MaxCachedBlocksPerRow() == 0xFFFFu);
 }
 
 } // namespace
@@ -156,6 +178,6 @@ int main() {
     TestRetailSixteenEntryFlushPolicy();
     TestZeroCacheAndStrict8192Boundary();
     TestAlignedOwnedHeaderAndValidation();
-    TestBindingIsPerThreadAndRejectsReplacement();
+    TestBindingIsPerThreadAndCrossThreadFree();
     return 0;
 }
