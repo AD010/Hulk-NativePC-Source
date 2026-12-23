@@ -132,3 +132,27 @@ The first call to `hkThreadMemory::allocateStack()` with no external area does n
 ## Direct large-block memory-class route — 2026-12-24
 
 The source API distinction is explicit: cache rows at and below 8192 bytes refill/flush through batch functions with no class parameter; only requests strictly greater than 8192 bytes go through `hkMemory::allocateChunk(size, class)` and the matching `deallocateChunk(ptr, size, class)`. The native thread owner now passes the class only on that direct path. `NativeHavokBackend` records the class alongside requested/usable sizes and rejects a free whose size or class differs. A regression covers 8192 versus 8193 and a class mismatch. This verifies the direct call contract; it does not implement Havok memory-class accounting or multiple class-specific heaps.
+
+
+## Native CPU job queue core
+
+A host-only `NativeHavokJobQueue` reconstructs the generic CPU part of
+Havok 5.1 `hkJobQueue`. It uses 128-byte, 16-byte-aligned entries, four
+ring-queue slots, active/CPU-waiter/SPU-waiter counters, and source query-rule
+order (`CPU: 0,1`; `CPU_BROADPHASE: 1,0`). The ring follows `hkQueue`:
+initial capacity 8, doubling on growth, back insertion, front insertion, and
+FIFO dequeue from head. USA `addJob` uses back insertion for priority 0
+(HIGH) and front insertion for priority 1 (LOW). DO_NOT_POP reinserts the
+original record at the front.
+
+The host CPU wait uses a condition variable rather than Xbox semaphores,
+guest pointers, or PPC callbacks. Callback adapters carry explicit native
+context and a read-only dynamic-data view; they are not implementations of
+the title's original callback code.
+
+This is the generic queue core only. The two callbacks installed by the USA
+`hkpMultiThreadedSimulation` constructor at loaded VAs `0x8254D868` and
+`0x8254DF88` are interior PPC targets and have not been ported. The 15
+task handlers, native worker entry points, source world/job producers, and
+live native world integration remain separate requirements. Compiling this
+core does not certify gameplay physics.

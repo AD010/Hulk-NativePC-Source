@@ -208,6 +208,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_native_packfile_image.cpp
     src/eor_havok_native_memory_context.cpp
     src/eor_havok_native_thread_memory.cpp
+    src/eor_havok_native_job_queue.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp
     src/native_pc_options_store.cpp
@@ -597,7 +598,8 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             eor_native_havok_packfile_image_test
             eor_native_havok_scheduler_test
             eor_native_havok_fixed_provider_test
-            eor_native_havok_thread_memory_test)
+            eor_native_havok_thread_memory_test
+            eor_native_havok_job_queue_test)
             add_executable(${_native_test} EXCLUDE_FROM_ALL
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
             target_link_libraries(${_native_test} PRIVATE hulk_native_core)
