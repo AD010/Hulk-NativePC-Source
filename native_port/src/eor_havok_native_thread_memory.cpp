@@ -561,8 +561,16 @@ bool NativeHavokThreadMemory::SetStackArea(
 
 bool NativeHavokThreadMemory::OverflowStack(
     std::size_t requested_bytes, std::uint32_t memory_class) noexcept {
-    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
-        !stack_extent_valid_ || stack_area_.current == 0u || requested_bytes == 0u ||
+    constexpr auto kSentinel = static_cast<std::uintptr_t>(-1);
+    const bool first_root_overflow =
+        attached_stack_area_ == nullptr && stack_segments_.empty() &&
+        stack_area_.current == 0u && stack_area_.base == kSentinel;
+    const bool attached_stack_overflow =
+        attached_stack_area_ != nullptr && stack_extent_valid_ &&
+        stack_area_.current != 0u;
+    if (!OnOwnerThread() || !installed_ ||
+        (!first_root_overflow && !attached_stack_overflow) ||
+        requested_bytes == 0u ||
         requested_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 1024u) {
         return false;
@@ -609,15 +617,34 @@ bool NativeHavokThreadMemory::OverflowStack(
 
 void* NativeHavokThreadMemory::AllocateStack(
     std::size_t requested_bytes, std::uint32_t memory_class) noexcept {
-    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
-        !stack_extent_valid_ ||
+    constexpr auto kSentinel = static_cast<std::uintptr_t>(-1);
+    const bool root_without_external_area =
+        attached_stack_area_ == nullptr && stack_segments_.empty() &&
+        stack_area_.current == 0u && stack_area_.base == kSentinel;
+    if (!OnOwnerThread() || !installed_ ||
+        (!root_without_external_area &&
+         (!attached_stack_area_ || !stack_extent_valid_)) ||
         requested_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 16u) {
         return nullptr;
     }
     const std::size_t actual_bytes =
         (requested_bytes + 16u) & ~std::size_t{15u};
-    if (actual_bytes == 0u || stack_area_.current > stack_area_.end) {
+    if (actual_bytes == 0u) {
+        return nullptr;
+    }
+
+    // The retail root-thread path starts with current == 0 and base == -1.
+    // Its onStackOverflow emits a warning that no external area was set, then
+    // still obtains a class-22 overflow segment from allocateChunk().
+    if (root_without_external_area) {
+        if (!OverflowStack(actual_bytes, memory_class)) {
+            return nullptr;
+        }
+        return reinterpret_cast<void*>(stack_area_.base);
+    }
+
+    if (stack_area_.current > stack_area_.end) {
         return nullptr;
     }
     const std::uintptr_t start = stack_area_.current;
@@ -635,8 +662,10 @@ void* NativeHavokThreadMemory::AllocateStack(
 
 bool NativeHavokThreadMemory::ShrinkAllocatedStack(
     void* allocation, std::size_t new_bytes) noexcept {
-    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
-        !stack_extent_valid_ || !allocation ||
+    const bool segment_backed = !stack_segments_.empty();
+    if (!OnOwnerThread() || !installed_ ||
+        ((!attached_stack_area_ || !stack_extent_valid_) && !segment_backed) ||
+        !allocation ||
         new_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 16u) {
         return false;
@@ -657,8 +686,10 @@ bool NativeHavokThreadMemory::ShrinkAllocatedStack(
 }
 
 bool NativeHavokThreadMemory::DeallocateStack(void* allocation) noexcept {
-    if (!OnOwnerThread() || !installed_ || !attached_stack_area_ ||
-        !stack_extent_valid_ || !allocation) {
+    const bool segment_backed = !stack_segments_.empty();
+    if (!OnOwnerThread() || !installed_ ||
+        ((!attached_stack_area_ || !stack_extent_valid_) && !segment_backed) ||
+        !allocation) {
         return false;
     }
     const std::uintptr_t address =

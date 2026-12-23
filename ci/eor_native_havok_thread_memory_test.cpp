@@ -265,6 +265,53 @@ void TestStackBumpAllocationAndShrink() {
     assert(backend.GetStatistics().live_large_allocations == 0u);
 }
 
+void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
+    NativeHavokBackend backend;
+    NativeHavokThreadMemory memory(backend);
+    assert(memory.InstallCurrentThread());
+
+    const auto initial = memory.GetStackAreaState();
+    assert(initial.current == 0u);
+    assert(initial.base == static_cast<std::uintptr_t>(-1));
+    assert(initial.end == 0u);
+
+    // USA onStackOverflow reports the missing external stack area but still
+    // creates a class-22 overflow segment and returns its payload.
+    void* root = memory.AllocateStack(64u);
+    assert(root);
+    auto state = memory.GetStackAreaState();
+    assert(reinterpret_cast<std::uintptr_t>(root) == state.base);
+    assert(state.previous_allocation == state.base - 16u);
+    assert(state.current == state.base + 80u);
+    assert(state.end == state.base + 4096u);
+    assert(memory.ActiveStackSegments() == 1u);
+
+    void* next = memory.AllocateStack(16u);
+    assert(next == static_cast<std::byte*>(root) + 80u);
+    state = memory.GetStackAreaState();
+    assert(state.current == reinterpret_cast<std::uintptr_t>(next) + 32u);
+    assert(memory.ShrinkAllocatedStack(next, 8u));
+    assert(memory.GetStackAreaState().current ==
+           reinterpret_cast<std::uintptr_t>(next) + 16u);
+
+    // Stack deallocation is LIFO. Only the deallocation of the segment base
+    // invokes the original virtual underflow callback and returns class-22
+    // storage to the thread allocator.
+    assert(memory.DeallocateStack(next));
+    assert(memory.GetStackAreaState().current ==
+           reinterpret_cast<std::uintptr_t>(next));
+    assert(memory.DeallocateStack(root));
+    state = memory.GetStackAreaState();
+    assert(state.current == 0u);
+    assert(state.base == static_cast<std::uintptr_t>(-1));
+    assert(memory.ActiveStackSegments() == 0u);
+    assert(memory.UninstallCurrentThread());
+
+    const auto stats = backend.GetStatistics();
+    assert(stats.live_small_allocations == 0u);
+    assert(stats.live_large_allocations == 0u);
+}
+
 void TestUnalignedStackAreaSetMatchesSourceArithmetic() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory memory(backend);
@@ -327,6 +374,7 @@ int main() {
     TestSourceWorkerStackAreaAndOverflowUnderflow();
     TestNestedStackUnderflowFailsClosedOnStaleEnd();
     TestStackBumpAllocationAndShrink();
+    TestRootThreadAllocatesOverflowWithoutExternalStackArea();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
     return 0;

@@ -110,3 +110,10 @@ The worker's class-1 external stack allocation and class-22 overflow allocation 
 The native thread owner now includes the source allocateStack, shrinkAllocatedStack and deallocateStack wrappers. Requests use the exact Havok 5.1 rule (nbytes + 16) & ~15. In-range allocations advance the current pointer; an overflow call returns the new segment payload. Shrink rewinds current to ptr plus the rounded request. Deallocation rewinds current to ptr before entering underflow when ptr equals the current segment base.
 
 The USA underflow body restores only current (+0x20) and base (+0x28); it leaves end (+0x2C) unchanged. The host implementation therefore marks the stack extent unusable after underflow and rejects further bump allocations until a fresh setStackArea call. This is a deliberate fail-closed guard around the source's stale end field, not an assertion that nested worker-stack lifetimes are complete.
+
+
+## Root-thread overflow correction — 2026-12-24
+
+The first-initialization branch of USA `0x824DB528` was initially misclassified as a separate memory-provider allocation. Re-reading the actual call ABI shows it creates a temporary 512-byte message buffer/object, emits the Havok warning that an external stack area was not set (source file `\\Memory\\hkThreadMemory.cpp`, line 301), destroys the temporary message object, and then continues through the same class-22 `allocateChunk` path as ordinary stack overflow. It is not a second provider and it does not allocate the overflow segment through a different allocator.
+
+The production implementation now accepts the authentic root-thread initial state (`current=0`, `base=-1`, no external area), allocates the ordinary overflow segment, and allows LIFO allocation/shrink/deallocation within that segment. A dedicated regression covers allocation without `setStackArea`, a second in-segment allocation, shrink, top deallocation and the underflow callback. The warning/reporting backend itself is still not implemented; this change reproduces its memory-state transition rather than emitting a guessed host warning.
