@@ -14,8 +14,13 @@ std::uint32_t Id(const Q::JobQueueEntry& e){std::uint32_t x=0;std::memcpy(&x,e.d
 Q::PopResult Keep(void*,const Q::DynamicDataView&,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     auto id=Id(in)+1;std::memcpy(in.data.data(),&id,4);out=in;return Q::PopResult::DoNotPopQueueEntry;
 }
-Q::PopResult Transform(void*,const Q::DynamicDataView&,const Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
-    out=in;auto id=Id(out)+100;std::memcpy(out.data.data(),&id,4);return Q::PopResult::PopQueueEntry;
+Q::PopResult Transform(void*,const Q::DynamicDataView&,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+    auto id=Id(in)+1;
+    std::memcpy(in.data.data(),&id,4);
+    out=in;
+    id=Id(out)+99;
+    std::memcpy(out.data.data(),&id,4);
+    return Q::PopResult::PopQueueEntry;
 }
 struct FinishContext{std::uint32_t id=200;bool create=true;};
 Q::JobCreationStatus Finish(void* p,const Q::DynamicDataView&,const Q::JobQueueEntry&,Q::JobQueueEntryInput& out) noexcept {
