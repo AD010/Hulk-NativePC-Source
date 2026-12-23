@@ -3,7 +3,8 @@
 import argparse, hashlib, json, re, struct, zipfile
 from pathlib import Path, PurePosixPath
 
-from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,\n                            audit_native_asset_package_header, audit_native_asset_packages)
+from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
+                            audit_native_asset_package_header, audit_native_asset_packages)
 
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -179,7 +180,8 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
             for name, path in sorted(files.items()):
                 archive.write(path, name)
-            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+            archive.writestr('NATIVEPC-MANIFEST.json', json.dumps(manifest, indent=2, sort_keys=True) + '
+')
         verify_archive(temp, revision, source_tree)
         temp.replace(output)
     finally:
