@@ -60,7 +60,9 @@ solver behavior.
 - Original page-provider vtable and its OS allocation/protection semantics.
 - The original fixed-region provider (hkFixedMemoryBlockServer), caller-supplied root-thread region ownership, its vtable ABI and per-thread arena binding. The current heap still acquires OS-backed segments.
 - Memory-pressure listeners, in-place provider growth/shrink and provider-exhaustion recovery.
-- Original thread initialization, OS TLS binding and thread-local allocation caches.
+- Original root-thread and worker entrypoint installation, OS worker creation, profile-context lifecycle, queue/task callback registration and continuation dispatch. The current owner exposes explicit host TLS install/clear but is not wired into the game's worker/task entrypoints.
+- Full source provider memory-class semantics. The fixed worker-stack wrapper preserves class tags, but the current NativeHavokBackend still ignores distinct provider classes.
+- A proven nested stack-overflow/underflow lifecycle. The literal PPC body leaves `+0x24` and `+0x2C` unchanged; after nested underflow the host refuses a size-mismatched outer free rather than guessing.
 - Native Havok object reference lifecycle, class constructors/destructors beyond serialized packfile ownership, collision agents, constraints, contacts, island updates and solver integration.
 - Binding this allocator to a fully native Havok/world implementation and removing all guest PPC/XDK dependencies from the final game runtime.
 
