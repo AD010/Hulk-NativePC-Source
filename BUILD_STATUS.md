@@ -1,3 +1,22 @@
+# Superseding Windows build/package — 2026-12-23, Build #982
+
+- Workflow: [51438610654 — Build #982](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51438610654).
+- Exact source revision: `c0d261eb0fd8d88ef45050a68ee53cf02a779f25`.
+- Result: completed successfully. MSVC/clang-cl x64 configure/build, direct XEXRecomp guest + EoR Vulkan host link, NativePC runtime package audit, package provenance verification and private-release round-trip verification all passed.
+- Startup correction included: `XGetAVPack` now returns digital HDMI AVPACK value `8`, one of the exact values accepted by the USA title's early startup gate. The previous XAM SDK default `1` failed that gate and reached `XamLoaderTerminateTitle`. Source-level USA PPC control-flow evidence and the fail-closed patch regression are documented in private checkpoint CP322. This is a correction of the identified early-exit path, not proof of a successful game launch.
+- PE deployment audit: no app-local unresolved non-system DLLs and no VC++ Redistributable dependency were reported. This is a DLL import/deployment check, not a gameplay/rendering test.
+- Private ZIP: `Hulk-NativePC-Vulkan-PresentFix-c0d261eb0fd8.zip`, 90,004,321 bytes, asset ID `930535153`, SHA-256 `62c7ed6188ed52c6ed2a43ceb8591c01c8b8d10caf4ee0a8977f71921b4c6ccf`.
+- The build downloaded the just-uploaded private release asset and compared it byte-for-byte to the locally verified ZIP. No public game release or Actions artifact was created.
+- The workflow did **not** execute `incredible_hulk.exe`; there is no new evidence of guest Draw admission, first successful Vulkan Present, gameplay, Havok physics, native menu/input, audio, or save/reload.
+
+## Architecture status — still not final
+
+- The executable still embeds the authenticated USA PPC image as PE resource `HULK_PC_GUEST_IMAGE`; `hulk_builtin_guest_image.cpp` loads it from the EXE.
+- The build still fetches the pinned `TGP482/Xbox360XEXRecomp` runtime, generates/dispatches PPC guest code, and retains Xbox kernel/XAM/XDK compatibility interfaces. There are no loose `default.xex` files in the runtime ZIP, but that does **not** make the executable Xbox-independent.
+- The host has a standalone Win32/Vulkan window and native Windows packaging; it is still an XEXRecomp guest hosted by a Windows EoR Vulkan layer, not a complete native Win64 reconstruction of the original game logic.
+- Do not remove or bypass the guest runtime until the USA game services and game logic used by the title have source-verified Win64 replacements and equivalent integration tests. In particular, the last owner-supplied startup log still reported 38 unresolved imports and ended before the first authentic draw/present; Build #982 did not collect a replacement runtime log.
+- Final acceptance remains blocked on a real run of this exact package followed by the full game-path acceptance suite: authentic first frame/Present, scene correctness, gameplay input and PC prompts/menu, camera, correct Havok world/solver at variable frame rate, live audio, save/reload, focus/Alt+Tab, target resolution/HDR, sustained stability, and a binary/package audit proving no embedded Xbox image or runtime dependency.
+
 # Build and packaging status
 
 **Updated:** 2026-12-21, after review of the user-supplied startup log.
