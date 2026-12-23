@@ -314,8 +314,9 @@ try {
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_scheduler_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_fixed_provider_test','--parallel','1')
-    Invoke-CheckedWithSafeDiagnostics 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_thread_memory_test','--parallel','1') -FailureLabel 'CMake Native Havok thread-memory target compile/link'
+    # Test the new CPU queue before the still-under-investigation thread-memory CMake target.
     Invoke-CheckedWithSafeDiagnostics 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_job_queue_test','--parallel','1') -FailureLabel 'CMake Native Havok CPU job-queue target compile/link'
+    Invoke-CheckedWithSafeDiagnostics 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_thread_memory_test','--parallel','1') -FailureLabel 'CMake Native Havok thread-memory target compile/link'
     try {
         Invoke-CheckedWithSafeDiagnostics 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|thread_memory|job_queue)_test','--output-on-failure') -FailureLabel 'Native Havok CTest regressions'
     } catch {
