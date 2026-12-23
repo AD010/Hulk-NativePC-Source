@@ -126,6 +126,69 @@ DecodePackedResidentBC(std::span<const std::byte> lfxt,
   } catch(const std::invalid_argument&) {return {};}
   return std::pair{std::move(plan),std::move(gpu)};
 }
+// USA Central Park lightmaps use a standalone uncompressed 8x8 packed tail.
+uint32_t Log2Ceil(uint32_t value) {
+  if (!value) throw std::invalid_argument("Zero Xenos texture dimension");
+  return value <= 1u ? 0u : 32u - std::countl_zero(value - 1u);
+}
+std::pair<uint32_t,uint32_t> PackedMipTexelOffset(uint32_t width,uint32_t height,uint32_t mip) {
+  const uint32_t logw=Log2Ceil(width),logh=Log2Ceil(height),logsize=std::min(logw,logh);
+  if (logsize>4u+mip) throw std::invalid_argument("Mip is not in packed Xenos tail");
+  const uint32_t base=logsize>4u?logsize-4u:0u;
+  if (mip<base) throw std::invalid_argument("Mip precedes packed Xenos tail");
+  const uint32_t packed=mip-base;
+  uint32_t x=0,y=0;
+  if (packed<3u) { if(logw>logh)y=16u>>packed;else x=16u>>packed; }
+  else if(logw>logh)x=(1u<<(logw-base))>>(packed-2u);
+  else y=(1u<<(logh-base))>>(packed-2u);
+  return {x,y};
+}
+std::optional<std::pair<OriginalLfxtMipPlan,VerifiedOriginalXboxGpuMipChain>>
+DecodePackedResidentUncompressed(std::span<const std::byte> lfxt,
+    const OriginalLfxtInlineSection& section,size_t base) {
+  XenosTextureFormat format=XenosTextureFormat::Unknown;
+  uint32_t width=0,height=0;
+  if(!KnownDescriptor(lfxt,format,width,height) ||
+     (format!=XenosTextureFormat::RGBA8 && format!=XenosTextureFormat::RGBA16F))return {};
+  const auto info=GetTextureBlockInfo(format);
+  if(info.pixels_per_block!=1u || width!=8u || height!=8u ||
+     section.inline_data_bytes<kDescriptorBytes ||
+     section.inline_data_offset>lfxt.size() ||
+     section.inline_data_bytes>lfxt.size()-section.inline_data_offset)return {};
+  const auto fetch=lfxt.last(kDescriptorBytes);
+  const uint32_t word0=BE32(fetch,28),word1=BE32(fetch,32);
+  const uint32_t word4=BE32(fetch,44),word5=BE32(fetch,48),maxlevel=(word4>>6)&15u;
+  const uint32_t count=BE32(lfxt,base+13),pitch=PaddedBlocks(width,1u),rows=PaddedBlocks(height,1u);
+  const uint64_t storage=uint64_t(pitch)*rows*info.bytes_per_block;
+  const auto metric=std::bit_cast<float>(BE32(lfxt,base+9));
+  if(count!=2u || maxlevel!=1u || word4!=(maxlevel<<6) || word5!=0xa00u ||
+     (word0&3u)!=2u || !(word0&0x80000000u) ||
+     ((word0>>22)&511u)*32u!=pitch || ((word1>>6)&3u)!=0u ||
+     BE32(lfxt,base+1)!=width || BE32(lfxt,base+5)!=height ||
+     std::to_integer<uint8_t>(lfxt[base+21])!=0xffu ||
+     !std::isfinite(metric) || std::abs(double(metric)-8.0)>0.01 ||
+     BE32(lfxt,base+17)!=storage ||
+     section.inline_data_bytes-kDescriptorBytes!=storage ||
+     section.inline_data_offset+storage!=lfxt.size()-kDescriptorBytes ||
+     pitch!=32u || rows!=32u)return {};
+  OriginalLfxtMipPlan plan{info.family,width,height,{},true};
+  VerifiedOriginalXboxGpuMipChain gpu{format,{}};
+  for(uint32_t mip=0;mip<count;++mip) {
+    const uint32_t mw=std::max(1u,width>>mip),mh=std::max(1u,height>>mip);
+    const auto [x,y]=PackedMipTexelOffset(width,height,mip);
+    if(uint64_t(x)+mw>pitch || uint64_t(y)+mh>rows)return {};
+    plan.levels.push_back({mw,mh,static_cast<uint32_t>(storage),false});
+    SourceMipLayout level{};
+    level.width=mw;level.height=mh;level.source_offset=section.inline_data_offset;
+    level.storage_pitch_blocks=pitch;level.storage_height_blocks=rows;
+    level.source_x_blocks=x;level.source_y_blocks=y;
+    level.tiling=XenosTileMode::Tiled2D;level.endian=XenosDataEndian::NoSwap;
+    gpu.layouts.push_back(level);
+  }
+  try { ValidateOriginalMipPayloadRanges(lfxt,{},section,plan,format,gpu.layouts); }
+  catch(const std::invalid_argument&) { return {}; }
+  return std::pair{std::move(plan),std::move(gpu)};
+}
 } // namespace
 std::optional<VerifiedOriginalXboxCube> DecodeOriginalStandaloneCube(
     std::span<const std::byte> lfxt,uint32_t original_hash,
@@ -180,8 +243,11 @@ DecodeOriginalStandaloneMip(std::span<const std::byte> lfxt, uint32_t original_h
   const size_t base=static_cast<size_t>(end-lfxt.begin())+1;
   // Multi-level standalone BC resources use packed tail coordinates,
   // unlike the ordinary single allocation with an explicit byte count.
-  if(BE32(lfxt,base+13)>1u)
+  if(BE32(lfxt,base+13)>1u) {
+    if(auto uncompressed=DecodePackedResidentUncompressed(lfxt,section,base))
+      return uncompressed;
     return DecodePackedResidentBC(lfxt,section,base,false);
+  }
   if (verified->outer_length_field_offset!=base+22 || lfxt[base+21]!=std::byte{0} ||
       BE32(lfxt,base+13)!=1) return std::nullopt;
   const uint64_t payload=section.inline_data_bytes-kDescriptorBytes;

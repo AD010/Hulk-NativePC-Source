@@ -68,13 +68,14 @@ void ValidateOriginalMipPayloadRanges(
     }
   }
   if(!streamed && layouts.size()>1) {
-    // A standalone packed BC tail may share a physical allocation. Prove
-    // every used compressed block is distinct, the allocation union is
-    // contiguous, and no descriptor bytes can be interpreted as pixels.
-    if(info.pixels_per_block!=4 || !stream.empty() || lfxt.size()<52 ||
-       section.inline_data_offset>lfxt.size()-52 ||
+    const bool packed_uncompressed =
+        info.pixels_per_block==1u &&
+        (format==XenosTextureFormat::RGBA8 || format==XenosTextureFormat::RGBA16F) &&
+        plan.resident_width==8u && plan.resident_height==8u && layouts.size()==2u;
+    if((info.pixels_per_block!=4u && !packed_uncompressed) || !stream.empty() ||
+       lfxt.size()<52 || section.inline_data_offset>lfxt.size()-52 ||
        section.inline_data_bytes!=lfxt.size()-section.inline_data_offset)
-      throw std::invalid_argument("Invalid original packed BC envelope");
+      throw std::invalid_argument("Invalid original packed standalone mip envelope");
     const uint64_t end=lfxt.size()-52;
     uint64_t cursor=section.inline_data_offset;
     uint64_t previous=UINT64_MAX,storage=0;
@@ -82,11 +83,12 @@ void ValidateOriginalMipPayloadRanges(
     const auto width=layouts.front().width,height=layouts.front().height;
     if(!width || !height || width>8192u || height>8192u ||
        plan.resident_width!=width || plan.resident_height!=height)
-      throw std::invalid_argument("Invalid original packed BC base dimensions");
+      throw std::invalid_argument("Invalid original packed mip base dimensions");
     for(size_t i=0;i<layouts.size();++i) {
       const auto& l=layouts[i];const auto& p=plan.levels[i];
       const auto w=std::max(1u,width>>i),h=std::max(1u,height>>i);
-      const uint32_t bx=(w+3u)/4u,by=(h+3u)/4u;
+      const uint32_t bx=(w+info.pixels_per_block-1u)/info.pixels_per_block;
+      const uint32_t by=(h+info.pixels_per_block-1u)/info.pixels_per_block;
       const uint64_t size=uint64_t(l.storage_pitch_blocks)*l.storage_height_blocks*info.bytes_per_block;
       if(l.from_stream_archive || p.from_stream_archive || l.width!=w || l.height!=h ||
          p.width!=w || p.height!=h || p.aligned_storage_bytes!=size ||
@@ -96,16 +98,13 @@ void ValidateOriginalMipPayloadRanges(
          l.storage_pitch_blocks%32u || l.storage_height_blocks%32u ||
          uint64_t(l.source_x_blocks)+bx>l.storage_pitch_blocks ||
          uint64_t(l.source_y_blocks)+by>l.storage_height_blocks)
-        throw std::invalid_argument("Invalid original packed BC mip layout");
+        throw std::invalid_argument("Invalid original packed mip layout");
       if(l.source_offset!=previous) {
-        if(l.source_offset!=cursor || size>end-cursor)
-          throw std::invalid_argument("Noncontiguous original packed BC allocations");
+        if(l.source_offset!=cursor || cursor>end || size>end-cursor)
+          throw std::invalid_argument("Noncontiguous original packed mip allocations");
         cursor+=size;previous=l.source_offset;storage=size;used.clear();
       } else if(size!=storage)
-        throw std::invalid_argument("Inconsistent shared packed BC allocation");
-      // Independent levels need no alias set: the native tile mapping is
-      // injective within a validated storage rectangle. Track shared tail
-      // levels only, including their first level.
+        throw std::invalid_argument("Inconsistent shared packed mip allocation");
       const bool shared=(i>0 && layouts[i-1].source_offset==l.source_offset) ||
           (i+1<layouts.size() && layouts[i+1].source_offset==l.source_offset);
       for(uint32_t y=0;y<by;++y)for(uint32_t x=0;x<bx;++x) {
@@ -113,10 +112,10 @@ void ValidateOriginalMipPayloadRanges(
                                                l.storage_pitch_blocks,info.bytes_per_block);
         if(offset>size || info.bytes_per_block>size-offset ||
            (shared && !used.insert(offset).second))
-          throw std::invalid_argument("Original packed BC blocks overlap or escape storage");
+          throw std::invalid_argument("Original packed mip blocks overlap or escape storage");
       }
     }
-    if(cursor!=end)throw std::invalid_argument("Original packed BC allocation extent mismatch");
+    if(cursor!=end)throw std::invalid_argument("Packed mip allocation extent mismatch");
     return;
   }
   if(streamed) (void)ValidateOriginalTexStreamEnvelope(stream);
