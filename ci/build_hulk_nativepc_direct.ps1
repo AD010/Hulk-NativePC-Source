@@ -236,13 +236,14 @@ try {
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_scheduler_test','--parallel','1')
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_fixed_provider_test','--parallel','1')
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_thread_memory_test','--parallel','1')
     try {
-        Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider)_test','--output-on-failure')
+        Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|thread_memory)_test','--output-on-failure')
     } catch {
         Write-SafeNativeHavokCtestFailures
         throw
     }
-    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler and fixed-region provider regressions passed.'
+    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler, fixed-region provider and per-thread cache/stack-header regressions passed.'
     # The production EoR Vulkan readback is still a hard gate before packaging.
     # Use two compiler workers for the heavy dependency graph; retry only the
     # pixel-test target serially if the hosted Windows runner loses a worker.

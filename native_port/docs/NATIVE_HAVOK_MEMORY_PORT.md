@@ -30,6 +30,30 @@ ci/eor_native_havok_heap_test.cpp covers source size-class boundaries, exact equ
 
 The repository contains earlier host-side GCC/Clang sanitizer validation for the pre-trie allocator foundation. The 32-bin x64 implementation and its expanded tests require the current Windows clang-cl/MSVC CI run; the older sanitizer result is not evidence for this later code.
 
+## Native per-thread cache owner
+
+`NativeHavokThreadMemory` is now a separate x64 host owner layered over
+`NativeHavokBackend`. It preserves the title's 17-row table (row zero remains
+unused), the 512/8192 byte boundaries, the strict greater-than-8192 direct
+path, retail cache limit 16, batch-of-four refill, LIFO reuse, half-full
+batch flush, and explicit current-thread install/clear. It also implements
+the 16-byte owned header used by the aligned-allocation/free pair and validates
+the owner record before releasing a raw allocation.
+
+The class is deliberately not installed by an unverified game callback.
+Its current-thread binding is an explicit host API and the test covers only
+its allocator contract. The native backend has no source memory-class
+provider ABI yet, so memory-class values are retained by the aligned header
+but do not select different native providers. The overflow stack-segment
+chain, source-specific root/worker entry points, Havok task queue callbacks,
+and integration with a native physics world remain separate gates.
+
+The Windows direct build now compiles and executes
+`eor_native_havok_thread_memory_test` alongside the existing native Havok
+memory regressions. Passing this test proves this cache-owner model only; it
+does not prove native worker dispatch, collision, constraints, contacts or
+solver behavior.
+
 ## Not yet implemented
 
 - Exact original size-bin tree/bitmap and guest allocation order.
