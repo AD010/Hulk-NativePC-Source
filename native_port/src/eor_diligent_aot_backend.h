@@ -47,7 +47,7 @@ struct VerifiedNativeMaterialPass {
 };
 std::vector<NativeEorPassResources> AcquireVerifiedNativeMaterialPasses(
     std::span<const VerifiedNativeMaterialPass> verified,
-    DiligentOriginalTextureResidency& textures);
+    DiligentEorTextureResidency& textures);
 // Slot 0 MUST be decoded float3 positions, additional slots MUST be
 // float4 attributes uploaded only after genuine original BE decoding.
 // The raw Xbox vertex stream is never usable as a Vulkan vertex buffer.
@@ -143,7 +143,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   // preserving the existing shader caches, resident meshes and swapchain.
   std::size_t AdoptVerifiedOriginalMaterialPasses(
       std::span<const VerifiedNativeMaterialPass> original_passes,
-      DiligentOriginalTextureResidency& residency);
+      DiligentEorTextureResidency& residency);
   // Adopt already uploaded, source-verified Xbox model GPU buffers before
   // this frame's Vulkan preflight. No new renderer, shader or geometry
   // conversion: preserve the resident model and the existing PSO cache.
@@ -169,7 +169,7 @@ class DiligentEorDirectBackend final : public aot::ShaderBindingBackend {
   // advanced or a later game frame started.
   aot::BoundIndexedDraw StageOriginalRuntimeDraw(const xdk::RawDraw& source,
       uint64_t frame,uint32_t ordinal,const VerifiedNativeMaterialPass& material,
-      const DecodedRuntimeGeometry& geometry,DiligentOriginalTextureResidency& textures);
+      const DecodedRuntimeGeometry& geometry,DiligentEorTextureResidency& textures);
   void RetireCompletedOriginalFontDraws(uint64_t completed_frame) noexcept;
   // A rejected epoch whose GPU scene never began may discard its transient
   // staging immediately; unlike RetireCompleted this is NOT a completion
