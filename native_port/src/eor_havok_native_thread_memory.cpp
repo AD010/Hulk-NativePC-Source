@@ -890,6 +890,24 @@ bool NativeHavokWorkerJobMemoryScope::Start(
     }
     installed_ = true;
 
+    // The USA wrapper 0x828F42B8 first publishes the TLS owner and then
+    // calls 0x828F04B8 to obtain a 32-byte sidecar token from hkThreadMemory
+    // free-list row 3. Keep this before the worker stack allocation below;
+    // row-cache contents and subsequent allocation order are observable.
+    // The actual pointer-bearing state is held natively below; the token is
+    // intentionally opaque because four 64-bit pointers do not fit in the
+    // original 32-bit guest record.
+    sidecar_cache_token_ = memory_.AllocateChunk(kSourceSidecarBytes);
+    if (!sidecar_cache_token_) {
+        (void)Finish();
+        return false;
+    }
+    scratch_buffer_ = nullptr;
+    scratch_bytes_ = 0u;
+    scratch_cursor_ = 0u;
+    scratch_end_ = 0u;
+    scratch_reserve_limit_ = 0u;
+
     // USA 0x829771C0 uses worker+0x14C and memory class 1. Its distinct
     // +16-byte allocation header is implemented by AllocateStackArea().
     worker_stack_ = memory_.AllocateStackArea(
@@ -906,22 +924,6 @@ bool NativeHavokWorkerJobMemoryScope::Start(
         (void)Finish();
         return false;
     }
-
-    // USA 0x828F04B8 obtains a 32-byte sidecar token from hkThreadMemory
-    // free-list row 3 (the ordinary 32-byte row), not from a second pool.
-    // The actual pointer-bearing state is held natively below; the token is
-    // intentionally opaque because four 64-bit pointers do not fit in the
-    // original 32-bit guest record.
-    sidecar_cache_token_ = memory_.AllocateChunk(kSourceSidecarBytes);
-    if (!sidecar_cache_token_) {
-        (void)Finish();
-        return false;
-    }
-    scratch_buffer_ = nullptr;
-    scratch_bytes_ = 0u;
-    scratch_cursor_ = 0u;
-    scratch_end_ = 0u;
-    scratch_reserve_limit_ = 0u;
     started_ = true;
 
     if (scratch_bytes != 0u && !EnsureScratchCapacity(scratch_bytes)) {

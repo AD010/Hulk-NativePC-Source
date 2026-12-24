@@ -4,8 +4,9 @@
 
 - Public source milestone: commit `0b91e91a3cafccb4682f7f921ae6e020f500942d` adds
   `NativeHavokWorkerJobMemoryScope` for the verified USA worker callback
-  `0x829770B8`: cache limit 16, class-1 worker stack from worker+0x14C,
-  row-3 32-byte sidecar token, class-26 scratch buffer and source teardown order.
+  `0x829770B8`: cache limit 16, row-3 32-byte sidecar token allocated immediately
+  after TLS publication, then class-1 worker stack from worker+0x14C,
+  class-26 scratch buffer and source teardown order.
 - The scope is a native x64 ownership adapter, not a PPC layout replica, OS
   scheduler or complete Havok job dispatcher. The 32-byte sidecar's opaque
   consumers and shrink branch remain unresolved.
