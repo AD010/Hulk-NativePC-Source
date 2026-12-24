@@ -27,8 +27,15 @@ Q::JobCreationStatus Finish(void* p,const Q::DynamicDataView&,const Q::JobQueueE
     auto& c=*static_cast<FinishContext*>(p);if(!c.create)return Q::JobCreationStatus::NoJobCreated;
     c.create=false;out.job_thread_type=static_cast<std::uint32_t>(Q::JobType::CpuBroadphase);
     out.job_priority=static_cast<std::uint32_t>(Q::JobPriority::Low);out.job=Job(++c.id);
+    Check(out.job_thread_type.value()==static_cast<std::uint32_t>(Q::JobType::CpuBroadphase));
+    Check(out.job_priority.value()==static_cast<std::uint32_t>(Q::JobPriority::Low));
     return Q::JobCreationStatus::JobCreated;
 }
+static_assert(sizeof(Q::JobQueueEntryInput)==160u);
+static_assert(offsetof(Q::JobQueueEntryInput,job_thread_type)==0u);
+static_assert(offsetof(Q::JobQueueEntryInput,job_priority)==16u);
+static_assert(offsetof(Q::JobQueueEntryInput,job)==32u);
+
 void TestPriorityAndRules() {
     Q q;Check(q.AddJob(Job(1),Q::JobPriority::High,Q::JobType::Cpu));
     Check(q.AddJob(Job(2),Q::JobPriority::Low,Q::JobType::Cpu));

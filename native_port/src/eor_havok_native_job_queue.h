@@ -22,11 +22,31 @@ public:
         std::int32_t active_jobs=0,cpu_threads_waiting=0,spu_threads_waiting=0;
         std::array<std::size_t,kQueueCount> queued_by_type{};
     };
+    // Xbox 360 builds define HK_PLATFORM_HAS_SPU: each hkPadSpu<u32>
+    // therefore occupies one 16-byte slot even when the native host has no SPU.
+    struct alignas(16) PaddedU32 {
+        std::uint32_t storage=0u;
+        std::array<std::byte,12u> padding{};
+        constexpr PaddedU32& operator=(std::uint32_t value) noexcept {
+            storage=value;return *this;
+        }
+        [[nodiscard]] constexpr std::uint32_t value() const noexcept {
+            return storage;
+        }
+        [[nodiscard]] constexpr operator std::uint32_t() const noexcept {
+            return storage;
+        }
+    };
+    static_assert(sizeof(PaddedU32)==16u && alignof(PaddedU32)==16u);
     struct JobQueueEntryInput {
-        std::uint32_t job_thread_type=0u,job_priority=0u;
+        PaddedU32 job_thread_type{};
+        PaddedU32 job_priority{};
         JobQueueEntry job{};
     };
-    static_assert(offsetof(JobQueueEntryInput,job)==8u);
+    static_assert(offsetof(JobQueueEntryInput,job_thread_type)==0u);
+    static_assert(offsetof(JobQueueEntryInput,job_priority)==16u);
+    static_assert(offsetof(JobQueueEntryInput,job)==32u);
+    static_assert(sizeof(JobQueueEntryInput)==160u && alignof(JobQueueEntryInput)==16u);
     // Native callback adapters, deliberately separate from the original PPC ABI.
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,JobQueueEntry&,JobQueueEntry&) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,const JobQueueEntry&,JobQueueEntryInput&) noexcept;

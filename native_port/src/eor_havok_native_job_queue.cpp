@@ -110,8 +110,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
             JobQueueEntryInput created{};
             const auto s=finish_(context_,ViewLocked(),*finished,created);
             if(s==JobCreationStatus::JobCreated) {
-                EnqueueLocked(created.job,static_cast<JobPriority>(created.job_priority),
-                    static_cast<JobType>(created.job_thread_type));WakeOneLocked();
+                EnqueueLocked(created.job,
+                    static_cast<JobPriority>(created.job_priority.value()),
+                    static_cast<JobType>(created.job_thread_type.value()));WakeOneLocked();
             } else if(s!=JobCreationStatus::NoJobCreated)throw std::logic_error("invalid Havok finish result");
         }
         --data_.active_jobs;if(data_.active_jobs==0)state_changed_.notify_all();
