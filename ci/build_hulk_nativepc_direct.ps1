@@ -235,10 +235,11 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_job_queue.cpp'),
         '-o',$NativeHavokQueueExe
     )
+    Write-Host '[HULK/DIRECT-STAGE] native-job-queue-arguments-built'
     Write-Host '[HULK/DIRECT-STAGE] starting-native-job-queue-test'
-    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokQueueArguments 'Native x64 Havok CPU job-queue regression compile'
+    Invoke-Checked 'clang++' $NativeHavokQueueArguments
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-compile-passed'
-    Invoke-CheckedWithSafeDiagnostics $NativeHavokQueueExe @() 'Native x64 Havok CPU job-queue regression execution'
+    Invoke-Checked $NativeHavokQueueExe @()
     Write-Host '[HULK/NATIVE-HAVOK-QUEUE] ring growth, CPU priority rules, pop/finish callbacks, active-job accounting and worker wake-up regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-test-passed'
 
