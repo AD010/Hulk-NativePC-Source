@@ -185,8 +185,8 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
         },
         [](const std::filesystem::path& candidate) {
             // Continue discovery/picking until this SAME USA root also has
-            // the pinned original graphics archive family required by EoR.
-            return hulk::eor::source::FindGraphicsArchives(candidate).has_value();
+            // the pinned texture archive family required by the current EoR texture reader. Static models are loaded from models.hpk.
+            return hulk::eor::source::FindTextureArchives(candidate).has_value();
         }};
     const auto located=hulk::assets::LocateOrSelectGameData(
         configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
