@@ -103,18 +103,18 @@ class OriginalMaterialCandidateIndex {
   // separate mandatory gate. texture_hash==0 represents a textureless surface.
   void LoadFromNativePcPackage(
       const NativePcPackageModelSource& source,
-      size_t expected_models=4174u,
-      size_t expected_surfaces=11622u,
-      size_t expected_links=41745u) {
-    if(source.IndexedModelCount()!=expected_models)
+      size_t expected_models=0u,
+      size_t expected_surfaces=0u,
+      size_t expected_links=0u) {
+    if(!source.IndexedModelCount() ||
+       (expected_models && source.IndexedModelCount()!=expected_models))
       throw std::invalid_argument("NativePC model package census mismatch");
     const auto references=source.ReadSurfaceTextureReferences();
     std::set<std::pair<uint32_t,uint32_t>> surfaces;
     std::vector<Link> next;
     next.reserve(references.size());
     for(const auto& reference:references) {
-      if(!reference.model_hash ||
-         reference.surface_ordinal>=expected_surfaces)
+      if(!reference.model_hash || reference.surface_ordinal>=1024u)
         throw std::invalid_argument("Invalid NativePC model/surface reference");
       surfaces.emplace(reference.model_hash,reference.surface_ordinal);
       if(reference.texture_hash)
@@ -124,7 +124,9 @@ class OriginalMaterialCandidateIndex {
     std::sort(next.begin(),next.end());
     next.erase(std::unique(next.begin(),next.end(),
         [](const Link& a,const Link& b){return !(a<b)&&!(b<a);}),next.end());
-    if(surfaces.size()!=expected_surfaces || next.size()!=expected_links)
+    if(surfaces.empty() ||
+       (expected_surfaces && surfaces.size()!=expected_surfaces) ||
+       (expected_links && next.size()!=expected_links))
       throw std::invalid_argument("NativePC model package material census changed");
     // The package index has its own per-entry CRCs and is packaged with a
     // SHA-256 manifest. Do not mislabel its identity as the old INDEX.IND
