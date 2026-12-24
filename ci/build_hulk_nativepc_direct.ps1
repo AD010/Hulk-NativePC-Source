@@ -205,7 +205,8 @@ try {
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
 
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
-    if ($SourceSha -notmatch '^[0-9a-f]{40}        throw 'Release source commit/tree provenance is invalid.'
+    if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
+        throw 'Release source commit/tree provenance is invalid.'
     }
     if (-not (Test-Path -LiteralPath $GameXex -PathType Leaf)) {
         throw 'Authenticated USA build-input XEX is missing.'
