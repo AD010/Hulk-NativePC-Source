@@ -255,6 +255,14 @@ jobs:
           Write-Host '[HULK/EOR-GUEST-MEMORY] split mapping, page permission, and XEX physical alias regressions passed.'
           python ci/test_hulk_nativepc_layout.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC portable-folder layout regression failed.' }
+          $nativeResourceBuild = Join-Path $env:RUNNER_TEMP 'hulk-native-resource-regressions'
+          cmake -S native_port -B $nativeResourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DHULK_NATIVE_RESOURCE_EXPORT_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC resource-only CMake configure failed.' }
+          cmake --build $nativeResourceBuild --target eor_native_pc_package_test --config Release
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK model/material source regression did not compile.' }
+          & (Join-Path $nativeResourceBuild 'eor_native_pc_package_test.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK model/material source regression failed.' }
+          Write-Host '[HULK/NATIVE-PC-HPK] Win64 package CRC, surface/texture metadata, mesh and material candidate tests passed.'
           python ci/test_report_hulk_compiler_failure.py
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler failure report regression failed.' }
           python ci/test_hulk_native_port_workflow.py
