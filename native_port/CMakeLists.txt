@@ -401,7 +401,8 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_aot_backend.cpp
         src/eor_diligent_backend_materials.cpp
         src/eor_diligent_backend_timeline.cpp
-        src/eor_diligent_texture_residency.cpp)
+        src/eor_diligent_texture_residency.cpp
+        src/eor_diligent_pc_eor_residency.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
