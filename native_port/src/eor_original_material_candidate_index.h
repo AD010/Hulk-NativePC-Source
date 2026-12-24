@@ -95,6 +95,7 @@ class OriginalMaterialCandidateIndex {
     const auto digest=aot::SourceSha256(bytes);
     source_index_=digest;
     entries_=std::move(next);
+    native_pc_package_=false;
   }
   // Build the same conservative model/surface/texture prefetch index
   // from the converted PC model package. This removes MODELS.ARC as a
@@ -178,6 +179,7 @@ class OriginalMaterialCandidateIndex {
     }
     source_index_=source_index;
     entries_=std::move(next);
+    native_pc_package_=false;
   }
   std::array<uint8_t,32> OriginalIndexDigest() const noexcept {
     return source_index_;
