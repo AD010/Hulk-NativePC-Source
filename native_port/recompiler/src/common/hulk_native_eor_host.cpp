@@ -203,7 +203,7 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
 
     // The global USA index identity is necessary for guest resource lookup,
     // but the independent renderer also needs the corresponding original
-    // Models/Textures archive family. Require both before registering Vulkan.
+    // texture archive family. Require both before registering Vulkan.
     if(!hulk::eor::source::FindTextureArchives(root)) {
         const auto path=Utf8Path(root);
         LOGE("[HULK/EOR-ASSETS] pinned USA INDEX.IND is valid but its matching TEXTURES.ARC family is unavailable: %s",
