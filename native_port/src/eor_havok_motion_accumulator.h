@@ -76,7 +76,10 @@ struct RigidMotion {
 // declaration and are asserted here for the host ABI. No guest pointer is kept.
 struct alignas(16) VelocityAccumulator {
     AccumulatorType type=AccumulatorType::RigidBody;
-    std::array<std::byte,3> type_padding{};
+    // The USA helper writes byte +1: zero for dynamic-force accumulator
+    // families, one for Fixed and Keyframed. It is not inert ABI padding.
+    std::uint8_t type_auxiliary=0u;
+    std::array<std::byte,2> type_padding{};
     std::uint32_t deactivation_class=0u;
     float gravity_factor=0.0f;
     std::array<std::byte,4> vector_alignment_padding{};
@@ -89,6 +92,8 @@ struct alignas(16) VelocityAccumulator {
 static_assert(sizeof(VelocityAccumulator)==0x80u);
 static_assert(alignof(VelocityAccumulator)==16u);
 static_assert(offsetof(VelocityAccumulator,type)==0x00u);
+static_assert(offsetof(VelocityAccumulator,type_auxiliary)==0x01u);
+static_assert(offsetof(VelocityAccumulator,type_padding)==0x02u);
 static_assert(offsetof(VelocityAccumulator,deactivation_class)==0x04u);
 static_assert(offsetof(VelocityAccumulator,gravity_factor)==0x08u);
 static_assert(offsetof(VelocityAccumulator,linear_velocity)==0x10u);
