@@ -8,7 +8,7 @@ using backend_detail::MaterialKey;
 using backend_detail::PassKey;
 std::vector<NativeEorPassResources> AcquireVerifiedNativeMaterialPasses(
     std::span<const VerifiedNativeMaterialPass> verified,
-    DiligentOriginalTextureResidency& residency) {
+    DiligentEorTextureResidency& residency) {
   if(verified.empty())
     throw std::invalid_argument("No original source-proven EoR material passes");
   std::set<MaterialKey> keys;
