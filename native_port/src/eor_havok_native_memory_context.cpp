@@ -27,7 +27,10 @@ NativeHavokMemoryContext::NativeHavokMemoryContext(
 
 bool NativeHavokMemoryContext::InstallRootThreadOwner() noexcept {
     if (root_thread_memory_) {
-        return NativeHavokThreadMemory::Current() == root_thread_memory_.get();
+        // A worker scope can replace this owner's TLS reference and later
+        // clear the slot to null. The root caller explicitly republishes its
+        // still-owned context when execution returns from that worker.
+        return root_thread_memory_->InstallCurrentThread();
     }
     try {
         auto owner = std::make_unique<NativeHavokThreadMemory>(
@@ -47,7 +50,6 @@ bool NativeHavokMemoryContext::UninstallRootThreadOwner() noexcept {
         return true;
     }
     if (NativeHavokThreadMemory::Current() != root_thread_memory_.get() ||
-        !root_thread_memory_->ReleaseCachedMemory() ||
         !root_thread_memory_->UninstallCurrentThread()) {
         return false;
     }

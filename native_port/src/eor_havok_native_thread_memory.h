@@ -220,9 +220,9 @@ public:
         std::size_t worker_stack_bytes,
         std::size_t scratch_bytes = 0u) noexcept;
 
-    // Reconstructs the verified allocation/growth path of 0x828F03A0.
-    // Equal-size requests reuse the buffer; larger requests free and replace
-    // it. Shrink/release semantics are deliberately not inferred here.
+    // Reconstructs the verified allocation/resize/release path of 0x828F03A0.
+    // Equal-size requests reuse the buffer; any different nonzero size frees
+    // and replaces it; zero releases both the class-26 buffer and row-3 token.
     [[nodiscard]] bool EnsureScratchCapacity(std::size_t bytes) noexcept;
 
     // Source teardown order: clear external stack, free class-1 stack,

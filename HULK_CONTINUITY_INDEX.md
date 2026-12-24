@@ -26,6 +26,20 @@
   `0b91e91a3cafccb4682f7f921ae6e020f500942d`; run #1042 is still executing
   the full XEXRecomp + existing EoR Vulkan candidate. That run is not a
   standalone Win64 game build or gameplay result.
+- The public follow-up commit `212ce010525fe075e523f13127864edb53258010`
+  implements the source-confirmed `0x828F03A0` transitions: exact-size reuse,
+  replacement on any distinct nonzero size (including shrink), and size-zero
+  release of both the class-26 buffer and row-3 token. The regression checks
+  release/reacquire and allocation headers.
+- A root-context integration defect was then identified: an existing
+  `NativeHavokMemoryContext` rejected reinstallation after a worker had
+  replaced and cleared the TLS owner. Its root install now republishes the
+  retained owner through the same refcounted source setter; root uninstall
+  delegates cache-drain/TLS release to that owner once. The new regression
+  exercises root → worker → null → explicit root rebind → root teardown using
+  the actual 26 MiB native root provider.
+- Windows source-validation for these commits is not yet confirmed; the
+  queued workflow must compile and run the focused worker/root regression.
 - No claim is made that the native Havok world, solver, 15 USA physics-task
   handlers, OS worker pool or live gameplay are complete.
 
