@@ -481,7 +481,7 @@ bool DiligentEorDirectBackend::UsesNativeHostGpu(
 }
 std::size_t DiligentEorDirectBackend::AdoptVerifiedOriginalMaterialPasses(
     std::span<const VerifiedNativeMaterialPass> original_passes,
-    DiligentOriginalTextureResidency& residency) {
+    DiligentEorTextureResidency& residency) {
   if(!state_ || state_->frame_preflight_ready ||
      (state_->scene_open && !state_->CanStageLiveResources()))
     throw std::invalid_argument(
@@ -895,7 +895,7 @@ aot::BoundIndexedDraw DiligentEorDirectBackend::StageVerifiedOriginalFontDraw(
 aot::BoundIndexedDraw DiligentEorDirectBackend::StageOriginalRuntimeDraw(
     const xdk::RawDraw& call,uint64_t frame,uint32_t ordinal,
     const VerifiedNativeMaterialPass& material,const DecodedRuntimeGeometry& cpu,
-    DiligentOriginalTextureResidency& textures) {
+    DiligentEorTextureResidency& textures) {
   if(!state_ || state_->frame_preflight_ready ||
      (state_->scene_open && !state_->CanStageLiveDraw(frame,ordinal)) ||
      (state_->live_open_plan && (frame!=state_->live_open_plan->sequence || ordinal>=state_->live_open_plan->draws)) ||
