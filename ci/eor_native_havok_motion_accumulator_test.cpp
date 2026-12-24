@@ -102,9 +102,9 @@ void TestBoxFamily() {
         Check(SameVector(a.inverse_masses,motion.inertia_and_mass_inverse),"box-family inverse masses");
         Check(SameVector(a.linear_velocity,motion.linear_velocity),"box-family linear velocity output");
         Check(SameVector(a.scratch0,V(5.0f,7.0f,9.0f,5.25f)),"4-lane swept COM interpolation");
-        Check(SameVector(a.scratch123.column[0],V(0,-1,0)),"transposed matrix column 0");
-        Check(SameVector(a.scratch123.column[1],V(1,0,0)),"transposed matrix column 1");
-        Check(SameVector(a.scratch123.column[2],V(0,0,1)),"transposed matrix column 2");
+        Check(SameVector(a.scratch123.column[0],V(0,-1,0,1)),"USA transposed matrix column 0 and homogeneous lane");
+        Check(SameVector(a.scratch123.column[1],V(1,0,0,1)),"USA transposed matrix column 1 and homogeneous lane");
+        Check(SameVector(a.scratch123.column[2],V(0,0,1,1)),"USA transposed matrix column 2 and homogeneous lane");
         Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,0.0f)),
               "angular velocity transformed to inertia frame");
     }
