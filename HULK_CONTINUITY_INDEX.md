@@ -8,8 +8,10 @@
   after TLS publication, then class-1 worker stack from worker+0x14C,
   class-26 scratch buffer and source teardown order.
 - The scope is a native x64 ownership adapter, not a PPC layout replica, OS
-  scheduler or complete Havok job dispatcher. The 32-byte sidecar's opaque
-  consumers and shrink branch remain unresolved.
+  scheduler or complete Havok job dispatcher. Exact-capacity requests reuse
+  the class-26 buffer; any distinct nonzero size replaces it; size zero frees
+  the buffer and returns the sidecar token to row 3. The sidecar consumer
+  routines remain unresolved.
 - Private CP327 reconstructs the callback; CP328 executes the USA
   `0x824DAE48` refcounted TLS swap; CP329 executes the USA
   `0x824DB820` destructor and `0x824DB1C8` cache drain. The constructor

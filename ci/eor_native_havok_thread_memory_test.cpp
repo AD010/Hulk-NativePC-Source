@@ -549,12 +549,43 @@ void TestRecoveredWorkerJobMemoryScope() {
         assert(scope.EnsureScratchCapacity(kScratchBytes));
         assert(scope.ScratchBuffer() == stable_scratch);
 
-        // A larger source request frees the previous allocation and replaces it.
+        // The USA helper replaces a buffer for any different nonzero size,
+        // including a shrink request.
+        constexpr std::size_t kSmallerScratchBytes = kScratchBytes - 64u;
+        assert(scope.EnsureScratchCapacity(kSmallerScratchBytes));
+        assert(scope.ScratchBytes() == kSmallerScratchBytes);
+        assert(scope.ScratchEnd() ==
+               reinterpret_cast<std::uintptr_t>(scope.ScratchBuffer()) +
+                   kSmallerScratchBytes);
+        std::array<std::uint32_t, 3> smaller_header{};
+        std::memcpy(smaller_header.data(),
+            static_cast<const std::byte*>(scope.ScratchBuffer()) - 16u,
+            sizeof(smaller_header));
+        assert(smaller_header[1] == kSmallerScratchBytes);
+        assert(smaller_header[2] ==
+               hulk::eor::havok::NativeHavokWorkerJobMemoryScope::kScratchMemoryClass);
+
+        // A larger request also replaces the prior buffer.
         assert(scope.EnsureScratchCapacity(kScratchBytes + 64u));
         assert(scope.ScratchBytes() == kScratchBytes + 64u);
         assert(scope.ScratchEnd() ==
                reinterpret_cast<std::uintptr_t>(scope.ScratchBuffer()) +
                    kScratchBytes + 64u);
+
+        // A zero request releases both the scratch allocation and row-3 token
+        // without releasing the worker stack or clearing the TLS owner.
+        assert(scope.EnsureScratchCapacity(0u));
+        assert(scope.ScratchBuffer() == nullptr);
+        assert(scope.ScratchBytes() == 0u);
+        assert(scope.SidecarCacheToken() == nullptr);
+        assert(scope.WorkerStack() != nullptr);
+        assert(NativeHavokThreadMemory::Current() == &scope.Memory());
+
+        // Nonzero use after a zero release reacquires row 3 before class 26.
+        assert(scope.EnsureScratchCapacity(kScratchBytes));
+        assert(scope.SidecarCacheToken());
+        assert(scope.ScratchBuffer());
+        assert(scope.ScratchBytes() == kScratchBytes);
 
         assert(scope.Finish());
         assert(!scope.Active());

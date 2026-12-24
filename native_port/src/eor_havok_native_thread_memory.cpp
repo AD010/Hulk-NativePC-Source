@@ -935,14 +935,30 @@ bool NativeHavokWorkerJobMemoryScope::Start(
 
 bool NativeHavokWorkerJobMemoryScope::EnsureScratchCapacity(
     std::size_t bytes) noexcept {
-    if (!installed_ || !started_ || !sidecar_cache_token_) {
+    if (!installed_ || !started_) {
         return false;
     }
+
+    // USA 0x828F03A0 preserves only an exact-capacity match. A zero request
+    // enters 0x828F0300, which frees the owned class-26 buffer and returns the
+    // 32-byte sidecar token to the current owner's row-3 cache (or provider).
     if (bytes == 0u) {
-        // The recovered worker callback only enters this path for a nonzero
-        // worker+0x150 flag. A zero-sized scratch request is therefore a no-op.
+        if (scratch_buffer_ && !memory_.DeallocateStackArea(scratch_buffer_)) {
+            return false;
+        }
+        scratch_buffer_ = nullptr;
+        scratch_bytes_ = 0u;
+        scratch_cursor_ = 0u;
+        scratch_end_ = 0u;
+        scratch_reserve_limit_ = 0u;
+        if (sidecar_cache_token_ &&
+            !memory_.DeallocateChunk(sidecar_cache_token_, kSourceSidecarBytes)) {
+            return false;
+        }
+        sidecar_cache_token_ = nullptr;
         return true;
     }
+
     if (bytes < kScratchGuardBytes ||
         bytes > (std::numeric_limits<std::uint32_t>::max)()) {
         return false;
@@ -950,14 +966,17 @@ bool NativeHavokWorkerJobMemoryScope::EnsureScratchCapacity(
     if (scratch_buffer_ && bytes == scratch_bytes_) {
         return true;
     }
-    if (scratch_buffer_ && bytes < scratch_bytes_) {
-        // 0x828F03A0 has a separate smaller-size sidecar-release branch.
-        // That transition is not used by the recovered startup callsite and
-        // is not promoted into a native contract without its caller proof.
-        return false;
+
+    // 0x828F03A0 replaces the allocation for every different nonzero size,
+    // including shrink requests. When a prior token was released by a zero
+    // request, reacquire the ordinary row-3 sidecar before the scratch buffer.
+    if (!sidecar_cache_token_) {
+        sidecar_cache_token_ = memory_.AllocateChunk(kSourceSidecarBytes);
+        if (!sidecar_cache_token_) {
+            return false;
+        }
     }
 
-    // 0x828F03A0 frees an owned prior buffer before requesting the larger one.
     if (scratch_buffer_) {
         if (!memory_.DeallocateStackArea(scratch_buffer_)) {
             return false;
