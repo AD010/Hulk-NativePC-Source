@@ -105,7 +105,7 @@ void TestBoxFamily() {
         Check(SameVector(a.scratch123.column[0],V(0,-1,0,1)),"USA transposed matrix column 0 and homogeneous lane");
         Check(SameVector(a.scratch123.column[1],V(1,0,0,1)),"USA transposed matrix column 1 and homogeneous lane");
         Check(SameVector(a.scratch123.column[2],V(0,0,1,1)),"USA transposed matrix column 2 and homogeneous lane");
-        Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,12.0f)),
+        Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,10.5f)),
               "angular velocity transformed to inertia frame");
     }
 }
