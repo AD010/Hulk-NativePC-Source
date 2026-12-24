@@ -1,6 +1,7 @@
 #include "eor_havok_motion_accumulator.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace hulk::eor::havok::native {
 namespace {
@@ -60,7 +61,8 @@ constexpr Vector4 Interpolate4(
 }
 
 constexpr float DampingFactor(float damping,float delta_time) noexcept {
-    float factor=1.0f-(damping*delta_time);
+    // The USA PPC uses fnmsubs here: one fused round of 1 - damping*dt.
+    float factor=std::fma(-damping,delta_time,1.0f);
     // This comparison intentionally leaves NaN unchanged, matching the
     // source branch (NaN < 0 is false); std::max would change that behavior.
     if(factor<0.0f)factor=0.0f;
