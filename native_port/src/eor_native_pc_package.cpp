@@ -313,6 +313,7 @@ NativePcPackageModelSource::ReadSurfaceTextureReferences() const {
       if(surface_index==0u && material_name!=first_surface)
         throw std::invalid_argument("Native PC first-surface identity mismatch in material index");
       total_refs+=ref_count;
+      if(ref_count==0u)result.push_back({entry.hash,ordinal,0u});
       Need(bytes,cursor,size_t(ref_count)*24u);
       for(uint32_t ref_index=0;ref_index<ref_count;++ref_index) {
         const uint32_t hash=U32(bytes,cursor);
