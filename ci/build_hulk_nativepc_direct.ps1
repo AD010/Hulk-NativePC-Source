@@ -225,6 +225,23 @@ try {
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
 
+    # Validate the native CPU queue independently of every XEX/XDK target.
+    $NativeHavokQueueTest = Join-Path $RepoRoot 'ci/eor_native_havok_job_queue_test.cpp'
+    $NativeHavokQueueExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-job-queue-test.exe'
+    $NativeHavokQueueArguments = @(
+        '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
+        '-I',$NativeHavokSource,
+        $NativeHavokQueueTest,
+        (Join-Path $NativeHavokSource 'eor_havok_native_job_queue.cpp'),
+        '-o',$NativeHavokQueueExe
+    )
+    Write-Host '[HULK/DIRECT-STAGE] starting-native-job-queue-test'
+    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokQueueArguments 'Native x64 Havok CPU job-queue regression compile'
+    Write-Host '[HULK/DIRECT-STAGE] native-job-queue-compile-passed'
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokQueueExe @() 'Native x64 Havok CPU job-queue regression execution'
+    Write-Host '[HULK/NATIVE-HAVOK-QUEUE] ring growth, CPU priority rules, pop/finish callbacks, active-job accounting and worker wake-up regressions passed.'
+    Write-Host '[HULK/DIRECT-STAGE] native-job-queue-test-passed'
+
     if ($SourceSha -notmatch '^[0-9a-f]{40}$' -or $SourceTree -notmatch '^[0-9a-f]{40}$') {
         throw 'Release source commit/tree provenance is invalid.'
     }
