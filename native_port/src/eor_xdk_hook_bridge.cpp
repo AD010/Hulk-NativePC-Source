@@ -6392,7 +6392,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   std::shared_ptr<AutomaticEorResources> resources;
   std::unique_ptr<AutomaticEorOwner> owner;
   AutomaticArchivePaths archives;
-  std::filesystem::path root,candidate;
+  std::filesystem::path root,candidate,native_package_root;
   std::function<bool(std::function<void()>)> post;
   bool queued=false,draining=false,pending=false,retired=false; // guarded by g_mutex
 
@@ -6551,13 +6551,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(!continuation) {
         live_attempted_through_=sequence;
         const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-            resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
+            resources && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root),
             resources && resources->MatchesShaderPack(*pack));
         owner.reset();
         owns_attempt=true;
         if(update==gpu::NativeResourceUpdate::Recreate) {
           resources.reset();
-          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,archives,root,candidate);
+          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,archives,root,native_package_root,candidate);
         } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
           resources->shaders.Clear();resources->pack=*pack;
         }
@@ -6826,11 +6826,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
              !current->reflection || !current->samplers || !current->virtual_ids)return;
           prefix_bootstrap_attempted_=true;
           resources=std::make_shared<AutomaticEorResources>(
-              host->Device(),*current,archives,root,candidate);
+              host->Device(),*current,archives,root,native_package_root,candidate);
         }
         // Never retire an existing device, resource generation or target
         // owner because a speculative prefix arrived.
-        if(!resources->MatchesArchiveDevice(host->Device(),root,candidate))return;
+        if(!resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root))return;
         if(!prefix_prefetch_.TryTextureSet(archive->mask,archive->keys))continue;
         const auto candidates=resources->candidates->PrefetchLiveSurfaceCandidatesPage(
             archive->keys,archive->mask,static_cast<size_t>(sequence/60u),12);
@@ -7073,7 +7073,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // persistent uploader used by the complete-frame route. No Draw,
       // Resolve, ticket signal or physical Present is issued here.
       if(received_draw_prefix && owner && resources && owner->resources==resources &&
-         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),root,candidate)) {
+         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root)) {
         try {
           AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
           bool still_idle=false;
@@ -7193,7 +7193,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       }
       frame=replay_frame;
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-          resources && resources->MatchesArchiveDevice(host->Device(),root,candidate),
+          resources && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root),
           resources && resources->MatchesShaderPack(*current));
       const auto* previous_content=(update==gpu::NativeResourceUpdate::Reuse && owner) ?
           owner->presented_target_content.Get():nullptr;
@@ -7358,7 +7358,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         owner.reset();
         resources.reset();
         resources=std::make_shared<AutomaticEorResources>(
-            host->Device(),*current,archives,root,candidate);
+            host->Device(),*current,archives,root,native_package_root,candidate);
       } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
         // Same device and archive: retain immutable meshes/textures only.
         owner.reset();
@@ -8165,7 +8165,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         static_cast<const char*>(adapter.Description),adapter.VendorId,adapter.DeviceId,
         uint64_t(adapter.Memory.LocalMemory>>20u),uint64_t(adapter.Memory.UnifiedMemory>>20u),
         adapter.Sampler.MaxAnisotropy);
-    std::filesystem::path root,candidate;
+    std::filesystem::path root,candidate,native_package_root;
     {
       std::lock_guard lock(g_mutex);
       if(g_notify_exclusive_frame || !g_exclusive_session.expired())
@@ -8176,9 +8176,14 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         return reject("the original USA ShaderEffects/effect-pass catalog was not installed before Vulkan handoff");
       root=g_original_game_asset_root;
       candidate=g_original_material_candidate_index;
+      native_package_root=g_native_pc_package_root;
     }
     if(root.empty())
-      return reject("the original USA game-data root is empty; no graphics archives can be opened");
+      return reject("the original USA texture data root is empty; no source texture archives can be opened");
+    if(native_package_root.empty() ||
+       !std::filesystem::is_regular_file(native_package_root/"models.hpk") ||
+       !std::filesystem::is_regular_file(native_package_root/"textures.hpk"))
+      return reject("the required NativePC models.hpk/textures.hpk packages are missing");
     const auto paths=FindTextureArchives(root);
     if(!paths)
       return reject("no authenticated original USA texture archive family was found; INDEX.IND/indexXBOX360.ind must match the pinned USA texture table and TEXTURES.ARC must be present; static model geometry is supplied by models.hpk");
@@ -8186,6 +8191,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     session->host=std::move(host);
     session->root=root;
     session->candidate=candidate;
+    session->native_package_root=native_package_root;
     session->archives=*paths;
     // Immutable archive prefetch may start at a verified Draw delta.
     // Scene targets and the executor still require the complete target plan.
