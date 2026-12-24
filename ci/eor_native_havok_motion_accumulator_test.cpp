@@ -208,7 +208,7 @@ void TestFusedPpcDampingRounding() {
           "accumulator receives the fused linear result");
 }
 
-void TestDynamicAndRejects() {
+void TestDynamicAndUnknownMotionTypes() {
     auto dynamic=MakeMotion(MotionType::Dynamic);
     auto accumulator=SentinelAccumulator();
     const auto before=accumulator;
@@ -223,27 +223,37 @@ void TestDynamicAndRejects() {
     Check(SameVector(dynamic.linear_velocity,linear)&&
           SameVector(dynamic.angular_velocity,angular),"dynamic motion untouched");
 
+    // In the USA body, cmplwi type,9 followed by bgt to 0x8252D108
+    // skips unsupported values instead of failing the whole batch.
     auto valid=MakeMotion(MotionType::BoxInertia);
-    auto invalid=MakeMotion(MotionType::MaxId);
-    std::array<RigidMotion*,2> invalid_batch{&valid,&invalid};
-    std::array<VelocityAccumulator,2> untouched{SentinelAccumulator(),SentinelAccumulator()};
-    const auto first_before=valid.linear_velocity;
-    const auto output_before=untouched;
-    Check(BuildAccumulators(invalid_batch,untouched,step)==
-          BuildAccumulatorStatus::UnsupportedMotionType,"sentinel enum rejected");
-    Check(SameVector(valid.linear_velocity,first_before),
-          "invalid batch does not partially mutate motions");
-    Check(SameAccumulator(untouched[0],output_before[0])&&
-          SameAccumulator(untouched[1],output_before[1]),
-          "invalid batch does not partially mutate outputs");
+    auto unknown=MakeMotion(MotionType::MaxId);
+    std::array<RigidMotion*,2> mixed{&valid,&unknown};
+    auto sentinel0=SentinelAccumulator();
+    auto sentinel1=SentinelAccumulator();
+    std::array<VelocityAccumulator,2> mixed_output{sentinel0,sentinel1};
+    Check(BuildAccumulators(mixed,mixed_output,step)==BuildAccumulatorStatus::Completed,
+          "unknown motion type is skipped");
+    Check(SameAccumulator(mixed_output[1],sentinel1),
+          "unknown motion output slot remains untouched");
+    Check(mixed_output[0].type==AccumulatorType::RigidBody &&
+          mixed_output[0].type_auxiliary==0u,
+          "valid motion in same batch is still processed");
+
+    auto out_of_range=MakeMotion(static_cast<MotionType>(255u));
+    std::array<RigidMotion*,1> unknown_only{&out_of_range};
+    std::array<VelocityAccumulator,1> unknown_output{SentinelAccumulator()};
+    const auto unknown_before=unknown_output[0];
+    Check(BuildAccumulators(unknown_only,unknown_output,step)==
+          BuildAccumulatorStatus::Completed,"out-of-range type skips cleanly");
+    Check(SameAccumulator(unknown_output[0],unknown_before),
+          "out-of-range type output untouched");
 
     std::array<RigidMotion*,1> one{&valid};
     Check(BuildAccumulators(one,std::span<VelocityAccumulator>{},step)==
           BuildAccumulatorStatus::InvalidArgument,"short output rejected");
     std::array<RigidMotion*,1> null_motion{nullptr};
-    Check(BuildAccumulators(null_motion,untouched,step)==
-          BuildAccumulatorStatus::InvalidArgument,"null motion rejected");
-}
+    Check(BuildAccumulators(null_motion,mixed_output,step)==
+          BuildAccumulatorStatus::InvalidArgument,"null host motion rejected");
 }
 
 int main() {
@@ -251,7 +261,7 @@ int main() {
     TestSphereAndCharacter();
     TestKeyframedAndFixed();
     TestFusedPpcDampingRounding();
-    TestDynamicAndRejects();
+    TestDynamicAndUnknownMotionTypes();
     std::cout<<"Native USA Havok motion accumulator PASS\n";
     return 0;
 }
