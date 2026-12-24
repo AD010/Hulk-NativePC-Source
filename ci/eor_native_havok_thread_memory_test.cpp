@@ -466,17 +466,18 @@ void TestDestructorPreservesThreadAllocatorRowSizes() {
         NativeHavokThreadMemory owner(backend);
         assert(owner.InstallCurrentThread());
 
-        // raw request is 257 + 64 + 16 = 337 bytes. USA row mapping
-        // returns a physical 512-byte cache block, not a 337-byte block.
+        // raw request is 257 + 64 + 16 = 337 bytes. The 33-class
+        // descriptor map rounds it to the 352-byte slot (ceil(337/16)),
+        // with 32-byte alignment; the backend owns one live pool allocation.
         void* const aligned = owner.AllocateAligned(257u, 64u, 7u);
         assert(aligned);
         assert(reinterpret_cast<std::uintptr_t>(aligned) % 64u == 0u);
         const auto stats = backend.GetStatistics();
-        assert(stats.live_small_allocations == 4u);
+        assert(stats.live_small_allocations == 1u);
         assert(stats.live_large_allocations == 0u);
         // Deliberately leave the aligned allocation outstanding: the owner
         // destructor must route its raw block through DeallocateChunk(337),
-        // which returns the 512-byte physical block to row 12 before flush.
+        // which returns the 352-byte physical block to the matching class.
     }
     const auto stats = backend.GetStatistics();
     assert(stats.live_small_allocations == 0u);

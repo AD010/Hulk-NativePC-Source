@@ -23,9 +23,11 @@
 - The thread-owner destructor must return still-owned raw allocations
   through `DeallocateChunk(original_request_size, memory_class)`, not call
   the lower backend with that request size: fixed-size cache rows can round
-  the physical block upward (e.g. 337-byte logical request -> 512-byte row).
-  A regression leaves a 337-byte aligned allocation owned until destruction
-  and verifies the backend has no remaining small/large allocations.
+  the physical block upward (e.g. 337-byte logical request maps to the
+  352-byte pool class through the 16-byte size map). A regression leaves one
+  337-byte aligned raw allocation owned until destruction and verifies that
+  the backend reports one live small allocation before destruction and none
+  afterwards.
 - CP329 confirms cache rows drain 16 down to 1, with provider batches capped
   at four. Existing native `ReleaseCachedMemory` uses that order and batch cap.
 - Windows source-validation step 8 passed for commit
@@ -46,6 +48,13 @@
   the actual 26 MiB native root provider.
 - Windows source-validation for these commits is not yet confirmed; the
   queued workflow must compile and run the focused worker/root regression.
+- Run #1049 passed the source-validation step but failed the worker
+  memory test at runtime. Inspection of the actual 33-class map showed the new
+  destructor regression had an incorrect expectation: a 337-byte aligned raw
+  request maps to slot 22 (352 bytes), not a 512-byte block, and it is one
+  backend small allocation, not four. Corrected both the class explanation
+  and the pre-destruction live allocation count. The test still requires zero
+  live allocations after the owner destructor.
 - Run #1047 then reached the same standalone source test and exposed a
   regression typo: live-allocation fields were read from
   `NativeHavokThreadMemory::Statistics` instead of
