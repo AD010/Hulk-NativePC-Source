@@ -86,6 +86,9 @@ inline std::filesystem::path OriginalTextureStreamArchive(const OriginalArchiveL
 struct GraphicsArchivePaths {
   std::filesystem::path index,models,textures,streams;
 };
+struct TextureArchivePaths {
+  std::filesystem::path index,textures,streams;
+};
 template<class LoadIndex>
 std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(
     const std::filesystem::path& root,LoadIndex&& load_index) {
@@ -109,6 +112,33 @@ std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(
       // Prefer the complete indexed texture family rather than silently
       // choosing a resident-only directory before a later full pack.
       // Never borrow the streaming archive from a different family.
+      if(!streams.empty())return candidate;
+      if(!resident_only)resident_only=std::move(candidate);
+    } catch(const std::exception&) {}
+  }
+  return resident_only;
+}
+// Texture-only resolver for the NativePC model path. It authenticates the
+// same USA index/texture/stream family but intentionally does not require
+// MODELS.ARC: static model geometry is supplied by models.hpk.
+template<class LoadIndex>
+std::optional<TextureArchivePaths> FindTextureArchivesWithIndex(
+    const std::filesystem::path& root,LoadIndex&& load_index) {
+  std::optional<TextureArchivePaths> resident_only;
+  for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
+    const auto& index=location.index;
+    const auto& dir=location.directory;
+    const auto textures=dir/"TEXTURES.ARC";
+    if(!hulk::eor::source::IsArchiveFile(textures))continue;
+    const auto streams=hulk::eor::source::OriginalTextureStreamArchive(location);
+    try {
+      const auto parsed=load_index(index);
+      const auto& groups=parsed.groups();
+      if(!ArchiveCoversIndexedGroup(groups.at("Textures"),textures) ||
+         (!streams.empty() &&
+          !ArchiveCoversIndexedGroup(groups.at("TexStreams"),streams)))
+        continue;
+      TextureArchivePaths candidate{index,textures,streams};
       if(!streams.empty())return candidate;
       if(!resident_only)resident_only=std::move(candidate);
     } catch(const std::exception&) {}
