@@ -105,7 +105,7 @@ static_assert(offsetof(VelocityAccumulator,scratch123)==0x50u);
 enum class BuildAccumulatorStatus : std::uint8_t {
     Completed,
     InvalidArgument,
-    UnsupportedMotionType
+    UnsupportedMotionType // retained for API compatibility; USA motion values are skipped instead
 };
 
 // USA-dispatch-matched native translation of the
