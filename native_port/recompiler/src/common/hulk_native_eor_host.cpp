@@ -270,6 +270,10 @@ void OnNativeWindow(void* native_window) {
         if(!assets)
             FailStartup(hwnd,L"Original USA game data was not found or could not be verified. Select the original USA index and keep its matching MODELS.ARC/TEXTURES.ARC files together.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
+        if(!hulk::eor::xdk::InstallNativePcPackageRoot(app::ExeDir())) {
+            FailStartup(hwnd,L"The native models.hpk package is missing or invalid. Reinstall the complete NativePC game package.");
+            return;
+        }
         if(hulk::eor::xdk::StartNativeFmodUpdateService()) {
             g_native_fmod_service_started.store(true,std::memory_order_release);
             hulk::eor::xdk::ConfigureNativeFmodSource(*assets);
