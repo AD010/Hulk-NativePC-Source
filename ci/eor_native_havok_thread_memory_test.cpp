@@ -460,6 +460,29 @@ void TestSourceThreadOwnerSwapAndReferenceCounts() {
     assert(stats.live_large_allocations == 0u);
 }
 
+void TestDestructorPreservesThreadAllocatorRowSizes() {
+    NativeHavokBackend backend;
+    {
+        NativeHavokThreadMemory owner(backend);
+        assert(owner.InstallCurrentThread());
+
+        // raw request is 257 + 64 + 16 = 337 bytes. USA row mapping
+        // returns a physical 512-byte cache block, not a 337-byte block.
+        void* const aligned = owner.AllocateAligned(257u, 64u, 7u);
+        assert(aligned);
+        assert(reinterpret_cast<std::uintptr_t>(aligned) % 64u == 0u);
+        const auto stats = owner.GetStatistics();
+        assert(stats.live_small_allocations == 4u);
+        assert(stats.live_large_allocations == 0u);
+        // Deliberately leave the aligned allocation outstanding: the owner
+        // destructor must route its raw block through DeallocateChunk(337),
+        // which returns the 512-byte physical block to row 12 before flush.
+    }
+    const auto stats = backend.GetStatistics();
+    assert(stats.live_small_allocations == 0u);
+    assert(stats.live_large_allocations == 0u);
+}
+
 void TestBindingIsPerThreadAndCrossThreadFree() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory main_memory(backend);
@@ -664,6 +687,7 @@ int main() {
     TestDirectProviderMemoryClassRoundTrip();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
+    TestDestructorPreservesThreadAllocatorRowSizes();
     TestSourceThreadOwnerSwapAndReferenceCounts();
     TestNativeRootOwnerRebindAfterWorkerScope();
     TestRecoveredWorkerJobMemoryScope();

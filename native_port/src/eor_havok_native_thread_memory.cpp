@@ -76,23 +76,23 @@ NativeHavokThreadMemory::~NativeHavokThreadMemory() {
     // the row-size mapping; a raw backend Free with the requested byte count
     // would be wrong for cached rows whose physical block is larger.
     for (auto it = stack_segments_.rbegin(); it != stack_segments_.rend(); ++it) {
-        (void)backend_.Free(it->raw_memory, it->allocation_bytes,
-                            it->memory_class);
+        (void)DeallocateChunk(it->raw_memory, it->allocation_bytes,
+                              it->memory_class);
     }
     stack_segments_.clear();
 
     for (const auto& [user_pointer, allocation] : stack_area_allocations_) {
         (void)user_pointer;
-        (void)backend_.Free(allocation.raw_memory,
-                            allocation.requested_bytes + 16u,
-                            allocation.memory_class);
+        (void)DeallocateChunk(allocation.raw_memory,
+                              allocation.requested_bytes + 16u,
+                              allocation.memory_class);
     }
     stack_area_allocations_.clear();
 
     for (const auto& [user_pointer, allocation] : aligned_allocations_) {
         (void)user_pointer;
-        (void)backend_.Free(allocation.raw_memory, allocation.raw_bytes,
-                            allocation.memory_class);
+        (void)DeallocateChunk(allocation.raw_memory, allocation.raw_bytes,
+                              allocation.memory_class);
     }
     aligned_allocations_.clear();
 

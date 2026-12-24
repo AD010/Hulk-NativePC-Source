@@ -20,6 +20,12 @@
   owner, finalize it only at zero, and leave the thread-context slot at null
   after the worker clears its owner. It must not silently restore the prior
   owner; an outer owner explicitly republishes itself when its scope resumes.
+- The thread-owner destructor must return still-owned raw allocations
+  through `DeallocateChunk(original_request_size, memory_class)`, not call
+  the lower backend with that request size: fixed-size cache rows can round
+  the physical block upward (e.g. 337-byte logical request -> 512-byte row).
+  A regression leaves a 337-byte aligned allocation owned until destruction
+  and verifies the backend has no remaining small/large allocations.
 - CP329 confirms cache rows drain 16 down to 1, with provider batches capped
   at four. Existing native `ReleaseCachedMemory` uses that order and batch cap.
 - Windows source-validation step 8 passed for commit
