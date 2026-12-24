@@ -46,6 +46,12 @@
   the actual 26 MiB native root provider.
 - Windows source-validation for these commits is not yet confirmed; the
   queued workflow must compile and run the focused worker/root regression.
+- Run #1047 then reached the same standalone source test and exposed a
+  regression typo: live-allocation fields were read from
+  `NativeHavokThreadMemory::Statistics` instead of
+  `NativeHavokBackend::Statistics`. The allocation-row test now queries the
+  backend before destruction (four live 512-byte physical blocks) and after
+  destruction (zero live small/large allocations).
 - Run #1046 failed before CMake while linking the standalone
   `eor_native_havok_thread_memory_test.exe`: the updated test constructs
   `NativeHavokMemoryContext`, whose object graph requires the out-of-line

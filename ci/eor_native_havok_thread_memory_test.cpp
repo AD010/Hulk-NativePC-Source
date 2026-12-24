@@ -471,7 +471,7 @@ void TestDestructorPreservesThreadAllocatorRowSizes() {
         void* const aligned = owner.AllocateAligned(257u, 64u, 7u);
         assert(aligned);
         assert(reinterpret_cast<std::uintptr_t>(aligned) % 64u == 0u);
-        const auto stats = owner.GetStatistics();
+        const auto stats = backend.GetStatistics();
         assert(stats.live_small_allocations == 4u);
         assert(stats.live_large_allocations == 0u);
         // Deliberately leave the aligned allocation outstanding: the owner
