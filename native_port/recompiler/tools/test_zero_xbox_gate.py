@@ -40,6 +40,25 @@ class ZeroXboxGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "xexrecomp"):
             audit_executable_bytes(minimal_pe(b"Xbox360XEXRecomp"))
 
+    def test_rejects_original_xbox_archive_provider_and_guest_bridge(self):
+        for marker in (
+            b"InstallOriginalEorGameAssetRoot",
+            b"FindGraphicsArchives",
+            b"eor_native_archive_source",
+            b"xex_guest_runtime_api",
+            b"hulk_eor_guest_bridge",
+            b"HulkXexRuntimeInstallHostServicesV1",
+            b"INDEX.IND",
+            b"MODELS.ARC",
+            b"TEXTURES.ARC",
+            b"TEXSTREA.ARC",
+            b"SHADEREF.ARC",
+            b"default.xex",
+        ):
+            with self.subTest(marker=marker):
+                with self.assertRaises(ValueError):
+                    audit_executable_bytes(minimal_pe(marker))
+
     def test_rejects_xdk_kernel_and_xenos(self):
         for marker in (b"xboxkrnl.exe", b"xam.xex", b"Xenos", b"EDRAM",
                        b"rexruntime.dll", b"rexgpu-xenos.dll"):
