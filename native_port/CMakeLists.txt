@@ -217,6 +217,16 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_format.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+# The recovered Havok helper contains two explicit FP contracts:
+# std::fma for PPC fnmsubs damping, and non-fused multiply/add in setInterpolate4
+# and _setMul3. Keep contraction disabled only for this source file.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
+        COMPILE_OPTIONS "-ffp-contract=off")
+elseif(MSVC)
+    set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
+        COMPILE_OPTIONS "/fp:strict")
+endif()
 target_link_libraries(hulk_native_core PUBLIC Threads::Threads)
 # These libraries contain only native Win32/Vulkan host services and resource
 # parsers. Enable C++ exception handling on the host targets themselves; the
@@ -600,7 +610,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             eor_native_havok_scheduler_test
             eor_native_havok_fixed_provider_test
             eor_native_havok_thread_memory_test
-        eor_native_havok_motion_accumulator_test
+            eor_native_havok_motion_accumulator_test
             eor_native_havok_job_queue_test)
             add_executable(${_native_test} EXCLUDE_FROM_ALL
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
