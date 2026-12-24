@@ -65,7 +65,7 @@ function Invoke-CheckedWithSafeDiagnostics {
             $reported = 0
             foreach ($item in $output) {
                 $line = [string]$item
-                if ($line -match '(?i)(fatal error:|error:|warning:|note:|undefined reference|unresolved external|linker command failed)') {
+                if ($line -match '(?i)(fatal error:|error:|warning:|note:|undefined reference|unresolved external|linker command failed|Native Havok CPU job queue regression failed at line)') {
                     # Preserve source file/line and diagnostic text, but remove
                     # runner-specific absolute paths and environment locations.
                     $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
