@@ -1,7 +1,9 @@
 #include "../native_port/src/eor_native_pc_package.h"
+#include "../native_port/src/eor_original_material_candidate_index.h"
 #include "../native_port/src/eor_crc32.h"
 #include "../native_port/src/eor_original_model_upload.h"
 #include <array>
+#include <algorithm>
 #include <cassert>
 #include <bit>
 #include <chrono>
@@ -87,6 +89,21 @@ int main() {
   struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code e;std::filesystem::remove(path,e);}} cleanup{path};
   NativePcPackageModelSource source(path);
   assert(source.IndexedModelCount()==1);
+  {
+    const auto references=source.ReadSurfaceTextureReferences();
+    assert(references.size()==1);
+    assert(references[0]==NativePcSurfaceTextureReference{0x12345678u,0u,0x87654321u});
+    OriginalMaterialCandidateIndex candidates;
+    candidates.LoadFromNativePcPackage(source,1u,1u,1u);
+    assert(candidates.IsNativePcPackage() && candidates.LinkCount()==1u);
+    assert(std::all_of(candidates.OriginalIndexDigest().begin(),
+                       candidates.OriginalIndexDigest().end(),
+                       [](uint8_t value){return value==0u;}));
+    std::array<uint32_t,16> texture_keys{};
+    texture_keys[0]=0x87654321u;
+    const auto owners=candidates.FindLiveSurfaceCandidates(texture_keys,1u);
+    assert(owners.size()==1u && owners[0]==OriginalSurfaceCandidate{0x12345678u,0u});
+  }
   assert(!source.Load(0x12345679));
   auto loaded=source.Load(0x12345678);
   assert(loaded && loaded->model.native_pc_package_payload &&
