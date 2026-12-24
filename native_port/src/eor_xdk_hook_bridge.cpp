@@ -5598,8 +5598,8 @@ bool SameAutomaticScene(const AutomaticSceneContract& a,
          x.guest_depth==y.guest_depth &&
          gpu::SameOriginalTargetStorage(a.format.original_graph,b.format.original_graph);
 }
-using AutomaticArchivePaths=hulk::eor::source::GraphicsArchivePaths;
-using hulk::eor::source::FindGraphicsArchives;
+using AutomaticArchivePaths=hulk::eor::source::TextureArchivePaths;
+using hulk::eor::source::FindTextureArchives;
 
 // Archive identity, immutable GPU mesh allocations, texture residency and
 // compiled source shader modules are independent of the current screen RT
@@ -7544,7 +7544,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
   const auto contract=OriginalTargetContract(*source,backbuffer,pack);
   if(!contract)return {};
   if(!resources || !resources->Matches(host.device(),pack,root,candidate,native_package_root)) {
-    const auto paths=FindGraphicsArchives(root);
+    const auto paths=FindTextureArchives(root);
     if(!paths)return {};
     resources=std::make_shared<AutomaticEorResources>(
          host.device(),pack,*paths,root,native_package_root,candidate);
@@ -8179,9 +8179,9 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
     }
     if(root.empty())
       return reject("the original USA game-data root is empty; no graphics archives can be opened");
-    const auto paths=FindGraphicsArchives(root);
+    const auto paths=FindTextureArchives(root);
     if(!paths)
-      return reject("no authenticated original USA graphics archive family was found; INDEX.IND/indexXBOX360.ind must match the pinned USA Models and Textures tables and its MODELS.ARC/TEXTURES.ARC files must be present");
+      return reject("no authenticated original USA texture archive family was found; INDEX.IND/indexXBOX360.ind must match the pinned USA texture table and TEXTURES.ARC must be present; static model geometry is supplied by models.hpk");
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);
     session->root=root;
@@ -8484,12 +8484,12 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
               // No MODELS.ARC fallback is allowed after a missing/corrupt HPK.
             }
           }
-        // Preload a bounded reverse lookup of authentic MODELS.ARC
-        // surfaces and indexed Textures.ARC hashes. The owner's source
+        // Preload a bounded reverse lookup of converted HPK surface records
+        // and indexed source texture hashes. The owner's source
         // index uses an independently verified USA INDEX layout: Models
         // (4174) and Textures (6669) resource hashes, offsets and sizes
         // match the independently SHA-pinned USA index used by
-        // ArchiveModelSource. It is a prefetch HINT, not a Draw witness.
+        // NativePcPackageModelSource. It is a prefetch HINT, not a Draw witness.
         if(verified && verified->source_models &&
            !verified->source_material_candidates) {
           if(owner_catalog && owner_catalog->source_material_candidates &&
