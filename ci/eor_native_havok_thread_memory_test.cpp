@@ -441,6 +441,82 @@ void TestBindingIsPerThreadAndCrossThreadFree() {
     assert(clamped.MaxCachedBlocksPerRow() == 0xFFFFu);
 }
 
+
+void TestRecoveredWorkerJobMemoryScope() {
+    NativeHavokBackend backend;
+    {
+        hulk::eor::havok::NativeHavokWorkerJobMemoryScope scope(backend);
+        constexpr std::size_t kWorkerStackBytes = 32u * 1024u;
+        constexpr std::size_t kScratchBytes = 0x001E8480u; // USA caller literal
+
+        assert(scope.Start(kWorkerStackBytes));
+        assert(scope.Active());
+        assert(NativeHavokThreadMemory::Current() == &scope.Memory());
+        assert(scope.WorkerStack());
+        assert(reinterpret_cast<std::uintptr_t>(scope.WorkerStack()) % 16u == 0u);
+        assert(scope.SidecarCacheToken());
+
+        std::array<std::uint32_t, 3> stack_header{};
+        std::memcpy(stack_header.data(),
+            static_cast<const std::byte*>(scope.WorkerStack()) - 16u,
+            sizeof(stack_header));
+        assert(stack_header[0] == 0x02345656u);
+        assert(stack_header[1] == kWorkerStackBytes);
+        assert(stack_header[2] ==
+               hulk::eor::havok::NativeHavokWorkerJobMemoryScope::kWorkerStackMemoryClass);
+
+        const auto stack_state = scope.Memory().GetStackAreaState();
+        assert(stack_state.current ==
+               reinterpret_cast<std::uintptr_t>(scope.WorkerStack()));
+        assert(stack_state.end == stack_state.current + kWorkerStackBytes);
+        assert(stack_state.base == static_cast<std::uintptr_t>(-1));
+
+        assert(scope.EnsureScratchCapacity(kScratchBytes));
+        assert(scope.ScratchBuffer());
+        assert(reinterpret_cast<std::uintptr_t>(scope.ScratchBuffer()) % 16u == 0u);
+        assert(scope.ScratchBytes() == kScratchBytes);
+        const auto scratch_base =
+            reinterpret_cast<std::uintptr_t>(scope.ScratchBuffer());
+        assert(scope.ScratchCursor() == scratch_base);
+        assert(scope.ScratchEnd() == scratch_base + kScratchBytes);
+        assert(scope.ScratchReserveLimit() ==
+               scratch_base + kScratchBytes - 32u);
+
+        std::array<std::uint32_t, 3> scratch_header{};
+        std::memcpy(scratch_header.data(),
+            static_cast<const std::byte*>(scope.ScratchBuffer()) - 16u,
+            sizeof(scratch_header));
+        assert(scratch_header[0] == 0x02345656u);
+        assert(scratch_header[1] == kScratchBytes);
+        assert(scratch_header[2] ==
+               hulk::eor::havok::NativeHavokWorkerJobMemoryScope::kScratchMemoryClass);
+
+        // The same exact request is a no-op and retains pointer identity.
+        void* const stable_scratch = scope.ScratchBuffer();
+        assert(scope.EnsureScratchCapacity(kScratchBytes));
+        assert(scope.ScratchBuffer() == stable_scratch);
+
+        // A larger source request frees the previous allocation and replaces it.
+        assert(scope.EnsureScratchCapacity(kScratchBytes + 64u));
+        assert(scope.ScratchBytes() == kScratchBytes + 64u);
+        assert(scope.ScratchEnd() ==
+               reinterpret_cast<std::uintptr_t>(scope.ScratchBuffer()) +
+                   kScratchBytes + 64u);
+
+        assert(scope.Finish());
+        assert(!scope.Active());
+        assert(NativeHavokThreadMemory::Current() == nullptr);
+        assert(scope.WorkerStack() == nullptr);
+        assert(scope.ScratchBuffer() == nullptr);
+        assert(scope.SidecarCacheToken() == nullptr);
+        assert(scope.Finish()); // idempotent teardown
+    }
+    const auto stats = backend.GetStatistics();
+    assert(stats.live_small_allocations == 0u);
+    assert(stats.live_large_allocations == 0u);
+}
+
+
 } // namespace
 
 int main() {
@@ -456,5 +532,6 @@ int main() {
     TestDirectProviderMemoryClassRoundTrip();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
+    TestRecoveredWorkerJobMemoryScope();
     return 0;
 }

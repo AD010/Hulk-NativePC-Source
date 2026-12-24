@@ -180,4 +180,80 @@ private:
     [[nodiscard]] bool FlushRow(std::size_t row, std::size_t count) noexcept;
 };
 
+ 
+// Reconstructed per-job worker-memory owner for USA callback 0x829770B8.
+// This is a native x64 ownership scope, not a PPC object-layout replica and
+// not an OS worker scheduler. It covers the verified stack/TLS/sidecar
+// allocation lifetime only; the sidecar's unknown consumer callbacks remain
+// outside this type.
+class NativeHavokWorkerJobMemoryScope final {
+public:
+    static constexpr std::size_t kSourceSidecarBytes = 32u;
+    static constexpr std::uint32_t kWorkerStackMemoryClass = 1u;
+    static constexpr std::uint32_t kScratchMemoryClass = 26u;
+    static constexpr std::size_t kScratchGuardBytes = 32u;
+
+    explicit NativeHavokWorkerJobMemoryScope(NativeHavokBackend& backend);
+    ~NativeHavokWorkerJobMemoryScope() noexcept;
+
+    NativeHavokWorkerJobMemoryScope(
+        const NativeHavokWorkerJobMemoryScope&) = delete;
+    NativeHavokWorkerJobMemoryScope& operator=(
+        const NativeHavokWorkerJobMemoryScope&) = delete;
+    NativeHavokWorkerJobMemoryScope(
+        NativeHavokWorkerJobMemoryScope&&) = delete;
+    NativeHavokWorkerJobMemoryScope& operator=(
+        NativeHavokWorkerJobMemoryScope&&) = delete;
+
+    // worker_stack_bytes is the source worker object's +0x14C value.
+    // scratch_bytes is zero when worker object +0x150 is clear; the observed
+    // USA worker callback requests 0x001E8480 when that byte is set.
+    [[nodiscard]] bool Start(
+        std::size_t worker_stack_bytes,
+        std::size_t scratch_bytes = 0u) noexcept;
+
+    // Reconstructs the verified allocation/growth path of 0x828F03A0.
+    // Equal-size requests reuse the buffer; larger requests free and replace
+    // it. Shrink/release semantics are deliberately not inferred here.
+    [[nodiscard]] bool EnsureScratchCapacity(std::size_t bytes) noexcept;
+
+    // Source teardown order: clear external stack, free class-1 stack,
+    // release class-26 sidecar buffer and 32-byte row-3 token, flush cached
+    // rows, then clear the current-thread owner.
+    [[nodiscard]] bool Finish() noexcept;
+
+    [[nodiscard]] bool Active() const noexcept { return started_; }
+    [[nodiscard]] void* WorkerStack() const noexcept { return worker_stack_; }
+    [[nodiscard]] void* ScratchBuffer() const noexcept { return scratch_buffer_; }
+    [[nodiscard]] std::size_t ScratchBytes() const noexcept { return scratch_bytes_; }
+    [[nodiscard]] std::uintptr_t ScratchCursor() const noexcept {
+        return scratch_cursor_;
+    }
+    [[nodiscard]] std::uintptr_t ScratchEnd() const noexcept {
+        return scratch_end_;
+    }
+    [[nodiscard]] std::uintptr_t ScratchReserveLimit() const noexcept {
+        return scratch_reserve_limit_;
+    }
+    [[nodiscard]] void* SidecarCacheToken() const noexcept {
+        return sidecar_cache_token_;
+    }
+    [[nodiscard]] NativeHavokThreadMemory& Memory() noexcept {
+        return memory_;
+    }
+
+private:
+    NativeHavokThreadMemory memory_;
+    void* worker_stack_ = nullptr;
+    void* sidecar_cache_token_ = nullptr;
+    void* scratch_buffer_ = nullptr;
+    std::size_t worker_stack_bytes_ = 0u;
+    std::size_t scratch_bytes_ = 0u;
+    std::uintptr_t scratch_cursor_ = 0u;
+    std::uintptr_t scratch_end_ = 0u;
+    std::uintptr_t scratch_reserve_limit_ = 0u;
+    bool installed_ = false;
+    bool started_ = false;
+};
+
 } // namespace hulk::eor::havok

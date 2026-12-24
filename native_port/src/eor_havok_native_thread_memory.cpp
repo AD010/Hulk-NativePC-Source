@@ -802,4 +802,185 @@ NativeHavokThreadMemory::GetStatistics() const noexcept {
     return result;
 }
 
+
+NativeHavokWorkerJobMemoryScope::NativeHavokWorkerJobMemoryScope(
+    NativeHavokBackend& backend)
+    : memory_(backend, NativeHavokThreadMemory::kDefaultCacheLimit) {}
+
+NativeHavokWorkerJobMemoryScope::~NativeHavokWorkerJobMemoryScope() noexcept {
+    if (installed_ && !Finish()) {
+        std::terminate();
+    }
+}
+
+bool NativeHavokWorkerJobMemoryScope::Start(
+    std::size_t worker_stack_bytes, std::size_t scratch_bytes) noexcept {
+    if (installed_ || started_ || worker_stack_bytes == 0u ||
+        worker_stack_bytes > (std::numeric_limits<std::uint32_t>::max)()) {
+        return false;
+    }
+
+    // USA 0x8297719C constructs hkThreadMemory with cache limit 16;
+    // 0x829771A4 publishes it to the current worker thread.
+    if (!memory_.InstallCurrentThread()) {
+        return false;
+    }
+    installed_ = true;
+
+    // USA 0x829771C0 uses worker+0x14C and memory class 1. Its distinct
+    // +16-byte allocation header is implemented by AllocateStackArea().
+    worker_stack_ = memory_.AllocateStackArea(
+        worker_stack_bytes, kWorkerStackMemoryClass);
+    if (!worker_stack_) {
+        (void)Finish();
+        return false;
+    }
+    worker_stack_bytes_ = worker_stack_bytes;
+
+    // USA 0x829771D4 installs the exact user pointer/size as the external
+    // hkThreadMemory stack area.
+    if (!memory_.SetStackArea(worker_stack_, worker_stack_bytes_)) {
+        (void)Finish();
+        return false;
+    }
+
+    // USA 0x828F04B8 obtains a 32-byte sidecar token from hkThreadMemory
+    // free-list row 3 (the ordinary 32-byte row), not from a second pool.
+    // The actual pointer-bearing state is held natively below; the token is
+    // intentionally opaque because four 64-bit pointers do not fit in the
+    // original 32-bit guest record.
+    sidecar_cache_token_ = memory_.AllocateChunk(kSourceSidecarBytes);
+    if (!sidecar_cache_token_) {
+        (void)Finish();
+        return false;
+    }
+    scratch_buffer_ = nullptr;
+    scratch_bytes_ = 0u;
+    scratch_cursor_ = 0u;
+    scratch_end_ = 0u;
+    scratch_reserve_limit_ = 0u;
+    started_ = true;
+
+    if (scratch_bytes != 0u && !EnsureScratchCapacity(scratch_bytes)) {
+        (void)Finish();
+        return false;
+    }
+    return true;
+}
+
+bool NativeHavokWorkerJobMemoryScope::EnsureScratchCapacity(
+    std::size_t bytes) noexcept {
+    if (!installed_ || !started_ || !sidecar_cache_token_) {
+        return false;
+    }
+    if (bytes == 0u) {
+        // The recovered worker callback only enters this path for a nonzero
+        // worker+0x150 flag. A zero-sized scratch request is therefore a no-op.
+        return true;
+    }
+    if (bytes < kScratchGuardBytes ||
+        bytes > (std::numeric_limits<std::uint32_t>::max)()) {
+        return false;
+    }
+    if (scratch_buffer_ && bytes == scratch_bytes_) {
+        return true;
+    }
+    if (scratch_buffer_ && bytes < scratch_bytes_) {
+        // 0x828F03A0 has a separate smaller-size sidecar-release branch.
+        // That transition is not used by the recovered startup callsite and
+        // is not promoted into a native contract without its caller proof.
+        return false;
+    }
+
+    // 0x828F03A0 frees an owned prior buffer before requesting the larger one.
+    if (scratch_buffer_) {
+        if (!memory_.DeallocateStackArea(scratch_buffer_)) {
+            return false;
+        }
+        scratch_buffer_ = nullptr;
+        scratch_bytes_ = 0u;
+        scratch_cursor_ = 0u;
+        scratch_end_ = 0u;
+        scratch_reserve_limit_ = 0u;
+    }
+
+    // USA 0x828F03FC..0x828F0418 allocates exactly 'bytes' with class 26.
+    void* buffer = memory_.AllocateStackArea(bytes, kScratchMemoryClass);
+    if (!buffer) {
+        return false;
+    }
+    const auto begin = reinterpret_cast<std::uintptr_t>(buffer);
+    const auto max_address =
+        (std::numeric_limits<std::uintptr_t>::max)();
+    if (bytes > max_address - begin) {
+        (void)memory_.DeallocateStackArea(buffer);
+        return false;
+    }
+    const auto end = begin + bytes;
+    if (end < kScratchGuardBytes) {
+        (void)memory_.DeallocateStackArea(buffer);
+        return false;
+    }
+
+    // USA stores base/cursor at +0/+4, end at +8 and end-32 at +12.
+    // This host representation uses uintptr_t fields and is intentionally
+    // not serialized as the 32-byte guest sidecar.
+    scratch_buffer_ = buffer;
+    scratch_bytes_ = bytes;
+    scratch_cursor_ = begin;
+    scratch_end_ = end;
+    scratch_reserve_limit_ = end - kScratchGuardBytes;
+    return true;
+}
+
+bool NativeHavokWorkerJobMemoryScope::Finish() noexcept {
+    if (!installed_) {
+        started_ = false;
+        return worker_stack_ == nullptr && sidecar_cache_token_ == nullptr &&
+               scratch_buffer_ == nullptr;
+    }
+
+    // Original worker 0x82977484 clears the stack area before freeing the
+    // class-1 user pointer at 0x82977490.
+    if (worker_stack_) {
+        if (!memory_.SetStackArea(nullptr, 0u)) {
+            return false;
+        }
+        if (!memory_.DeallocateStackArea(worker_stack_)) {
+            return false;
+        }
+        worker_stack_ = nullptr;
+        worker_stack_bytes_ = 0u;
+    }
+
+    // 0x828F0300 releases the owned class-26 scratch buffer, then returns
+    // the 32-byte sidecar token to the standard 32-byte row cache.
+    if (scratch_buffer_) {
+        if (!memory_.DeallocateStackArea(scratch_buffer_)) {
+            return false;
+        }
+        scratch_buffer_ = nullptr;
+        scratch_bytes_ = 0u;
+        scratch_cursor_ = 0u;
+        scratch_end_ = 0u;
+        scratch_reserve_limit_ = 0u;
+    }
+    if (sidecar_cache_token_) {
+        if (!memory_.DeallocateChunk(sidecar_cache_token_, kSourceSidecarBytes)) {
+            return false;
+        }
+        sidecar_cache_token_ = nullptr;
+    }
+
+    // 0x828F42E0 calls the owner cache-drain virtual (0x824DB1C8) before
+    // clearing the refcounted TLS owner (0x824DAE48). UninstallCurrentThread
+    // preserves that order and drains all active row caches.
+    if (!memory_.UninstallCurrentThread()) {
+        return false;
+    }
+    installed_ = false;
+    started_ = false;
+    return true;
+}
+
 } // namespace hulk::eor::havok
