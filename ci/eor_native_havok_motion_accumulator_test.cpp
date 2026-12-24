@@ -100,7 +100,7 @@ void TestBoxFamily() {
     Check(SameVector(a.scratch123.column[0],V(0,-1,0)),"transposed matrix column 0");
     Check(SameVector(a.scratch123.column[1],V(1,0,0)),"transposed matrix column 1");
     Check(SameVector(a.scratch123.column[2],V(0,0,1)),"transposed matrix column 2");
-    Check(SameVector(a.angular_velocity,V(-3.5f,1.75f,5.25f,0.0f)),
+    Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,0.0f)),
           "angular velocity transformed to inertia frame");
 }
 
