@@ -51,9 +51,15 @@ function Invoke-CheckedWithSafeDiagnostics {
     Push-Location -LiteralPath $WorkingDirectory
     try {
         Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
-        $output = @(& $Executable @Arguments 2>&1)
-        $code = $LASTEXITCODE
+        try {
+            $output = @(& $Executable @Arguments 2>&1)
+            $code = $LASTEXITCODE
+        } catch {
+            Write-Host ("[HULK/NATIVE-COMPILE-FAIL] stage=" + $FailureLabel + " launch-exception=" + $_.Exception.GetType().Name)
+            throw
+        }
         if ($code -ne 0) {
+            Write-Host ("[HULK/NATIVE-COMPILE-FAIL] stage=" + $FailureLabel + " exit=" + $code + " output-lines=" + $output.Count)
             $reported = 0
             foreach ($item in $output) {
                 $line = [string]$item
@@ -181,6 +187,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokExe
     ) -FailureLabel 'Native x64 Havok thread-memory regression compile'
+    Write-Host '[HULK/DIRECT-STAGE] thread-memory-compile-passed'
     Invoke-CheckedWithSafeDiagnostics $NativeHavokExe @() -FailureLabel 'Native x64 Havok thread-memory regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-STACK] x64 cache ownership, worker stack prefix, setStackArea, overflow/underflow and bump allocation regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] thread-memory-test-passed'
@@ -201,6 +208,7 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokProviderExe
     ) -FailureLabel 'Native x64 Havok root-provider regression compile'
+    Write-Host '[HULK/DIRECT-STAGE] root-provider-compile-passed'
     Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() -FailureLabel 'Native x64 Havok root-provider regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
