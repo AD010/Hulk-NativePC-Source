@@ -41,6 +41,7 @@
 #include "eor_material_sampled_archive_keys.h"
 #include "eor_live_pass_selector.h"
 #include "eor_diligent_aot_backend.h"
+#include "eor_diligent_pc_eor_residency.h"
 #ifdef _WIN32
 #include "eor_native_frame_executor.h"
 #include <cstdlib>
@@ -5617,8 +5618,8 @@ struct AutomaticEorResources {
   std::filesystem::path root,candidate_file,native_package_root;
   gpu::DiligentMeshUploadBackend meshes;
   gpu::DiligentAotShaderModules shaders;
-  textures::OriginalXboxTextureAssets assets;
-  gpu::DiligentOriginalTextureResidency textures;
+  textures::NativePcTexturePackage texture_package;
+  gpu::DiligentNativePcEorTextureResidency textures;
   std::shared_ptr<world::NativeWorldStream> source_models;
   std::shared_ptr<world::OriginalMaterialCandidateIndex> candidates;
   gpu::live::ScalarAnalysisCache scalar_analysis;
@@ -5656,14 +5657,14 @@ struct AutomaticEorResources {
   }
 
   AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source,
-      const AutomaticArchivePaths& paths,const std::filesystem::path& source_root,
+      const std::filesystem::path& source_root,
       const std::filesystem::path& native_install_root,
       const std::filesystem::path& candidate_path)
       :device(render_device),pack(std::move(source)),root(source_root),
         candidate_file(candidate_path),native_package_root(native_install_root),
         meshes(render_device),shaders(render_device),
-        assets(textures::OriginalXboxTextureAssets::OpenPinnedUsa(paths.index,paths.textures,paths.streams)),
-        textures(render_device,assets) {
+        texture_package(native_install_root/"textures.hpk"),
+        textures(render_device,texture_package) {
     if(!pack.shaders || !pack.effects || !pack.reflection ||
        !pack.virtual_ids || !pack.samplers)
       throw std::invalid_argument("Incomplete live EoR source resources");
@@ -5830,7 +5831,7 @@ struct AutomaticEorOwner {
   gpu::PresentedOriginalTargetContentStore presented_target_content;
   gpu::DiligentMeshUploadBackend& meshes;
   gpu::DiligentAotShaderModules& shaders;
-  gpu::DiligentOriginalTextureResidency& textures;
+  gpu::DiligentEorTextureResidency& textures;
 #ifdef _WIN32
   std::unique_ptr<gpu::NativeWin32EorBackbuffer> worker_output;
 #else
@@ -7548,7 +7549,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
     const auto paths=FindTextureArchives(root);
     if(!paths)return {};
     resources=std::make_shared<AutomaticEorResources>(
-         host.device(),pack,*paths,root,native_package_root,candidate);
+         host.device(),pack,root,native_package_root,candidate);
   }
   auto owned=std::make_shared<AutomaticEorOwner>(OriginalFrameGpu{&host},resources,*contract);
   if(!owned->backend->CanReplayOriginalXdkTimeline(*source))return {};
