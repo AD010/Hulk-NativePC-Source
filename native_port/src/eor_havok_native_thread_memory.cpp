@@ -595,8 +595,12 @@ bool NativeHavokThreadMemory::OverflowStack(
     const bool attached_stack_overflow =
         attached_stack_area_ != nullptr && stack_extent_valid_ &&
         stack_area_.current != 0u;
+    const bool active_segment_overflow =
+        !stack_segments_.empty() && stack_extent_valid_ &&
+        stack_area_.current != 0u;
     if (!OnOwnerThread() || !installed_ ||
-        (!first_root_overflow && !attached_stack_overflow) ||
+        (!first_root_overflow && !attached_stack_overflow &&
+         !active_segment_overflow) ||
         requested_bytes == 0u ||
         requested_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 1024u) {
@@ -644,6 +648,9 @@ bool NativeHavokThreadMemory::OverflowStack(
     stack_area_.current = payload + requested_bytes;
     stack_area_.end = payload + capacity;
     stack_area_.previous_allocation = raw_address;
+    // A freshly-created overflow segment is a valid active bump extent until
+    // a source underflow leaves its end field stale.
+    stack_extent_valid_ = true;
     return true;
 }
 
@@ -653,8 +660,10 @@ void* NativeHavokThreadMemory::AllocateStack(
     const bool root_without_external_area =
         attached_stack_area_ == nullptr && stack_segments_.empty() &&
         stack_area_.current == 0u && stack_area_.base == kSentinel;
+    const bool active_segment =
+        !stack_segments_.empty() && stack_extent_valid_;
     if (!OnOwnerThread() || !installed_ ||
-        (!root_without_external_area &&
+        (!root_without_external_area && !active_segment &&
          (!attached_stack_area_ || !stack_extent_valid_)) ||
         requested_bytes >
             (std::numeric_limits<std::uint32_t>::max)() - 16u) {

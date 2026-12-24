@@ -358,6 +358,13 @@ void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
     assert(next == static_cast<std::byte*>(root) + 80u);
     state = memory.GetStackAreaState();
     assert(state.current == reinterpret_cast<std::uintptr_t>(next) + 32u);
+
+    // A root overflow segment is a real active stack area, not just a
+    // one-shot allocation. Further bump allocations remain inside it.
+    void* third = memory.AllocateStack(32u);
+    assert(third == static_cast<std::byte*>(next) + 32u);
+    state = memory.GetStackAreaState();
+    assert(state.current == reinterpret_cast<std::uintptr_t>(third) + 48u);
     assert(memory.ShrinkAllocatedStack(next, 8u));
     assert(memory.GetStackAreaState().current ==
            reinterpret_cast<std::uintptr_t>(next) + 16u);
@@ -365,6 +372,9 @@ void TestRootThreadAllocatesOverflowWithoutExternalStackArea() {
     // Stack deallocation is LIFO. Only the deallocation of the segment base
     // invokes the original virtual underflow callback and returns class-22
     // storage to the thread allocator.
+    assert(memory.DeallocateStack(third));
+    assert(memory.GetStackAreaState().current ==
+           reinterpret_cast<std::uintptr_t>(third));
     assert(memory.DeallocateStack(next));
     assert(memory.GetStackAreaState().current ==
            reinterpret_cast<std::uintptr_t>(next));
