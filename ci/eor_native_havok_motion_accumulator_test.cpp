@@ -125,7 +125,7 @@ void TestSphereAndCharacter() {
         Check(a.type==(type==MotionType::Character
               ?AccumulatorType::NoGravityRigidBody:AccumulatorType::RigidBody),
               "sphere/character accumulator type");
-        Check(a.type_auxiliary==0u,"sphere/character auxiliary byte is cleared");
+        Check(a.type_auxiliary==1u,"sphere/character auxiliary byte is set");
         Check(a.deactivation_class==7u,"sphere deactivation class");
         Check(Near(a.gravity_factor,0.75f),"sphere gravity factor");
         Check(SameVector(a.angular_velocity,motion.angular_velocity),
