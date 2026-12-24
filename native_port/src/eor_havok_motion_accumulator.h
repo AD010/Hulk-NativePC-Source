@@ -11,8 +11,8 @@ namespace hulk::eor::havok::native {
 
 struct alignas(16) Vector4 {
     std::array<float,4> lane{};
-    float& operator[](std::size_t index) noexcept { return lane[index]; }
-    const float& operator[](std::size_t index) const noexcept { return lane[index]; }
+    constexpr float& operator[](std::size_t index) noexcept { return lane[index]; }
+    constexpr const float& operator[](std::size_t index) const noexcept { return lane[index]; }
 };
 static_assert(sizeof(Vector4)==16u && alignof(Vector4)==16u);
 
@@ -71,9 +71,9 @@ struct RigidMotion {
     float gravity_factor=1.0f;
 };
 
-// Exact 0x80-byte output slot used by the USA job. The four explicit padding
-// bytes place the first vector at +0x10, matching the recovered host adapter
-// layout while keeping every link and pointer native to Win64.
+// Native 0x80-byte output slot: its stride is directly observed in the USA
+// job loop; the member offsets follow the pinned Havok-family accumulator
+// declaration and are asserted here for the host ABI. No guest pointer is kept.
 struct alignas(16) VelocityAccumulator {
     AccumulatorType type=AccumulatorType::RigidBody;
     std::array<std::byte,3> type_padding{};
@@ -103,8 +103,11 @@ enum class BuildAccumulatorStatus : std::uint8_t {
     UnsupportedMotionType
 };
 
-// Source-matched implementation of the recovered
-// hkRigidMotionUtilApplyForcesAndBuildAccumulators contract.
+// USA-dispatch-matched native translation of the
+// hkRigidMotionUtilApplyForcesAndBuildAccumulators contract. The USA table,
+// numeric motion cases and call-site stride are byte-verified; the detailed
+// vector arithmetic follows the pinned Havok-family source crosswalk and is
+// not yet claimed to have passed an instruction-level VMX differential.
 //
 // The caller passes motions already resolved by its native world/entity
 // layer; the historical +0xD0 entity-to-motion adjustment and +0x80 output
