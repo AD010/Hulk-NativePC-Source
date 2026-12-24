@@ -255,6 +255,7 @@ void TestDynamicAndUnknownMotionTypes() {
     Check(BuildAccumulators(null_motion,mixed_output,step)==
           BuildAccumulatorStatus::InvalidArgument,"null host motion rejected");
 }
+} // namespace
 
 int main() {
     TestBoxFamily();
