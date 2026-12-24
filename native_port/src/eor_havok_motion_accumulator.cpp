@@ -93,15 +93,11 @@ BuildAccumulatorStatus BuildAccumulators(
     const StepInfo& step) noexcept {
     if(output.size()<motions.size())return BuildAccumulatorStatus::InvalidArgument;
 
-    // Validate the complete batch before modifying source velocities or
-    // output slots. Values 10 and above are rejected by the USA unsigned
-    // compare at 0x8252CDE0 (<= 9).
-    for(RigidMotion* motion:motions) {
+    // Null host pointers and short output spans are rejected by this Win64
+    // API before mutation. The title itself does not reject unknown motion
+    // values: its unsigned <=9 branch skips that motion and advances the loop.
+    for(RigidMotion* motion:motions)
         if(!motion)return BuildAccumulatorStatus::InvalidArgument;
-        if(static_cast<std::uint8_t>(motion->type)>
-           static_cast<std::uint8_t>(MotionType::Character))
-            return BuildAccumulatorStatus::UnsupportedMotionType;
-    }
 
     for(std::size_t index=motions.size();index>0u;--index) {
         RigidMotion& motion=*motions[index-1u];
@@ -177,8 +173,10 @@ BuildAccumulatorStatus BuildAccumulators(
             break;
 
         case MotionType::MaxId:
-            // Excluded by the batch preflight above.
-            return BuildAccumulatorStatus::UnsupportedMotionType;
+        default:
+            // USA cmplwi r11,9 / bgt 0x8252D108. Unknown values skip this
+            // slot and continue the reverse loop without touching output.
+            break;
         }
     }
     return BuildAccumulatorStatus::Completed;
