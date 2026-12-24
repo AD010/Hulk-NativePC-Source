@@ -25,6 +25,20 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
     b"rexgpu-xenos",
     b"xenos",
     b"edram",
+    b"installoriginaleorgameassetroot",
+    b"findgraphicsarchives",
+    b"eor_native_archive_source",
+    b"xex_guest_runtime_api",
+    b"hulk_eor_guest_bridge",
+    b"hulk_xex_host_services",
+    b"hulkxexruntimeinstallhostservicesv1",
+    b"hulknativebuildxexhostservicesv1",
+    b"index.ind",
+    b"models.arc",
+    b"textures.arc",
+    b"texstreams.arc",
+    b"shaderref.arc",
+    b"default.xex",
 )
 
 FORBIDDEN_PACKAGE_SUFFIXES = {
