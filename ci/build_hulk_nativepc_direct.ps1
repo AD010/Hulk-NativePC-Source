@@ -205,6 +205,7 @@ try {
         $NativeHavokProviderTest,
         (Join-Path $NativeHavokSource 'eor_havok_native_memory_context.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_packfile_image.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_packfile.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_thread_memory.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
