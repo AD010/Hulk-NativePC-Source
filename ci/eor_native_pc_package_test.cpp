@@ -92,17 +92,17 @@ int main() {
   {
     const auto references=source.ReadSurfaceTextureReferences();
     assert(references.size()==1);
-    assert(references[0]==NativePcSurfaceTextureReference{0x12345678u,0u,0x87654321u});
+    assert((references[0]==NativePcSurfaceTextureReference{0x12345678u,0u,0x87654321u}));
     OriginalMaterialCandidateIndex candidates;
     candidates.LoadFromNativePcPackage(source,1u,1u,1u);
     assert(candidates.IsNativePcPackage() && candidates.LinkCount()==1u);
-    assert(std::all_of(candidates.OriginalIndexDigest().begin(),
-                       candidates.OriginalIndexDigest().end(),
+    const auto package_digest=candidates.OriginalIndexDigest();
+    assert(std::all_of(package_digest.begin(),package_digest.end(),
                        [](uint8_t value){return value==0u;}));
     std::array<uint32_t,16> texture_keys{};
     texture_keys[0]=0x87654321u;
     const auto owners=candidates.FindLiveSurfaceCandidates(texture_keys,1u);
-    assert(owners.size()==1u && owners[0]==OriginalSurfaceCandidate{0x12345678u,0u});
+    assert(owners.size()==1u && (owners[0]==OriginalSurfaceCandidate{0x12345678u,0u}));
   }
   assert(!source.Load(0x12345679));
   auto loaded=source.Load(0x12345678);
