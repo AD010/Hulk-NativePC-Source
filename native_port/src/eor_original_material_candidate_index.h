@@ -109,7 +109,6 @@ class OriginalMaterialCandidateIndex {
     if(source.IndexedModelCount()!=expected_models)
       throw std::invalid_argument("NativePC model package census mismatch");
     const auto references=source.ReadSurfaceTextureReferences();
-    std::set<uint32_t> models;
     std::set<std::pair<uint32_t,uint32_t>> surfaces;
     std::vector<Link> next;
     next.reserve(references.size());
@@ -117,7 +116,6 @@ class OriginalMaterialCandidateIndex {
       if(!reference.model_hash ||
          reference.surface_ordinal>=expected_surfaces)
         throw std::invalid_argument("Invalid NativePC model/surface reference");
-      models.insert(reference.model_hash);
       surfaces.emplace(reference.model_hash,reference.surface_ordinal);
       if(reference.texture_hash)
         next.push_back(Link{reference.texture_hash,
@@ -126,8 +124,7 @@ class OriginalMaterialCandidateIndex {
     std::sort(next.begin(),next.end());
     next.erase(std::unique(next.begin(),next.end(),
         [](const Link& a,const Link& b){return !(a<b)&&!(b<a);}),next.end());
-    if(models.size()!=expected_models || surfaces.size()!=expected_surfaces ||
-       next.size()!=expected_links)
+    if(surfaces.size()!=expected_surfaces || next.size()!=expected_links)
       throw std::invalid_argument("NativePC model package material census changed");
     // The package index has its own per-entry CRCs and is packaged with a
     // SHA-256 manifest. Do not mislabel its identity as the old INDEX.IND
