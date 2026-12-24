@@ -182,4 +182,30 @@ BuildAccumulatorStatus BuildAccumulators(
     return BuildAccumulatorStatus::Completed;
 }
 
+
+BuildAccumulatorStatus ExecuteBuildAccumulatorJob(
+    std::span<RigidMotion* const> entity_motions,
+    std::uint16_t first_entity_index,
+    std::uint16_t entity_count,
+    std::span<VelocityAccumulator> accumulator_slots,
+    const StepInfo& step) noexcept {
+    const std::size_t motion_first=first_entity_index;
+    const std::size_t output_first=motion_first+1u;
+    const std::size_t count=entity_count;
+
+    // Match the USA job caller's independently based spans. Validate both
+    // ranges before touching any motion or accumulator; avoid unsigned
+    // subtraction until each starting offset is known to be in range.
+    if(motion_first>entity_motions.size() ||
+       count>entity_motions.size()-motion_first ||
+       output_first>accumulator_slots.size() ||
+       count>accumulator_slots.size()-output_first)
+        return BuildAccumulatorStatus::InvalidArgument;
+
+    return BuildAccumulators(
+        entity_motions.subspan(motion_first,count),
+        accumulator_slots.subspan(output_first,count),
+        step);
+}
+
 } // namespace hulk::eor::havok::native
