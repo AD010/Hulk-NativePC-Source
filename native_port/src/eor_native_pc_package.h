@@ -10,10 +10,22 @@ namespace hulk::eor::world {
 inline constexpr uint32_t kNativePcModelPackageVersion=1;
 inline constexpr uint32_t kNativePcModelPackageHeaderBytes=32;
 inline constexpr uint32_t kNativePcModelPackageDirectoryEntryBytes=24;
+struct NativePcSurfaceTextureReference {
+  uint32_t model_hash=0;
+  uint32_t surface_ordinal=0;
+  uint32_t texture_hash=0;
+  bool operator==(const NativePcSurfaceTextureReference&) const = default;
+};
+
 class NativePcPackageModelSource final : public ModelSource {
  public:
   explicit NativePcPackageModelSource(const std::filesystem::path& package);
   std::optional<model::LoadedNativeGeometry> Load(uint32_t original_hash) override;
+  // Read only the authenticated HPK surface/texture directory. Geometry
+  // payloads are CRC-checked but not expanded; this is used to construct
+  // material prefetch hints without reopening the original MODELS.ARC.
+  std::vector<NativePcSurfaceTextureReference>
+  ReadSurfaceTextureReferences() const;
   size_t IndexedModelCount() const noexcept { return entries_.size(); }
  private:
   struct Entry {
