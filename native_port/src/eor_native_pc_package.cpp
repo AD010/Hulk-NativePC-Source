@@ -267,6 +267,71 @@ NativePcPackageModelSource::NativePcPackageModelSource(
   if(previous_end!=file_size_)
     throw std::invalid_argument("Trailing or unindexed bytes in native PC model package");
 }
+std::vector<NativePcSurfaceTextureReference>
+NativePcPackageModelSource::ReadSurfaceTextureReferences() const {
+  std::ifstream file(package_,std::ios::binary);
+  if(!file)throw std::runtime_error("Cannot open native PC model package for material index");
+  std::vector<NativePcSurfaceTextureReference> result;
+  for(const Entry& entry:entries_) {
+    const auto payload=ReadBytes(file,entry.offset,entry.size);
+    if(BufferCrc32(payload)!=entry.payload_crc32)
+      throw std::invalid_argument("Native PC model payload CRC mismatch while reading material index");
+    const std::span<const std::byte> bytes(payload);
+    constexpr size_t kHeader=64u;
+    if(bytes.size()<kHeader ||
+       !std::equal(kPayloadMagic.begin(),kPayloadMagic.end(),bytes.begin()) ||
+       U32(bytes,8)!=1u || U32(bytes,12)!=kHeader ||
+       U32(bytes,16)!=entry.hash)
+      throw std::invalid_argument("Native PC model payload identity mismatch in material index");
+    const uint32_t flags=U32(bytes,20),kind=U32(bytes,24),surfaces=U32(bytes,28),
+        meshes=U32(bytes,32),model_name_len=U32(bytes,36),
+        first_surface_len=U32(bytes,40),reserved=U32(bytes,44);
+    const uint64_t source_size=U64(bytes,48),surface_data_offset=U64(bytes,56);
+    if((flags&~1u) || kind>3u || surfaces>kMaxSurfaces ||
+       !meshes || meshes>kMaxMeshes || !model_name_len || model_name_len>128u ||
+       first_surface_len>256u || reserved || source_size<16u ||
+       source_size>kMaxSourceModelBytes || surface_data_offset>source_size ||
+       (surfaces==0u)!=(first_surface_len==0u))
+      throw std::invalid_argument("Invalid native PC model metadata in material index");
+
+    size_t cursor=kHeader;
+    (void)Name(bytes,cursor,model_name_len,128u);
+    const std::string first_surface=first_surface_len
+        ?Name(bytes,cursor,first_surface_len,256u):std::string{};
+    size_t total_refs=0u;
+    for(uint32_t surface_index=0;surface_index<surfaces;++surface_index) {
+      Need(bytes,cursor,24u);
+      const uint32_t ordinal=U32(bytes,cursor);
+      const uint64_t material_offset=U64(bytes,cursor+8u);
+      const uint32_t name_len=U32(bytes,cursor+16u);
+      const uint32_t ref_count=U32(bytes,cursor+20u);
+      cursor+=24u;
+      if(ordinal!=surface_index || material_offset>=source_size ||
+         material_offset>SIZE_MAX || ref_count>kMaxTextureReferences-total_refs)
+        throw std::invalid_argument("Invalid native PC surface metadata in material index");
+      const std::string material_name=Name(bytes,cursor,name_len,256u);
+      if(surface_index==0u && material_name!=first_surface)
+        throw std::invalid_argument("Native PC first-surface identity mismatch in material index");
+      total_refs+=ref_count;
+      Need(bytes,cursor,size_t(ref_count)*24u);
+      for(uint32_t ref_index=0;ref_index<ref_count;++ref_index) {
+        const uint32_t hash=U32(bytes,cursor);
+        const uint32_t resource_hash=U32(bytes,cursor+8u);
+        const uint32_t resource_size=U32(bytes,cursor+16u);
+        const uint32_t resource_reserved=U32(bytes,cursor+20u);
+        if(!hash || hash!=resource_hash || !resource_size || resource_reserved)
+          throw std::invalid_argument("Invalid native PC texture provenance in material index");
+        result.push_back({entry.hash,ordinal,hash});
+        cursor+=24u;
+      }
+    }
+    // Meshes and decoded attributes follow the surface section. Their full
+    // structural validation remains in Load(); this scan relies on the
+    // already verified per-entry CRC and stops after the complete directory.
+  }
+  return result;
+}
+
 std::optional<model::LoadedNativeGeometry>
 NativePcPackageModelSource::Load(uint32_t original_hash) {
   const auto it=std::lower_bound(entries_.begin(),entries_.end(),original_hash,
