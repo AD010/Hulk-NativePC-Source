@@ -48,12 +48,14 @@ function Invoke-CheckedWithSafeDiagnostics {
         [Parameter(Mandatory=$true)][string]$FailureLabel,
         [string]$WorkingDirectory = $RepoRoot
     )
+    Write-Host ("[HULK/NATIVE-COMPILE-STAGE] enter=" + $FailureLabel)
     Push-Location -LiteralPath $WorkingDirectory
     try {
         Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
         try {
             $output = @(& $Executable @Arguments 2>&1)
             $code = $LASTEXITCODE
+            Write-Host ("[HULK/NATIVE-COMPILE-STAGE] process-returned=" + $FailureLabel + " exit=" + $code + " output-lines=" + $output.Count)
         } catch {
             Write-Host ("[HULK/NATIVE-COMPILE-FAIL] stage=" + $FailureLabel + " launch-exception=" + $_.Exception.GetType().Name)
             throw
@@ -197,7 +199,7 @@ try {
     $NativeHavokProviderTest = Join-Path $RepoRoot 'ci/eor_native_havok_fixed_provider_test.cpp'
     Write-Host '[HULK/DIRECT-STAGE] starting-root-provider-test'
     $NativeHavokProviderExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-root-provider-test.exe'
-    Invoke-CheckedWithSafeDiagnostics 'clang++' @(
+    $NativeHavokProviderArguments = @(
         '-std=c++23','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',
         '-I',$NativeHavokSource,
         $NativeHavokProviderTest,
@@ -207,9 +209,11 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_backend.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_heap.cpp'),
         '-o',$NativeHavokProviderExe
-    ) -FailureLabel 'Native x64 Havok root-provider regression compile'
+    )
+    Write-Host '[HULK/DIRECT-STAGE] root-provider-arguments-built'
+    Invoke-CheckedWithSafeDiagnostics -Executable 'clang++' -Arguments $NativeHavokProviderArguments -FailureLabel 'Native x64 Havok root-provider regression compile'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-compile-passed'
-    Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() -FailureLabel 'Native x64 Havok root-provider regression execution'
+    Invoke-CheckedWithSafeDiagnostics -Executable $NativeHavokProviderExe -Arguments @() -FailureLabel 'Native x64 Havok root-provider regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
 
