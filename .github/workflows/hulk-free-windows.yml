@@ -100,6 +100,14 @@ jobs:
           ninja --version
           clang-cl --version
           clang++ --version
+      - name: Checkout pinned standalone DiligentCore for NativePC renderer compilation
+        uses: actions/checkout@v4
+        with:
+          repository: DiligentGraphics/DiligentCore
+          ref: 074060cfd1db73064d7a18cf40df86af6531520c
+          path: native_port/thirdparty/diligent-core
+          submodules: recursive
+          persist-credentials: false
       - name: Validate NativePC source and build entrypoint
         shell: pwsh
         run: |
@@ -263,6 +271,14 @@ jobs:
           & (Join-Path $nativeResourceBuild 'eor_native_pc_package_test.exe')
           if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK model/material source regression failed.' }
           Write-Host '[HULK/NATIVE-PC-HPK] Win64 package CRC, surface/texture metadata, mesh and material candidate tests passed.'
+          # Compile the exact production Vulkan/DrawIndexed/material backend
+          # without ReXGlue, PPC code generation, NativeX or the legacy guest.
+          $nativeEorBuild = Join-Path $env:RUNNER_TEMP 'hulk-native-eor-vulkan'
+          cmake -S native_port -B $nativeEorBuild -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DHULK_NATIVE_DILIGENT_SOURCE_DIR=(Join-Path $env:GITHUB_WORKSPACE 'native_port/thirdparty/diligent-core')
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone Native EoR Vulkan CMake configure failed.' }
+          cmake --build $nativeEorBuild --target hulk_eor_native_gpu hulk_eor_native_pc_gpu --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Production Native EoR Vulkan/NativePC GPU libraries did not compile.' }
+          Write-Host '[HULK/NATIVE-EOR-VULKAN] Production EoR and NativePC texture/model GPU libraries compiled without ReXGlue, PPC guest or NativeX.'
           python ci/test_report_hulk_compiler_failure.py
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler failure report regression failed.' }
           python ci/test_hulk_native_port_workflow.py
