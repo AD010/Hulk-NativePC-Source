@@ -204,12 +204,12 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     // The global USA index identity is necessary for guest resource lookup,
     // but the independent renderer also needs the corresponding original
     // Models/Textures archive family. Require both before registering Vulkan.
-    if(!hulk::eor::source::FindGraphicsArchives(root)) {
+    if(!hulk::eor::source::FindTextureArchives(root)) {
         const auto path=Utf8Path(root);
-        LOGE("[HULK/EOR-ASSETS] pinned USA INDEX.IND is valid but its matching MODELS.ARC/TEXTURES.ARC graphics family is unavailable: %s",
+        LOGE("[HULK/EOR-ASSETS] pinned USA INDEX.IND is valid but its matching TEXTURES.ARC family is unavailable: %s",
              path.c_str());
         MessageBoxW(hwnd,
-            L"The USA INDEX.IND is valid, but its matching MODELS.ARC and TEXTURES.ARC files could not be found. Keep the original USA DATA/ARC files together and select that game's data folder.",
+            L"The USA texture index is valid, but its matching TEXTURES.ARC and optional TexStreams archive could not be found. Keep the original USA texture archives together and select that game's data folder.",
             L"The Incredible Hulk — Original USA Game Data",MB_OK|MB_ICONERROR);
         return {};
     }
@@ -268,7 +268,7 @@ void OnNativeWindow(void* native_window) {
         const auto cache=CacheDirectory();
         const auto assets=ResolveOriginalEorAssetRoot(hwnd);
         if(!assets)
-            FailStartup(hwnd,L"Original USA game data was not found or could not be verified. Select the original USA index and keep its matching MODELS.ARC/TEXTURES.ARC files together.");
+            FailStartup(hwnd,L"Original USA texture data was not found or could not be verified. Select the original USA index and keep its matching TEXTURES.ARC/TexStreams archives together.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
         if(!hulk::eor::xdk::InstallNativePcPackageRoot(app::ExeDir())) {
             FailStartup(hwnd,L"The native models.hpk package is missing or invalid. Reinstall the complete NativePC game package.");
