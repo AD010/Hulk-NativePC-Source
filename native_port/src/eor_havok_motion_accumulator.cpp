@@ -136,7 +136,9 @@ BuildAccumulatorStatus BuildAccumulators(
             accumulator.type=motion.type==MotionType::Character
                 ? AccumulatorType::NoGravityRigidBody
                 : AccumulatorType::RigidBody;
-            accumulator.type_auxiliary=0u;
+            // USA sphere block 0x8252CF54 sets byte +1 at 0x8252D03C.
+            // Character joins this same block after writing type byte 2.
+            accumulator.type_auxiliary=1u;
             accumulator.inverse_masses=motion.inertia_and_mass_inverse;
             accumulator.scratch0=InterpolatedCenter(motion,step);
             accumulator.angular_velocity=motion.angular_velocity;
