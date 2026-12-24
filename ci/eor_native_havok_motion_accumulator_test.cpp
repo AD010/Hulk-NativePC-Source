@@ -67,7 +67,7 @@ VelocityAccumulator SentinelAccumulator() {
     VelocityAccumulator a{};
     a.type=AccumulatorType::NoGravityRigidBody;
     a.type_auxiliary=0xA5u;
-    a.type_padding={std::byte{1},std::byte{2},std::byte{3}};
+    a.type_padding={std::byte{2},std::byte{3}};
     a.deactivation_class=0x12345678u;
     a.gravity_factor=9.25f;
     a.vector_alignment_padding={std::byte{4},std::byte{5},std::byte{6},std::byte{7}};
