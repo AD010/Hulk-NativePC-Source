@@ -52,6 +52,7 @@ bool SameMatrix(const Matrix3& a,const Matrix3& b) {
 }
 bool SameAccumulator(const VelocityAccumulator& a,const VelocityAccumulator& b) {
     return a.type==b.type &&
+        a.type_auxiliary==b.type_auxiliary &&
         a.type_padding==b.type_padding &&
         a.deactivation_class==b.deactivation_class &&
         a.gravity_factor==b.gravity_factor &&
@@ -65,6 +66,7 @@ bool SameAccumulator(const VelocityAccumulator& a,const VelocityAccumulator& b) 
 VelocityAccumulator SentinelAccumulator() {
     VelocityAccumulator a{};
     a.type=AccumulatorType::NoGravityRigidBody;
+    a.type_auxiliary=0xA5u;
     a.type_padding={std::byte{1},std::byte{2},std::byte{3}};
     a.deactivation_class=0x12345678u;
     a.gravity_factor=9.25f;
@@ -92,6 +94,7 @@ void TestBoxFamily() {
               "box-family status");
         const auto& a=output[0];
         Check(a.type==AccumulatorType::RigidBody,"box-family accumulator type");
+        Check(a.type_auxiliary==0u,"box-family auxiliary byte is cleared");
         Check(a.deactivation_class==7u,"box-family deactivation class");
         Check(Near(a.gravity_factor,0.75f),"box-family gravity factor");
         Check(SameVector(motion.linear_velocity,V(3,6,9,12)),"linear damping");
@@ -122,6 +125,7 @@ void TestSphereAndCharacter() {
         Check(a.type==(type==MotionType::Character
               ?AccumulatorType::NoGravityRigidBody:AccumulatorType::RigidBody),
               "sphere/character accumulator type");
+        Check(a.type_auxiliary==0u,"sphere/character auxiliary byte is cleared");
         Check(a.deactivation_class==7u,"sphere deactivation class");
         Check(Near(a.gravity_factor,0.75f),"sphere gravity factor");
         Check(SameVector(a.angular_velocity,motion.angular_velocity),
@@ -147,6 +151,7 @@ void TestKeyframedAndFixed() {
               "keyframed status");
         const auto& a=output[0];
         Check(a.type==AccumulatorType::KeyframedRigidBody,"keyframed type");
+        Check(a.type_auxiliary==1u,"keyframed auxiliary byte is set");
         Check(SameVector(a.inverse_masses,V(0,0,0,0)),"keyframed inverse masses zero");
         Check(SameVector(a.scratch0,motion.state.center_of_mass1),"keyframed end COM");
         Check(SameVector(a.linear_velocity,linear_before),"keyframed linear velocity");
@@ -169,6 +174,7 @@ void TestKeyframedAndFixed() {
               "fixed status");
         const auto& a=output[0];
         Check(a.type==AccumulatorType::KeyframedRigidBody,"fixed type");
+        Check(a.type_auxiliary==1u,"fixed auxiliary byte is set");
         Check(a.gravity_factor==0.0f,"fixed gravity zero");
         Check(a.deactivation_class==sentinel.deactivation_class,
               "fixed deactivation class untouched");
