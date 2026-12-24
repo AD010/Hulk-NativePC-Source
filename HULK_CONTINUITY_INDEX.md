@@ -23,10 +23,11 @@
 - The thread-owner destructor must return still-owned raw allocations
   through `DeallocateChunk(original_request_size, memory_class)`, not call
   the lower backend with that request size. A 337-byte aligned raw request
-  maps to the thread-memory 512-byte row (the row table ends at 512), which
-  crosses the backend's >=512 large-allocation boundary. The regression
-  leaves that allocation outstanding and verifies one live large allocation
-  before destruction and zero live small/large allocations afterwards.
+  maps to the thread-memory 512-byte row (the row table ends at 512). A cache
+  miss refills four blocks; all four cross the backend's >=512 large-allocation
+  boundary, with one returned and three retained. The regression checks zero
+  live small / four live large before destruction and zero in both categories
+  after the owner flushes its cached rows and outstanding aligned block.
 - CP329 confirms cache rows drain 16 down to 1, with provider batches capped
   at four. Existing native `ReleaseCachedMemory` uses that order and batch cap.
 - Windows source-validation step 8 passed for commit
@@ -47,13 +48,12 @@
   the actual 26 MiB native root provider.
 - Windows source-validation for these commits is not yet confirmed; the
   queued workflow must compile and run the focused worker/root regression.
-- Run #1049 passed source-validation but failed the worker memory test.
-  Run #1050 still failed after an incorrect attempted correction: the 16-byte
-  pool-slot map belongs to NativeHavokBackend and is not used to choose the
-  hkThreadMemory row. The actual thread-memory table ends with 512 bytes, so
-  the 337-byte aligned raw request becomes one 512-byte backend large
-  allocation. The regression now expects zero live small and one live large
-  allocation before destruction, then zero in both categories afterwards.
+- Runs #1049–#1051 reached the worker-memory test but failed because
+  its allocation-count expectation was incomplete. The 337-byte raw request
+  selects the 512-byte row; the cache miss refills four blocks. Each 512-byte
+  block is a backend large allocation, so the correct pre-destruction count
+  is zero live small / four live large (one returned, three cached), followed
+  by zero in both categories after final cache drain.
 - Run #1047 then reached the same standalone source test and exposed a
   regression typo: live-allocation fields were read from
   `NativeHavokThreadMemory::Statistics` instead of

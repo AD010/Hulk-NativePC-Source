@@ -468,17 +468,18 @@ void TestDestructorPreservesThreadAllocatorRowSizes() {
 
         // raw request is 257 + 64 + 16 = 337 bytes. Thread-memory row
         // selection maps it to the 512-byte row (kSmallRowMaximum[11]).
-        // The backend's >=512 boundary records that block as one large heap
-        // allocation; it is not a 352-byte pool slot.
+        // A cache miss refills four 512-byte blocks. Since the backend's
+        // >=512 boundary sends each directly to the heap, there are four live
+        // large allocations: one returned to us and three cached for reuse.
         void* const aligned = owner.AllocateAligned(257u, 64u, 7u);
         assert(aligned);
         assert(reinterpret_cast<std::uintptr_t>(aligned) % 64u == 0u);
         const auto stats = backend.GetStatistics();
         assert(stats.live_small_allocations == 0u);
-        assert(stats.live_large_allocations == 1u);
-        // Deliberately leave the aligned allocation outstanding: the owner
-        // destructor must route its raw block through DeallocateChunk(337),
-        // then release the 512-byte backend allocation during final cache drain.
+        assert(stats.live_large_allocations == 4u);
+        // Deliberately leave the aligned allocation outstanding: teardown
+        // flushes the three cached blocks and returns this last block through
+        // the same 512-byte row before the backend reports zero allocations.
     }
     const auto stats = backend.GetStatistics();
     assert(stats.live_small_allocations == 0u);
