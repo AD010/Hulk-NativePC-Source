@@ -8,6 +8,8 @@
 namespace hulk::eor::source {
 std::optional<GraphicsArchivePaths> FindGraphicsArchives(
     const std::filesystem::path& root);
+std::optional<TextureArchivePaths> FindTextureArchives(
+    const std::filesystem::path& root);
 }
 namespace hulk::eor::world {
 class ArchiveModelSource final : public ModelSource {
