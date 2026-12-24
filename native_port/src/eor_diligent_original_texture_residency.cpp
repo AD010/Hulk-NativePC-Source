@@ -142,4 +142,3 @@ void DiligentOriginalTextureResidency::Clear() noexcept {
   for(auto& cache:state_->runtime_textures)cache.clear();
 }
 } // namespace hulk::eor::gpu
-} // namespace hulk::eor::gpu
