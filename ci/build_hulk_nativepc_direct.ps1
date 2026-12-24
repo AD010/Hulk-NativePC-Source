@@ -237,7 +237,7 @@ try {
     )
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-arguments-built'
     Write-Host '[HULK/DIRECT-STAGE] starting-native-job-queue-test'
-    Invoke-Checked 'clang++' $NativeHavokQueueArguments
+    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokQueueArguments 'Native x64 Havok CPU job-queue regression compile'
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-compile-passed'
     Invoke-CheckedWithSafeDiagnostics $NativeHavokQueueExe @() 'Native x64 Havok CPU job-queue regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-QUEUE] ring growth, CPU priority rules, pop/finish callbacks, active-job accounting and worker wake-up regressions passed.'
