@@ -1,0 +1,123 @@
+#pragma once
+
+// Native x64 translation of the USA BUILD_ACCUMULATORS motion dispatch.
+// This is a host data contract: no PPC pointers, guest structs or XDK types.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace hulk::eor::havok::native {
+
+struct alignas(16) Vector4 {
+    std::array<float,4> lane{};
+    float& operator[](std::size_t index) noexcept { return lane[index]; }
+    const float& operator[](std::size_t index) const noexcept { return lane[index]; }
+};
+static_assert(sizeof(Vector4)==16u && alignof(Vector4)==16u);
+
+struct alignas(16) Matrix3 {
+    // Havok stores matrix columns, each as one 16-byte vector.
+    std::array<Vector4,3> column{};
+};
+static_assert(sizeof(Matrix3)==48u && alignof(Matrix3)==16u);
+
+// Values verified from the USA MotionType reflection table at 0x8204B818.
+// MOTION_MAX_ID is a sentinel, not a valid body type.
+enum class MotionType : std::uint8_t {
+    Invalid=0,
+    Dynamic=1,
+    SphereInertia=2,
+    StabilizedSphereInertia=3,
+    BoxInertia=4,
+    StabilizedBoxInertia=5,
+    Keyframed=6,
+    Fixed=7,
+    ThinBoxInertia=8,
+    Character=9,
+    MaxId=10
+};
+
+enum class AccumulatorType : std::uint8_t {
+    RigidBody=0,
+    KeyframedRigidBody=1,
+    NoGravityRigidBody=2
+};
+
+struct StepInfo {
+    float start_time=0.0f;
+    float end_time=0.0f;
+    float delta_time=0.0f;
+    float inverse_delta_time=0.0f;
+};
+
+// Explicit native fields required by the matched helper. This structure is
+// deliberately NOT a serialized hkpMotion or a copy of the 32-bit PPC ABI.
+struct MotionStateView {
+    Matrix3 transform_rotation{};
+    Vector4 center_of_mass0{};
+    Vector4 center_of_mass1{};
+    float linear_damping=0.0f;
+    float angular_damping=0.0f;
+    std::uint32_t deactivation_class=0u;
+};
+
+struct RigidMotion {
+    MotionType type=MotionType::Invalid;
+    MotionStateView state{};
+    Vector4 inertia_and_mass_inverse{};
+    Vector4 linear_velocity{};
+    Vector4 angular_velocity{};
+    float gravity_factor=1.0f;
+};
+
+// Exact 0x80-byte output slot used by the USA job. The four explicit padding
+// bytes place the first vector at +0x10, matching the recovered host adapter
+// layout while keeping every link and pointer native to Win64.
+struct alignas(16) VelocityAccumulator {
+    AccumulatorType type=AccumulatorType::RigidBody;
+    std::array<std::byte,3> type_padding{};
+    std::uint32_t deactivation_class=0u;
+    float gravity_factor=0.0f;
+    std::array<std::byte,4> vector_alignment_padding{};
+    Vector4 linear_velocity{};
+    Vector4 angular_velocity{};
+    Vector4 inverse_masses{};
+    Vector4 scratch0{};
+    Matrix3 scratch123{};
+};
+static_assert(sizeof(VelocityAccumulator)==0x80u);
+static_assert(alignof(VelocityAccumulator)==16u);
+static_assert(offsetof(VelocityAccumulator,type)==0x00u);
+static_assert(offsetof(VelocityAccumulator,deactivation_class)==0x04u);
+static_assert(offsetof(VelocityAccumulator,gravity_factor)==0x08u);
+static_assert(offsetof(VelocityAccumulator,linear_velocity)==0x10u);
+static_assert(offsetof(VelocityAccumulator,angular_velocity)==0x20u);
+static_assert(offsetof(VelocityAccumulator,inverse_masses)==0x30u);
+static_assert(offsetof(VelocityAccumulator,scratch0)==0x40u);
+static_assert(offsetof(VelocityAccumulator,scratch123)==0x50u);
+
+enum class BuildAccumulatorStatus : std::uint8_t {
+    Completed,
+    InvalidArgument,
+    UnsupportedMotionType
+};
+
+// Source-matched implementation of the recovered
+// hkRigidMotionUtilApplyForcesAndBuildAccumulators contract.
+//
+// The caller passes motions already resolved by its native world/entity
+// layer; the historical +0xD0 entity-to-motion adjustment and +0x80 output
+// stride are consumed at the job boundary, not as guest pointer arithmetic
+// in this function. Motions are processed in reverse order, as in USA PPC.
+//
+// USA evidence: helper 0x8252CD00, 1,108 bytes, SHA-256
+// c2e3cb5c6ab5eaddb5d2b243b92d19a501e65d9c5b02713a377c07ccac0d63b9.
+// USA MotionType table: 0x8204B818, 11 entries, SHA-256
+// 0a5226def997625caa39ee4babf8777fb7990397ca308c3154b11066a0035a82.
+[[nodiscard]] BuildAccumulatorStatus BuildAccumulators(
+    std::span<RigidMotion* const> motions,
+    std::span<VelocityAccumulator> output,
+    const StepInfo& step) noexcept;
+
+} // namespace hulk::eor::havok::native
