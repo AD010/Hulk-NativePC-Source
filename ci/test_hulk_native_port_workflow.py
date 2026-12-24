@@ -836,8 +836,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("host->FailureReason()", startup)
         self.assertIn("StartExclusiveEorFrames(std::move(host),std::move(services.post),&session_failure)", startup)
         for failure in (
-            "the original USA game-data root is empty",
-            "no authenticated original USA graphics archive family was found",
+            "the original USA texture data root is empty",
+            "no authenticated original USA texture archive family was found",
             "the original USA shader identity catalog was not installed",
             "the original USA ShaderEffects/effect-pass catalog was not installed",
         ):
