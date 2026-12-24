@@ -255,6 +255,59 @@ void TestDynamicAndUnknownMotionTypes() {
     Check(BuildAccumulators(null_motion,mixed_output,step)==
           BuildAccumulatorStatus::InvalidArgument,"null host motion rejected");
 }
+
+void TestBuildAccumulatorJobWindow() {
+    auto before0=MakeMotion(MotionType::Dynamic);
+    auto before1=MakeMotion(MotionType::Dynamic);
+    auto box=MakeMotion(MotionType::BoxInertia);
+    auto sphere=MakeMotion(MotionType::SphereInertia);
+    auto after=MakeMotion(MotionType::Dynamic);
+    std::array<RigidMotion*,5> entities{
+        &before0,&before1,&box,&sphere,&after
+    };
+    std::array<VelocityAccumulator,6> output{};
+    for(auto& slot:output)slot=SentinelAccumulator();
+    const auto original=output;
+    const StepInfo step{11.0f,11.5f,0.5f,2.0f};
+
+    Check(ExecuteBuildAccumulatorJob(entities,2u,2u,output,step)==
+          BuildAccumulatorStatus::Completed,
+          "job executor accepts valid USA entity window");
+
+    // The USA body advances the entity-pointer list by firstIndex*4 and
+    // advances the accumulator destination by (firstIndex+1)*0x80.
+    Check(SameAccumulator(output[0],original[0]) &&
+          SameAccumulator(output[1],original[1]) &&
+          SameAccumulator(output[2],original[2]),
+          "job leaves accumulator prefix including reserved slot zero untouched");
+    Check(output[3].type==AccumulatorType::RigidBody &&
+          output[3].type_auxiliary==0u,
+          "job writes first selected motion at output firstIndex+1");
+    Check(output[4].type==AccumulatorType::RigidBody &&
+          output[4].type_auxiliary==1u,
+          "job writes second selected motion at next 0x80-byte slot");
+    Check(SameAccumulator(output[5],original[5]),
+          "job leaves accumulator suffix untouched");
+    Check(SameVector(before0.linear_velocity,V(4,8,12,16)) &&
+          SameVector(before1.linear_velocity,V(4,8,12,16)) &&
+          SameVector(after.linear_velocity,V(4,8,12,16)),
+          "job does not process motions outside selected entity window");
+
+    auto invalid_output=original;
+    Check(ExecuteBuildAccumulatorJob(entities,5u,1u,invalid_output,step)==
+          BuildAccumulatorStatus::InvalidArgument,
+          "job rejects entity window beyond motion span");
+    Check(SameAccumulator(invalid_output[3],original[3]),
+          "invalid motion window does not partially write output");
+
+    std::span<VelocityAccumulator> short_output{invalid_output.data(),4u};
+    Check(ExecuteBuildAccumulatorJob(entities,2u,2u,short_output,step)==
+          BuildAccumulatorStatus::InvalidArgument,
+          "job rejects output window too short for firstIndex+1 offset");
+    Check(SameAccumulator(invalid_output[3],original[3]),
+          "invalid output window does not mutate motion/output");
+}
+
 } // namespace
 
 int main() {
@@ -263,6 +316,7 @@ int main() {
     TestKeyframedAndFixed();
     TestFusedPpcDampingRounding();
     TestDynamicAndUnknownMotionTypes();
+    TestBuildAccumulatorJobWindow();
     std::cout<<"Native USA Havok motion accumulator PASS\n";
     return 0;
 }
