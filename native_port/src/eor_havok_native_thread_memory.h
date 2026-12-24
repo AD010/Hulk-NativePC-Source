@@ -57,6 +57,12 @@ public:
     // One NativeHavokThreadMemory instance belongs to its construction thread.
     [[nodiscard]] bool InstallCurrentThread() noexcept;
     [[nodiscard]] bool UninstallCurrentThread() noexcept;
+    // USA hkThreadMemory constructor initializes +0x14 to one. Publishing
+    // the owner in the current thread context adds a separate TLS reference.
+    static constexpr std::uint32_t kInitialSourceReferenceCount = 1u;
+    [[nodiscard]] std::uint32_t SourceReferenceCount() const noexcept {
+        return source_reference_count_;
+    }
     [[nodiscard]] static NativeHavokThreadMemory* Current() noexcept;
 
     // Optional host adapter for the original hkError::message call made by
@@ -170,6 +176,8 @@ private:
     bool stack_extent_valid_ = false;
     Statistics statistics_{};
     bool installed_ = false;
+    std::uint32_t source_reference_count_ = kInitialSourceReferenceCount;
+    bool source_finalized_ = false;
     ErrorReporter error_reporter_ = nullptr;
     void* error_reporter_context_ = nullptr;
 

@@ -1,5 +1,32 @@
 # Hulk project continuity index
 
+## Native Havok worker owner swap and source reference semantics — 2026-12-24
+
+- Public source milestone: commit `0b91e91a3cafccb4682f7f921ae6e020f500942d` adds
+  `NativeHavokWorkerJobMemoryScope` for the verified USA worker callback
+  `0x829770B8`: cache limit 16, class-1 worker stack from worker+0x14C,
+  row-3 32-byte sidecar token, class-26 scratch buffer and source teardown order.
+- The scope is a native x64 ownership adapter, not a PPC layout replica, OS
+  scheduler or complete Havok job dispatcher. The 32-byte sidecar's opaque
+  consumers and shrink branch remain unresolved.
+- Private CP327 reconstructs the callback; CP328 executes the USA
+  `0x824DAE48` refcounted TLS swap; CP329 executes the USA
+  `0x824DB820` destructor and `0x824DB1C8` cache drain. The constructor
+  `0x824DAEB0` initializes the owner refcount at `+0x14` to one.
+- The native swap must increment the incoming reference, decrement the prior
+  owner, finalize it only at zero, and leave the thread-context slot at null
+  after the worker clears its owner. It must not silently restore the prior
+  owner; an outer owner explicitly republishes itself when its scope resumes.
+- CP329 confirms cache rows drain 16 down to 1, with provider batches capped
+  at four. Existing native `ReleaseCachedMemory` uses that order and batch cap.
+- Windows source-validation step 8 passed for commit
+  `0b91e91a3cafccb4682f7f921ae6e020f500942d`; run #1042 is still executing
+  the full XEXRecomp + existing EoR Vulkan candidate. That run is not a
+  standalone Win64 game build or gameplay result.
+- No claim is made that the native Havok world, solver, 15 USA physics-task
+  handlers, OS worker pool or live gameplay are complete.
+
+
 ## Supplied NativePC startup log and import gaps — 2026-12-21
 
 The owner-supplied `hulk.log` records successful early startup: standalone EoR Vulkan host initialization, USA guest boot from the embedded image, USA INDEX/ARC reads and three guest threads. It reports 38 unresolved XAM/Xbox kernel function imports and ends before the first original EoR frame or process exit/exception. It does not prove that a particular missing import caused termination. See [native_port/analysis/BUILD_LOG_2026-12-21.md](native_port/analysis/BUILD_LOG_2026-12-21.md).

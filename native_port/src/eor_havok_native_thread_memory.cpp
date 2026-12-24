@@ -40,43 +40,59 @@ NativeHavokThreadMemory::NativeHavokThreadMemory(
 }
 
 NativeHavokThreadMemory::~NativeHavokThreadMemory() {
-    // A bound thread owner must be destroyed on the thread whose TLS slot it
-    // occupies; silently leaving a dangling thread_local pointer is unsafe.
     if (!OnOwnerThread()) {
         std::terminate();
     }
     if (installed_ && current_thread_memory_ == this) {
         (void)UninstallCurrentThread();
     }
-    // Even if a provider free failed during teardown, never leave a dangling
-    // thread_local pointer to an object whose lifetime is ending.
+    // A TLS reference can remain only when teardown failed. Remove this
+    // object's slot before C++ storage disappears; never clear a newer owner.
     if (current_thread_memory_ == this) {
         current_thread_memory_ = nullptr;
+        if (source_reference_count_ != 0u) {
+            --source_reference_count_;
+        }
     }
     installed_ = false;
+
+    // C++ owns the host object's storage. Drop its initial source-equivalent
+    // reference separately from the TLS reference above. A final source owner
+    // destructor drains the cache; backend allocation ownership is then
+    // released by the host destructor below, not by a guest allocator call.
+    if (source_reference_count_ == 1u && !source_finalized_) {
+        (void)ReleaseCachedMemory();
+    }
+    if (source_reference_count_ != 0u) {
+        --source_reference_count_;
+    }
+    if (source_reference_count_ != 0u) {
+        std::terminate(); // an untracked native owner still references this object
+    }
+    source_finalized_ = true;
 
     // Release any still-owned overflow segments through the same thread
     // allocator path used at the source callsites. DeallocateChunk preserves
     // the row-size mapping; a raw backend Free with the requested byte count
     // would be wrong for cached rows whose physical block is larger.
     for (auto it = stack_segments_.rbegin(); it != stack_segments_.rend(); ++it) {
-        (void)DeallocateChunk(it->raw_memory, it->allocation_bytes,
-                              it->memory_class);
+        (void)backend_.Free(it->raw_memory, it->allocation_bytes,
+                            it->memory_class);
     }
     stack_segments_.clear();
 
     for (const auto& [user_pointer, allocation] : stack_area_allocations_) {
         (void)user_pointer;
-        (void)DeallocateChunk(allocation.raw_memory,
-                              allocation.requested_bytes + 16u,
-                              allocation.memory_class);
+        (void)backend_.Free(allocation.raw_memory,
+                            allocation.requested_bytes + 16u,
+                            allocation.memory_class);
     }
     stack_area_allocations_.clear();
 
     for (const auto& [user_pointer, allocation] : aligned_allocations_) {
         (void)user_pointer;
-        (void)DeallocateChunk(allocation.raw_memory, allocation.raw_bytes,
-                              allocation.memory_class);
+        (void)backend_.Free(allocation.raw_memory, allocation.raw_bytes,
+                            allocation.memory_class);
     }
     aligned_allocations_.clear();
 
@@ -99,11 +115,48 @@ bool NativeHavokThreadMemory::OnOwnerThread() const noexcept {
 }
 
 bool NativeHavokThreadMemory::InstallCurrentThread() noexcept {
-    if (!OnOwnerThread() ||
-        (current_thread_memory_ != nullptr &&
-         current_thread_memory_ != this)) {
+    if (!OnOwnerThread() || source_finalized_ ||
+        source_reference_count_ == 0u ||
+        source_reference_count_ == (std::numeric_limits<std::uint32_t>::max)()) {
         return false;
     }
+
+    NativeHavokThreadMemory* const previous = current_thread_memory_;
+    if (previous == this) {
+        // USA increments the incoming reference and then decrements the same
+        // previous owner. The net reference count is unchanged.
+        return installed_;
+    }
+    if (previous &&
+        (!previous->OnOwnerThread() || !previous->installed_ ||
+         previous->source_finalized_ || previous->source_reference_count_ == 0u)) {
+        return false;
+    }
+
+    // USA 0x824DAE48 increments the incoming +0x14 before releasing the old
+    // owner. Keep that order and roll back the incoming count if finalization
+    // of a zero-reference old owner cannot drain its host cache.
+    ++source_reference_count_;
+    if (previous) {
+        if (previous->source_reference_count_ == 1u) {
+            // The USA vslot +0x10 destructor starts by calling +0x0C to drain
+            // rows 16..1. Its object storage remains owned by C++ here.
+            if (previous->attached_stack_area_ != nullptr ||
+                !previous->stack_area_allocations_.empty() ||
+                !previous->stack_segments_.empty() ||
+                !previous->aligned_allocations_.empty() ||
+                !previous->ReleaseCachedMemory()) {
+                --source_reference_count_;
+                return false;
+            }
+        }
+        --previous->source_reference_count_;
+        previous->installed_ = false;
+        if (previous->source_reference_count_ == 0u) {
+            previous->source_finalized_ = true;
+        }
+    }
+
     current_thread_memory_ = this;
     installed_ = true;
     return true;
@@ -111,17 +164,27 @@ bool NativeHavokThreadMemory::InstallCurrentThread() noexcept {
 
 bool NativeHavokThreadMemory::UninstallCurrentThread() noexcept {
     if (!OnOwnerThread() || !installed_ || current_thread_memory_ != this ||
+        source_finalized_ || source_reference_count_ == 0u ||
         attached_stack_area_ != nullptr || !stack_area_allocations_.empty() ||
         !stack_segments_.empty()) {
         return false;
     }
-    // The USA worker teardown clears its external stack, drains overflow
-    // segments, releases cached rows, and only then clears the TLS owner.
+
+    // Wrapper 0x828F42E0 calls vslot +0x0C before 0x824DAE48(0).
     if (!ReleaseCachedMemory()) {
         return false;
     }
+    const std::uint32_t next_references = source_reference_count_ - 1u;
+    // If the TLS owner was the last source reference, vslot +0x10 runs and
+    // drains the same rows once more before the underlying object is released.
+    if (next_references == 0u && !ReleaseCachedMemory()) {
+        return false;
+    }
+
     current_thread_memory_ = nullptr;
     installed_ = false;
+    source_reference_count_ = next_references;
+    source_finalized_ = next_references == 0u;
     return true;
 }
 

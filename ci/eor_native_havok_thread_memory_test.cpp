@@ -409,6 +409,56 @@ void TestUnalignedStackAreaSetMatchesSourceArithmetic() {
     assert(memory.UninstallCurrentThread());
 }
 
+void TestSourceThreadOwnerSwapAndReferenceCounts() {
+    NativeHavokBackend backend;
+    {
+        NativeHavokThreadMemory root_owner(backend);
+        NativeHavokThreadMemory worker_owner(backend);
+        assert(root_owner.SourceReferenceCount() == 1u);
+        assert(worker_owner.SourceReferenceCount() == 1u);
+
+        assert(root_owner.InstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 2u);
+        assert(NativeHavokThreadMemory::Current() == &root_owner);
+
+        // An allocation remains owned by the detached root owner while the
+        // job-local owner temporarily occupies the source TLS slot.
+        void* const root_allocation = root_owner.AllocateChunk(32u);
+        assert(root_allocation);
+
+        assert(worker_owner.InstallCurrentThread());
+        assert(NativeHavokThreadMemory::Current() == &worker_owner);
+        assert(root_owner.SourceReferenceCount() == 1u);
+        assert(worker_owner.SourceReferenceCount() == 2u);
+
+        // A stale owner cannot clear the newer current owner.
+        assert(!root_owner.UninstallCurrentThread());
+        assert(NativeHavokThreadMemory::Current() == &worker_owner);
+
+        assert(worker_owner.UninstallCurrentThread());
+        assert(worker_owner.SourceReferenceCount() == 1u);
+        assert(NativeHavokThreadMemory::Current() == nullptr);
+
+        // The previous owner is not implicitly restored by the source setter.
+        // Its caller may explicitly publish it again when its scope resumes.
+        assert(root_owner.SourceReferenceCount() == 1u);
+        assert(root_owner.InstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 2u);
+        assert(NativeHavokThreadMemory::Current() == &root_owner);
+        assert(root_owner.DeallocateChunk(root_allocation, 32u));
+
+        // Setting the same pointer is an increment/decrement no-op in USA.
+        assert(root_owner.InstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 2u);
+        assert(root_owner.UninstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 1u);
+        assert(NativeHavokThreadMemory::Current() == nullptr);
+    }
+    const auto stats = backend.GetStatistics();
+    assert(stats.live_small_allocations == 0u);
+    assert(stats.live_large_allocations == 0u);
+}
+
 void TestBindingIsPerThreadAndCrossThreadFree() {
     NativeHavokBackend backend;
     NativeHavokThreadMemory main_memory(backend);
@@ -445,6 +495,9 @@ void TestBindingIsPerThreadAndCrossThreadFree() {
 void TestRecoveredWorkerJobMemoryScope() {
     NativeHavokBackend backend;
     {
+        NativeHavokThreadMemory root_owner(backend);
+        assert(root_owner.InstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 2u);
         hulk::eor::havok::NativeHavokWorkerJobMemoryScope scope(backend);
         constexpr std::size_t kWorkerStackBytes = 32u * 1024u;
         constexpr std::size_t kScratchBytes = 0x001E8480u; // USA caller literal
@@ -505,6 +558,15 @@ void TestRecoveredWorkerJobMemoryScope() {
 
         assert(scope.Finish());
         assert(!scope.Active());
+        assert(scope.Memory().SourceReferenceCount() == 1u);
+        assert(root_owner.SourceReferenceCount() == 1u);
+        assert(NativeHavokThreadMemory::Current() == nullptr);
+
+        // The source pointer swap clears to null; it does not restore the root.
+        assert(root_owner.InstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 2u);
+        assert(root_owner.UninstallCurrentThread());
+        assert(root_owner.SourceReferenceCount() == 1u);
         assert(NativeHavokThreadMemory::Current() == nullptr);
         assert(scope.WorkerStack() == nullptr);
         assert(scope.ScratchBuffer() == nullptr);
@@ -532,6 +594,7 @@ int main() {
     TestDirectProviderMemoryClassRoundTrip();
     TestUnalignedStackAreaSetMatchesSourceArithmetic();
     TestBindingIsPerThreadAndCrossThreadFree();
+    TestSourceThreadOwnerSwapAndReferenceCounts();
     TestRecoveredWorkerJobMemoryScope();
     return 0;
 }
