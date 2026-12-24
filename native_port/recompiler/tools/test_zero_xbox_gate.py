@@ -51,8 +51,8 @@ class ZeroXboxGateTests(unittest.TestCase):
             b"INDEX.IND",
             b"MODELS.ARC",
             b"TEXTURES.ARC",
-            b"TEXSTREA.ARC",
-            b"SHADEREF.ARC",
+            b"TEXSTREAMS.ARC",
+            b"SHADERREF.ARC",
             b"default.xex",
         ):
             with self.subTest(marker=marker):
