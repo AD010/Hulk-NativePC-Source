@@ -5,6 +5,7 @@
 // render targets, original render-state and the real SPIR-V PSO.
 #include "eor_original_model_assets.h"
 #include "eor_original_virtual_shader_identity.h"
+#include "eor_native_pc_package.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -95,6 +96,46 @@ class OriginalMaterialCandidateIndex {
     source_index_=digest;
     entries_=std::move(next);
   }
+  // Build the same conservative model/surface/texture prefetch index
+  // from the converted PC model package. This removes MODELS.ARC as a
+  // runtime source; the exact XDK Draw/material/shader witness remains a
+  // separate mandatory gate. texture_hash==0 represents a textureless surface.
+  void LoadFromNativePcPackage(
+      const NativePcPackageModelSource& source,
+      size_t expected_models=4174u,
+      size_t expected_surfaces=11622u,
+      size_t expected_links=41745u) {
+    if(source.IndexedModelCount()!=expected_models)
+      throw std::invalid_argument("NativePC model package census mismatch");
+    const auto references=source.ReadSurfaceTextureReferences();
+    std::set<uint32_t> models;
+    std::set<std::pair<uint32_t,uint32_t>> surfaces;
+    std::vector<Link> next;
+    next.reserve(references.size());
+    for(const auto& reference:references) {
+      if(!reference.model_hash ||
+         reference.surface_ordinal>=expected_surfaces)
+        throw std::invalid_argument("Invalid NativePC model/surface reference");
+      models.insert(reference.model_hash);
+      surfaces.emplace(reference.model_hash,reference.surface_ordinal);
+      if(reference.texture_hash)
+        next.push_back(Link{reference.texture_hash,
+            OriginalSurfaceCandidate{reference.model_hash,reference.surface_ordinal}});
+    }
+    std::sort(next.begin(),next.end());
+    next.erase(std::unique(next.begin(),next.end(),
+        [](const Link& a,const Link& b){return !(a<b)&&!(b<a);}),next.end());
+    if(models.size()!=expected_models || surfaces.size()!=expected_surfaces ||
+       next.size()!=expected_links)
+      throw std::invalid_argument("NativePC model package material census changed");
+    // The package index has its own per-entry CRCs and is packaged with a
+    // SHA-256 manifest. Do not mislabel its identity as the old INDEX.IND
+    // digest consumed by Load() and the legacy candidate cache.
+    source_index_.fill(0u);
+    entries_=std::move(next);
+    native_pc_package_=true;
+  }
+  bool IsNativePcPackage() const noexcept {return native_pc_package_;}
   void Load(const std::filesystem::path& file) {
     std::ifstream in(file,std::ios::binary|std::ios::ate);
     if(!in)throw std::invalid_argument("Missing original material candidate index");
@@ -236,5 +277,6 @@ class OriginalMaterialCandidateIndex {
   };
   std::array<uint8_t,32> source_index_{};
   std::vector<Link> entries_;
+  bool native_pc_package_=false;
 };
 } // namespace hulk::eor::world
