@@ -28,7 +28,7 @@ NativeHavokJobQueue::JobQueueEntry NativeHavokJobQueue::RingQueue::PopFront() {
     if(!count_) throw std::logic_error("empty Havok job queue");
     auto e=data_[head_];if(++head_==data_.size())head_=0u;--count_;return e;
 }
-NativeHavokJobQueue::NativeHavokJobQueue(JobPopFunction p,FinishJobFunction f,void* c) noexcept
+NativeHavokJobQueue::NativeHavokJobQueue(JobPopFunction p,FinishJobFunction f,void* c)
     :pop_(p),finish_(f),context_(c){}
 std::size_t NativeHavokJobQueue::QueueIndex(JobType t) {
     const auto i=static_cast<std::uint32_t>(t);
