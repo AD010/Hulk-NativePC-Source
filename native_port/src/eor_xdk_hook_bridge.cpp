@@ -6757,7 +6757,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       std::span<const RawDraw> calls,size_t& remaining) noexcept {
     try {
       if(!remaining || !resources || !host || !host->Device() ||
-         !resources->MatchesArchiveDevice(host->Device(),root,candidate) ||
+         !resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root) ||
          !prefix_prefetch_.Begin(sequence))return;
       const auto& pack=resources->pack;
       if(!pack.shaders || !pack.effects || !pack.virtual_ids)return;
