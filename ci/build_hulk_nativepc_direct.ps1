@@ -212,9 +212,16 @@ try {
         '-o',$NativeHavokProviderExe
     )
     Write-Host '[HULK/DIRECT-STAGE] root-provider-arguments-built'
-    Invoke-CheckedWithSafeDiagnostics -Executable 'clang++' -Arguments $NativeHavokProviderArguments -FailureLabel 'Native x64 Havok root-provider regression compile'
+    try {
+        Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokProviderArguments 'Native x64 Havok root-provider regression compile'
+    } catch {
+        $type = $_.Exception.GetType().Name
+        $message = ([string]$_.Exception.Message -replace '[\r\n]+',' ')
+        Write-Host ("[HULK/DIRECT-STAGE] root-provider-compile-invocation-exception=" + $type + ": " + $message)
+        throw
+    }
     Write-Host '[HULK/DIRECT-STAGE] root-provider-compile-passed'
-    Invoke-CheckedWithSafeDiagnostics -Executable $NativeHavokProviderExe -Arguments @() -FailureLabel 'Native x64 Havok root-provider regression execution'
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() 'Native x64 Havok root-provider regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
 
