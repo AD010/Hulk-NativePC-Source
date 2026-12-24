@@ -46,6 +46,15 @@
   the actual 26 MiB native root provider.
 - Windows source-validation for these commits is not yet confirmed; the
   queued workflow must compile and run the focused worker/root regression.
+- Run #1046 failed before CMake while linking the standalone
+  `eor_native_havok_thread_memory_test.exe`: the updated test constructs
+  `NativeHavokMemoryContext`, whose object graph requires the out-of-line
+  context, packfile-image and packfile translation units. The manual
+  `clang++` source list omitted those three units and returned linker exit
+  1120. Added `eor_havok_native_memory_context.cpp`,
+  `eor_havok_native_packfile_image.cpp` and `eor_havok_packfile.cpp` to
+  that test link command. The same units already belong to
+  `hulk_native_core`; the CMake target was not changed.
 - No claim is made that the native Havok world, solver, 15 USA physics-task
   handlers, OS worker pool or live gameplay are complete.
 
