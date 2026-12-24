@@ -394,14 +394,13 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_scene_targets.cpp
         src/eor_diligent_texture.cpp
         src/eor_diligent_native_transfer.cpp
-        src/eor_diligent_xenos_textures.cpp
         src/eor_diligent_material_textures.cpp
         src/eor_diligent_spirv_shaders.cpp
         src/eor_diligent_original_pipeline.cpp
         src/eor_diligent_aot_backend.cpp
         src/eor_diligent_backend_materials.cpp
         src/eor_diligent_backend_timeline.cpp
-        src/eor_diligent_texture_residency.cpp
+        src/eor_diligent_runtime_texture_upload.cpp
         src/eor_diligent_pc_eor_residency.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -410,6 +409,13 @@ function(hulk_add_eor_native_gpu_target)
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_gpu)
+    # The former USA ARC texture reader/uploader is transitional only. The
+    # normal NativePC production graph resolves immutable images from HPK.
+    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT)
+        target_sources(hulk_eor_native_gpu PRIVATE
+            src/eor_diligent_xenos_textures.cpp
+            src/eor_diligent_original_texture_residency.cpp)
+    endif()
     if(WIN32)
         target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
         target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
