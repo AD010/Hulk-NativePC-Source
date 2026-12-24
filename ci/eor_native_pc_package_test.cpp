@@ -35,12 +35,14 @@ std::vector<std::byte> Payload() {
   std::vector<std::byte> b;
   Text(b,"HMPAYL01");
   U32(b,1);U32(b,64);U32(b,0x12345678);U32(b,1);U32(b,0);
-  U32(b,1);U32(b,1);U32(b,10);U32(b,5);U32(b,0);
+  U32(b,2);U32(b,1);U32(b,10);U32(b,5);U32(b,0);
   U64(b,128);U64(b,24);
   Text(b,"test_model");Text(b,"blinn");
   // Surface: one indexed texture candidate, with no game bytes in package.
   U32(b,0);U32(b,7);U64(b,24);U32(b,5);U32(b,1);Text(b,"blinn");
   U32(b,0x87654321);U32(b,56);U32(b,0x87654321);U32(b,4);U32(b,64);U32(b,0);
+  // A second textureless surface must still be represented in the HPK index.
+  U32(b,1);U32(b,3);U64(b,64);U32(b,4);U32(b,0);Text(b,"spec");
   // Mesh directory, four positions, six indices, one normalized host attribute.
   U64(b,10);U64(b,33);U64(b,45);U32(b,24);U32(b,4);
   U32(b,4);U32(b,6);U32(b,1);
@@ -91,10 +93,11 @@ int main() {
   assert(source.IndexedModelCount()==1);
   {
     const auto references=source.ReadSurfaceTextureReferences();
-    assert(references.size()==1);
+    assert(references.size()==2);
     assert((references[0]==NativePcSurfaceTextureReference{0x12345678u,0u,0x87654321u}));
+    assert((references[1]==NativePcSurfaceTextureReference{0x12345678u,1u,0u}));
     OriginalMaterialCandidateIndex candidates;
-    candidates.LoadFromNativePcPackage(source,1u,1u,1u);
+    candidates.LoadFromNativePcPackage(source,1u,2u,1u);
     assert(candidates.IsNativePcPackage() && candidates.LinkCount()==1u);
     const auto package_digest=candidates.OriginalIndexDigest();
     assert(std::all_of(package_digest.begin(),package_digest.end(),
@@ -109,8 +112,9 @@ int main() {
   assert(loaded && loaded->model.native_pc_package_payload &&
          loaded->model.bytes.empty() && loaded->model.original_source_size==128);
   assert(loaded->model.source.model_name=="test_model");
-  assert(loaded->original_surfaces.size()==1 &&
-         loaded->original_surfaces[0].indexed_texture_references.size()==1);
+  assert(loaded->original_surfaces.size()==2 &&
+         loaded->original_surfaces[0].indexed_texture_references.size()==1 &&
+         loaded->original_surfaces[1].indexed_texture_references.empty());
   assert(loaded->decoded_meshes.size()==1 &&
          loaded->decoded_meshes[0].native_pc_package_payload &&
          loaded->decoded_meshes[0].original_vertex_stream.empty() &&
@@ -141,4 +145,5 @@ int main() {
   struct CleanupCorrupt {std::filesystem::path path;~CleanupCorrupt(){std::error_code e;std::filesystem::remove(path,e);}} cleanup_corrupt{corrupt};
   NativePcPackageModelSource corrupt_source(corrupt);
   Reject([&]{(void)corrupt_source.Load(0x12345678);});
+  Reject([&]{(void)corrupt_source.ReadSurfaceTextureReferences();});
 }
