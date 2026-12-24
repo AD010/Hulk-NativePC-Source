@@ -4786,6 +4786,7 @@ bool InstallNativePcPackageRoot(
 void ClearOriginalEorGameAssetRoot() noexcept {
   std::lock_guard lock(g_mutex);
   g_original_game_asset_root.clear();
+  g_native_pc_package_root.clear();
   g_original_texture_owners.Reset();
   g_retained_texture_bindings.Reset();
   g_original_material_candidate_index.clear();
