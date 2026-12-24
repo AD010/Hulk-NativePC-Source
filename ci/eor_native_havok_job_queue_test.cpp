@@ -8,7 +8,14 @@
 using Q=hulk::eor::havok::NativeHavokJobQueue;
 using namespace std::chrono_literals;
 namespace {
-void Check(bool x){if(!x)std::abort();}
+void CheckImpl(bool ok,const char* expression,int line){
+    if(!ok){
+        std::cerr<<"Native Havok CPU job queue regression failed at line "
+                 <<line<<": "<<expression<<"\\n";
+        std::abort();
+    }
+}
+#define Check(expression) CheckImpl((expression),#expression,__LINE__)
 Q::JobQueueEntry Job(std::uint32_t id){Q::JobQueueEntry e{};std::memcpy(e.data.data(),&id,4);return e;}
 std::uint32_t Id(const Q::JobQueueEntry& e){std::uint32_t x=0;std::memcpy(&x,e.data.data(),4);return x;}
 Q::PopResult Keep(void*,const Q::DynamicDataView&,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
