@@ -21,14 +21,17 @@ constexpr Matrix3 IdentityMatrix() noexcept {
     }};
 }
 
-// Matches hkMatrix3::setTranspose for the three meaningful lanes. Rotation
-// columns carry a zero w lane; it remains zero in the transposed host matrix.
+// Byte-matched to USA helper 0x824CE160 (92 bytes,
+// SHA-256 3267a1a36ee6775f6103088f736367c342accbf42433fc1b10f391b305958465):
+// transpose the nine xyz matrix terms, then write the title's 1.0 constant
+// into lane w at destination +0x0C/+0x1C/+0x2C. This is intentionally
+// different from the zero-w identity path used by sphere/keyframed motions.
 constexpr Matrix3 Transpose(const Matrix3& source) noexcept {
     Matrix3 result{};
     for(std::size_t column=0;column<3u;++column) {
         for(std::size_t row=0;row<3u;++row)
             result.column[column][row]=source.column[row][column];
-        result.column[column][3]=0.0f;
+        result.column[column][3]=1.0f;
     }
     return result;
 }
