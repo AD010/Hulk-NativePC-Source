@@ -74,7 +74,7 @@ std::shared_ptr<const UploadedEorTexture> DiligentOriginalTextureResidency::Acqu
 // Runtime images are immutable for this Draw and pinned by its SRB.
 // Never place them in the archive hash cache: an object may be updated
 // in place by the next frontend/video frame.
-static std::shared_ptr<const UploadedEorTexture> UploadRuntimePixelImage(
+std::shared_ptr<const UploadedEorTexture> UploadOriginalRuntimePixelImage(
     Diligent::IRenderDevice* device,const xdk::RuntimePixelImage& image,
     OriginalTextureViewKind view) {
   using namespace Diligent;
@@ -169,7 +169,7 @@ DiligentOriginalTextureResidency::BindMaterial(
         if(const auto found=cache.find(source);found!=cache.end())
           sampler.uploaded=found->second.lock();
         if(!sampler.uploaded) {
-          sampler.uploaded=UploadRuntimePixelImage(state_->device,*entry.runtime_image,entry.shader_reflected_view);
+          sampler.uploaded=UploadOriginalRuntimePixelImage(state_->device,*entry.runtime_image,entry.shader_reflected_view);
           if(cache.size()>=1024u)
             for(auto it=cache.begin();it!=cache.end();) {
               if(it->first.expired() || it->second.expired())it=cache.erase(it);
