@@ -120,6 +120,8 @@ jobs:
             $directErrors | ForEach-Object { Write-Host ("[HULK/POWERSHELL-PARSE] build_hulk_nativepc_direct.ps1 " + $_.Extent.StartLineNumber + ":" + $_.Extent.StartColumnNumber + " " + $_.Message) }
             throw 'Direct NativePC builder syntax validation failed.'
           }
+          python native_port/recompiler/tools/test_zero_xbox_gate.py
+          if ($LASTEXITCODE -ne 0) { throw 'Zero-Xbox PE/container gate regressions failed.' }
           python ci/test_hulk_nativepc_exception_flags.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan exception-mode regression failed.' }
           & ./ci/test_hulk_nativepc_invoke_checked.ps1
