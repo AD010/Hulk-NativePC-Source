@@ -370,15 +370,18 @@ bool NativeHavokThreadMemory::DeallocateChunk(
         const std::size_t available_to_flush =
             free_list.size() > half_limit
                 ? free_list.size() - half_limit : 0u;
-        const std::size_t flush_count = (std::min)(
-            available_to_flush, kRefillBatchSize);
-        if (flush_count == 0u) {
+        if (available_to_flush == 0u) {
             // The retail title uses 16. For smaller custom limits, keep the
             // cache bounded rather than growing beyond the source limit.
             ++statistics_.direct_allocations;
             return backend_.Free(memory, row_bytes);
         }
-        if (!FlushRow(row, flush_count)) {
+        // The source 0x824DB2E8 drains enough entries to reach half capacity,
+        // not merely one four-block provider batch. FlushRow owns the provider
+        // batching and emits calls of at most kRefillBatchSize. With the retail
+        // limit 16, this is eight blocks in two batches of four, then the new
+        // block is inserted as the ninth cached entry.
+        if (!FlushRow(row, available_to_flush)) {
             return false;
         }
     }

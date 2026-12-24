@@ -88,6 +88,8 @@ void TestRetailSixteenEntryFlushPolicy() {
         assert(block);
     }
     // An independent main-provider block is the seventeenth returned chunk.
+    // USA 0x824DB2E8 drains eight cached entries in 4+4 provider batches,
+    // then inserts this entry: sixteen become nine, with eight released.
     void* extra = backend.Allocate(32u);
     assert(extra);
     for (void* block : blocks) {
@@ -97,9 +99,10 @@ void TestRetailSixteenEntryFlushPolicy() {
     assert(memory.DeallocateChunk(extra, 32u));
 
     const auto stats = memory.GetStatistics();
-    assert(stats.flush_batches == 1u);
-    assert(stats.cached_by_row[3] == 13u);
-    assert(backend.GetStatistics().live_small_allocations == 13u);
+    assert(stats.flush_batches == 2u);
+    assert(stats.released_blocks == 8u);
+    assert(stats.cached_by_row[3] == 9u);
+    assert(backend.GetStatistics().live_small_allocations == 9u);
     assert(memory.ReleaseCachedMemory());
     assert(backend.GetStatistics().live_small_allocations == 0u);
 }

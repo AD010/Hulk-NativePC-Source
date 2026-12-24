@@ -30,6 +30,24 @@
   after the owner flushes its cached rows and outstanding aligned block.
 - CP329 confirms cache rows drain 16 down to 1, with provider batches capped
   at four. Existing native `ReleaseCachedMemory` uses that order and batch cap.
+- Private CP330 executed the USA sidecar/cache paths. In particular,
+  `0x824DB2E8` handles a full 16-entry row-3 cache by releasing eight existing
+  entries in two provider batches of four, then inserting the new 32-byte
+  token, leaving nine. The former native `DeallocateChunk` limited the entire
+  flush request to four and left thirteen; this patch asks `FlushRow` to flush
+  all entries down to half capacity while preserving its four-entry provider
+  batch limit. The updated regression asserts two batches, eight released
+  blocks, nine cached entries and nine live backend blocks after the insert.
+- CP331 executed external stack registration `0x828F0458`: replacing an owned
+  stack first releases its owned scratch/sidecar path, then records caller-owned
+  base/current/end/guard and clears ownership without allocating the external
+  region. The actual descriptor/ TLS-sidecar caller relationship is unresolved,
+  so this setter is not wired into production code.
+- CP332 confirms the worker allocation order and size policy. The public
+  `NativeHavokWorkerJobMemoryScope::Start` allocation order now matches USA:
+  TLS owner + row-3 token before class-1 stack allocation/registration, then
+  optional class-26 scratch. Its `EnsureScratchCapacity` supports replacement
+  on any distinct nonzero size, including shrink, and exact-size reuse.
 - Windows source-validation step 8 passed for commit
   `0b91e91a3cafccb4682f7f921ae6e020f500942d`; run #1042 is still executing
   the full XEXRecomp + existing EoR Vulkan candidate. That run is not a
