@@ -177,6 +177,14 @@ jobs:
           & $nativeHavokHeapTestExe
           if ($LASTEXITCODE -ne 0) { throw 'Native x64 Havok heap regression failed.' }
           Write-Host '[HULK/NATIVE-HAVOK-HEAP] x64 host pointers, alignment, coalescing, collection and concurrent allocation passed.'
+          $nativeHavokAccumulatorTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_havok_motion_accumulator_test.cpp'
+          $nativeHavokAccumulatorRuntimeSource = Join-Path $nativeHavokHeapInclude 'eor_havok_motion_accumulator.cpp'
+          $nativeHavokAccumulatorTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-motion-accumulator-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -ffp-contract=off -Wall -Wextra -Werror -I $nativeHavokHeapInclude $nativeHavokAccumulatorTestSource $nativeHavokAccumulatorRuntimeSource -o $nativeHavokAccumulatorTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'USA-matched native Havok accumulator did not compile.' }
+          & $nativeHavokAccumulatorTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'USA-matched native Havok accumulator regression failed.' }
+          Write-Host '[HULK/NATIVE-HAVOK-ACCUMULATOR] USA type dispatch, slot writes, fused damping and unknown-type skips passed.'
           $drawSrbTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_draw_srb_cache_key_test.cpp'
           $drawSrbTestExe = Join-Path $env:RUNNER_TEMP 'eor-draw-srb-cache-key-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $drawSrbTestSource -o $drawSrbTestExe
