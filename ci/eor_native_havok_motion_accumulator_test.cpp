@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <bit>
 #include <iostream>
 
 using namespace hulk::eor::havok::native;
@@ -186,6 +187,27 @@ void TestKeyframedAndFixed() {
     }
 }
 
+
+void TestFusedPpcDampingRounding() {
+    auto motion=MakeMotion(MotionType::BoxInertia);
+    motion.state.linear_damping=0x1.7cc94p-1f;
+    motion.state.angular_damping=0x1.7cc94p-1f;
+    motion.linear_velocity=V(1.0f,1.0f,1.0f,1.0f);
+    motion.angular_velocity=V(1.0f,1.0f,1.0f,1.0f);
+    std::array<RigidMotion*,1> motions{&motion};
+    std::array<VelocityAccumulator,1> output{SentinelAccumulator()};
+    const StepInfo step{0.0f,0x1.cbd42ap-1f,0x1.cbd42ap-1f,0.0f};
+    Check(BuildAccumulators(motions,output,step)==BuildAccumulatorStatus::Completed,
+          "fused damping status");
+    constexpr std::uint32_t expected=0x3eaa03cbu;
+    Check(std::bit_cast<std::uint32_t>(motion.linear_velocity[0])==expected,
+          "linear damping uses one fnmsubs rounding");
+    Check(std::bit_cast<std::uint32_t>(motion.angular_velocity[0])==expected,
+          "angular damping uses one fnmsubs rounding");
+    Check(std::bit_cast<std::uint32_t>(output[0].linear_velocity[0])==expected,
+          "accumulator receives the fused linear result");
+}
+
 void TestDynamicAndRejects() {
     auto dynamic=MakeMotion(MotionType::Dynamic);
     auto accumulator=SentinelAccumulator();
@@ -228,6 +250,7 @@ int main() {
     TestBoxFamily();
     TestSphereAndCharacter();
     TestKeyframedAndFixed();
+    TestFusedPpcDampingRounding();
     TestDynamicAndRejects();
     std::cout<<"Native USA Havok motion accumulator PASS\n";
     return 0;
