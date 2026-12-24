@@ -203,9 +203,9 @@ try {
         '-o',$NativeHavokProviderExe
     )
     Write-Host '[HULK/DIRECT-STAGE] root-provider-arguments-built'
-    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokProviderArguments 'Native x64 Havok root-provider regression compile'
+    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokProviderArguments -FailureLabel 'Native x64 Havok root-provider regression compile'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-compile-passed'
-    Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() 'Native x64 Havok root-provider regression execution'
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokProviderExe @() -FailureLabel 'Native x64 Havok root-provider regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-ROOT] fixed provider, 26 MiB root context, root TLS owner and root stack regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] root-provider-test-passed'
 
@@ -221,9 +221,9 @@ try {
     )
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-arguments-built'
     Write-Host '[HULK/DIRECT-STAGE] starting-native-job-queue-test'
-    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokQueueArguments 'Native x64 Havok CPU job-queue regression compile'
+    Invoke-CheckedWithSafeDiagnostics 'clang++' $NativeHavokQueueArguments -FailureLabel 'Native x64 Havok CPU job-queue regression compile'
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-compile-passed'
-    Invoke-CheckedWithSafeDiagnostics $NativeHavokQueueExe @() 'Native x64 Havok CPU job-queue regression execution'
+    Invoke-CheckedWithSafeDiagnostics $NativeHavokQueueExe @() -FailureLabel 'Native x64 Havok CPU job-queue regression execution'
     Write-Host '[HULK/NATIVE-HAVOK-QUEUE] ring growth, CPU priority rules, pop/finish callbacks, active-job accounting and worker wake-up regressions passed.'
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-test-passed'
 
