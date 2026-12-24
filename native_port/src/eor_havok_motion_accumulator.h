@@ -128,4 +128,15 @@ enum class BuildAccumulatorStatus : std::uint8_t {
     std::span<VelocityAccumulator> output,
     const StepInfo& step) noexcept;
 
+// Native executor for the USA BUILD_ACCUMULATORS job payload. The PPC caller
+// passes entityMotions + firstEntityIndex*4 and output +
+// (firstEntityIndex+1)*0x80, then supplies a 16-bit entity count. This API
+// represents those ranges as Win64 spans and never interprets guest pointers.
+[[nodiscard]] BuildAccumulatorStatus ExecuteBuildAccumulatorJob(
+    std::span<RigidMotion* const> entity_motions,
+    std::uint16_t first_entity_index,
+    std::uint16_t entity_count,
+    std::span<VelocityAccumulator> accumulator_slots,
+    const StepInfo& step) noexcept;
+
 } // namespace hulk::eor::havok::native
