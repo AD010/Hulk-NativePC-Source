@@ -58,11 +58,22 @@ void TestPriorityAndRules() {
 }
 void TestRingGrowth() {
     Q q;Q::JobQueueEntry out{};
-    for(std::uint32_t i=0;i<10;i++)Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
-    for(std::uint32_t i=0;i<7;i++){Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);Check(Id(out)==i);}
-    for(std::uint32_t i=10;i<25;i++)Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
-    Check(q.GetStatistics().capacity_by_type[0]==32);
-    for(std::uint32_t i=7;i<25;i++){Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);Check(Id(out)==i);}
+    const auto initial=q.GetStatistics();
+    for(const auto capacity:initial.capacity_by_type)Check(capacity==128u);
+    // Wrap the original 128-entry ring, then force the exact 128->256 growth.
+    for(std::uint32_t i=0;i<120;i++)
+        Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
+    for(std::uint32_t i=0;i<7;i++){
+        Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Check(Id(out)==i);
+    }
+    for(std::uint32_t i=120;i<140;i++)
+        Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
+    Check(q.GetStatistics().capacity_by_type[0]==256u);
+    for(std::uint32_t i=7;i<140;i++){
+        Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Check(Id(out)==i);
+    }
 }
 void TestCallbacks() {
     Q q(&Keep);Check(q.AddJob(Job(41),Q::JobPriority::High,Q::JobType::Cpu));

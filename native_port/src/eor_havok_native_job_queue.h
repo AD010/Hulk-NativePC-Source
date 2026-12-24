@@ -8,7 +8,7 @@
 namespace hulk::eor::havok {
 class NativeHavokJobQueue final {
 public:
-    static constexpr std::size_t kJobEntryBytes=128u,kQueueCount=4u,kInitialQueueCapacity=8u;
+    static constexpr std::size_t kJobEntryBytes=128u,kQueueCount=4u,kInitialQueueCapacity=128u;
     struct alignas(16) JobQueueEntry { std::array<std::byte,kJobEntryBytes> data{}; };
     static_assert(sizeof(JobQueueEntry)==kJobEntryBytes && alignof(JobQueueEntry)==16u);
     enum class JobType:std::uint32_t { Cpu=0u,CpuBroadphase=1u,Spu=2u,SpuCollisionDetection=3u };
@@ -55,7 +55,7 @@ public:
         std::array<std::size_t,kQueueCount> capacity_by_type{};
         std::size_t active_jobs=0u,cpu_threads_waiting=0u,spu_threads_waiting=0u;
     };
-    explicit NativeHavokJobQueue(JobPopFunction=nullptr,FinishJobFunction=nullptr,void* context=nullptr) noexcept;
+    explicit NativeHavokJobQueue(JobPopFunction=nullptr,FinishJobFunction=nullptr,void* context=nullptr);
     NativeHavokJobQueue(const NativeHavokJobQueue&)=delete;
     NativeHavokJobQueue& operator=(const NativeHavokJobQueue&)=delete;
     NativeHavokJobQueue(NativeHavokJobQueue&&)=delete;
@@ -69,6 +69,7 @@ public:
 private:
     class RingQueue final {
     public:
+        RingQueue() : data_(kInitialQueueCapacity) {}
         [[nodiscard]] bool Empty() const noexcept{return count_==0u;}
         [[nodiscard]] std::size_t Size() const noexcept{return count_;}
         [[nodiscard]] std::size_t Capacity() const noexcept{return data_.size();}
