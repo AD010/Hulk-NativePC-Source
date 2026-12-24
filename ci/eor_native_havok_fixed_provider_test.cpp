@@ -12,6 +12,7 @@
 using hulk::eor::havok::FixedRegionProvider;
 using hulk::eor::havok::NativeHeap;
 using hulk::eor::havok::NativeHavokMemoryContext;
+using hulk::eor::havok::NativeHavokThreadMemory;
 namespace {
 void TestConstructorAndMinimumQuery(){
     alignas(4096) std::array<std::byte,16384> storage{};
