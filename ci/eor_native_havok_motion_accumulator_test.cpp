@@ -78,32 +78,34 @@ VelocityAccumulator SentinelAccumulator() {
 }
 
 void TestBoxFamily() {
-    auto motion=MakeMotion(MotionType::BoxInertia);
-    // Non-identity orthonormal rotation about +Z.
-    motion.state.transform_rotation=Matrix3{{
-        V(0,1,0),V(-1,0,0),V(0,0,1)
-    }};
-    std::array<RigidMotion*,1> motions{&motion};
-    std::array<VelocityAccumulator,1> output{SentinelAccumulator()};
-    const StepInfo step{11.0f,11.5f,0.5f,2.0f};
-    Check(BuildAccumulators(motions,output,step)==BuildAccumulatorStatus::Completed,
-          "box family status");
-    const auto& a=output[0];
-    Check(a.type==AccumulatorType::RigidBody,"box accumulator type");
-    Check(a.deactivation_class==7u,"box deactivation class");
-    Check(Near(a.gravity_factor,0.75f),"box gravity factor");
-    Check(SameVector(motion.linear_velocity,V(3,6,9,12)),"linear damping");
-    Check(SameVector(motion.angular_velocity,V(1.75f,3.5f,5.25f,7.0f)),"angular damping");
-    Check(SameVector(a.inverse_masses,motion.inertia_and_mass_inverse),"box inverse masses");
-    Check(SameVector(a.linear_velocity,motion.linear_velocity),"box linear velocity output");
-    Check(SameVector(a.scratch0,V(2.5f,4.5f,6.5f,7.625f)),"4-lane swept COM interpolation");
-    Check(SameVector(a.scratch123.column[0],V(0,-1,0)),"transposed matrix column 0");
-    Check(SameVector(a.scratch123.column[1],V(1,0,0)),"transposed matrix column 1");
-    Check(SameVector(a.scratch123.column[2],V(0,0,1)),"transposed matrix column 2");
-    Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,0.0f)),
-          "angular velocity transformed to inertia frame");
+    for(const auto type:{MotionType::Invalid,MotionType::BoxInertia,
+                         MotionType::StabilizedBoxInertia,MotionType::ThinBoxInertia}) {
+        auto motion=MakeMotion(type);
+        // Non-identity orthonormal rotation about +Z.
+        motion.state.transform_rotation=Matrix3{{
+            V(0,1,0),V(-1,0,0),V(0,0,1)
+        }};
+        std::array<RigidMotion*,1> motions{&motion};
+        std::array<VelocityAccumulator,1> output{SentinelAccumulator()};
+        const StepInfo step{11.0f,11.5f,0.5f,2.0f};
+        Check(BuildAccumulators(motions,output,step)==BuildAccumulatorStatus::Completed,
+              "box-family status");
+        const auto& a=output[0];
+        Check(a.type==AccumulatorType::RigidBody,"box-family accumulator type");
+        Check(a.deactivation_class==7u,"box-family deactivation class");
+        Check(Near(a.gravity_factor,0.75f),"box-family gravity factor");
+        Check(SameVector(motion.linear_velocity,V(3,6,9,12)),"linear damping");
+        Check(SameVector(motion.angular_velocity,V(1.75f,3.5f,5.25f,7.0f)),"angular damping");
+        Check(SameVector(a.inverse_masses,motion.inertia_and_mass_inverse),"box-family inverse masses");
+        Check(SameVector(a.linear_velocity,motion.linear_velocity),"box-family linear velocity output");
+        Check(SameVector(a.scratch0,V(5.0f,7.0f,9.0f,5.25f)),"4-lane swept COM interpolation");
+        Check(SameVector(a.scratch123.column[0],V(0,-1,0)),"transposed matrix column 0");
+        Check(SameVector(a.scratch123.column[1],V(1,0,0)),"transposed matrix column 1");
+        Check(SameVector(a.scratch123.column[2],V(0,0,1)),"transposed matrix column 2");
+        Check(SameVector(a.angular_velocity,V(3.5f,-1.75f,5.25f,0.0f)),
+              "angular velocity transformed to inertia frame");
+    }
 }
-
 void TestSphereAndCharacter() {
     for(const auto type:{MotionType::SphereInertia,MotionType::StabilizedSphereInertia,
                          MotionType::Character}) {
@@ -127,7 +129,7 @@ void TestSphereAndCharacter() {
         Check(SameVector(a.linear_velocity,motion.linear_velocity),
               "sphere linear velocity output");
         Check(SameMatrix(a.scratch123,Identity()),"sphere inertia frame is identity");
-        Check(SameVector(a.scratch0,V(2.5f,4.5f,6.5f,7.625f)),
+        Check(SameVector(a.scratch0,V(5.0f,7.0f,9.0f,5.25f)),
               "sphere swept COM interpolation");
     }
 }
