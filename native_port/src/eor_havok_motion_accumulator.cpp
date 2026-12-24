@@ -114,6 +114,7 @@ BuildAccumulatorStatus BuildAccumulators(
         case MotionType::ThinBoxInertia: {
             ApplyDamping(motion,step);
             accumulator.type=AccumulatorType::RigidBody;
+            accumulator.type_auxiliary=0u;
             accumulator.inverse_masses=motion.inertia_and_mass_inverse;
             accumulator.linear_velocity=motion.linear_velocity;
             accumulator.scratch0=InterpolatedCenter(motion,step);
@@ -132,6 +133,7 @@ BuildAccumulatorStatus BuildAccumulators(
             accumulator.type=motion.type==MotionType::Character
                 ? AccumulatorType::NoGravityRigidBody
                 : AccumulatorType::RigidBody;
+            accumulator.type_auxiliary=0u;
             accumulator.inverse_masses=motion.inertia_and_mass_inverse;
             accumulator.scratch0=InterpolatedCenter(motion,step);
             accumulator.angular_velocity=motion.angular_velocity;
@@ -145,6 +147,7 @@ BuildAccumulatorStatus BuildAccumulators(
             // Keyframed motion is not damped. Its inverse masses are zero,
             // and its centre is the swept-transform end point.
             accumulator.type=AccumulatorType::KeyframedRigidBody;
+            accumulator.type_auxiliary=1u;
             accumulator.inverse_masses=ZeroVector();
             accumulator.scratch0=motion.state.center_of_mass1;
             accumulator.angular_velocity=motion.angular_velocity;
@@ -157,6 +160,7 @@ BuildAccumulatorStatus BuildAccumulators(
         case MotionType::Fixed:
             accumulator.gravity_factor=0.0f;
             accumulator.type=AccumulatorType::KeyframedRigidBody;
+            accumulator.type_auxiliary=1u;
             accumulator.inverse_masses=ZeroVector();
             accumulator.linear_velocity=ZeroVector();
             accumulator.angular_velocity=ZeroVector();
