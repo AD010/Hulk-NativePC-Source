@@ -37,16 +37,16 @@ constexpr Matrix3 Transpose(const Matrix3& source) noexcept {
     return result;
 }
 
-// hkVector4::_setMul3: (y * column1 + x * column0) + z * column2.
-// Keep the multiply/add grouping explicit; do not replace with a generic
-// matrix library whose contraction/reassociation rules may differ.
+// hkVector4::_setMul3: (x * column0 + y * column1) + z * column2.
+// Keep the operation order explicit; the source uses separate multiplies
+// followed by two ordered additions (no fused multiply-add here).
 constexpr Vector4 Rotate(const Matrix3& matrix,const Vector4& value) noexcept {
     Vector4 result{};
     for(std::size_t lane=0;lane<4u;++lane) {
-        const float y= value[1]*matrix.column[1][lane];
         const float x= value[0]*matrix.column[0][lane];
+        const float y= value[1]*matrix.column[1][lane];
         const float z= value[2]*matrix.column[2][lane];
-        result[lane]=(y+x)+z;
+        result[lane]=(x+y)+z;
     }
     return result;
 }
