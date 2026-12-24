@@ -57,8 +57,10 @@ bool NativeHavokJobQueue::HasSpuJobLocked() const noexcept {
 void NativeHavokJobQueue::EnqueueLocked(const JobQueueEntry& j,JobPriority p,JobType t) {
     auto& q=data_.queues[QueueIndex(t)];
     switch(p) {
-      case JobPriority::High:q.PushBack(j);break;
-      case JobPriority::Low:q.PushFront(j);break;
+      // hkJobQueue::JobPriority selects the end of the underlying hkQueue:
+      // high priority is inserted at the front, low priority at the back.
+      case JobPriority::High:q.PushFront(j);break;
+      case JobPriority::Low:q.PushBack(j);break;
       default:throw std::invalid_argument("invalid Havok job priority");
     }
 }

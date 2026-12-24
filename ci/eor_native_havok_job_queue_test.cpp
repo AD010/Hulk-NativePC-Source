@@ -11,7 +11,7 @@ namespace {
 void CheckImpl(bool ok,const char* expression,int line){
     if(!ok){
         std::cerr<<"Native Havok CPU job queue regression failed at line "
-                 <<line<<": "<<expression<<"\\n";
+                 <<line<<": "<<expression<<"\n";
         std::abort();
     }
 }
@@ -48,9 +48,9 @@ void TestPriorityAndRules() {
     Check(q.AddJob(Job(2),Q::JobPriority::Low,Q::JobType::Cpu));
     Check(q.AddJob(Job(3),Q::JobPriority::High,Q::JobType::Cpu));
     Q::JobQueueEntry out{};
-    Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==2);
-    Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==1);
     Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==3);
+    Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==1);
+    Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==2);
     Q q2;Check(q2.AddJob(Job(10),Q::JobPriority::High,Q::JobType::CpuBroadphase));
     Check(q2.AddJob(Job(20),Q::JobPriority::High,Q::JobType::Cpu));
     Check(q2.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==20);
@@ -58,9 +58,9 @@ void TestPriorityAndRules() {
 }
 void TestRingGrowth() {
     Q q;Q::JobQueueEntry out{};
-    for(std::uint32_t i=0;i<10;i++)Check(q.AddJob(Job(i),Q::JobPriority::High,Q::JobType::Cpu));
+    for(std::uint32_t i=0;i<10;i++)Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
     for(std::uint32_t i=0;i<7;i++){Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);Check(Id(out)==i);}
-    for(std::uint32_t i=10;i<25;i++)Check(q.AddJob(Job(i),Q::JobPriority::High,Q::JobType::Cpu));
+    for(std::uint32_t i=10;i<25;i++)Check(q.AddJob(Job(i),Q::JobPriority::Low,Q::JobType::Cpu));
     Check(q.GetStatistics().capacity_by_type[0]==32);
     for(std::uint32_t i=7;i<25;i++){Check(q.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);Check(Id(out)==i);}
 }
@@ -70,7 +70,7 @@ void TestCallbacks() {
     auto v=q.GetDynamicData();Check(Id(out)==42&&v.queued_by_type[0]==1&&v.active_jobs==1);
     Q::JobQueueEntry requeued{};
     Check(q.GetNextJob(Q::ThreadType::Cpu,requeued,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(requeued)==42);
+    Check(Id(requeued)==43);
     FinishContext context{};Q q2(&Transform,&Finish,&context);
     Check(q2.AddJob(Job(1),Q::JobPriority::High,Q::JobType::Cpu));
     Check(q2.GetNextJob(Q::ThreadType::Cpu,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob&&Id(out)==101);
