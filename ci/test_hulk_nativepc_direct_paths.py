@@ -89,29 +89,50 @@ def main() -> int:
     cmake = (Path(__file__).resolve().parents[1] / "native_port/CMakeLists.txt").read_text(
         encoding="utf-8"
     )
-    production_anchor = "    hulk_add_eor_native_gpu_target()\n    if(WIN32 AND HULK_EOR_ONLY)"
+    production_anchor = "function(hulk_add_eor_native_gpu_target)"
     if production_anchor not in cmake:
-        raise SystemExit("production EoR CMake path anchor missing")
-    production = cmake.split(production_anchor, 1)[1].split("    if(NOT WIN32)", 1)[0]
-    for line in (
-        "hulk_add_eor_native_pc_gpu_target()",
-        "target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)",
+        raise SystemExit("production EoR CMake target missing")
+    production = cmake.split(production_anchor, 1)[1].split("endfunction()", 1)[0]
+    for token in (
+        "hulk_add_eor_native_resources_target()",
+        "hulk_add_original_archive_compat()",
+        "src/eor_diligent_xenos_textures.cpp",
+        "src/eor_diligent_original_texture_residency.cpp",
+        "src/eor_native_archive_game_data.cpp",
+        "hulk_original_archive_compat",
     ):
-        if line not in production:
-            raise SystemExit(f"NativePC package GPU target is not linked by production: {line}")
-    print("[HULK/NATIVE-PC-ASSETS] package GPU library is part of the production Windows game target")
+        if token not in production:
+            raise SystemExit(f"native IND/ARC production provider missing: {token}")
+    for forbidden in (
+        "hulk_eor_native_pc_gpu",
+        "hulk_add_eor_native_pc_gpu_target()",
+        "eor_diligent_pc_eor_residency.cpp",
+        "models.hpk",
+        "textures.hpk",
+    ):
+        if forbidden in production:
+            raise SystemExit(f"HPK cache leaked into standard renderer target: {forbidden}")
+    if "target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)" in cmake:
+        raise SystemExit("Shipping executable still links the HPK/DDS cache target")
 
-    dds_upload = (Path(__file__).resolve().parents[1] /
-                  "native_port/src/eor_diligent_pc_dds_upload.cpp").read_text(encoding="utf-8")
-    dds_type = (Path(__file__).resolve().parents[1] /
-                "native_port/src/eor_diligent_pc_texture.h").read_text(encoding="utf-8")
-    if "RefCntAutoPtr<Diligent::ITexture> texture;" not in dds_type:
-        raise SystemExit("NativePC DDS texture owner type changed")
-    if "host_device->CreateTexture(desc,&data,&out.texture);" not in dds_upload:
-        raise SystemExit("NativePC DDS upload no longer writes the declared texture owner")
-    if "if(!out.texture || !out.SRV()" not in dds_upload or "out.host_texture" in dds_upload:
-        raise SystemExit("NativePC DDS upload result validation references the wrong owner")
-    print("[HULK/NATIVE-PC-ASSETS] DDS uploader validates the declared texture owner and mip count")
+    catalog = (Path(__file__).resolve().parents[1] /
+               "native_port/src/eor_native_archive_game_data.cpp").read_text(encoding="utf-8")
+    for token in (
+        "source::FindGraphicsArchives(root_)",
+        "Index::LoadPinnedUsaGraphicsArchive(found->index)",
+        "models->second.size()!=4174u",
+        "textures->second.size()!=6669u",
+        "streams->second.size()!=5836u",
+        "ArchiveCoversIndexedGroup(models->second,found->models)",
+        "ArchiveCoversIndexedGroup(textures->second,found->textures)",
+        "ArchiveCoversIndexedGroup(streams->second,found->streams)",
+        "OriginalXboxTextureAssets::OpenPinnedUsa",
+        "std::make_unique<ArchiveModelSource>",
+        "std::make_unique<gpu::DiligentOriginalTextureResidency>",
+    ):
+        if token not in catalog:
+            raise SystemExit(f"direct original IND/ARC provider contract missing: {token}")
+    print("[HULK/NATIVE-PC-ASSETS] production renderer uses authenticated INDEX.IND + original ARC sources; HPK/DDS target is excluded")
 
     measured = {
         "Diligent include dependency": DILIGENT_ROOT + INCLUDE_WITNESS,
