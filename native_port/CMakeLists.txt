@@ -335,6 +335,39 @@ function(hulk_add_eor_native_pc_resources_target)
     endif()
 endfunction()
 
+# Private, offline-only original USA archive conversion. This is the only
+# target that compiles the Xenos tiled-source decoder: it runs while producing
+# models.hpk/textures.hpk and is never linked into the NativePC game.
+function(hulk_add_eor_native_asset_conversion_target)
+    if(TARGET hulk_eor_native_asset_conversion)
+        return()
+    endif()
+    hulk_add_eor_native_pc_resources_target()
+    add_library(hulk_eor_native_asset_conversion STATIC
+        src/eor_archive.cpp
+        src/eor_usa_index.cpp
+        src/eor_original_virtual_shader_identity.cpp
+        src/eor_model_material_refs.cpp
+        src/eor_model_surface_materials.cpp
+        src/eor_original_model_assets.cpp
+        src/eor_original_texture_assets.cpp
+        src/eor_original_texture_archive_streams.cpp
+        src/eor_original_texture_usa.cpp
+        src/eor_original_texture_streams.cpp
+        src/eor_original_texture_mip_ranges.cpp
+        src/eor_original_texture_gpu_layout.cpp
+        src/eor_xenos_texture_mips.cpp)
+    target_include_directories(hulk_eor_native_asset_conversion PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_asset_conversion PUBLIC
+        hulk_eor_native_pc_resources hulk_native_core)
+    hulk_enable_native_host_exceptions(hulk_eor_native_asset_conversion)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_asset_conversion PRIVATE
+            NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
 # The production game and isolated host build use the very same native
 # archive/geometry/shader library. SDK target settings stay on the adapter.
 function(hulk_add_eor_native_resources_target)
@@ -480,22 +513,28 @@ endfunction()
 option(HULK_NATIVE_RESOURCE_EXPORT_ONLY
     "Build private offline native texture converter without SDK or Vulkan" OFF)
 if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
-    hulk_add_eor_native_resources_target()
+    # Build-time converters consume verified USA IND/ARC/Xenos source bytes,
+    # then emit normalized HPK packages. No legacy renderer/XDK Draw target is
+    # constructed by this offline-only mode.
+    hulk_add_eor_native_asset_conversion_target()
     enable_testing()
-    hulk_add_original_archive_compat()
     add_executable(hulk_export_native_textures ../ci/eor_export_native_textures.cpp)
-    target_link_libraries(hulk_export_native_textures PRIVATE hulk_original_archive_compat)
+    target_link_libraries(hulk_export_native_textures PRIVATE
+        hulk_eor_native_asset_conversion)
     target_compile_definitions(hulk_export_native_textures PRIVATE
         HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_executable(hulk_export_native_models ../ci/eor_export_native_models.cpp)
-    target_link_libraries(hulk_export_native_models PRIVATE hulk_original_archive_compat)
+    target_link_libraries(hulk_export_native_models PRIVATE
+        hulk_eor_native_asset_conversion)
     target_compile_definitions(hulk_export_native_models PRIVATE
         HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     if(MINGW)
         target_link_options(hulk_export_native_models PRIVATE -municode)
+        target_link_options(hulk_export_native_textures PRIVATE -municode)
     endif()
     add_executable(eor_native_pc_package_test ../ci/eor_native_pc_package_test.cpp)
-    target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_resources)
+    target_link_libraries(eor_native_pc_package_test PRIVATE
+        hulk_eor_native_pc_resources)
     if(MSVC)
         target_compile_options(eor_native_pc_package_test PRIVATE /UNDEBUG)
     else()
@@ -503,21 +542,22 @@ if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
     endif()
     add_test(NAME eor_native_pc_package_test COMMAND eor_native_pc_package_test)
     add_executable(eor_native_pc_texture_package_test ../ci/eor_native_pc_texture_package_test.cpp)
-    target_link_libraries(eor_native_pc_texture_package_test PRIVATE hulk_eor_native_resources)
+    target_link_libraries(eor_native_pc_texture_package_test PRIVATE
+        hulk_eor_native_pc_resources)
     if(MSVC)
         target_compile_options(eor_native_pc_texture_package_test PRIVATE /UNDEBUG)
     else()
         target_compile_options(eor_native_pc_texture_package_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME eor_native_pc_texture_package_test COMMAND eor_native_pc_texture_package_test)
-    if(MINGW)
-        target_link_options(hulk_export_native_textures PRIVATE -municode)
-    endif()
     add_executable(eor_native_dds_export_test ../ci/eor_native_dds_export_test.cpp)
     add_test(NAME eor_native_dds_export_test COMMAND eor_native_dds_export_test)
-    add_executable(eor_original_texture_packed_uncompressed_test ../ci/eor_original_texture_packed_uncompressed_test.cpp)
-    target_link_libraries(eor_original_texture_packed_uncompressed_test PRIVATE hulk_original_archive_compat)
-    add_test(NAME eor_original_texture_packed_uncompressed_test COMMAND eor_original_texture_packed_uncompressed_test)
+    add_executable(eor_original_texture_packed_uncompressed_test
+        ../ci/eor_original_texture_packed_uncompressed_test.cpp)
+    target_link_libraries(eor_original_texture_packed_uncompressed_test PRIVATE
+        hulk_eor_native_asset_conversion)
+    add_test(NAME eor_original_texture_packed_uncompressed_test
+        COMMAND eor_original_texture_packed_uncompressed_test)
     return()
 endif()
 option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
