@@ -44,7 +44,6 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
 FORBIDDEN_PACKAGE_SUFFIXES = {
     ".xex", ".xbe", ".iso", ".xiso", ".arc", ".ind",
 }
-REQUIRED_NATIVE_ASSETS = {"models.hpk", "textures.hpk"}
 MODEL_MAGIC = b"HULKMPK1"
 TEXTURE_MAGIC = b"HULKTPK1"
 MODEL_MAX_ENTRIES = 16384
@@ -185,7 +184,11 @@ def audit_native_asset_packages(model_path, texture_path) -> None:
 
 
 def audit_archive_members(names: Iterable[str]) -> None:
-    """Require converted native assets and reject original Xbox files/containers."""
+    """Reject Xbox containers from the application ZIP.
+
+    The original indexed IND/ARC files stay in the user's game installation.
+    Converted HPK files are not a required install format.
+    """
     members = list(names)
     folded = [name.casefold() for name in members]
     if len(folded) != len(set(folded)):
@@ -200,11 +203,3 @@ def audit_archive_members(names: Iterable[str]) -> None:
         if name.casefold().startswith(("data/", "assets/", "xbox/", "xbox360/")):
             raise ValueError("Zero-Xbox package audit rejected original game-data tree: " + name)
 
-    root_members = {PurePosixPath(name).name.casefold() for name in members
-                    if len(PurePosixPath(name).parts) == 1}
-    missing = REQUIRED_NATIVE_ASSETS - root_members
-    if missing:
-        raise ValueError(
-            "Zero-Xbox package is missing converted native asset packages: "
-            + ", ".join(sorted(missing))
-        )
