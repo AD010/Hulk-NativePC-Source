@@ -134,7 +134,7 @@ public:
     };
 
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
-        std::uint8_t queue_index,JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
+        std::uint8_t worker_selector,JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,
         const JobQueueEntry& finished_job,JobQueueEntryInput& created_job) noexcept;
 
