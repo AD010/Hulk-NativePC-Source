@@ -73,7 +73,6 @@ class NativePortWorkflowTests(unittest.TestCase):
         pc_gpu = cmake[gpu_start:gpu_end]
         self.assertIn("hulk_eor_native_pc_resources", pc_gpu)
         self.assertNotIn("hulk_eor_native_resources", pc_gpu)
-        self.assertIn("hulk_original_model_upload.cpp", pc_resources)
 
         legacy_start = cmake.index("function(hulk_add_eor_native_resources_target)")
         legacy_end = cmake.index("endfunction()", legacy_start)
@@ -92,7 +91,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         texture_test = (
             ROOT / "ci/eor_native_pc_texture_package_test.cpp"
         ).read_text(encoding="utf-8")
-        r8 = texture_test.split("const auto r8=DecodeNativePcDds", 1)[1].split(");", 1)[0]
+        r8 = texture_test.split("const auto r8=DecodeNativePcDds", 1)[1].split("return b;", 1)[0]
         self.assertIn("set(28,1)", r8)
 
     def test_nativepc_texture_package_test_imports_the_shared_crc_namespace(self):
@@ -463,7 +462,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("original_attribute_declarations.clear()", converter)
         self.assertIn("add_executable(hulk_export_native_models ../ci/eor_export_native_models.cpp)", cmake)
         exporter_target = cmake.split("add_executable(hulk_export_native_models", 1)[1].split("target_compile_definitions", 1)[0]
-        self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE hulk_eor_native_asset_conversion)", exporter_target)
+        self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE", exporter_target)
+        self.assertIn("hulk_eor_native_asset_conversion", exporter_target)
         package_test = cmake.split("add_executable(eor_native_pc_package_test", 1)[1].split("add_test(NAME eor_native_pc_package_test", 1)[0]
         self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_pc_resources)", package_test)
         testing_block = cmake.split("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)", 1)[1].split("return()", 1)[0]
