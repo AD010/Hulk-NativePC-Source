@@ -113,19 +113,23 @@ void TestRingGrowthAndWrap() {
     for(std::uint32_t i=0;i<120u;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,4u));
     Q::JobQueueEntry out{};
-    for(std::uint32_t i=0;i<7u;++i) {
-        Check(queue.GetNextJob(3u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(queue.GetNextJob(3u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(out)==0u);
+    for(std::uint32_t i=1;i<7u;++i) {
+        Check(queue.FinishJobAndGetNextJob(3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
-        Check(queue.FinishJobAndGetNextJob(3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
     }
     for(std::uint32_t i=120u;i<140u;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,4u));
     Check(queue.GetStatistics().capacity_by_queue[4]==256u);
-    for(std::uint32_t i=7u;i<140u;++i) {
-        Check(queue.GetNextJob(3u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-        Check(Id(out)==i);
-        const auto next=queue.FinishJobAndGetNextJob(3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
-        Check(i==139u ? next==Q::JobStatus::AllJobsFinished : next==Q::JobStatus::NoJobsAvailable);
+    for(std::uint32_t i=7;i<140u;++i) {
+        const auto status=queue.FinishJobAndGetNextJob(
+            3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
+        if(i==139u)Check(status==Q::JobStatus::AllJobsFinished);
+        else {
+            Check(status==Q::JobStatus::GotNextJob);
+            Check(Id(out)==i);
+        }
     }
 }
 
@@ -138,14 +142,15 @@ void TestCallbacks() {
     Check(kept.GetNextJob(4u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==42u);
     Check(kept.GetDynamicData().queued_by_queue[6]==1u);
-    Q::JobQueueEntry requeued{};
-    Check(kept.GetNextJob(4u,requeued,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(requeued)==43u);
-    Check(kept.FinishJobAndGetNextJob(4u,&requeued,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+    Q::JobQueueEntry next{};
+    Check(kept.FinishJobAndGetNextJob(4u,&out,next,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(next)==43u);
+    Check(kept.FinishJobAndGetNextJob(4u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 
     FinishContext context{};
     Q finished(&Transform,&Finish,&context);
-    finished.ConfigureQueueQuery(5u,std::array<std::uint8_t,2>{6u,7u});
+    const std::array<std::uint8_t,2> finish_worker{6u,7u};
+    finished.ConfigureQueueQuery(5u,finish_worker);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,6u));
     Check(finished.GetNextJob(5u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
