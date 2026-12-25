@@ -44,13 +44,13 @@ Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint8_t,
     out=in;
     return Q::PopResult::PopQueueEntry;
 }
-struct PopContext {std::uint8_t worker=0xffu;std::uint32_t calls=0u;};
+struct PopContext {std::uint32_t callback_argument=0u;std::uint32_t calls=0u;};
 struct FinishContext {
     std::uint32_t id=200;
     bool create=true;
     PopContext pop{};
 };
-Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint8_t worker,
+Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint32_t callback_argument,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     if(opaque) {
         auto& context=static_cast<FinishContext*>(opaque)->pop;
@@ -165,11 +165,11 @@ void TestCallbacksAndSplitRemainder() {
     FinishContext context{};
     Q finished(&Transform,&Finish,&context);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,0u));
-    Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob,0x12345678u)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
-    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob,0x87654321u)==Q::JobStatus::GotNextJob);
     Check(Id(out)==301u);
-    Check(context.pop.worker==0u && context.pop.calls==2u);
+    Check(context.pop.callback_argument==0x87654321u && context.pop.calls==2u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
@@ -181,6 +181,9 @@ void TestFinishAddAndGetNextJob() {
     Check(Id(active)==500u);
     Check(queue.GetDynamicData().active_jobs==1);
     auto continuation=Job(501);
+    FinishContext callback_context{};
+    Q::JobQueueEntry unused{};
+    (void)unused;
     Check(queue.AddJobAndGetNextJob(1u,Q::JobPriority::High,0u,continuation,
         Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     // finishAddAndGetNextJob decrements the caller's active job, enqueues
