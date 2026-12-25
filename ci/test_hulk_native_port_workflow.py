@@ -94,6 +94,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         r8 = texture_test.split("const auto r8=DecodeNativePcDds", 1)[1].split("return b;", 1)[0]
         self.assertIn("set(28,1)", r8)
 
+    def test_nativepc_model_export_releases_source_bytes_and_accounts_non_geometry(self):
+        exporter = (ROOT / "ci/eor_export_native_models.cpp").read_text(encoding="utf-8")
+        self.assertIn("native->model.bytes.clear();", exporter)
+        self.assertIn("native->model.bytes.shrink_to_fit();", exporter)
+        self.assertIn("native->decoded_meshes.empty()", exporter)
+        self.assertIn("no_indexed_geometry", exporter)
+        self.assertIn("WritePackage(temporary,geometry_hashes", exporter)
+        self.assertNotIn("WritePackage(temporary,hashes", exporter)
+
     def test_nativepc_texture_package_test_imports_the_shared_crc_namespace(self):
         texture_test = (
             ROOT / "ci/eor_native_pc_texture_package_test.cpp"
