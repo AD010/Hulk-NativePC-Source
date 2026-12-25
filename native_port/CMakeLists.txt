@@ -21,7 +21,7 @@ option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI
 option(HULK_BUILD_XEX_COMPAT_TESTS "Build guest/XEX compatibility regressions separately from native host tests" OFF)
 option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)
 option(HULK_BUILD_XBOX_AUDIO_COMPAT "Build the original FEV/FSB3 audio adapter for transitional runtimes" OFF)
-option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT "Build the transitional IND/ARC source adapter" OFF)
+option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT "Build original IND/ARC source readers for asset tools/tests" OFF)
 option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS "Build IND/ARC adapter regressions separately from native host tests" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
@@ -589,7 +589,6 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Compile the actual production EoR DrawIndexed, SPIR-V/PSO, textures,
     # model buffers and intermediate Resolve pipeline without any guest runtime.
     hulk_add_eor_native_gpu_target()
-    hulk_add_eor_native_pc_gpu_target()
     # The GPU readback executable links the SAME production renderer library.
     # It is a validation harness, not an alternate renderer or game executable.
     # The authenticated private shader banks are supplied only at test time.
