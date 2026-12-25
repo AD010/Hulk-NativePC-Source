@@ -157,7 +157,6 @@ public:
 
     // This only preserves the unclassified dword at DynamicData +8; it does
     // not assign a policy meaning to it.
-    void SetOpaqueWord(std::uint32_t);
     [[nodiscard]] DynamicDataView GetDynamicData() const;
     [[nodiscard]] Statistics GetStatistics() const;
 
