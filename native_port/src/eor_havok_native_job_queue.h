@@ -53,7 +53,7 @@ public:
         GotNextJob=0,
         NoJobsAvailable=1,
         Reserved2=2,
-        AllJobsFinished=3
+        WorkerSetFinished=3
     };
 
     // USA DynamicData: the first two words are global active-job and
@@ -186,6 +186,7 @@ private:
     [[nodiscard]] DynamicDataView ViewLocked() const noexcept;
     [[nodiscard]] bool HasJobForWorkerLocked(std::uint8_t) const noexcept;
     [[nodiscard]] bool HasAnyQueuedJobLocked() const noexcept;
+    [[nodiscard]] bool HasAnyWorkerQueuedJobLocked() const noexcept;
     void EnqueueLocked(const JobQueueEntry&,JobPriority,std::uint8_t);
     void WakeWaitingWorkersLocked() noexcept;
     [[nodiscard]] JobStatus FindNextLocked(std::uint8_t,JobQueueEntry&);
