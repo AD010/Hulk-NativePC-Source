@@ -81,6 +81,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_resources_target()", legacy)
         self.assertIn("hulk_eor_native_pc_resources", legacy)
 
+    def test_nativepc_texture_package_r8_fixture_declares_one_mip(self):
+        texture_test = (
+            ROOT / "ci/eor_native_pc_texture_package_test.cpp"
+        ).read_text(encoding="utf-8")
+        r8 = texture_test.split("const auto r8=DecodeNativePcDds", 1)[1].split(");", 1)[0]
+        self.assertIn("set(28,1)", r8)
+
     def test_nativepc_texture_package_test_imports_the_shared_crc_namespace(self):
         texture_test = (
             ROOT / "ci/eor_native_pc_texture_package_test.cpp"
