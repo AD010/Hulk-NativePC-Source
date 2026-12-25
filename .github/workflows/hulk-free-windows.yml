@@ -200,7 +200,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'USA-derived native 16-queue core did not compile.' }
           & $nativeHavokQueueTestExe
           if ($LASTEXITCODE -ne 0) { throw 'USA-derived native 16-queue/worker-rule regression failed.' }
-          Write-Host '[HULK/NATIVE-HAVOK-QUEUE] 16 ring queues, 128-byte entries, 20-byte descriptors, 3-byte worker rules and finish/pop order passed.'
+          Write-Host '[HULK/NATIVE-HAVOK-QUEUE] four USA ring queues, two worker rules, 128-byte entries, 20-byte descriptors and finish/pop order passed.'
           $drawSrbTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_draw_srb_cache_key_test.cpp'
           $drawSrbTestExe = Join-Path $env:RUNNER_TEMP 'eor-draw-srb-cache-key-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $drawSrbTestSource -o $drawSrbTestExe
