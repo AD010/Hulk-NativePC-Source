@@ -84,6 +84,21 @@ public:
     static_assert(offsetof(RingQueueDescriptor32,tail)==0x0Cu);
     static_assert(offsetof(RingQueueDescriptor32,elements_in_use)==0x10u);
 
+    struct DynamicDataLayout32 {
+        DynamicDataHeader32 header{};
+        std::array<RingQueueDescriptor32,kQueueCount> queues{};
+    };
+    static_assert(offsetof(DynamicDataLayout32,queues)==0x0Cu);
+    static_assert(sizeof(DynamicDataLayout32)==0x5Cu);
+
+    // Constructor 0x828E7598 writes query rows [2,0,1] and [2,1,0]
+    // at the outer queue object offset +0x3C.
+    struct WorkerQueryTable32 {
+        std::array<QueueQueryRule,kWorkerSelectorCount> rows{};
+    };
+    static_assert(sizeof(WorkerQueryTable32)==6u);
+    static constexpr std::size_t kWorkerQueryTableOffset=0x3Cu;
+
     // The finish callback fills the queue index at +0, priority at +4 and
     // the 128-byte entry at +0x10. This 0x90-byte layout is read directly
     // by the USA dispatch before front/back insertion.
