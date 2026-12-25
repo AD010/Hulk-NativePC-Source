@@ -1,3 +1,40 @@
+# Follow-up architecture audit — 2026-12-25
+
+This section adds the deeper host-only and Havok integration findings from the Dec-25 continuation. It supersedes no verified source evidence above; it narrows the remaining native-runtime boundary.
+
+## Existing host-only CMake mode is not a game executable
+
+- `HULK_NATIVE_EOR_VULKAN_ONLY=ON` in `native_port/CMakeLists.txt` configures DiligentCore, builds the Win32 Vulkan host, native resource/GPU libraries and regression executables, then returns before the normal game target. It does not create `incredible_hulk.exe`.
+- The normal product entry point remains `native_port/src/main.cpp`, which only expands `REX_DEFINE_APP(incredible_hulk, IncredibleHulkApp::Create)`. `IncredibleHulkApp` still derives from `rex::ReXApp` and includes `PPCImageConfig`. Removing the guest therefore requires a new source-level native application entry point and lifecycle, not just changing CMake flags.
+- `StartNativeEorHost` in `eor_win32_startup.cpp` requires `CompiledSourceCall(0x82880778)`, `CompiledSourceCall(0x82888C40)` and `CompiledSourceCall(0x8288E318)` to identify guest Present/Clear/Draw calls before it can establish the existing EoR frame path. This is a guest-driven source-capture/replay architecture, not an independent Win64 game loop.
+- The current EoR production resource/GPU source sets still compile `eor_xdk_draw_capture.cpp` and `eor_xenos_texture_mips.cpp`. These are further XDK/Xenos-era renderer dependencies to retire or replace in a genuinely zero-Xbox source graph. No claim is made that simply removing those files would preserve a live scene; the guest Draw producer and full scene/timeline owner must be replaced first.
+
+## Havok reverse-engineering and current native implementation boundary
+
+Private CP334–CP340 were re-read against the same pinned mapped USA image (SHA-256 `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`). Do not redo this extraction or reinterpret the older Havok 5.1 mirror over the embedded USA data.
+
+- CP334: separate 15-entry `JobPopFunc` helper table and 13-entry `FinishJobFunc` helper table; these are not the CPU worker task switch.
+- CP335: worker loop `0x82530990`, 15 subtype slots, 14 direct CPU task targets; subtype 2 has no direct executor in this switch.
+- CP336: worker context uses hkThreadMemory row 10 (256-byte class), with exact setup and observed writes through context +0xC4; public native thread-memory row/TLS helpers do not yet constitute a complete worker loop and context constructor.
+- CP337/338: `BUILD_ACCUMULATORS` has an isolated native C++ helper in `eor_havok_motion_accumulator.cpp`, with USA MotionType values 0–9 and sentinel 10 correctly represented. Its test covers current host helper behavior. The isolated helper is not connected to a complete native `hkpWorld`, entity/motion object graph, solver or simulation step; full VMX numeric differential remains open.
+- CP339: USA `stepDeltaTime`, begin-step, worker wrapper, queue capacity/add, finish-step and world finalization chain is mapped. No equivalent full Win64 simulation-step orchestration is integrated.
+- CP340: 14 task-body extents/hashes and the common 128-byte queue completion/continuation path are verified. Exact task payload layouts and all task-specific callees/side effects are not complete, and none of the 14 worker bodies is integrated as a complete native dispatcher.
+- The current `NativeHavokJobQueue` supplies generic rings, worker selectors and callback slots. It is not a completed source-equivalent implementation of the CP334 tables plus CP335 task dispatch and CP340 completion semantics.
+
+Therefore, the exact current state is: some source-verified Havok memory/queue primitives and one isolated accumulator job helper exist; the full USA worker/pool/world/solver step does not. Do not report all 14 jobs as ported, and do not convert any PC2008 graph/resource metric such as 458/818 into NativePC Havok completion.
+
+## Acceptance rule for the next product build
+
+A successful compile of the existing host libraries is not an acceptable next game build. Before a product build can be called zero-Xbox and playable, the source must contain:
+1. A non-ReX Win64 application entry point, game loop, lifecycle, input and save/config services.
+2. Native scene/world producers and an independent frame/Draw/Present path; no guest PPC callbacks, `CompiledSourceCall`, XDK capture bridge, Xenos/EDRAM/PM4 renderer or Xbox runtime.
+3. Runtime-only resource loading from the converted NativePC package family, without required USA IND/ARC/XMA/XDK providers. Offline conversion may consume authenticated original sources, but the installed game's runtime must not.
+4. Integrated native animation, collision/destruction, gameplay, camera, UI/menu, audio and the complete Havok world/worker/solver flow.
+5. A Windows x64 executable/package that passes the zero-Xbox binary/import/contents gates and is launched through full gameplay acceptance on Windows, including first real frame, physics, sound, save/reload, display/focus and sustained stability.
+
+The Dec-25 CI #1193 result remains a fail-closed block of the transitional XEX builder. Do not pass `-AllowTransitionalXexGuest` or weaken the zero-Xbox gate to obtain a nominally green build. No product build or gameplay pass is claimed by this follow-up audit.
+---
+
 # Superseding NativePC audit — 2026-12-25
 
 This section supersedes older build-status statements below wherever the source has advanced. It records the state verified against current `main`; it is a status correction, not a claim that a game build or gameplay test succeeded.
