@@ -139,9 +139,19 @@ class XexContextBridgeTests(unittest.TestCase):
             "target_sources(incredible_hulk PRIVATE ../src/eor_guest_memory.cpp)",
             xex_cmake,
         )
+        resources_start = native_cmake.index(
+            "function(hulk_add_eor_native_resources_target)"
+        )
+        resources_end = native_cmake.index("endfunction()", resources_start)
+        resources_target = native_cmake[resources_start:resources_end]
+        self.assertIn("target_link_libraries(hulk_eor_native_resources PUBLIC", resources_target)
+        self.assertIn("hulk_native_core hulk_eor_native_pc_resources Threads::Threads", resources_target)
+        pc_start = native_cmake.index("function(hulk_add_eor_native_pc_resources_target)")
+        pc_end = native_cmake.index("endfunction()", pc_start)
+        pc_target = native_cmake[pc_start:pc_end]
         self.assertIn(
-            "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core Threads::Threads)",
-            native_cmake,
+            "target_link_libraries(hulk_eor_native_pc_resources PUBLIC hulk_native_core)",
+            pc_target,
         )
         self.assertIn(
             "target_link_libraries(hulk_xex_eor_bridge PUBLIC",
