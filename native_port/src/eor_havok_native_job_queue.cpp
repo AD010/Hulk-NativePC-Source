@@ -218,11 +218,6 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::AddJobAndGetNextJob(
     return GetNextLocked(worker,inout,wait,lock);
 }
 
-void NativeHavokJobQueue::SetOpaqueWord(std::uint32_t value) {
-    std::lock_guard lock(mutex_);
-    data_.header.opaque_word=value;
-}
-
 NativeHavokJobQueue::DynamicDataView NativeHavokJobQueue::GetDynamicData() const {
     std::lock_guard lock(mutex_);
     return ViewLocked();
