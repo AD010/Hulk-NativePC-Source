@@ -72,6 +72,9 @@ static_assert(offsetof(Q::JobQueueEntryInput,job)==0x10u);
 static_assert(sizeof(Q::DynamicDataHeader32)==0x0Cu);
 static_assert(sizeof(Q::RingQueueDescriptor32)==0x14u);
 static_assert(sizeof(Q::QueueQueryRule)==3u);
+static_assert(sizeof(Q::DynamicDataLayout32)==0x5Cu);
+static_assert(Q::kWorkerQueryTableOffset==0x3Cu);
+static_assert(sizeof(Q::WorkerQueryTable32)==6u);
 
 void TestAbiAndPriority() {
     Q queue;
@@ -114,7 +117,7 @@ void TestFourIndependentQueues() {
 
 void TestRingGrowthAndWrap() {
     Q queue;
-    const std::array<std::uint8_t,1> worker{4u};
+    const std::array<std::uint8_t,1> worker{1u};
     queue.ConfigureQueueQuery(1u,worker);
     for(std::uint32_t i=0;i<120u;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,1u));
@@ -122,7 +125,7 @@ void TestRingGrowthAndWrap() {
     Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==0u);
     for(std::uint32_t i=1;i<7u;++i) {
-        Check(queue.FinishJobAndGetNextJob(3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Check(queue.FinishJobAndGetNextJob(1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     for(std::uint32_t i=120u;i<140u;++i)
