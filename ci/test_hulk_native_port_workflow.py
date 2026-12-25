@@ -66,6 +66,43 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_resources_target()", legacy)
         self.assertIn("hulk_eor_native_pc_resources", legacy)
 
+    def test_nativepc_offline_export_does_not_build_the_legacy_renderer(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        conversion_start = cmake.index(
+            "function(hulk_add_eor_native_asset_conversion_target)"
+        )
+        conversion_end = cmake.index("endfunction()", conversion_start)
+        conversion = cmake[conversion_start:conversion_end]
+        for source in (
+            "src/eor_archive.cpp",
+            "src/eor_usa_index.cpp",
+            "src/eor_original_model_assets.cpp",
+            "src/eor_original_texture_assets.cpp",
+            "src/eor_original_texture_archive_streams.cpp",
+            "src/eor_original_texture_streams.cpp",
+            "src/eor_original_texture_mip_ranges.cpp",
+            "src/eor_original_texture_gpu_layout.cpp",
+            "src/eor_xenos_texture_mips.cpp",
+        ):
+            self.assertIn(source, conversion)
+        for renderer_source in (
+            "eor_xdk_draw_capture.cpp",
+            "eor_aot_draw_bridge.cpp",
+            "eor_spirv_bank.cpp",
+            "eor_native_frame.cpp",
+            "eor_original_model_upload.cpp",
+        ):
+            self.assertNotIn(renderer_source, conversion)
+
+        export_start = cmake.index("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)")
+        export_end = cmake.index("option(HULK_NATIVE_CORE_ONLY", export_start)
+        export_mode = cmake[export_start:export_end]
+        self.assertIn("hulk_add_eor_native_asset_conversion_target()", export_mode)
+        self.assertNotIn("hulk_add_eor_native_resources_target()", export_mode)
+        self.assertNotIn("hulk_add_original_archive_compat()", export_mode)
+        self.assertIn("hulk_eor_native_asset_conversion", export_mode)
+        self.assertIn("hulk_eor_native_pc_resources", export_mode)
+
     def test_diligent_serial_failure_replays_exact_compile_commands_without_sccache(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("ci/test_replay_diligent_compile.py", builder)
