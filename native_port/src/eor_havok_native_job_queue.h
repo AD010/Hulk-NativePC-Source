@@ -185,7 +185,6 @@ private:
     [[nodiscard]] static std::uint8_t ValidateWorkerSelector(std::uint8_t);
     [[nodiscard]] DynamicDataView ViewLocked() const noexcept;
     [[nodiscard]] bool HasJobForWorkerLocked(std::uint8_t) const noexcept;
-    [[nodiscard]] bool HasAnyQueuedJobLocked() const noexcept;
     [[nodiscard]] bool HasAnyWorkerQueuedJobLocked() const noexcept;
     void EnqueueLocked(const JobQueueEntry&,JobPriority,std::uint8_t);
     void WakeWaitingWorkersLocked() noexcept;
