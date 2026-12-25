@@ -5600,9 +5600,6 @@ bool SameAutomaticScene(const AutomaticSceneContract& a,
          x.guest_depth==y.guest_depth &&
          gpu::SameOriginalTargetStorage(a.format.original_graph,b.format.original_graph);
 }
-using AutomaticArchivePaths=hulk::eor::source::TextureArchivePaths;
-using hulk::eor::source::FindTextureArchives;
-
 // Archive identity, immutable GPU mesh allocations, texture residency and
 // compiled source shader modules are independent of the current screen RT
 // graph. Share them across menu/gameplay transitions and native resizes.
@@ -5615,7 +5612,7 @@ struct AutomaticEorResources {
   std::shared_ptr<gpu::NativeSegmentSync> segment_sync;
 #endif
   OfflineShaderPack pack;
-  std::filesystem::path root,candidate_file,native_package_root;
+  std::filesystem::path native_package_root;
   gpu::DiligentMeshUploadBackend meshes;
   gpu::DiligentAotShaderModules shaders;
   textures::NativePcTexturePackage texture_package;
@@ -5657,11 +5654,9 @@ struct AutomaticEorResources {
   }
 
   AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source,
-      const std::filesystem::path& source_root,
-      const std::filesystem::path& native_install_root,
-      const std::filesystem::path& candidate_path)
-      :device(render_device),pack(std::move(source)),root(source_root),
-        candidate_file(candidate_path),native_package_root(native_install_root),
+      const std::filesystem::path& native_install_root)
+      :device(render_device),pack(std::move(source)),
+        native_package_root(native_install_root),
         meshes(render_device),shaders(render_device),
         texture_package(native_install_root/"textures.hpk"),
         textures(render_device,texture_package) {
@@ -5675,17 +5670,7 @@ struct AutomaticEorResources {
     auto package_models=std::make_unique<world::NativePcPackageModelSource>(
         native_package_root/"models.hpk");
     candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
-    bool cached=false;
-    if(!candidate_path.empty() && std::filesystem::is_regular_file(candidate_path)) {
-      try {
-        candidates->Load(candidate_path);
-        constexpr std::array<uint8_t,32> pinned{
-          0x46,0xe6,0xc6,0xec,0x9f,0x74,0x28,0xba,0x3a,0x17,0x37,0xab,0x7e,0xba,0xd5,0x64,
-          0xc1,0xb0,0x27,0xb0,0x06,0xc3,0xe3,0x51,0x56,0xd2,0xe0,0x36,0xab,0x8b,0x28,0x20};
-        cached=candidates->OriginalIndexDigest()==pinned && candidates->LinkCount()==41745u;
-      } catch(const std::exception&) {}
-    }
-    if(!cached)candidates->LoadFromNativePcPackage(*package_models);
+    candidates->LoadFromNativePcPackage(*package_models);
     // Production world geometry now comes only from the native HPK source.
     // Live Draw ownership is independently proved later in ResolveCapturedResourceDraws.
     source_models=std::make_shared<world::NativeWorldStream>(
@@ -5694,11 +5679,9 @@ struct AutomaticEorResources {
     source_models->RequestSourceVerifiedModels(frontend_model,true);
   }
   bool MatchesArchiveDevice(Diligent::IRenderDevice* render_device,
-      const std::filesystem::path& source_root,
-      const std::filesystem::path& candidate_path,
       const std::filesystem::path& install_root) const {
-    return render_device && device==render_device && root==source_root &&
-        candidate_file==candidate_path && native_package_root==install_root;
+    return render_device && device==render_device &&
+        native_package_root==install_root;
   }
     bool MatchesShaderPack(const OfflineShaderPack& source) const noexcept {
     return pack.shaders==source.shaders && pack.effects==source.effects &&
@@ -5706,10 +5689,8 @@ struct AutomaticEorResources {
         pack.virtual_ids==source.virtual_ids;
   }
   bool Matches(Diligent::IRenderDevice* render_device,const OfflineShaderPack& source,
-      const std::filesystem::path& source_root,
-      const std::filesystem::path& candidate_path,
       const std::filesystem::path& install_root) const {
-    return MatchesArchiveDevice(render_device,source_root,candidate_path,install_root) &&
+    return MatchesArchiveDevice(render_device,install_root) &&
         MatchesShaderPack(source);
   }
 };
@@ -6393,8 +6374,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   std::unique_ptr<gpu::EorWin32VulkanHost> host;
   std::shared_ptr<AutomaticEorResources> resources;
   std::unique_ptr<AutomaticEorOwner> owner;
-  AutomaticArchivePaths archives;
-  std::filesystem::path root,candidate,native_package_root;
+  std::filesystem::path native_package_root;
   std::function<bool(std::function<void()>)> post;
   bool queued=false,draining=false,pending=false,retired=false; // guarded by g_mutex
 
@@ -6553,13 +6533,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(!continuation) {
         live_attempted_through_=sequence;
         const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-            resources && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root),
+            resources && resources->MatchesArchiveDevice(host->Device(),native_package_root),
             resources && resources->MatchesShaderPack(*pack));
         owner.reset();
         owns_attempt=true;
         if(update==gpu::NativeResourceUpdate::Recreate) {
           resources.reset();
-          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,archives,root,native_package_root,candidate);
+          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,native_package_root);
         } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
           resources->shaders.Clear();resources->pack=*pack;
         }
@@ -6759,7 +6739,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       std::span<const RawDraw> calls,size_t& remaining) noexcept {
     try {
       if(!remaining || !resources || !host || !host->Device() ||
-         !resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root) ||
+         !resources->MatchesArchiveDevice(host->Device(),native_package_root) ||
          !prefix_prefetch_.Begin(sequence))return;
       const auto& pack=resources->pack;
       if(!pack.shaders || !pack.effects || !pack.virtual_ids)return;
@@ -6828,11 +6808,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
              !current->reflection || !current->samplers || !current->virtual_ids)return;
           prefix_bootstrap_attempted_=true;
           resources=std::make_shared<AutomaticEorResources>(
-              host->Device(),*current,archives,root,native_package_root,candidate);
+              host->Device(),*current,native_package_root);
         }
         // Never retire an existing device, resource generation or target
         // owner because a speculative prefix arrived.
-        if(!resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root))return;
+        if(!resources->MatchesArchiveDevice(host->Device(),native_package_root))return;
         if(!prefix_prefetch_.TryTextureSet(archive->mask,archive->keys))continue;
         const auto candidates=resources->candidates->PrefetchLiveSurfaceCandidatesPage(
             archive->keys,archive->mask,static_cast<size_t>(sequence/60u),12);
@@ -7075,7 +7055,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // persistent uploader used by the complete-frame route. No Draw,
       // Resolve, ticket signal or physical Present is issued here.
       if(received_draw_prefix && owner && resources && owner->resources==resources &&
-         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root)) {
+         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),native_package_root)) {
         try {
           AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
           bool still_idle=false;
@@ -7195,7 +7175,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       }
       frame=replay_frame;
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-          resources && resources->MatchesArchiveDevice(host->Device(),root,candidate,native_package_root),
+          resources && resources->MatchesArchiveDevice(host->Device(),native_package_root),
           resources && resources->MatchesShaderPack(*current));
       const auto* previous_content=(update==gpu::NativeResourceUpdate::Reuse && owner) ?
           owner->presented_target_content.Get():nullptr;
@@ -7360,7 +7340,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         owner.reset();
         resources.reset();
         resources=std::make_shared<AutomaticEorResources>(
-            host->Device(),*current,archives,root,native_package_root,candidate);
+            host->Device(),*current,native_package_root);
       } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
         // Same device and archive: retain immutable meshes/textures only.
         owner.reset();
@@ -7517,14 +7497,12 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
     native_x_renderer::Device& host,std::shared_ptr<const Frame> source) {
   if(!host.device() || !host.context() || !host.swap_chain())return {};
   OfflineShaderPack pack;
-  std::filesystem::path root,candidate,native_package_root;
+  std::filesystem::path native_package_root;
   std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> previous;
   {
     std::lock_guard lock(g_mutex);
     if(!g_offline_shader_pack)return {};
     pack=*g_offline_shader_pack;
-    root=g_original_game_asset_root;
-    candidate=g_original_material_candidate_index;
     native_package_root=g_native_pc_package_root;
     if(!source)source=g_frames_for_native.Peek();
     previous=g_worker_owner_catalog;
@@ -7539,17 +7517,15 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
   // The same window and render extent do not authorize an older bank or
   // archive generation. Verify the actual resource owner before reuse.
   if(previous && previous->device==&host && resources &&
-     resources->Matches(host.device(),pack,root,candidate,native_package_root) &&
+     resources->Matches(host.device(),pack,native_package_root) &&
      previous->source_models.get()==resources->source_models.get() &&
      previous->accepts_live_source &&
      previous->accepts_live_source(*source,backbuffer))return previous;
   const auto contract=OriginalTargetContract(*source,backbuffer,pack);
   if(!contract)return {};
-  if(!resources || !resources->Matches(host.device(),pack,root,candidate,native_package_root)) {
-    const auto paths=FindTextureArchives(root);
-    if(!paths)return {};
+  if(!resources || !resources->Matches(host.device(),pack,native_package_root)) {
     resources=std::make_shared<AutomaticEorResources>(
-         host.device(),pack,root,native_package_root,candidate);
+         host.device(),pack,native_package_root);
   }
   auto owned=std::make_shared<AutomaticEorOwner>(OriginalFrameGpu{&host},resources,*contract);
   if(!owned->backend->CanReplayOriginalXdkTimeline(*source))return {};
@@ -8167,7 +8143,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         static_cast<const char*>(adapter.Description),adapter.VendorId,adapter.DeviceId,
         uint64_t(adapter.Memory.LocalMemory>>20u),uint64_t(adapter.Memory.UnifiedMemory>>20u),
         adapter.Sampler.MaxAnisotropy);
-    std::filesystem::path root,candidate,native_package_root;
+    std::filesystem::path native_package_root;
     {
       std::lock_guard lock(g_mutex);
       if(g_notify_exclusive_frame || !g_exclusive_session.expired())
@@ -8176,25 +8152,15 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         return reject("the original USA shader identity catalog was not installed before Vulkan handoff");
       if(!g_original_effect_capture_catalog)
         return reject("the original USA ShaderEffects/effect-pass catalog was not installed before Vulkan handoff");
-      root=g_original_game_asset_root;
-      candidate=g_original_material_candidate_index;
       native_package_root=g_native_pc_package_root;
     }
-    if(root.empty())
-      return reject("the original USA texture data root is empty; no source texture archives can be opened");
     if(native_package_root.empty() ||
        !std::filesystem::is_regular_file(native_package_root/"models.hpk") ||
        !std::filesystem::is_regular_file(native_package_root/"textures.hpk"))
-      return reject("the required NativePC models.hpk/textures.hpk packages are missing");
-    const auto paths=FindTextureArchives(root);
-    if(!paths)
-      return reject("no authenticated original USA texture archive family was found; INDEX.IND/indexXBOX360.ind must match the pinned USA texture table and TEXTURES.ARC must be present; static model geometry is supplied by models.hpk");
+      return reject("the required NativePC models.hpk/textures.hpk packages are missing or incomplete");
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);
-    session->root=root;
-    session->candidate=candidate;
     session->native_package_root=native_package_root;
-    session->archives=*paths;
     // Immutable archive prefetch may start at a verified Draw delta.
     // Scene targets and the executor still require the complete target plan.
     session->post=std::move(post);
@@ -8250,7 +8216,7 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     // Previously the only producer entry was an externally registered
     // callback, but nothing registered one in the actual game.
     if(!g_worker_catalog_factory && !g_worker_owner_catalog &&
-       g_offline_shader_pack && !g_original_game_asset_root.empty()) {
+       g_offline_shader_pack && !g_native_pc_package_root.empty()) {
       g_worker_catalog_factory=std::make_shared<const VerifiedWorkerEorCatalogFactory>(
           &BuildAutomaticOriginalOwnerCatalog);
       g_worker_catalog_factory_last_attempt=0;
@@ -8452,11 +8418,10 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
           }
         }
         if(verified && !verified->source_models && verified->direct_gpu) {
-          std::filesystem::path native_root,private_cached_index;
+          std::filesystem::path native_root;
           {
             std::lock_guard lock(g_mutex);
             native_root=g_native_pc_package_root;
-            private_cached_index=g_original_material_candidate_index;
           }
           if(!native_root.empty() &&
              std::filesystem::is_regular_file(native_root/"models.hpk")) {
@@ -8466,21 +8431,7 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
               auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
               if(!completed->source_material_candidates) {
                 auto candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
-                bool cached=false;
-                if(!private_cached_index.empty() &&
-                   std::filesystem::is_regular_file(private_cached_index)) {
-                  try {
-                    candidates->Load(private_cached_index);
-                    constexpr std::array<uint8_t,32> pinned{
-                        0x46u,0xe6u,0xc6u,0xecu,0x9fu,0x74u,0x28u,0xbau,
-                        0x3au,0x17u,0x37u,0xabu,0x7eu,0xbau,0xd5u,0x64u,
-                        0xc1u,0xb0u,0x27u,0xb0u,0x06u,0xc3u,0xe3u,0x51u,
-                        0x56u,0xd2u,0xe0u,0x36u,0xabu,0x8bu,0x28u,0x20u};
-                    cached=candidates->OriginalIndexDigest()==pinned &&
-                        candidates->LinkCount()==41745u;
-                  } catch(...) {cached=false;}
-                }
-                if(!cached)candidates->LoadFromNativePcPackage(*package_models);
+                candidates->LoadFromNativePcPackage(*package_models);
                 completed->source_material_candidates=std::move(candidates);
               }
               completed->source_models=std::make_shared<world::NativeWorldStream>(
@@ -8506,32 +8457,6 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
             auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
             completed->source_material_candidates=owner_catalog->source_material_candidates;
             verified=std::move(completed);
-          } else {
-            std::filesystem::path candidate_path;
-            {
-              std::lock_guard lock(g_mutex);
-              candidate_path=g_original_material_candidate_index;
-            }
-            if(!candidate_path.empty() &&
-               std::filesystem::is_regular_file(candidate_path)) {
-              try {
-                auto index=std::make_shared<world::OriginalMaterialCandidateIndex>();
-                index->Load(candidate_path);
-                // This source-only catalog was built from the supplied,
-                // original complete Xbox USA 4174-model material census.
-                // Never accept another region or arbitrary hash mapping.
-                constexpr std::array<uint8_t,32> kPrivateSourceIndex{
-                    0x46u,0xe6u,0xc6u,0xecu,0x9fu,0x74u,0x28u,0xbau,0x3au,0x17u,0x37u,0xabu,0x7eu,0xbau,0xd5u,0x64u,0xc1u,0xb0u,0x27u,0xb0u,0x06u,0xc3u,0xe3u,0x51u,0x56u,0xd2u,0xe0u,0x36u,0xabu,0x8bu,0x28u,0x20u};
-                if(index->OriginalIndexDigest()!=kPrivateSourceIndex)
-                  throw std::invalid_argument("Wrong original USA material candidate index");
-                auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
-                completed->source_material_candidates=std::move(index);
-                verified=std::move(completed);
-              } catch(const std::exception&) {
-                // A mismatched/corrupt private lookup never authorizes
-                // shader creation or Vulkan Draw and cannot poison fallback.
-              }
-            }
           }
         }
         // A source loader may return the same immutable catalogue on
