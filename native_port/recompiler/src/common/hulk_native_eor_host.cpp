@@ -184,16 +184,7 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
             else LOGR("[HULK/ASSETS] %.*s",size,message.data());
         },
         [](const std::filesystem::path& candidate) {
-            // Authenticate the USA index only. The production renderer reads
-            // immutable geometry and DDS images from models.hpk/textures.hpk;
-            // no original MODELS/TEXTURES/TexStreams ARC is opened here.
-            for(const auto& location:hulk::eor::source::OriginalArchiveLocations(candidate)) {
-                try {
-                    (void)hulk::eor::Index::LoadPinnedUsaGraphicsArchive(location.index);
-                    return true;
-                } catch(const std::exception&) {}
-            }
-            return false;
+            return hulk::eor::source::FindPinnedUsaIndex(candidate).has_value();
         }};
     const auto located=hulk::assets::LocateOrSelectGameData(
         configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
@@ -208,15 +199,7 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     }
     root=root.lexically_normal();
 
-    bool authenticated_usa_index=false;
-    for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
-        try {
-            (void)hulk::eor::Index::LoadPinnedUsaGraphicsArchive(location.index);
-            authenticated_usa_index=true;
-            break;
-        } catch(const std::exception&) {}
-    }
-    if(!authenticated_usa_index) {
+    if(!hulk::eor::source::FindPinnedUsaIndex(root)) {
         const auto path=Utf8Path(root);
         LOGE("[HULK/EOR-ASSETS] no SHA-pinned USA resource index was found: %s",path.c_str());
         MessageBoxW(hwnd,
