@@ -25,13 +25,13 @@ NativeOriginalArcGameDataCatalog::NativeOriginalArcGameDataCatalog(
   // It rejects retail-PC/other-region tables and checks the original census.
   const auto index=Index::LoadPinnedUsaGraphicsArchive(found->index);
   const auto models=index.groups().find("Models");
-  const auto textures=index.groups().find("Textures");
+  const auto texture_group=index.groups().find("Textures");
   const auto streams=index.groups().find("TexStreams");
   if(models==index.groups().end() || models->second.size()!=4174u ||
-     textures==index.groups().end() || textures->second.size()!=6669u ||
+     texture_group==index.groups().end() || texture_group->second.size()!=6669u ||
      streams==index.groups().end() || streams->second.size()!=5836u ||
      !ArchiveCoversIndexedGroup(models->second,found->models) ||
-     !ArchiveCoversIndexedGroup(textures->second,found->textures) ||
+     !ArchiveCoversIndexedGroup(texture_group->second,found->textures) ||
      !ArchiveCoversIndexedGroup(streams->second,found->streams))
     throw std::runtime_error(
         "Original USA IND/ARC family failed complete model/texture/stream coverage");
