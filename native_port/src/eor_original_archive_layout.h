@@ -17,6 +17,25 @@ inline bool IsArchiveFile(const std::filesystem::path& file) {
   std::error_code error;
   return std::filesystem::is_regular_file(file,error) && !error;
 }
+template<class LoadPinnedIndex>
+std::optional<std::filesystem::path> FindPinnedUsaIndexWithLoader(
+    const std::filesystem::path& root,LoadPinnedIndex&& load_index) {
+  for(const auto& location:OriginalArchiveLocations(root)) {
+    try {
+      (void)load_index(location.index);
+      return location.index;
+    } catch(const std::exception&) {}
+  }
+  return std::nullopt;
+}
+// This checks only the SHA-pinned USA index/table identity. It deliberately
+// does not require or open MODELS.ARC, TEXTURES.ARC or TexStreams.ARC;
+// production NativePC geometry and immutable images live in HPK packages.
+inline std::optional<std::filesystem::path> FindPinnedUsaIndex(
+    const std::filesystem::path& root) {
+  return FindPinnedUsaIndexWithLoader(
+      root,Index::LoadPinnedUsaGraphicsArchive);
+}
 // The native host can read a PC-style Data directory without a XENON
 // mount. These are path candidates only: the existing pinned index and
 // archive readers remain the authority for the actual resource format.
