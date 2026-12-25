@@ -343,7 +343,7 @@ def patch_game_files(source: str) -> str:
             '#include "eor_native_archive_source.h"',
             'hulk::assets::LocateOrSelectGameData(',
             'rex::cvar::Query<std::string>("game_data_root")',
-            'FindTextureArchives(candidate).has_value()',
+            'FindPinnedUsaIndex(candidate).has_value()',
             'app::ExeDir() / kGame.settings',
             "game = {*game_root, {}, {}, nullptr};",
             "incredible_hulk.exe",
@@ -379,7 +379,7 @@ def patch_game_files(source: str) -> str:
                 else LOGR("[HULK/ASSETS] %.*s", size, message.data());
             },
             [](const fs::path& candidate) {
-                return hulk::eor::source::FindTextureArchives(candidate).has_value();
+                return hulk::eor::source::FindPinnedUsaIndex(candidate).has_value();
             }});
     if (!game_root) {
         LOGE("Game: original USA data root was not verified or selected");
