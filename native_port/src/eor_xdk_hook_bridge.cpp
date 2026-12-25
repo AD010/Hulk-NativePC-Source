@@ -41,7 +41,8 @@
 #include "eor_material_sampled_archive_keys.h"
 #include "eor_live_pass_selector.h"
 #include "eor_diligent_aot_backend.h"
-#include "eor_diligent_pc_eor_residency.h"
+#include "eor_diligent_original_texture_residency.h"
+#include "eor_original_texture_assets.h"
 #ifdef _WIN32
 #include "eor_native_frame_executor.h"
 #include <cstdlib>
@@ -227,7 +228,6 @@ std::atomic<uint64_t> g_eor_ready_backbuffers{0};
 std::atomic<uint64_t> g_eor_gpu_failures{0};
 OriginalEorSourceCoverage g_original_source_coverage; // guarded by g_mutex
 std::filesystem::path g_original_game_asset_root; // guarded by g_mutex
-std::filesystem::path g_native_pc_package_root; // guarded by g_mutex
 std::filesystem::path g_original_material_candidate_index; // guarded by g_mutex
 std::filesystem::path g_original_shader_aot_demand_path; // guarded by g_mutex
 std::filesystem::path g_last_incremental_spirv_file; // guarded by g_mutex
@@ -4760,34 +4760,34 @@ bool InstallVerifiedSourceShaderPack(
 }
 void InstallOriginalEorGameAssetRoot(
     const std::filesystem::path& user_original_game_root) {
+  if(user_original_game_root.empty())
+    throw std::invalid_argument("Original USA game-data root is empty");
+  const auto canonical=std::filesystem::weakly_canonical(user_original_game_root);
+  const auto archives=source::FindGraphicsArchives(canonical);
+  if(!archives || archives->streams.empty())
+    throw std::invalid_argument(
+        "A complete coherent USA INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family is required");
+  const auto index=Index::LoadPinnedUsaGraphicsArchive(archives->index);
+  const auto models=index.groups().find("Models");
+  const auto texture_group=index.groups().find("Textures");
+  const auto streams=index.groups().find("TexStreams");
+  if(models==index.groups().end() || models->second.size()!=4174u ||
+     texture_group==index.groups().end() || texture_group->second.size()!=6669u ||
+     streams==index.groups().end() || streams->second.size()!=5836u ||
+     !ArchiveCoversIndexedGroup(models->second,archives->models) ||
+     !ArchiveCoversIndexedGroup(texture_group->second,archives->textures) ||
+     !ArchiveCoversIndexedGroup(streams->second,archives->streams))
+    throw std::invalid_argument("Original USA INDEX/ARC census or byte coverage mismatch");
   std::lock_guard lock(g_mutex);
-  // This root contains only privately owned original game resources.
-  // No public repo or packaged native executable embeds game archive data.
-  g_original_game_asset_root=user_original_game_root;
+  g_original_game_asset_root=canonical;
+  g_worker_owner_catalog.reset();
+  g_verified_worker_frame.reset();
+  g_worker_catalog_factory_last_attempt=0;
 }
-bool InstallNativePcPackageRoot(
-    const std::filesystem::path& native_install_root) noexcept {
-  try {
-    if(native_install_root.empty() ||
-       !std::filesystem::is_directory(native_install_root) ||
-       !std::filesystem::is_regular_file(native_install_root/"models.hpk") ||
-       !std::filesystem::is_regular_file(native_install_root/"textures.hpk"))
-      return false;
-    const auto canonical=std::filesystem::weakly_canonical(native_install_root);
-    std::lock_guard lock(g_mutex);
-    if(g_native_pc_package_root!=canonical) {
-      g_worker_owner_catalog.reset();
-      g_verified_worker_frame.reset();
-      g_worker_catalog_factory_last_attempt=0;
-    }
-    g_native_pc_package_root=canonical;
-    return true;
-  } catch(...) { return false; }
-}
+
 void ClearOriginalEorGameAssetRoot() noexcept {
   std::lock_guard lock(g_mutex);
   g_original_game_asset_root.clear();
-  g_native_pc_package_root.clear();
   g_original_texture_owners.Reset();
   g_retained_texture_bindings.Reset();
   g_original_material_candidate_index.clear();
@@ -5612,11 +5612,12 @@ struct AutomaticEorResources {
   std::shared_ptr<gpu::NativeSegmentSync> segment_sync;
 #endif
   OfflineShaderPack pack;
-  std::filesystem::path native_package_root;
+  std::filesystem::path game_data_root;
+  source::GraphicsArchivePaths original_archives;
+  textures::OriginalXboxTextureAssets original_texture_assets;
   gpu::DiligentMeshUploadBackend meshes;
   gpu::DiligentAotShaderModules shaders;
-  textures::NativePcTexturePackage texture_package;
-  gpu::DiligentNativePcEorTextureResidency textures;
+  gpu::DiligentOriginalTextureResidency textures;
   std::shared_ptr<world::NativeWorldStream> source_models;
   std::shared_ptr<world::OriginalMaterialCandidateIndex> candidates;
   gpu::live::ScalarAnalysisCache scalar_analysis;
@@ -5653,35 +5654,51 @@ struct AutomaticEorResources {
     return hint;
   }
 
-  AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source,
-      const std::filesystem::path& native_install_root)
-      :device(render_device),pack(std::move(source)),
-        native_package_root(native_install_root),
+  static source::GraphicsArchivePaths RequireOriginalGraphicsArchives(
+      const std::filesystem::path& root) {
+    const auto found=source::FindGraphicsArchives(root);
+    if(!found || found->streams.empty())
+      throw std::invalid_argument(
+          "Original USA indexed MODELS/TEXTURES/TEXSTREAMS ARC family is incomplete");
+    const auto index=Index::LoadPinnedUsaGraphicsArchive(found->index);
+    const auto models=index.groups().find("Models");
+    const auto texture_group=index.groups().find("Textures");
+    const auto streams=index.groups().find("TexStreams");
+    if(models==index.groups().end() || models->second.size()!=4174u ||
+       texture_group==index.groups().end() || texture_group->second.size()!=6669u ||
+       streams==index.groups().end() || streams->second.size()!=5836u ||
+       !ArchiveCoversIndexedGroup(models->second,found->models) ||
+       !ArchiveCoversIndexedGroup(texture_group->second,found->textures) ||
+       !ArchiveCoversIndexedGroup(streams->second,found->streams))
+      throw std::invalid_argument("Original USA archive family failed exact index census/coverage");
+    return *found;
+  }
+  AutomaticEorResources(Diligent::IRenderDevice* render_device,OfflineShaderPack source_pack,
+      const std::filesystem::path& original_game_root)
+      :device(render_device),pack(std::move(source_pack)),
+        game_data_root(std::filesystem::weakly_canonical(original_game_root)),
+        original_archives(RequireOriginalGraphicsArchives(game_data_root)),
+        original_texture_assets(textures::OriginalXboxTextureAssets::OpenPinnedUsa(
+            original_archives.index,original_archives.textures,original_archives.streams)),
         meshes(render_device),shaders(render_device),
-        texture_package(native_install_root/"textures.hpk"),
-        textures(render_device,texture_package) {
+        textures(render_device,original_texture_assets) {
     if(!pack.shaders || !pack.effects || !pack.reflection ||
        !pack.virtual_ids || !pack.samplers)
       throw std::invalid_argument("Incomplete live EoR source resources");
-    if(native_package_root.empty() ||
-       !std::filesystem::is_regular_file(native_package_root/"models.hpk") ||
-       !std::filesystem::is_regular_file(native_package_root/"textures.hpk"))
-      throw std::invalid_argument("Authenticated NativePC models.hpk/textures.hpk packages are unavailable");
-    auto package_models=std::make_unique<world::NativePcPackageModelSource>(
-        native_package_root/"models.hpk");
     candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
-    candidates->LoadFromNativePcPackage(*package_models);
-    // Production world geometry now comes only from the native HPK source.
-    // Live Draw ownership is independently proved later in ResolveCapturedResourceDraws.
+    candidates->LoadFromOriginalXboxArchive(
+        original_archives.index,original_archives.models);
+    auto archive_models=std::make_unique<world::ArchiveModelSource>(
+        original_archives.index,original_archives.models);
     source_models=std::make_shared<world::NativeWorldStream>(
-        std::move(package_models),meshes,std::vector<world::LodTier>{});
+        std::move(archive_models),meshes,std::vector<world::LodTier>{});
     constexpr std::array<uint32_t,1> frontend_model{0x21e3a96cu};
     source_models->RequestSourceVerifiedModels(frontend_model,true);
   }
   bool MatchesArchiveDevice(Diligent::IRenderDevice* render_device,
       const std::filesystem::path& install_root) const {
     return render_device && device==render_device &&
-        native_package_root==install_root;
+        game_data_root==install_root;
   }
     bool MatchesShaderPack(const OfflineShaderPack& source) const noexcept {
     return pack.shaders==source.shaders && pack.effects==source.effects &&
@@ -6374,7 +6391,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
   std::unique_ptr<gpu::EorWin32VulkanHost> host;
   std::shared_ptr<AutomaticEorResources> resources;
   std::unique_ptr<AutomaticEorOwner> owner;
-  std::filesystem::path native_package_root;
+  std::filesystem::path game_data_root;
   std::function<bool(std::function<void()>)> post;
   bool queued=false,draining=false,pending=false,retired=false; // guarded by g_mutex
 
@@ -6533,13 +6550,13 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       if(!continuation) {
         live_attempted_through_=sequence;
         const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-            resources && resources->MatchesArchiveDevice(host->Device(),native_package_root),
+            resources && resources->MatchesArchiveDevice(host->Device(),game_data_root),
             resources && resources->MatchesShaderPack(*pack));
         owner.reset();
         owns_attempt=true;
         if(update==gpu::NativeResourceUpdate::Recreate) {
           resources.reset();
-          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,native_package_root);
+          resources=std::make_shared<AutomaticEorResources>(host->Device(),*pack,game_data_root);
         } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
           resources->shaders.Clear();resources->pack=*pack;
         }
@@ -6739,7 +6756,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       std::span<const RawDraw> calls,size_t& remaining) noexcept {
     try {
       if(!remaining || !resources || !host || !host->Device() ||
-         !resources->MatchesArchiveDevice(host->Device(),native_package_root) ||
+         !resources->MatchesArchiveDevice(host->Device(),game_data_root) ||
          !prefix_prefetch_.Begin(sequence))return;
       const auto& pack=resources->pack;
       if(!pack.shaders || !pack.effects || !pack.virtual_ids)return;
@@ -6808,11 +6825,11 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
              !current->reflection || !current->samplers || !current->virtual_ids)return;
           prefix_bootstrap_attempted_=true;
           resources=std::make_shared<AutomaticEorResources>(
-              host->Device(),*current,native_package_root);
+              host->Device(),*current,game_data_root);
         }
         // Never retire an existing device, resource generation or target
         // owner because a speculative prefix arrived.
-        if(!resources->MatchesArchiveDevice(host->Device(),native_package_root))return;
+        if(!resources->MatchesArchiveDevice(host->Device(),game_data_root))return;
         if(!prefix_prefetch_.TryTextureSet(archive->mask,archive->keys))continue;
         const auto candidates=resources->candidates->PrefetchLiveSurfaceCandidatesPage(
             archive->keys,archive->mask,static_cast<size_t>(sequence/60u),12);
@@ -7055,7 +7072,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       // persistent uploader used by the complete-frame route. No Draw,
       // Resolve, ticket signal or physical Present is issued here.
       if(received_draw_prefix && owner && resources && owner->resources==resources &&
-         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),native_package_root)) {
+         owner->backend && host && resources->MatchesArchiveDevice(host->Device(),game_data_root)) {
         try {
           AdvanceOriginalMeshUploads(*resources->source_models,*owner->backend);
           bool still_idle=false;
@@ -7175,7 +7192,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
       }
       frame=replay_frame;
       const auto update=gpu::SelectNativeResourceUpdate(bool(resources),
-          resources && resources->MatchesArchiveDevice(host->Device(),native_package_root),
+          resources && resources->MatchesArchiveDevice(host->Device(),game_data_root),
           resources && resources->MatchesShaderPack(*current));
       const auto* previous_content=(update==gpu::NativeResourceUpdate::Reuse && owner) ?
           owner->presented_target_content.Get():nullptr;
@@ -7340,7 +7357,7 @@ class ExclusiveEorSession : public std::enable_shared_from_this<ExclusiveEorSess
         owner.reset();
         resources.reset();
         resources=std::make_shared<AutomaticEorResources>(
-            host->Device(),*current,native_package_root);
+            host->Device(),*current,game_data_root);
       } else if(update==gpu::NativeResourceUpdate::ReplaceShaderPack) {
         // Same device and archive: retain immutable meshes/textures only.
         owner.reset();
@@ -7497,35 +7514,34 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
     native_x_renderer::Device& host,std::shared_ptr<const Frame> source) {
   if(!host.device() || !host.context() || !host.swap_chain())return {};
   OfflineShaderPack pack;
-  std::filesystem::path native_package_root;
+  std::filesystem::path game_data_root;
   std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> previous;
   {
     std::lock_guard lock(g_mutex);
     if(!g_offline_shader_pack)return {};
     pack=*g_offline_shader_pack;
-    native_package_root=g_native_pc_package_root;
+    game_data_root=g_original_game_asset_root;
     if(!source)source=g_frames_for_native.Peek();
     previous=g_worker_owner_catalog;
   }
+  const auto game_archives=source::FindGraphicsArchives(game_data_root);
   if(!source || !pack.shaders || !pack.samplers || !pack.virtual_ids ||
-     native_package_root.empty() ||
-     !std::filesystem::is_regular_file(native_package_root/"models.hpk") ||
-     !std::filesystem::is_regular_file(native_package_root/"textures.hpk"))return {};
+     game_data_root.empty() || !game_archives || game_archives->streams.empty())return {};
   const auto& swap=host.swap_chain()->GetDesc();
   const native::Size backbuffer{swap.Width,swap.Height};
   auto resources=g_automatic_resources.lock();
   // The same window and render extent do not authorize an older bank or
   // archive generation. Verify the actual resource owner before reuse.
   if(previous && previous->device==&host && resources &&
-     resources->Matches(host.device(),pack,native_package_root) &&
+     resources->Matches(host.device(),pack,game_data_root) &&
      previous->source_models.get()==resources->source_models.get() &&
      previous->accepts_live_source &&
      previous->accepts_live_source(*source,backbuffer))return previous;
   const auto contract=OriginalTargetContract(*source,backbuffer,pack);
   if(!contract)return {};
-  if(!resources || !resources->Matches(host.device(),pack,native_package_root)) {
+  if(!resources || !resources->Matches(host.device(),pack,game_data_root)) {
     resources=std::make_shared<AutomaticEorResources>(
-         host.device(),pack,native_package_root);
+         host.device(),pack,game_data_root);
   }
   auto owned=std::make_shared<AutomaticEorOwner>(OriginalFrameGpu{&host},resources,*contract);
   if(!owned->backend->CanReplayOriginalXdkTimeline(*source))return {};
@@ -8143,7 +8159,7 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         static_cast<const char*>(adapter.Description),adapter.VendorId,adapter.DeviceId,
         uint64_t(adapter.Memory.LocalMemory>>20u),uint64_t(adapter.Memory.UnifiedMemory>>20u),
         adapter.Sampler.MaxAnisotropy);
-    std::filesystem::path native_package_root;
+    std::filesystem::path game_data_root;
     {
       std::lock_guard lock(g_mutex);
       if(g_notify_exclusive_frame || !g_exclusive_session.expired())
@@ -8152,15 +8168,15 @@ bool StartExclusiveEorFrames(std::unique_ptr<gpu::EorWin32VulkanHost> host,
         return reject("the original USA shader identity catalog was not installed before Vulkan handoff");
       if(!g_original_effect_capture_catalog)
         return reject("the original USA ShaderEffects/effect-pass catalog was not installed before Vulkan handoff");
-      native_package_root=g_native_pc_package_root;
+      game_data_root=g_original_game_asset_root;
     }
-    if(native_package_root.empty() ||
-       !std::filesystem::is_regular_file(native_package_root/"models.hpk") ||
-       !std::filesystem::is_regular_file(native_package_root/"textures.hpk"))
-      return reject("the required NativePC models.hpk/textures.hpk packages are missing or incomplete");
+    const auto original_archives=source::FindGraphicsArchives(game_data_root);
+    if(game_data_root.empty() || !original_archives ||
+       original_archives->streams.empty())
+      return reject("the complete original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family is missing or incomplete");
     auto session=std::make_shared<ExclusiveEorSession>();
     session->host=std::move(host);
-    session->native_package_root=native_package_root;
+    session->game_data_root=game_data_root;
     // Immutable archive prefetch may start at a verified Draw delta.
     // Scene targets and the executor still require the complete target plan.
     session->post=std::move(post);
@@ -8216,7 +8232,7 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
     // Previously the only producer entry was an externally registered
     // callback, but nothing registered one in the actual game.
     if(!g_worker_catalog_factory && !g_worker_owner_catalog &&
-       g_offline_shader_pack && !g_native_pc_package_root.empty()) {
+       g_offline_shader_pack && !g_original_game_asset_root.empty()) {
       g_worker_catalog_factory=std::make_shared<const VerifiedWorkerEorCatalogFactory>(
           &BuildAutomaticOriginalOwnerCatalog);
       g_worker_catalog_factory_last_attempt=0;
@@ -8421,34 +8437,36 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
           std::filesystem::path native_root;
           {
             std::lock_guard lock(g_mutex);
-            native_root=g_native_pc_package_root;
+            native_root=g_original_game_asset_root;
           }
-          if(!native_root.empty() &&
-             std::filesystem::is_regular_file(native_root/"models.hpk")) {
+          if(!native_root.empty()) {
             try {
-              auto package_models=std::make_unique<world::NativePcPackageModelSource>(
-                  native_root/"models.hpk");
+              const auto archives=source::FindGraphicsArchives(native_root);
+              if(!archives || archives->streams.empty())
+                throw std::invalid_argument("Original indexed USA ARC family is incomplete");
+              auto archive_models=std::make_unique<world::ArchiveModelSource>(
+                  archives->index,archives->models);
               auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
               if(!completed->source_material_candidates) {
                 auto candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
-                candidates->LoadFromNativePcPackage(*package_models);
+                candidates->LoadFromOriginalXboxArchive(archives->index,archives->models);
                 completed->source_material_candidates=std::move(candidates);
               }
               completed->source_models=std::make_shared<world::NativeWorldStream>(
-                  std::move(package_models),
+                  std::move(archive_models),
                   verified->direct_gpu->OriginalModelUploader(),
                   std::vector<world::LodTier>{});
               verified=std::move(completed);
             } catch(const std::exception&) {
-              // No MODELS.ARC fallback is allowed after a missing/corrupt HPK.
+              // Reject incomplete/corrupt original ARC data; never substitute a converted cache.
             }
           }
-        // Preload a bounded reverse lookup of converted HPK surface records
+        // Preload a bounded reverse lookup of original MODELS.ARC surface records
         // and indexed source texture hashes. The owner's source
         // index uses an independently verified USA INDEX layout: Models
         // (4174) and Textures (6669) resource hashes, offsets and sizes
         // match the independently SHA-pinned USA index used by
-        // NativePcPackageModelSource. It is a prefetch HINT, not a Draw witness.
+        // ArchiveModelSource. It is a prefetch HINT, not a Draw witness.
         if(verified && verified->source_models &&
            !verified->source_material_candidates) {
           if(owner_catalog && owner_catalog->source_material_candidates &&
@@ -8462,19 +8480,20 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
             std::filesystem::path native_root;
             {
               std::lock_guard lock(g_mutex);
-              native_root=g_native_pc_package_root;
+              native_root=g_original_game_asset_root;
             }
-            if(!native_root.empty() &&
-               std::filesystem::is_regular_file(native_root/"models.hpk")) {
+            if(!native_root.empty()) {
               try {
-                world::NativePcPackageModelSource package_models(native_root/"models.hpk");
+                const auto archives=source::FindGraphicsArchives(native_root);
+                if(!archives || archives->streams.empty())
+                  throw std::invalid_argument("Original indexed USA ARC family is incomplete");
                 auto candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
-                candidates->LoadFromNativePcPackage(package_models);
+                candidates->LoadFromOriginalXboxArchive(archives->index,archives->models);
                 auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
                 completed->source_material_candidates=std::move(candidates);
                 verified=std::move(completed);
               } catch(const std::exception&) {
-                // Invalid HPK material metadata cannot authorize a Draw.
+                // Incomplete original archive metadata cannot authorize a Draw.
               }
             }
           }
