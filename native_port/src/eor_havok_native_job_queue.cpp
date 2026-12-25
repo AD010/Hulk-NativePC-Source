@@ -1,6 +1,5 @@
 #include "eor_havok_native_job_queue.h"
 
-#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -44,12 +43,11 @@ NativeHavokJobQueue::JobQueueEntry NativeHavokJobQueue::RingQueue::PopFront() {
 NativeHavokJobQueue::NativeHavokJobQueue(
     JobPopFunction pop,FinishJobFunction finish,void* context)
     :pop_(pop),finish_(finish),context_(context) {
-    // USA constructor 0x828E7598 writes two three-byte rules at +0x3C:
-    // selector 0 -> [queue 0, queue 1], selector 1 -> [queue 1, queue 0].
-    query_rules_[0].count=2u;
-    query_rules_[0].queue_indices={0u,1u};
-    query_rules_[1].count=2u;
-    query_rules_[1].queue_indices={1u,0u};
+    // Exact USA ctor 0x828E7598 byte stores:
+    // row 0 at +0x3C = {count=2, queues 0,1};
+    // row 1 at +0x3F = {count=2, queues 1,0}.
+    query_table_.rows[0]=QueueQueryRule{2u,{0u,1u}};
+    query_table_.rows[1]=QueueQueryRule{2u,{1u,0u}};
 }
 
 std::uint8_t NativeHavokJobQueue::ValidateQueueIndex(std::uint8_t index) {
@@ -57,35 +55,24 @@ std::uint8_t NativeHavokJobQueue::ValidateQueueIndex(std::uint8_t index) {
     return index;
 }
 
-void NativeHavokJobQueue::ConfigureQueueQuery(
-    std::uint8_t worker_selector,std::span<const std::uint8_t> queue_indices) {
-    if(worker_selector>=kWorkerSelectorCount)
-        throw std::invalid_argument("USA has exactly two worker query selectors");
-    if(queue_indices.size()>kMaxQueuesPerWorker)
-        throw std::invalid_argument("USA queue-query rows contain at most two queue indices");
-    QueueQueryRule rule{};
-    rule.count=static_cast<std::uint8_t>(queue_indices.size());
-    for(std::size_t i=0;i<queue_indices.size();++i)
-        rule.queue_indices[i]=ValidateQueueIndex(queue_indices[i]);
-    {
-        std::lock_guard lock(mutex_);
-        query_rules_[worker_selector]=rule;
-    }
-    WakeWaitingWorkersLocked();
+std::uint8_t NativeHavokJobQueue::ValidateWorkerSelector(std::uint8_t worker) {
+    if(worker>=kWorkerSelectorCount)
+        throw std::invalid_argument("USA job queue exposes exactly two worker selectors");
+    return worker;
 }
 
 NativeHavokJobQueue::DynamicDataView NativeHavokJobQueue::ViewLocked() const noexcept {
     DynamicDataView view{};
     view.active_jobs=data_.header.active_jobs;
     view.threads_waiting=data_.header.threads_waiting;
-    view.control_word=data_.header.control_word;
+    view.opaque_word=data_.header.opaque_word;
     for(std::size_t i=0;i<kQueueCount;++i)
         view.queued_by_queue[i]=data_.queues[i].Size();
     return view;
 }
 
 bool NativeHavokJobQueue::HasJobForWorkerLocked(std::uint8_t worker) const noexcept {
-    const auto& rule=query_rules_[worker];
+    const auto& rule=query_table_.rows[worker];
     for(std::size_t i=0;i<rule.count;++i)
         if(!data_.queues[rule.queue_indices[i]].Empty())return true;
     return false;
@@ -124,7 +111,7 @@ bool NativeHavokJobQueue::AddJob(
 
 NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
     std::uint8_t worker,JobQueueEntry& output) {
-    const auto& rule=query_rules_[worker];
+    const auto& rule=query_table_.rows[worker];
     for(std::size_t i=0;i<rule.count;++i) {
         const std::uint8_t queue_index=rule.queue_indices[i];
         auto& queue=data_.queues[queue_index];
@@ -137,9 +124,8 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
 
         if(result==PopResult::DoNotPopQueueEntry) {
             queue.PushFront(candidate);
-            // The USA checks the queue again when the callback retains an
-            // entry; another worker may be waiting for this same queue.
-            WakeWaitingWorkersLocked();
+            // USA retains the remainder in the same ring and still accounts
+            // the returned split job as active before returning it.
         } else if(result!=PopResult::PopQueueEntry) {
             throw std::logic_error("invalid Havok pop callback result");
         }
@@ -150,11 +136,13 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
         return JobStatus::GotNextJob;
     }
 
-    if(HasAnyQueuedJobLocked())
-        return JobStatus::JobsAvailableButNotForCurrentWorker;
-    if(data_.header.active_jobs==0 &&
-       wait_policy_==WaitPolicy::WaitUntilAllWorkComplete)
+    // 0x828E77E0 distinguishes "nothing for this selector right now" from
+    // "the global queue and all active jobs are empty". Other worker queues
+    // can contain work while this worker selector still has no matching job.
+    if(!HasAnyQueuedJobLocked() && data_.header.active_jobs==0) {
+        WakeWaitingWorkersLocked();
         return JobStatus::AllJobsFinished;
+    }
     return JobStatus::NoJobsAvailable;
 }
 
@@ -163,16 +151,14 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextLocked(
     std::unique_lock<std::mutex>& lock) {
     for(;;) {
         const auto status=FindNextLocked(worker,output);
-        if(status==JobStatus::GotNextJob ||
-           status==JobStatus::AllJobsFinished ||
+        if(status!=JobStatus::NoJobsAvailable ||
            wait==WaitStatus::DoNotWaitForNextJob)
             return status;
 
         ++data_.header.threads_waiting;
         state_changed_.wait(lock,[&]{
             return HasJobForWorkerLocked(worker) ||
-                (!HasAnyQueuedJobLocked() && data_.header.active_jobs==0 &&
-                 wait_policy_==WaitPolicy::WaitUntilAllWorkComplete);
+                (!HasAnyQueuedJobLocked() && data_.header.active_jobs==0);
         });
         --data_.header.threads_waiting;
     }
@@ -180,6 +166,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextLocked(
 
 NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextJob(
     std::uint8_t worker,JobQueueEntry& output,WaitStatus wait) {
+    worker=ValidateWorkerSelector(worker);
+    if(wait!=WaitStatus::WaitForNextJob && wait!=WaitStatus::DoNotWaitForNextJob)
+        throw std::invalid_argument("invalid USA Havok get-next wait argument");
     std::unique_lock lock(mutex_);
     return GetNextLocked(worker,output,wait,lock);
 }
@@ -187,6 +176,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextJob(
 NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
     std::uint8_t worker,const JobQueueEntry* finished,JobQueueEntry& output,
     WaitStatus wait) {
+    worker=ValidateWorkerSelector(worker);
+    if(wait!=WaitStatus::WaitForNextJob && wait!=WaitStatus::DoNotWaitForNextJob)
+        throw std::invalid_argument("invalid USA Havok finish wait argument");
     std::unique_lock lock(mutex_);
     if(finished) {
         if(finish_) {
@@ -217,24 +209,18 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::AddJobAndGetNextJob(
     std::uint8_t queue_index,JobPriority priority,std::uint8_t worker,
     JobQueueEntry& inout,WaitStatus wait) {
     const auto checked_queue_index=ValidateQueueIndex(queue_index);
+    worker=ValidateWorkerSelector(worker);
+    if(wait!=WaitStatus::WaitForNextJob && wait!=WaitStatus::DoNotWaitForNextJob)
+        throw std::invalid_argument("invalid USA Havok add-and-get-next wait argument");
     std::unique_lock lock(mutex_);
     EnqueueLocked(inout,priority,checked_queue_index);
     WakeWaitingWorkersLocked();
     return GetNextLocked(worker,inout,wait,lock);
 }
 
-void NativeHavokJobQueue::SetWaitPolicy(WaitPolicy policy) {
-    if(policy!=WaitPolicy::WaitUntilAllWorkComplete &&
-       policy!=WaitPolicy::WaitIndefinitely)
-        throw std::invalid_argument("invalid USA Havok wait policy");
+void NativeHavokJobQueue::SetOpaqueWord(std::uint32_t value) {
     std::lock_guard lock(mutex_);
-    wait_policy_=policy;
-    WakeWaitingWorkersLocked();
-}
-
-void NativeHavokJobQueue::SetControlWord(std::uint32_t value) {
-    std::lock_guard lock(mutex_);
-    data_.header.control_word=value;
+    data_.header.opaque_word=value;
 }
 
 NativeHavokJobQueue::DynamicDataView NativeHavokJobQueue::GetDynamicData() const {
