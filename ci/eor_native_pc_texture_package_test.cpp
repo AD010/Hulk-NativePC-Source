@@ -16,6 +16,7 @@
 #define assert(check) do { if (!(check)) { \
  std::fprintf(stderr,"[HULK/TEST] %s:%d: %s\n",__FILE__,__LINE__,#check); \
  std::fflush(stderr);std::abort(); } } while(false)
+using hulk::eor::BufferCrc32;
 using namespace hulk::eor::textures;
 namespace {
 void U32(std::vector<std::byte>& b,uint32_t v){for(unsigned i=0;i<4;++i)b.push_back(std::byte((v>>(8*i))&255u));}
