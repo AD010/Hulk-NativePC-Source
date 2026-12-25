@@ -1,9 +1,10 @@
 #pragma once
 
-// NativePC DDS-backed implementation of the shared verified EoR sampler
-// residency interface. Archive image hashes resolve only inside textures.hpk;
-// draw/material/shader ownership continues to be checked by the original
-// verified EoR pipeline before a bound sampler reaches a Vulkan SRB.
+// Optional DDS-cache-backed implementation of the shared verified EoR sampler
+// residency interface. Archive image hashes resolve inside textures.hpk only
+// when this optional cache provider is selected. The default original-asset
+// provider is DiligentOriginalTextureResidency reading TEXTURES.ARC and
+// TEXSTREAMS.ARC directly; draw/material/shader ownership remains source-verified.
 #include "eor_diligent_pc_dds_upload.h"
 #include "eor_diligent_texture_residency.h"
 #include "eor_native_texture_retention.h"
