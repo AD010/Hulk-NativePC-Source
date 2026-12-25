@@ -323,6 +323,7 @@ function(hulk_add_eor_native_pc_resources_target)
         src/eor_native_mesh_geometry.cpp
         src/eor_native_attributes.cpp
         src/eor_native_mesh_upload.cpp
+        src/eor_original_model_upload.cpp
         src/eor_native_world_stream.cpp
         src/eor_native_pc_package.cpp
         src/eor_native_pc_texture_package.cpp)
@@ -383,7 +384,6 @@ function(hulk_add_eor_native_resources_target)
         src/eor_original_texture_gpu_layout.cpp
         src/eor_source_mip_resolver.cpp
         src/eor_xenos_texture_mips.cpp
-        src/eor_original_model_upload.cpp
         src/eor_font_pack.cpp
         src/eor_native_font_geometry.cpp
         src/eor_motion_vectors.cpp
