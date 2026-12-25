@@ -279,7 +279,7 @@ void OnNativeWindow(void* native_window) {
         const auto cache=CacheDirectory();
         const auto assets=ResolveOriginalEorAssetRoot(hwnd);
         if(!assets)
-            FailStartup(hwnd,L"Original USA texture data was not found or could not be verified. Select the original USA index and keep its matching TEXTURES.ARC/TexStreams archives together.");
+            FailStartup(hwnd,L"The original USA resource index was not found or could not be verified. Select the folder containing the USA INDEX.IND.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
         if(!hulk::eor::xdk::InstallNativePcPackageRoot(app::ExeDir())) {
             FailStartup(hwnd,L"The native models.hpk package is missing or invalid. Reinstall the complete NativePC game package.");
