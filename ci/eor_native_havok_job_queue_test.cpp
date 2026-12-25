@@ -34,7 +34,7 @@ std::uint32_t Id(const Q::JobQueueEntry& entry) {
 
 Q::PopResult KeepTransformedRemainder(
     void* context,const Q::DynamicDataView&,
-    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
+    Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     auto& keep=*static_cast<bool*>(context);
     output=input;
     if(keep) {
@@ -59,7 +59,7 @@ struct FinishContext {
     PopContext pop{};
 };
 Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,
-    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
+    Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     if(opaque) {
         auto& context=static_cast<FinishContext*>(opaque)->pop;
         ++context.calls;
@@ -73,7 +73,7 @@ Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,
     return Q::PopResult::PopQueueEntry;
 }
 Q::PopResult RecordPop(void* opaque,const Q::DynamicDataView&,
-    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
+    Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     auto& context=*static_cast<PopContext*>(opaque);
     ++context.calls;
     context.last_input_id=Id(input);

@@ -140,7 +140,7 @@ public:
     // or an in-place 0x80-byte task record. Guest addresses inside payloads
     // remain opaque and must be resolved through owned host-side mappings.
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
-        const JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
+        JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,
         std::span<const std::byte> completion_input,JobQueueEntryInput& created_job) noexcept;
 
