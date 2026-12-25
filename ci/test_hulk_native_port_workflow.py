@@ -30,6 +30,42 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("$codegenAsset = Receive-VerifiedPrivateAsset -Assets $codegenAsset", workflow)
         self.assertNotIn("Receive-VerifiedPrivateAsset $compilerAsset $compilerArchive", workflow)
 
+    def test_nativepc_package_graph_excludes_xdk_capture_and_xenos_decoders(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        start = cmake.index("function(hulk_add_eor_native_pc_resources_target)")
+        end = cmake.index("endfunction()", start)
+        pc_resources = cmake[start:end]
+        for source in (
+            "src/eor_model_resource.cpp",
+            "src/eor_model_surfaces.cpp",
+            "src/eor_native_mesh_geometry.cpp",
+            "src/eor_native_attributes.cpp",
+            "src/eor_native_mesh_upload.cpp",
+            "src/eor_native_world_stream.cpp",
+            "src/eor_native_pc_package.cpp",
+            "src/eor_native_pc_texture_package.cpp",
+        ):
+            self.assertIn(source, pc_resources)
+        for legacy_source in (
+            "eor_xdk_draw_capture.cpp",
+            "eor_xenos_texture_mips.cpp",
+            "eor_aot_draw_bridge.cpp",
+            "eor_source_mip_resolver.cpp",
+        ):
+            self.assertNotIn(legacy_source, pc_resources)
+
+        gpu_start = cmake.index("function(hulk_add_eor_native_pc_gpu_target)")
+        gpu_end = cmake.index("endfunction()", gpu_start)
+        pc_gpu = cmake[gpu_start:gpu_end]
+        self.assertIn("hulk_eor_native_pc_resources", pc_gpu)
+        self.assertNotIn("hulk_eor_native_resources", pc_gpu)
+
+        legacy_start = cmake.index("function(hulk_add_eor_native_resources_target)")
+        legacy_end = cmake.index("endfunction()", legacy_start)
+        legacy = cmake[legacy_start:legacy_end]
+        self.assertIn("hulk_add_eor_native_pc_resources_target()", legacy)
+        self.assertIn("hulk_eor_native_pc_resources", legacy)
+
     def test_diligent_serial_failure_replays_exact_compile_commands_without_sccache(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("ci/test_replay_diligent_compile.py", builder)
