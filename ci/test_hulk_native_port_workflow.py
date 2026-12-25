@@ -882,11 +882,19 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("host->FailureReason()", startup)
         self.assertIn("StartExclusiveEorFrames(std::move(host),std::move(services.post),&session_failure)", startup)
         for failure in (
-            "the required NativePC models.hpk/textures.hpk packages are missing or incomplete",
+            "the complete original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family is missing or incomplete",
             "the original USA shader identity catalog was not installed",
             "the original USA ShaderEffects/effect-pass catalog was not installed",
         ):
             self.assertIn(failure, bridge)
+        startup_header = (ROOT / "native_port/src/eor_native_startup.h").read_text(encoding="utf-8")
+        self.assertNotIn("InstallNativePcPackageRoot", startup_header + startup + bridge)
+        self.assertNotIn("models.hpk", bridge)
+        self.assertNotIn("textures.hpk", bridge)
+        self.assertIn("source::FindGraphicsArchives", bridge)
+        self.assertIn("OriginalXboxTextureAssets::OpenPinnedUsa", bridge)
+        self.assertIn("DiligentOriginalTextureResidency", bridge)
+        self.assertIn("LoadFromOriginalXboxArchive", bridge)
         self.assertNotIn("rexgpu-xenos", host_header + host + startup)
         self.assertNotIn("GPU_PLUGINS xenos", startup)
 
