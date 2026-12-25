@@ -36,11 +36,11 @@ Q::PopResult KeepTransformedRemainder(
     void* context,const Q::DynamicDataView&,
     Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     auto& keep=*static_cast<bool*>(context);
-    output=input;
+    output=input; // r6: current executable chunk
     if(keep) {
         keep=false;
         const auto id=Id(input)+1u;
-        std::memcpy(output.data.data()+16u,&id,sizeof(id));
+        std::memcpy(input.data.data()+16u,&id,sizeof(id)); // r5: remaining work
         return Q::PopResult::DoNotPopQueueEntry;
     }
     return Q::PopResult::PopQueueEntry;
@@ -214,7 +214,8 @@ void TestCallbacksAndTransformedRemainder() {
     Check(kept.AddJob(Job(41),Q::JobPriority::High,0u));
     Q::JobQueueEntry out{};
     Check(kept.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(out)==42u);
+    // Return the current chunk (r6) now; preserve the mutated remainder (r5) in the ring.
+    Check(Id(out)==41u);
     Check(kept.GetDynamicData().queued_by_queue[0]==1u);
     Q::JobQueueEntry next{};
     Check(kept.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),next,

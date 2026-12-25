@@ -124,9 +124,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
         if(pop_)result=pop_(context_,ViewLocked(),candidate,output);
 
         if(result==PopResult::DoNotPopQueueEntry) {
-            // The USA callback's output may contain a transformed remainder;
-            // reinsert that output record, not the original input copy.
-            queue.PushFront(output);
+            // USA JobPop return 1 requeues its mutated r5/job_in remainder.
+            // r6/job_out is the current executable chunk returned to the worker.
+            queue.PushFront(candidate);
         } else if(result!=PopResult::PopQueueEntry) {
             throw std::logic_error("invalid Havok pop callback result");
         }

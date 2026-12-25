@@ -149,9 +149,10 @@ public:
     };
 
     // Host adapters preserve the USA input/output record contract. JobPop
-    // receives the copied 0x80-byte ring record and writes the transformed
-    // record to job_out; DoNotPopQueueEntry reinserts job_out. FinishJob
-    // receives the original producer payload: a 12-byte INTEGRATE descriptor
+    // receives the copied 0x80-byte ring record as mutable job_in and writes
+    // the current executable chunk to job_out; DoNotPopQueueEntry reinserts
+    // the mutated job_in remainder. FinishJob receives the original producer
+    // payload: a 12-byte INTEGRATE descriptor
     // or an in-place 0x80-byte task record. Guest addresses inside payloads
     // remain opaque and must be resolved through owned host-side mappings.
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
