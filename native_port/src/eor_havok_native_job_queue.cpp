@@ -127,7 +127,7 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
         JobQueueEntry candidate=queue.PopFront();
         output=candidate;
         PopResult result=PopResult::PopQueueEntry;
-        if(pop_)result=pop_(context_,ViewLocked(),queue_index,candidate,output);
+        if(pop_)result=pop_(context_,ViewLocked(),worker,candidate,output);
 
         if(result==PopResult::DoNotPopQueueEntry) {
             queue.PushFront(candidate);
@@ -220,6 +220,11 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::AddJobAndGetNextJob(
     if(wait!=WaitStatus::WaitForNextJob && wait!=WaitStatus::DoNotWaitForNextJob)
         throw std::invalid_argument("invalid USA Havok add-and-get-next wait argument");
     std::unique_lock lock(mutex_);
+    // USA finishAddAndGetNextJob completes the caller's active job first,
+    // then inserts the supplied continuation into the selected ring.
+    if(data_.header.active_jobs<=0)
+        throw std::logic_error("Havok finish-add called without an active job");
+    --data_.header.active_jobs;
     EnqueueLocked(inout,priority,checked_queue_index);
     WakeWaitingWorkersLocked();
     return GetNextLocked(worker,inout,wait,lock);
