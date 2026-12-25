@@ -294,7 +294,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Standalone Native EoR Vulkan CMake configure failed.' }
           cmake --build $nativeEorBuild --target hulk_eor_native_gpu hulk_eor_native_pc_gpu eor_native_havok_job_queue_test --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Production EoR Vulkan/NativePC GPU libraries or native Havok queue ABI test did not compile.' }
-          ctest --test-dir $nativeEorBuild -C Release -R '^eor_native_havok_job_queue_test
+          ctest --test-dir $nativeEorBuild -C Release -R '^eor_native_havok_job_queue_test$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Native USA Havok queue callback ABI regression failed.' }
+          Write-Host '[HULK/NATIVE-EOR-VULKAN] Production EoR and NativePC GPU libraries compiled; native Havok queue ABI regression passed without ReXGlue, PPC guest or NativeX.'
           python ci/test_report_hulk_compiler_failure.py
           if ($LASTEXITCODE -ne 0) { throw 'Private compiler failure report regression failed.' }
           python ci/test_hulk_native_port_workflow.py
