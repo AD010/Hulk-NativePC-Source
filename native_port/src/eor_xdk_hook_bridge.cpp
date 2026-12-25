@@ -8458,6 +8458,26 @@ native_x_renderer::HulkEorPresentResult TryWorkerEorFrame(
             completed->source_material_candidates=owner_catalog->source_material_candidates;
             verified=std::move(completed);
           }
+          else {
+            std::filesystem::path native_root;
+            {
+              std::lock_guard lock(g_mutex);
+              native_root=g_native_pc_package_root;
+            }
+            if(!native_root.empty() &&
+               std::filesystem::is_regular_file(native_root/"models.hpk")) {
+              try {
+                world::NativePcPackageModelSource package_models(native_root/"models.hpk");
+                auto candidates=std::make_shared<world::OriginalMaterialCandidateIndex>();
+                candidates->LoadFromNativePcPackage(package_models);
+                auto completed=std::make_shared<VerifiedWorkerEorOwnerCatalog>(*verified);
+                completed->source_material_candidates=std::move(candidates);
+                verified=std::move(completed);
+              } catch(const std::exception&) {
+                // Invalid HPK material metadata cannot authorize a Draw.
+              }
+            }
+          }
         }
         // A source loader may return the same immutable catalogue on
         // successive 60-frame polls: do not discard expensive Vulkan PSOs
