@@ -1,6 +1,7 @@
 #pragma once
-// Pure host Vulkan image object used by converted NativePC packages.
-// No Xbox guest texture IDs, XDK fetch declarations or source archive metadata.
+// Pure host Vulkan image object for the optional converted DDS cache.
+// The production archive path uploads source-decoded textures through
+// eor_diligent_xenos_textures without requiring this cache object.
 #include "RefCntAutoPtr.hpp"
 #include "Texture.h"
 #include "TextureView.h"
