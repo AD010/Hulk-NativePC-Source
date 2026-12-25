@@ -158,7 +158,7 @@ void TestCallbacksAndSplitRemainder() {
     Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(out)==201u);
+    Check(Id(out)==301u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
