@@ -3,8 +3,7 @@
 import argparse, hashlib, json, re, struct, zipfile
 from pathlib import Path, PurePosixPath
 
-from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
-                            audit_native_asset_package_stream, audit_native_asset_packages)
+from zero_xbox_gate import audit_archive_members, audit_executable_bytes
 
 EOR_SOURCE_FILES = {
     'hulk_shader_bank.bin': (32662388, '994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20'),
@@ -78,11 +77,8 @@ def verify_archive(archive_path: Path, revision: str, source_tree: str) -> list[
             raise ValueError('Runtime package is missing required single-EXE dependencies')
         audit_executable_bytes(archive.read('incredible_hulk.exe'))
         audit_archive_members(names)
-        for package_name, magic in (('models.hpk', b'HULKMPK1'),
-                                     ('textures.hpk', b'HULKTPK1')):
-            info = archive.getinfo(package_name)
-            with archive.open(package_name) as stream:
-                audit_native_asset_package_stream(stream, info.file_size, magic)
+        if {'models.hpk', 'textures.hpk'} & set(names):
+            raise ValueError('Runtime package must not require or ship converted HPK mirrors')
         if FORBIDDEN_RUNTIME_NAMES.intersection(names):
             raise ValueError('Runtime package contains a transitional/Xbox runtime sidecar')
         if any(PurePosixPath(n).suffix.casefold() in FORBIDDEN_GAME_SUFFIXES for n in names):
@@ -127,7 +123,6 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
     # XDK/XAM/Xenos runtime. Reject it before staging any release files.
     executable_path = build / 'incredible_hulk.exe'
     audit_executable_bytes(executable_path.read_bytes())
-    audit_native_asset_packages(build / 'models.hpk', build / 'textures.hpk')
     if (build / 'HulkXexNative.exe').exists():
         raise ValueError('Internal XEXRecomp target leaked as a second product executable')
     files = {}
@@ -135,8 +130,7 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
         if name in files or not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
             raise ValueError(f'Missing, duplicate or invalid runtime member: {name}')
         files[name] = path
-    for name in ('incredible_hulk.exe','dxcompiler.dll','dxil.dll','FFmpeg-LICENSE.txt',
-                 'models.hpk','textures.hpk'):
+    for name in ('incredible_hulk.exe','dxcompiler.dll','dxil.dll','FFmpeg-LICENSE.txt'):
         add(name, build / name)
     for pattern in ('avcodec-*.dll','avutil-*.dll','swresample-*.dll'):
         matches = sorted(build.glob(pattern))
@@ -149,8 +143,8 @@ def package(build: Path, crt: Path, project: Path, output: Path, revision: str,
     add('NATIVEPC-RUNTIME-README.txt', project / 'NATIVEPC-RUNTIME-README.txt')
     add('incredible_hulk.toml', project.parent / 'incredible_hulk.toml')
 
-    # Original Xbox DATA/ARC/IND is not part of the NativePC runtime ZIP.
-    # The game-data locator currently resolves a separately installed USA root.
+    # Original indexed IND/ARC resources stay in the user's game installation.
+    # The application ZIP contains neither copyrighted game data nor HPK mirrors.
 
     source_root = Path(eor_source)
     if source_root.is_symlink() or not source_root.is_dir():
