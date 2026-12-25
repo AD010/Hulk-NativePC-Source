@@ -352,6 +352,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', static_path)
         self.assertIn('app::ExeDir() / kGame.settings', static_path)
         self.assertIn("AssetDiscoveryServices{", static_path)
+        self.assertIn("FindPinnedUsaIndex(candidate).has_value()", static_path)
+        self.assertNotIn("FindTextureArchives(candidate)", static_path)
         self.assertIn("game = {*game_root, {}, {}, nullptr};", static_path)
         self.assertNotIn("SHBrowseForFolderW", static_path)
         self.assertNotIn("ReadHostFile(assets / IMAGE_XEX", static_path)
