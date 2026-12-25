@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_havok_native_job_queue.h"
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -31,52 +32,65 @@ std::uint32_t Id(const Q::JobQueueEntry& entry) {
     return value;
 }
 
-Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint32_t,
-    Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+Q::PopResult KeepTransformedRemainder(
+    void* context,const Q::DynamicDataView&,
+    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     auto& keep=*static_cast<bool*>(context);
+    output=input;
     if(keep) {
         keep=false;
-        const auto id=Id(in)+1u;
-        std::memcpy(in.data.data()+16u,&id,4u);
-        out=in;
+        const auto id=Id(input)+1u;
+        std::memcpy(output.data.data()+16u,&id,sizeof(id));
         return Q::PopResult::DoNotPopQueueEntry;
     }
-    out=in;
     return Q::PopResult::PopQueueEntry;
 }
-struct PopContext {std::uint32_t callback_argument=0u;std::uint32_t calls=0u;};
+
+struct PopContext {
+    std::uint32_t calls=0u;
+    std::uint32_t last_input_id=0u;
+    std::uint32_t last_output_id=0u;
+};
 struct FinishContext {
-    std::uint32_t id=200;
+    std::uint32_t id=200u;
     bool create=true;
+    std::size_t completion_bytes=0u;
+    std::uint16_t completion_tag=0u;
     PopContext pop{};
 };
-Q::PopResult RecordCallbackArgument(void* opaque,const Q::DynamicDataView&,
-    std::uint32_t callback_argument,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
-    if(opaque) {
-        auto& context=static_cast<PopContext*>(opaque)[0];
-        context.callback_argument=callback_argument;
-        ++context.calls;
-    }
-    out=in;
-    return Q::PopResult::PopQueueEntry;
-}
-Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint32_t callback_argument,
-    Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,
+    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
     if(opaque) {
         auto& context=static_cast<FinishContext*>(opaque)->pop;
-        context.callback_argument=callback_argument;
         ++context.calls;
+        context.last_input_id=Id(input);
     }
-    auto id=Id(in)+1u;
-    std::memcpy(in.data.data()+16u,&id,4u);
-    out=in;
-    id=Id(out)+99u;
-    std::memcpy(out.data.data()+16u,&id,4u);
+    output=input;
+    const auto id=Id(input)+100u;
+    std::memcpy(output.data.data()+16u,&id,sizeof(id));
+    if(opaque)
+        static_cast<FinishContext*>(opaque)->pop.last_output_id=Id(output);
+    return Q::PopResult::PopQueueEntry;
+}
+Q::PopResult RecordPop(void* opaque,const Q::DynamicDataView&,
+    const Q::JobQueueEntry& input,Q::JobQueueEntry& output) noexcept {
+    auto& context=*static_cast<PopContext*>(opaque);
+    ++context.calls;
+    context.last_input_id=Id(input);
+    output=input;
+    context.last_output_id=Id(output);
     return Q::PopResult::PopQueueEntry;
 }
 Q::JobCreationStatus Finish(void* ptr,const Q::DynamicDataView&,
-    const Q::JobQueueEntry&,Q::JobQueueEntryInput& out) noexcept {
+    std::span<const std::byte> completion_input,Q::JobQueueEntryInput& out) noexcept {
     auto& context=*static_cast<FinishContext*>(ptr);
+    context.completion_bytes=completion_input.size();
+    context.completion_tag=0u;
+    if(completion_input.size()>=2u) {
+        const auto hi=std::to_integer<std::uint8_t>(completion_input[0]);
+        const auto lo=std::to_integer<std::uint8_t>(completion_input[1]);
+        context.completion_tag=static_cast<std::uint16_t>((hi<<8u)|lo);
+    }
     if(!context.create)return Q::JobCreationStatus::NoJobCreated;
     context.create=false;
     out.queue_index=1u;
@@ -104,14 +118,16 @@ void TestAbiAndPriority() {
     Check(queue.AddJob(Job(2),Q::JobPriority::High,0u));
     Check(queue.AddJob(Job(3),Q::JobPriority::Low,0u));
     Q::JobQueueEntry out{};
-    // USA selector 0 searches queue0 before queue1.
     Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==2u);
-    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==3u);
-    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==1u);
-    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
 void TestFourRingsAndWorkerRules() {
@@ -119,8 +135,6 @@ void TestFourRingsAndWorkerRules() {
     Check(queue.AddJob(Job(10),Q::JobPriority::Low,2u));
     Check(queue.AddJob(Job(11),Q::JobPriority::Low,3u));
     Q::JobQueueEntry out{};
-    // Both USA query rows contain only queues 0 and 1. Queues 2/3 are
-    // independent ring storage and are not returned by these two selectors.
     Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
     Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
     Check(queue.GetStatistics().total_queued==2u);
@@ -143,7 +157,8 @@ void TestRingGrowthAndWrap() {
     Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==0u);
     for(std::uint32_t i=1;i<7u;++i) {
-        Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),out,
+            Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     for(std::uint32_t i=120u;i<140u;++i)
@@ -151,41 +166,55 @@ void TestRingGrowthAndWrap() {
     Check(queue.GetStatistics().capacity_by_queue[1]==256u);
     for(std::uint32_t i=7;i<140u;++i) {
         const auto status=queue.FinishJobAndGetNextJob(
-            0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
+            0u,std::span<const std::byte>(out.data),out,Q::WaitStatus::DoNotWaitForNextJob);
         Check(status==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     Check(queue.FinishJobAndGetNextJob(
-        0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+        0u,std::span<const std::byte>(out.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
-void TestCallbacksAndSplitRemainder() {
+void TestCallbacksAndTransformedRemainder() {
     bool keep_once=true;
-    Q kept(&KeepOnce,nullptr,&keep_once);
+    Q kept(&KeepTransformedRemainder,nullptr,&keep_once);
     Check(kept.AddJob(Job(41),Q::JobPriority::High,0u));
     Q::JobQueueEntry out{};
     Check(kept.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==42u);
     Check(kept.GetDynamicData().queued_by_queue[0]==1u);
     Q::JobQueueEntry next{};
-    Check(kept.FinishJobAndGetNextJob(0u,&out,next,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(kept.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(next)==42u);
-    Check(kept.FinishJobAndGetNextJob(0u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(kept.FinishJobAndGetNextJob(0u,std::span<const std::byte>(next.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 
     FinishContext context{};
     Q finished(&Transform,&Finish,&context);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,0u));
-    Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob,0x12345678u)==Q::JobStatus::GotNextJob);
+    Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
-    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob,0x87654321u)==Q::JobStatus::GotNextJob);
+    Check(finished.FinishJobAndGetNextJob(0u,std::span<const std::byte>(out.data),out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==301u);
-    Check(context.pop.callback_argument==0x87654321u && context.pop.calls==2u);
-    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(context.completion_bytes==Q::kJobEntryBytes);
+    Check(context.pop.calls==2u);
+    Check(context.pop.last_input_id==201u);
+    Check(context.pop.last_output_id==301u);
+
+    std::array<std::byte,12> descriptor{};
+    descriptor[0]=std::byte{0x00};
+    descriptor[1]=std::byte{0x02};
+    Check(finished.FinishJobAndGetNextJob(0u,descriptor,out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(context.completion_bytes==descriptor.size());
+    Check(context.completion_tag==2u);
 }
 
 void TestFinishAddAndGetNextJob() {
     PopContext callback_context{};
-    Q queue(&RecordCallbackArgument,nullptr,&callback_context);
+    Q queue(&RecordPop,nullptr,&callback_context);
     Check(queue.AddJob(Job(500),Q::JobPriority::High,0u));
     Q::JobQueueEntry active{};
     Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
@@ -193,15 +222,13 @@ void TestFinishAddAndGetNextJob() {
     Check(queue.GetDynamicData().active_jobs==1);
     auto continuation=Job(501);
     Check(queue.AddJobAndGetNextJob(1u,Q::JobPriority::High,0u,continuation,
-        Q::WaitStatus::DoNotWaitForNextJob,0xCAFEBABEu)==Q::JobStatus::GotNextJob);
-    // finishAddAndGetNextJob decrements the caller's active job, enqueues
-    // the continuation, and forwards its original r6 callback token.
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(continuation)==501u);
     Check(queue.GetDynamicData().active_jobs==1);
-    Check(callback_context.calls==2u &&
-          callback_context.callback_argument==0xCAFEBABEu);
+    Check(callback_context.calls==2u);
+    Check(callback_context.last_input_id==501u && callback_context.last_output_id==501u);
     Q::JobQueueEntry output{};
-    Check(queue.FinishJobAndGetNextJob(0u,&continuation,output,
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(continuation.data),output,
         Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
     Check(queue.GetDynamicData().active_jobs==0);
 }
@@ -214,8 +241,6 @@ void TestWaitAndOpaqueWord() {
     Check(queue.GetNextJob(0u,first,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Q::JobQueueEntry no_job{};
     Check(queue.GetNextJob(1u,no_job,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
-    // A worker blocks while another job is active and wakes after a new job
-    // is pushed into one of its eligible rings.
     std::promise<void> ready;
     Q::JobQueueEntry worker_out{};
     Q::JobStatus worker_status=Q::JobStatus::NoJobsAvailable;
@@ -230,17 +255,18 @@ void TestWaitAndOpaqueWord() {
     Check(ready.get_future().wait_for(2s)==std::future_status::ready);
     worker_thread.join();
     Check(worker_status==Q::JobStatus::GotNextJob && Id(worker_out)==2u);
-    Check(queue.FinishJobAndGetNextJob(0u,&first,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
-    Check(queue.FinishJobAndGetNextJob(0u,&worker_out,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(first.data),worker_out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    Check(queue.FinishJobAndGetNextJob(0u,std::span<const std::byte>(worker_out.data),worker_out,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
-
 }
 
 int main() {
     TestAbiAndPriority();
     TestFourRingsAndWorkerRules();
     TestRingGrowthAndWrap();
-    TestCallbacksAndSplitRemainder();
+    TestCallbacksAndTransformedRemainder();
     TestFinishAddAndGetNextJob();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
