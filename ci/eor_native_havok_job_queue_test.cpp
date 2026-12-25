@@ -45,10 +45,15 @@ Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint8_t,
     return Q::PopResult::PopQueueEntry;
 }
 struct PopContext {std::uint8_t worker=0xffu;std::uint32_t calls=0u;};
+struct FinishContext {
+    std::uint32_t id=200;
+    bool create=true;
+    PopContext pop{};
+};
 Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint8_t worker,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     if(opaque) {
-        auto& context=*static_cast<PopContext*>(opaque);
+        auto& context=static_cast<FinishContext*>(opaque)->pop;
         context.worker=worker;
         ++context.calls;
     }
@@ -59,11 +64,6 @@ Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint8_t worke
     std::memcpy(out.data.data()+16u,&id,4u);
     return Q::PopResult::PopQueueEntry;
 }
-struct FinishContext {
-    std::uint32_t id=200;
-    bool create=true;
-    PopContext pop{};
-};
 Q::JobCreationStatus Finish(void* ptr,const Q::DynamicDataView&,
     const Q::JobQueueEntry&,Q::JobQueueEntryInput& out) noexcept {
     auto& context=*static_cast<FinishContext*>(ptr);
