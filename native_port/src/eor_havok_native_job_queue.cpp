@@ -53,7 +53,7 @@ NativeHavokJobQueue::NativeHavokJobQueue(
 }
 
 std::uint8_t NativeHavokJobQueue::ValidateQueueIndex(std::uint8_t index) {
-    if(index>=kQueueCount)throw std::invalid_argument("Havok queue index is outside 0..15");
+    if(index>=kQueueCount)throw std::invalid_argument("Havok queue index is outside 0..3");
     return index;
 }
 
