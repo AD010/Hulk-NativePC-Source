@@ -20,6 +20,10 @@ public:
     static constexpr std::size_t kWorkerSelectorCount=2u;
     static constexpr std::size_t kInitialQueueCapacity=128u;
     static constexpr std::size_t kMaxQueuesPerWorker=2u;
+    // CP342/343 proves one FinishJobFunc invocation can publish two jobs:
+    // tag 4 inserts a tag-5 record directly into ring 0, then returns the
+    // primary tag-6/tag-7 descriptor for the common completion helper.
+    static constexpr std::size_t kMaxFinishJobs=2u;
 
     struct alignas(16) JobQueueEntry {
         std::array<std::byte,kJobEntryBytes> data{};
@@ -120,6 +124,16 @@ public:
     static_assert(sizeof(JobQueueEntryInput)==0x90u);
     static_assert(alignof(JobQueueEntryInput)==16u);
 
+    // A FinishJobFunc is allowed to produce both the direct ring-0 record
+    // and the normal completion descriptor. Preserve their source order:
+    // each High-priority insertion is push-front, so the later primary
+    // descriptor becomes the next record consumed by a worker.
+    struct JobQueueEntryBatch {
+        std::array<JobQueueEntryInput,kMaxFinishJobs> entries{};
+        std::uint32_t count=0u;
+    };
+    static_assert(sizeof(JobQueueEntryBatch)==2u*sizeof(JobQueueEntryInput)+sizeof(std::uint32_t));
+
     struct DynamicDataView {
         std::int32_t active_jobs=0;
         std::uint32_t threads_waiting=0;
@@ -142,7 +156,7 @@ public:
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
         JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,
-        std::span<const std::byte> completion_input,JobQueueEntryInput& created_job) noexcept;
+        std::span<const std::byte> completion_input,JobQueueEntryBatch& created_jobs) noexcept;
 
     explicit NativeHavokJobQueue(JobPopFunction=nullptr,
         FinishJobFunction=nullptr,void* context=nullptr);
