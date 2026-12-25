@@ -250,6 +250,11 @@ void WritePackage(const fs::path& temporary,const std::vector<uint32_t>& hashes,
       native->model.original_source_size=native->model.bytes.size();
       native->model.native_pc_package_payload=true;
       for(auto& mesh:native->decoded_meshes)NormalizeMesh(mesh);
+      // Source geometry/materials/attributes are decoded. Release original
+      // archive bytes before serializing the host-only payload; retain only
+      // verified identity and source-offset provenance.
+      native->model.bytes.clear();
+      native->model.bytes.shrink_to_fit();
       auto payload=Encode(*native);
       const auto position=out.tellp();
       if(position<0)throw std::runtime_error("Cannot query package output offset");
@@ -314,21 +319,56 @@ template<class Char>int Run(int argc,Char** argv) {
   std::ofstream report(output/"model_export.csv",std::ios::binary);
   if(!report)throw std::runtime_error("Cannot create native PC model export report");
   report<<"hash,status,surfaces,meshes,detail\n";
+  // The USA IND Models group also indexes non-rendering records (collision,
+  // trigger, UI and occluder resources). Classify these from the actual parsed
+  // geometry instead of fabricating empty mesh payloads or failing the full census.
+  std::vector<uint32_t> geometry_hashes;
+  geometry_hashes.reserve(hashes.size());
+  size_t non_geometry=0,preflight_failed=0;
+  for(const uint32_t hash:hashes) {
+    try {
+      auto native=assets.LoadNativeGeometryHash(hash);
+      if(!native)throw std::runtime_error("Model hash not present in pinned USA index");
+      if(native->decoded_meshes.empty()) {
+        ++non_geometry;
+        report<<Hex(hash)<<",no_indexed_geometry,"
+              <<native->original_surfaces.size()<<",0,\"original model record has no indexed mesh geometry\"\n";
+      } else {
+        geometry_hashes.push_back(hash);
+      }
+    } catch(const std::exception& error) {
+      ++preflight_failed;
+      report<<Hex(hash)<<",failed,0,0,"<<Csv(error.what())<<"\n";
+    }
+    report.flush();
+    if(!report)throw std::runtime_error("Cannot update native PC model preflight report");
+  }
+  if(preflight_failed || geometry_hashes.empty() ||
+     geometry_hashes.size()+non_geometry!=hashes.size()) {
+    report.close();
+    std::cerr<<"Native PC model preflight geometry records: "<<geometry_hashes.size()
+             <<"; non-geometry records: "<<non_geometry
+             <<"; failed: "<<preflight_failed
+             <<". No partial models.hpk was retained. See model_export.csv.\n";
+    return 1;
+  }
   const auto temporary=output/"models.hpk.tmp";
   RemoveOnFailure cleanup{temporary};
   std::vector<DirectoryEntry> directory;
   size_t succeeded=0,failed=0;
-  WritePackage(temporary,hashes,directory,assets,report,succeeded,failed);
+  WritePackage(temporary,geometry_hashes,directory,assets,report,succeeded,failed);
   report.close();
   if(!report)throw std::runtime_error("Cannot close native PC model export report");
-  if(failed || succeeded!=hashes.size()) {
-    std::cerr<<"Native PC models converted: "<<succeeded<<"; failed: "<<failed
+  if(failed || succeeded!=geometry_hashes.size()) {
+    std::cerr<<"Native PC models converted: "<<succeeded<<"; non-geometry records: "
+             <<non_geometry<<"; failed: "<<failed
              <<". No partial models.hpk was retained. See model_export.csv.\n";
     return 1;
   }
   fs::rename(temporary,output/"models.hpk");
   cleanup.keep=true;
-  std::cout<<"Native PC model records converted: "<<succeeded
+  std::cout<<"Native PC model geometry records converted: "<<succeeded
+           <<"; non-rendering/no-indexed-geometry records: "<<non_geometry
            <<"; package: "<<(output/"models.hpk").string()<<'\n';
   return 0;
 }
