@@ -50,11 +50,21 @@ struct FinishContext {
     bool create=true;
     PopContext pop{};
 };
+Q::PopResult RecordCallbackArgument(void* opaque,const Q::DynamicDataView&,
+    std::uint32_t callback_argument,Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+    if(opaque) {
+        auto& context=static_cast<PopContext*>(opaque)[0];
+        context.callback_argument=callback_argument;
+        ++context.calls;
+    }
+    out=in;
+    return Q::PopResult::PopQueueEntry;
+}
 Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint32_t callback_argument,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     if(opaque) {
         auto& context=static_cast<FinishContext*>(opaque)->pop;
-        context.worker=worker;
+        context.callback_argument=callback_argument;
         ++context.calls;
     }
     auto id=Id(in)+1u;
@@ -174,22 +184,22 @@ void TestCallbacksAndSplitRemainder() {
 }
 
 void TestFinishAddAndGetNextJob() {
-    Q queue;
+    PopContext callback_context{};
+    Q queue(&RecordCallbackArgument,nullptr,&callback_context);
     Check(queue.AddJob(Job(500),Q::JobPriority::High,0u));
     Q::JobQueueEntry active{};
     Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(active)==500u);
     Check(queue.GetDynamicData().active_jobs==1);
     auto continuation=Job(501);
-    FinishContext callback_context{};
-    Q::JobQueueEntry unused{};
-    (void)unused;
     Check(queue.AddJobAndGetNextJob(1u,Q::JobPriority::High,0u,continuation,
-        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Q::WaitStatus::DoNotWaitForNextJob,0xCAFEBABEu)==Q::JobStatus::GotNextJob);
     // finishAddAndGetNextJob decrements the caller's active job, enqueues
-    // the continuation, then returns the next 128-byte entry.
+    // the continuation, and forwards its original r6 callback token.
     Check(Id(continuation)==501u);
     Check(queue.GetDynamicData().active_jobs==1);
+    Check(callback_context.calls==2u &&
+          callback_context.callback_argument==0xCAFEBABEu);
     Q::JobQueueEntry output{};
     Check(queue.FinishJobAndGetNextJob(0u,&continuation,output,
         Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
