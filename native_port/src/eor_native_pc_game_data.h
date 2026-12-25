@@ -1,6 +1,8 @@
 #pragma once
-// Installed NativePC asset catalog. The runtime opens only the converted
-// models.hpk/textures.hpk host packages; no IND/ARC/XEX asset provider exists.
+// Optional preconverted host-cache catalog for offline export/capture workflows.
+// This is NOT the canonical installed asset format. Normal NativePC game data
+// is supplied by NativeOriginalArcGameDataCatalog from the original IND/ARC
+// family; HPK packages may be generated as an optional cache, never required.
 #include "eor_native_pc_package.h"
 #include "eor_native_pc_texture_package.h"
 #include "eor_diligent_pc_texture_residency.h"
