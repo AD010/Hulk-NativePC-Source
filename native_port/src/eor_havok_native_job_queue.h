@@ -132,7 +132,8 @@ public:
         std::array<JobQueueEntryInput,kMaxFinishJobs> entries{};
         std::uint32_t count=0u;
     };
-    static_assert(sizeof(JobQueueEntryBatch)==2u*sizeof(JobQueueEntryInput)+sizeof(std::uint32_t));
+    static_assert(offsetof(JobQueueEntryBatch,count)==2u*sizeof(JobQueueEntryInput));
+    static_assert(sizeof(JobQueueEntryBatch)==304u);
 
     struct DynamicDataView {
         std::int32_t active_jobs=0;
