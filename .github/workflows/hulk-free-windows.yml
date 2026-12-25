@@ -193,6 +193,14 @@ jobs:
           & $nativeHavokAccumulatorTestExe
           if ($LASTEXITCODE -ne 0) { throw 'USA-matched native Havok accumulator regression failed.' }
           Write-Host '[HULK/NATIVE-HAVOK-ACCUMULATOR] USA type dispatch, slot writes, fused damping and unknown-type skips passed.'
+          $nativeHavokQueueTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_native_havok_job_queue_test.cpp'
+          $nativeHavokQueueSource = Join-Path $env:GITHUB_WORKSPACE 'native_port/src/eor_havok_native_job_queue.cpp'
+          $nativeHavokQueueTestExe = Join-Path $env:RUNNER_TEMP 'eor-native-havok-job-queue-test.exe'
+          clang++ -std=c++23 -O2 -UNDEBUG -Wall -Wextra -Wpedantic -Werror -pthread $nativeHavokQueueTestSource $nativeHavokQueueSource -o $nativeHavokQueueTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'USA-derived native 16-queue core did not compile.' }
+          & $nativeHavokQueueTestExe
+          if ($LASTEXITCODE -ne 0) { throw 'USA-derived native 16-queue/worker-rule regression failed.' }
+          Write-Host '[HULK/NATIVE-HAVOK-QUEUE] 16 ring queues, 128-byte entries, 20-byte descriptors, 3-byte worker rules and finish/pop order passed.'
           $drawSrbTestSource = Join-Path $env:GITHUB_WORKSPACE 'ci/eor_draw_srb_cache_key_test.cpp'
           $drawSrbTestExe = Join-Path $env:RUNNER_TEMP 'eor-draw-srb-cache-key-test.exe'
           clang++ -std=c++23 -O2 -UNDEBUG -I (Join-Path $env:GITHUB_WORKSPACE 'native_port/src') $drawSrbTestSource -o $drawSrbTestExe
