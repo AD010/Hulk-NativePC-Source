@@ -8,14 +8,15 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePcFolderLayoutTests(unittest.TestCase):
-    def test_direct_runtime_discovers_embedded_guest_and_authenticated_usa_data_root(self):
+    def test_direct_runtime_discovers_embedded_guest_and_authenticated_usa_index(self):
         patch = (ROOT / "native_port/recompiler/tools/patch_sdk_static_dispatch.py").read_text(encoding="utf-8")
         host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
         image = (ROOT / "native_port/recompiler/src/common/hulk_builtin_guest_image.cpp").read_text(encoding="utf-8")
         self.assertIn('hulk::assets::LocateOrSelectGameData(', patch)
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', patch)
         self.assertIn('#include "eor_native_archive_source.h"', patch)
-        self.assertIn("FindTextureArchives(candidate).has_value()", patch)
+        self.assertIn("FindPinnedUsaIndex(candidate).has_value()", patch)
+        self.assertNotIn("FindTextureArchives(candidate)", patch)
         self.assertIn('FindFolder("assets")', patch)
         self.assertIn('game = {*game_root, {}, {}, nullptr};', patch)
         self.assertNotIn('fs::path assets = FindFolder("assets");', patch)
@@ -24,8 +25,9 @@ class NativePcFolderLayoutTests(unittest.TestCase):
         self.assertIn("ResolveOriginalEorAssetRoot(hwnd)", host)
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', host)
         self.assertIn("hulk::assets::LocateOrSelectGameData(", host)
-        self.assertIn("hulk::eor::source::FindTextureArchives(root)", host)
-        self.assertIn("FindTextureArchives(candidate).has_value()", host)
+        self.assertIn("hulk::eor::source::FindPinnedUsaIndex(root)", host)
+        self.assertIn("FindPinnedUsaIndex(candidate).has_value()", host)
+        self.assertNotIn("FindTextureArchives", host)
         asset_header = (ROOT / "native_port/src/assets_locator.h").read_text(encoding="utf-8")
         asset_locator = (ROOT / "native_port/src/assets_locator.cpp").read_text(encoding="utf-8")
         self.assertIn("validate_data_root", asset_header)
