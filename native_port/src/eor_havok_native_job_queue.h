@@ -133,10 +133,16 @@ public:
         std::size_t threads_waiting=0;
     };
 
+    // Host adapters preserve the USA input/output record contract. JobPop
+    // receives the copied 0x80-byte ring record and writes the transformed
+    // record to job_out; DoNotPopQueueEntry reinserts job_out. FinishJob
+    // receives the original producer payload: a 12-byte INTEGRATE descriptor
+    // or an in-place 0x80-byte task record. Guest addresses inside payloads
+    // remain opaque and must be resolved through owned host-side mappings.
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
-        std::uint32_t callback_argument,JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
+        const JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,
-        const JobQueueEntry& finished_job,JobQueueEntryInput& created_job) noexcept;
+        std::span<const std::byte> completion_input,JobQueueEntryInput& created_job) noexcept;
 
     explicit NativeHavokJobQueue(JobPopFunction=nullptr,
         FinishJobFunction=nullptr,void* context=nullptr);
@@ -147,13 +153,13 @@ public:
 
     [[nodiscard]] bool AddJob(const JobQueueEntry&,JobPriority,std::uint8_t queue_index);
     [[nodiscard]] JobStatus GetNextJob(std::uint8_t worker_selector,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
+        WaitStatus=WaitStatus::WaitForNextJob);
     [[nodiscard]] JobStatus FinishJobAndGetNextJob(std::uint8_t worker_selector,
-        const JobQueueEntry* finished,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
+        std::span<const std::byte> finished,JobQueueEntry&,
+        WaitStatus=WaitStatus::WaitForNextJob);
     [[nodiscard]] JobStatus AddJobAndGetNextJob(std::uint8_t queue_index,
         JobPriority,std::uint8_t worker_selector,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
+        WaitStatus=WaitStatus::WaitForNextJob);
 
     // This only preserves the unclassified dword at DynamicData +8; it does
     // not assign a policy meaning to it.
@@ -188,8 +194,8 @@ private:
     [[nodiscard]] bool HasAnyWorkerQueuedJobLocked() const noexcept;
     void EnqueueLocked(const JobQueueEntry&,JobPriority,std::uint8_t);
     void WakeWaitingWorkersLocked() noexcept;
-    [[nodiscard]] JobStatus FindNextLocked(std::uint8_t,std::uint32_t,JobQueueEntry&);
-    [[nodiscard]] JobStatus GetNextLocked(std::uint8_t,std::uint32_t,JobQueueEntry&,
+    [[nodiscard]] JobStatus FindNextLocked(std::uint8_t,JobQueueEntry&);
+    [[nodiscard]] JobStatus GetNextLocked(std::uint8_t,JobQueueEntry&,
         WaitStatus,std::unique_lock<std::mutex>&);
 
     mutable std::mutex mutex_;
