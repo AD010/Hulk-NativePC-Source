@@ -353,9 +353,10 @@ function(hulk_add_eor_native_resources_target)
     endif()
 endfunction()
 
-# IND/ARC parsing and original Xbox asset resolution are an opt-in
-# compatibility/source adapter. The renderer and native resource decoders
-# consume converted host data and do not link this target.
+# Original IND/ARC is the canonical NativePC game-data source. This
+# target contains native index/archive parsers and verified Xenos asset
+# decoders only; it does not contain an Xbox OS, GPU command processor,
+# guest memory, PPC execution, or emulation runtime.
 function(hulk_add_original_archive_compat)
     if(TARGET hulk_original_archive_compat)
         return()
@@ -392,6 +393,9 @@ function(hulk_add_eor_native_gpu_target)
     if(NOT TARGET hulk_eor_native_pc_gpu)
         hulk_add_eor_native_pc_gpu_target()
     endif()
+    # NativePC reads the original indexed ARC family directly. HPK remains
+    # an optional offline cache/export format, not a required install format.
+    hulk_add_original_archive_compat()
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
@@ -404,21 +408,21 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_backend_materials.cpp
         src/eor_diligent_backend_timeline.cpp
         src/eor_diligent_runtime_texture_upload.cpp
-        src/eor_diligent_pc_eor_residency.cpp)
+        src/eor_diligent_pc_eor_residency.cpp
+        src/eor_diligent_xenos_textures.cpp
+        src/eor_diligent_original_texture_residency.cpp
+        src/eor_native_archive_game_data.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
         hulk_eor_native_resources hulk_native_core hulk_eor_native_pc_gpu
+        hulk_original_archive_compat
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_gpu)
-    # The former USA ARC texture reader/uploader is transitional only. The
-    # normal NativePC production graph resolves immutable images from HPK.
-    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT)
-        target_sources(hulk_eor_native_gpu PRIVATE
-            src/eor_diligent_xenos_textures.cpp
-            src/eor_diligent_original_texture_residency.cpp)
-    endif()
+    # The package-backed residency remains available for optional
+    # preconverted caches. The default source catalog above reads the
+    # original INDEX.IND, MODELS.ARC, TEXTURES.ARC and TEXSTREAMS.ARC.
     if(WIN32)
         target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
         target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
