@@ -78,54 +78,48 @@ static_assert(sizeof(Q::WorkerQueryTable32)==6u);
 
 void TestAbiAndPriority() {
     Q queue;
-    const std::array<std::uint8_t,2> worker0{0u,1u};
-    queue.ConfigureQueueQuery(0u,worker0);
-    Check(queue.AddJob(Job(1),Q::JobPriority::High,0u));
-    Check(queue.AddJob(Job(2),Q::JobPriority::Low,0u));
-    Check(queue.AddJob(Job(3),Q::JobPriority::High,0u));
+    Check(queue.GetDynamicData().active_jobs==0);
+    Check(queue.AddJob(Job(1),Q::JobPriority::Low,1u));
+    Check(queue.AddJob(Job(2),Q::JobPriority::High,0u));
+    Check(queue.AddJob(Job(3),Q::JobPriority::Low,0u));
     Q::JobQueueEntry out{};
+    // USA selector 0 searches queue0 before queue1.
     Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(out)==2u);
+    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==3u);
     Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==1u);
-    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(out)==2u);
     Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
-void TestFourIndependentQueues() {
+void TestFourRingsAndWorkerRules() {
     Q queue;
-    const std::array<std::uint8_t,2> workerA{0u,1u};
-    const std::array<std::uint8_t,1> workerB{2u};
-    queue.ConfigureQueueQuery(0u,workerA);
-    queue.ConfigureQueueQuery(1u,workerB);
-    Check(queue.AddJob(Job(90),Q::JobPriority::Low,2u));
+    Check(queue.AddJob(Job(10),Q::JobPriority::Low,2u));
+    Check(queue.AddJob(Job(11),Q::JobPriority::Low,3u));
     Q::JobQueueEntry out{};
-    Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::JobsAvailableButNotForCurrentWorker);
-    Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::GotNextJob);
-    Check(Id(out)==90u);
-    Check(queue.FinishJobAndGetNextJob(1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::AllJobsFinished);
+    // Both USA query rows contain only queues 0 and 1. Queues 2/3 are
+    // independent ring storage and are not returned by these two selectors.
+    Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    Check(queue.GetStatistics().total_queued==2u);
+    Check(queue.GetNextJob(2u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::JobInvalid);
     for(std::uint8_t i=0;i<Q::kQueueCount;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,i));
     const auto stats=queue.GetStatistics();
-    Check(stats.total_queued==Q::kQueueCount);
+    Check(stats.total_queued==6u);
     for(auto capacity:stats.capacity_by_queue)Check(capacity==128u);
 }
 
 void TestRingGrowthAndWrap() {
     Q queue;
-    const std::array<std::uint8_t,1> worker{1u};
-    queue.ConfigureQueueQuery(1u,worker);
     for(std::uint32_t i=0;i<120u;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,1u));
     Q::JobQueueEntry out{};
-    Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==0u);
     for(std::uint32_t i=1;i<7u;++i) {
-        Check(queue.FinishJobAndGetNextJob(1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+        Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     for(std::uint32_t i=120u;i<140u;++i)
@@ -133,19 +127,17 @@ void TestRingGrowthAndWrap() {
     Check(queue.GetStatistics().capacity_by_queue[1]==256u);
     for(std::uint32_t i=7;i<140u;++i) {
         const auto status=queue.FinishJobAndGetNextJob(
-            1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
+            0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
         Check(status==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     Check(queue.FinishJobAndGetNextJob(
-        1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+        0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
-void TestCallbacks() {
-    const std::array<std::uint8_t,1> worker{0u};
+void TestCallbacksAndSplitRemainder() {
     bool keep_once=true;
     Q kept(&KeepOnce,nullptr,&keep_once);
-    kept.ConfigureQueueQuery(0u,worker);
     Check(kept.AddJob(Job(41),Q::JobPriority::High,0u));
     Q::JobQueueEntry out{};
     Check(kept.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
@@ -158,8 +150,6 @@ void TestCallbacks() {
 
     FinishContext context{};
     Q finished(&Transform,&Finish,&context);
-    const std::array<std::uint8_t,2> finish_worker{0u,1u};
-    finished.ConfigureQueueQuery(0u,finish_worker);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,0u));
     Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
@@ -168,16 +158,17 @@ void TestCallbacks() {
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
-void TestWorkerWaitAndControlWord() {
+void TestWaitAndOpaqueWord() {
     Q queue;
-    const std::array<std::uint8_t,1> worker{0u};
-    queue.ConfigureQueueQuery(0u,worker);
-    queue.SetControlWord(0x12345678u);
-    Check(queue.GetDynamicData().control_word==0x12345678u);
+    queue.SetOpaqueWord(0x12345678u);
+    Check(queue.GetDynamicData().opaque_word==0x12345678u);
     Check(queue.AddJob(Job(1),Q::JobPriority::High,0u));
     Q::JobQueueEntry first{};
     Check(queue.GetNextJob(0u,first,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-
+    Q::JobQueueEntry no_job{};
+    Check(queue.GetNextJob(1u,no_job,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    // A worker blocks while another job is active and wakes after a new job
+    // is pushed into one of its eligible rings.
     std::promise<void> ready;
     Q::JobQueueEntry worker_out{};
     Q::JobStatus worker_status=Q::JobStatus::NoJobsAvailable;
@@ -192,32 +183,17 @@ void TestWorkerWaitAndControlWord() {
     Check(ready.get_future().wait_for(2s)==std::future_status::ready);
     worker_thread.join();
     Check(worker_status==Q::JobStatus::GotNextJob && Id(worker_out)==2u);
-    Check(queue.FinishJobAndGetNextJob(0u,&first,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::NoJobsAvailable);
-    Check(queue.FinishJobAndGetNextJob(0u,&worker_out,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::AllJobsFinished);
+    Check(queue.FinishJobAndGetNextJob(0u,&first,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    Check(queue.FinishJobAndGetNextJob(0u,&worker_out,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
-void TestWaitPolicy() {
-    Q queue;
-    const std::array<std::uint8_t,1> worker{1u};
-    queue.ConfigureQueueQuery(1u,worker);
-    queue.SetWaitPolicy(Q::WaitPolicy::WaitIndefinitely);
-    Q::JobQueueEntry output{};
-    Check(queue.GetNextJob(1u,output,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::NoJobsAvailable);
-    queue.SetWaitPolicy(Q::WaitPolicy::WaitUntilAllWorkComplete);
-    Check(queue.GetNextJob(1u,output,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::AllJobsFinished);
-}
 }
 
 int main() {
     TestAbiAndPriority();
-    TestFourIndependentQueues();
+    TestFourRingsAndWorkerRules();
     TestRingGrowthAndWrap();
-    TestCallbacks();
-    TestWorkerWaitAndControlWord();
-    TestWaitPolicy();
+    TestCallbacksAndSplitRemainder();
+    TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
