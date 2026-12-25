@@ -5678,7 +5678,7 @@ struct AutomaticEorResources {
       :device(render_device),pack(std::move(source_pack)),
         game_data_root(std::filesystem::weakly_canonical(original_game_root)),
         original_archives(RequireOriginalGraphicsArchives(game_data_root)),
-        original_texture_assets(textures::OriginalXboxTextureAssets::OpenPinnedUsa(
+        original_texture_assets(hulk::eor::textures::OriginalXboxTextureAssets::OpenPinnedUsa(
             original_archives.index,original_archives.textures,original_archives.streams)),
         meshes(render_device),shaders(render_device),
         textures(render_device,original_texture_assets) {
