@@ -59,7 +59,11 @@ Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint8_t worke
     std::memcpy(out.data.data()+16u,&id,4u);
     return Q::PopResult::PopQueueEntry;
 }
-struct FinishContext {std::uint32_t id=200;bool create=true;};
+struct FinishContext {
+    std::uint32_t id=200;
+    bool create=true;
+    PopContext pop{};
+};
 Q::JobCreationStatus Finish(void* ptr,const Q::DynamicDataView&,
     const Q::JobQueueEntry&,Q::JobQueueEntryInput& out) noexcept {
     auto& context=*static_cast<FinishContext*>(ptr);
@@ -159,13 +163,13 @@ void TestCallbacksAndSplitRemainder() {
     Check(kept.FinishJobAndGetNextJob(0u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 
     FinishContext context{};
-    PopContext pop_context{};
     Q finished(&Transform,&Finish,&context);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,0u));
     Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==101u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==301u);
+    Check(context.pop.worker==0u && context.pop.calls==2u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
@@ -174,19 +178,17 @@ void TestFinishAddAndGetNextJob() {
     Check(queue.AddJob(Job(500),Q::JobPriority::High,0u));
     Q::JobQueueEntry active{};
     Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(active)==500u);
     Check(queue.GetDynamicData().active_jobs==1);
     auto continuation=Job(501);
     Check(queue.AddJobAndGetNextJob(1u,Q::JobPriority::High,0u,continuation,
         Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Q::JobQueueEntry next{};
-    // Queue 0 is examined before queue 1, so the active job 500's queue
-    // drains before the just-added continuation on queue 1.
+    // finishAddAndGetNextJob decrements the caller's active job, enqueues
+    // the continuation, then returns the next 128-byte entry.
+    Check(Id(continuation)==501u);
     Check(queue.GetDynamicData().active_jobs==1);
-    Check(queue.FinishJobAndGetNextJob(0u,&active,next,
-        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(next)==501u);
-    Check(queue.GetDynamicData().active_jobs==1);
-    Check(queue.FinishJobAndGetNextJob(0u,&next,active,
+    Q::JobQueueEntry output{};
+    Check(queue.FinishJobAndGetNextJob(0u,&continuation,output,
         Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
     Check(queue.GetDynamicData().active_jobs==0);
 }
