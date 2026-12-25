@@ -54,6 +54,7 @@ class NativePortWorkflowTests(unittest.TestCase):
             "src/eor_native_mesh_geometry.cpp",
             "src/eor_native_attributes.cpp",
             "src/eor_native_mesh_upload.cpp",
+            "src/eor_original_model_upload.cpp",
             "src/eor_native_world_stream.cpp",
             "src/eor_native_pc_package.cpp",
             "src/eor_native_pc_texture_package.cpp",
@@ -72,6 +73,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         pc_gpu = cmake[gpu_start:gpu_end]
         self.assertIn("hulk_eor_native_pc_resources", pc_gpu)
         self.assertNotIn("hulk_eor_native_resources", pc_gpu)
+        self.assertIn("hulk_original_model_upload.cpp", pc_resources)
 
         legacy_start = cmake.index("function(hulk_add_eor_native_resources_target)")
         legacy_end = cmake.index("endfunction()", legacy_start)
