@@ -30,12 +30,18 @@ std::uint32_t Id(const Q::JobQueueEntry& entry) {
     return value;
 }
 
-Q::PopResult Keep(void*,const Q::DynamicDataView&,std::uint8_t,
+Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint8_t,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
-    auto id=Id(in)+1u;
-    std::memcpy(in.data.data()+16u,&id,4u);
+    auto& keep=*static_cast<bool*>(context);
+    if(keep) {
+        keep=false;
+        const auto id=Id(in)+1u;
+        std::memcpy(in.data.data()+16u,&id,4u);
+        out=in;
+        return Q::PopResult::DoNotPopQueueEntry;
+    }
     out=in;
-    return Q::PopResult::DoNotPopQueueEntry;
+    return Q::PopResult::PopQueueEntry;
 }
 Q::PopResult Transform(void*,const Q::DynamicDataView&,std::uint8_t,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
@@ -135,7 +141,8 @@ void TestRingGrowthAndWrap() {
 
 void TestCallbacks() {
     const std::array<std::uint8_t,1> worker{6u};
-    Q kept(&Keep);
+    bool keep_once=true;
+    Q kept(&KeepOnce,nullptr,&keep_once);
     kept.ConfigureQueueQuery(4u,worker);
     Check(kept.AddJob(Job(41),Q::JobPriority::High,6u));
     Q::JobQueueEntry out{};
@@ -144,7 +151,7 @@ void TestCallbacks() {
     Check(kept.GetDynamicData().queued_by_queue[6]==1u);
     Q::JobQueueEntry next{};
     Check(kept.FinishJobAndGetNextJob(4u,&out,next,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
-    Check(Id(next)==43u);
+    Check(Id(next)==42u);
     Check(kept.FinishJobAndGetNextJob(4u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 
     FinishContext context{};
