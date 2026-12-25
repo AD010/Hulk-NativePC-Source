@@ -24,6 +24,7 @@ FORBIDDEN_EXECUTABLE_MARKERS = (
     b"rexruntime",
     b"rexgpu-xenos",
     b"edram",
+    b"pm4",
     b"xex_guest_runtime_api",
     b"hulk_eor_guest_bridge",
     b"hulk_xex_host_services",
