@@ -148,7 +148,7 @@ public:
         WaitStatus=WaitStatus::WaitForNextJob);
 
     void SetWaitPolicy(WaitPolicy);
-    void SetControlWord(std::uint32_t) noexcept;
+    void SetControlWord(std::uint32_t);
     [[nodiscard]] DynamicDataView GetDynamicData() const;
     [[nodiscard]] Statistics GetStatistics() const;
 
