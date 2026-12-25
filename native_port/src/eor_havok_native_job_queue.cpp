@@ -43,7 +43,14 @@ NativeHavokJobQueue::JobQueueEntry NativeHavokJobQueue::RingQueue::PopFront() {
 
 NativeHavokJobQueue::NativeHavokJobQueue(
     JobPopFunction pop,FinishJobFunction finish,void* context)
-    :pop_(pop),finish_(finish),context_(context) {}
+    :pop_(pop),finish_(finish),context_(context) {
+    // USA constructor 0x828E7598 writes two three-byte rules at +0x3C:
+    // selector 0 -> [queue 0, queue 1], selector 1 -> [queue 1, queue 0].
+    query_rules_[0].count=2u;
+    query_rules_[0].queue_indices={0u,1u};
+    query_rules_[1].count=2u;
+    query_rules_[1].queue_indices={1u,0u};
+}
 
 std::uint8_t NativeHavokJobQueue::ValidateQueueIndex(std::uint8_t index) {
     if(index>=kQueueCount)throw std::invalid_argument("Havok queue index is outside 0..15");
@@ -52,6 +59,8 @@ std::uint8_t NativeHavokJobQueue::ValidateQueueIndex(std::uint8_t index) {
 
 void NativeHavokJobQueue::ConfigureQueueQuery(
     std::uint8_t worker_selector,std::span<const std::uint8_t> queue_indices) {
+    if(worker_selector>=kWorkerSelectorCount)
+        throw std::invalid_argument("USA has exactly two worker query selectors");
     if(queue_indices.size()>kMaxQueuesPerWorker)
         throw std::invalid_argument("USA queue-query rows contain at most two queue indices");
     QueueQueryRule rule{};
