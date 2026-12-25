@@ -134,6 +134,38 @@ def main() -> int:
             raise SystemExit(f"direct original IND/ARC provider contract missing: {token}")
     print("[HULK/NATIVE-PC-ASSETS] production renderer uses authenticated INDEX.IND + original ARC sources; HPK/DDS target is excluded")
 
+    bridge = (Path(__file__).resolve().parents[1] /
+              "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+    for token in (
+        "source::GraphicsArchivePaths original_archives",
+        "textures::OriginalXboxTextureAssets original_texture_assets",
+        "gpu::DiligentOriginalTextureResidency textures",
+        "OriginalXboxTextureAssets::OpenPinnedUsa",
+        "candidates->LoadFromOriginalXboxArchive",
+        "std::make_unique<world::ArchiveModelSource>",
+    ):
+        if token not in bridge:
+            raise SystemExit(f"active renderer is not using original indexed ARC resources: {token}")
+    for forbidden in (
+        "NativePcPackageModelSource",
+        "NativePcTexturePackage",
+        "DiligentNativePcEorTextureResidency",
+        "models.hpk",
+        "textures.hpk",
+        "InstallNativePcPackageRoot",
+        "g_native_pc_package_root",
+    ):
+        if forbidden in bridge:
+            raise SystemExit(f"active renderer retains a converted HPK runtime dependency: {forbidden}")
+
+    startup = (Path(__file__).resolve().parents[1] /
+               "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
+    if "InstallNativePcPackageRoot" in startup or "models.hpk" in startup or "textures.hpk" in startup:
+        raise SystemExit("launcher still requires converted HPK assets")
+    if "FindGraphicsArchives" not in startup:
+        raise SystemExit("launcher does not verify the original indexed USA ARC family")
+    print("[HULK/NATIVE-PC-ASSETS] active worker and launcher load original IND/ARC directly; no HPK startup dependency")
+
     measured = {
         "Diligent include dependency": DILIGENT_ROOT + INCLUDE_WITNESS,
         "Diligent object output": BUILD_DIR + OBJECT_WITNESS,
