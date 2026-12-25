@@ -9,6 +9,19 @@ WORKFLOW = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 
 
 class NativePortWorkflowTests(unittest.TestCase):
+    def test_windows_preflight_compiles_offline_nativepc_asset_exporters(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        for target in (
+            "hulk_export_native_models",
+            "hulk_export_native_textures",
+            "eor_native_pc_package_test",
+            "eor_native_pc_texture_package_test",
+            "eor_native_dds_export_test",
+            "eor_original_texture_packed_uncompressed_test",
+        ):
+            self.assertIn(target, workflow)
+        self.assertIn("ctest --test-dir $nativeResourceBuild -C Release --output-on-failure", workflow)
+
     def test_nativepc_release_does_not_restore_or_bundle_xbox_game_data(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("Download and verify prior private USA game data", workflow)
@@ -404,7 +417,7 @@ class NativePortWorkflowTests(unittest.TestCase):
 
     def test_native_pc_model_package_is_a_host_only_runtime_source(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
-        resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
+        resources = cmake.split("function(hulk_add_eor_native_pc_resources_target)", 1)[1].split("endfunction()", 1)[0]
         package = (ROOT / "native_port/src/eor_native_pc_package.cpp").read_text(encoding="utf-8")
         package_header = (ROOT / "native_port/src/eor_native_pc_package.h").read_text(encoding="utf-8")
         uploader = (ROOT / "native_port/src/eor_native_mesh_upload.cpp").read_text(encoding="utf-8")
@@ -428,9 +441,9 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("original_attribute_declarations.clear()", converter)
         self.assertIn("add_executable(hulk_export_native_models ../ci/eor_export_native_models.cpp)", cmake)
         exporter_target = cmake.split("add_executable(hulk_export_native_models", 1)[1].split("target_compile_definitions", 1)[0]
-        self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE hulk_original_archive_compat)", exporter_target)
+        self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE hulk_eor_native_asset_conversion)", exporter_target)
         package_test = cmake.split("add_executable(eor_native_pc_package_test", 1)[1].split("add_test(NAME eor_native_pc_package_test", 1)[0]
-        self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_resources)", package_test)
+        self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_pc_resources)", package_test)
         testing_block = cmake.split("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)", 1)[1].split("return()", 1)[0]
         self.assertLess(testing_block.index("enable_testing()"),
                         testing_block.index("add_test(NAME eor_native_pc_package_test"))
