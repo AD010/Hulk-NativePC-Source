@@ -108,14 +108,6 @@ jobs:
           path: dcore
           submodules: recursive
           persist-credentials: false
-      - name: Checkout pinned standalone DiligentCore for NativePC renderer compilation
-        uses: actions/checkout@v4
-        with:
-          repository: DiligentGraphics/DiligentCore
-          ref: 074060cfd1db73064d7a18cf40df86af6531520c
-          path: dcore
-          submodules: recursive
-          persist-credentials: false
       - name: Validate NativePC source and build entrypoint
         shell: pwsh
         run: |
@@ -290,7 +282,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot map short NativePC build drive.' }
           $nativeEorBuild = 'B:\\hulk-eor-vk'
           $nativeDiligentSource = 'R:\\dcore'
-          cmake -S R:\\native_port -B $nativeEorBuild -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DDILIGENT_NO_GLSLANG=ON -DDILIGENT_NO_HLSL=ON "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$nativeDiligentSource"
+          cmake -S R:\\native_port -B $nativeEorBuild -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DDILIGENT_NO_GLSLANG=ON -DDILIGENT_NO_HLSL=ON -DSPIRV_CROSS_ENABLE_GLSL=OFF "-DHULK_NATIVE_DILIGENT_SOURCE_DIR=$nativeDiligentSource"
           if ($LASTEXITCODE -ne 0) { throw 'Standalone Native EoR Vulkan CMake configure failed.' }
           cmake --build $nativeEorBuild --target hulk_eor_native_gpu hulk_eor_native_pc_gpu --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Production Native EoR Vulkan/NativePC GPU libraries did not compile.' }
