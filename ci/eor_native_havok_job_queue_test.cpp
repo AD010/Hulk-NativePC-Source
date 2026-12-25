@@ -31,7 +31,7 @@ std::uint32_t Id(const Q::JobQueueEntry& entry) {
     return value;
 }
 
-Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint8_t,
+Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint32_t,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
     auto& keep=*static_cast<bool*>(context);
     if(keep) {
