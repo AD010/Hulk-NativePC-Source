@@ -84,6 +84,13 @@ bool NativeHavokJobQueue::HasAnyQueuedJobLocked() const noexcept {
     return false;
 }
 
+bool NativeHavokJobQueue::HasAnyWorkerQueuedJobLocked() const noexcept {
+    // USA 0x828E77E0 checks DynamicData +0x1C (ring 0 count) and
+    // +0x30 (ring 1 count) for this CPU worker set. Rings 2/3 remain
+    // separate storage and do not prevent this worker set from completing.
+    return !data_.queues[0].Empty() || !data_.queues[1].Empty();
+}
+
 void NativeHavokJobQueue::EnqueueLocked(
     const JobQueueEntry& job,JobPriority priority,std::uint8_t queue_index) {
     auto& queue=data_.queues[ValidateQueueIndex(queue_index)];
@@ -139,9 +146,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
     // 0x828E77E0 distinguishes "nothing for this selector right now" from
     // "the global queue and all active jobs are empty". Other worker queues
     // can contain work while this worker selector still has no matching job.
-    if(!HasAnyQueuedJobLocked() && data_.header.active_jobs==0) {
+    if(!HasAnyWorkerQueuedJobLocked() && data_.header.active_jobs==0) {
         WakeWaitingWorkersLocked();
-        return JobStatus::AllJobsFinished;
+        return JobStatus::WorkerSetFinished;
     }
     return JobStatus::NoJobsAvailable;
 }
@@ -158,7 +165,7 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextLocked(
         ++data_.header.threads_waiting;
         state_changed_.wait(lock,[&]{
             return HasJobForWorkerLocked(worker) ||
-                (!HasAnyQueuedJobLocked() && data_.header.active_jobs==0);
+                (!HasAnyWorkerQueuedJobLocked() && data_.header.active_jobs==0);
         });
         --data_.header.threads_waiting;
     }
