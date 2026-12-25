@@ -185,18 +185,36 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
         if(finished.size()!=12u && finished.size()!=kJobEntryBytes)
             throw std::invalid_argument("Havok completion input must be a 12-byte descriptor or 128-byte task record");
         if(finish_) {
-            JobQueueEntryInput created{};
+            JobQueueEntryBatch created{};
             const auto status=finish_(context_,ViewLocked(),finished,created);
             if(status==JobCreationStatus::JobCreated) {
-                if(created.job_priority>static_cast<std::uint32_t>(JobPriority::Low))
-                    throw std::invalid_argument("finish callback returned an invalid priority");
-                if(created.queue_index>=kQueueCount)
-                    throw std::invalid_argument("finish callback returned an invalid queue index");
-                EnqueueLocked(created.job,
-                    static_cast<JobPriority>(created.job_priority),
-                    static_cast<std::uint8_t>(created.queue_index));
+                // Validate the complete batch before mutating any ring. A
+                // malformed second descriptor must not leave the first
+                // record committed to the queue.
+                if(created.count==0u || created.count>kMaxFinishJobs)
+                    throw std::logic_error("finish callback returned an invalid job count");
+                for(std::uint32_t i=0u;i<created.count;++i) {
+                    const auto& entry=created.entries[i];
+                    if(entry.job_priority>static_cast<std::uint32_t>(JobPriority::Low))
+                        throw std::invalid_argument("finish callback returned an invalid priority");
+                    if(entry.queue_index>=kQueueCount)
+                        throw std::invalid_argument("finish callback returned an invalid queue index");
+                }
+                // Keep callback order. CP343's tag-4 transition performs its
+                // direct tag-5 push-front first; the primary tag-6/tag-7
+                // completion descriptor is inserted second and therefore
+                // sits ahead of the tag-5 continuation in ring 0.
+                for(std::uint32_t i=0u;i<created.count;++i) {
+                    const auto& entry=created.entries[i];
+                    EnqueueLocked(entry.job,
+                        static_cast<JobPriority>(entry.job_priority),
+                        static_cast<std::uint8_t>(entry.queue_index));
+                }
                 WakeWaitingWorkersLocked();
-            } else if(status!=JobCreationStatus::NoJobCreated) {
+            } else if(status==JobCreationStatus::NoJobCreated) {
+                if(created.count!=0u)
+                    throw std::logic_error("finish callback returned records with NoJobCreated");
+            } else {
                 throw std::logic_error("invalid Havok finish callback result");
             }
         }
