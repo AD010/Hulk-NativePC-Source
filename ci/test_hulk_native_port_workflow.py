@@ -81,6 +81,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_resources_target()", legacy)
         self.assertIn("hulk_eor_native_pc_resources", legacy)
 
+    def test_nativepc_texture_package_bgra_fixture_declares_linear_pitch(self):
+        texture_test = (
+            ROOT / "ci/eor_native_pc_texture_package_test.cpp"
+        ).read_text(encoding="utf-8")
+        dds = texture_test.split("std::vector<std::byte> Dds()", 1)[1].split("return b;", 1)[0]
+        self.assertIn("Patch32(b,8,0x100f)", dds)
+
     def test_nativepc_texture_package_r8_fixture_declares_one_mip(self):
         texture_test = (
             ROOT / "ci/eor_native_pc_texture_package_test.cpp"
