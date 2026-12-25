@@ -1,6 +1,8 @@
 #pragma once
-// Versioned PC-native model package. This reader has no dependency on IND/ARC,
-// Xenos vertex declarations, ReXGlue, Xenia, or guest runtime services.
+// Optional versioned PC-native model cache used by offline conversion/QA.
+// It is not the installed game's canonical model format: the standard
+// NativePC provider reads MODELS.ARC records through the original INDEX.IND.
+// This cache reader has no dependency on guest runtime services.
 #include "eor_native_world_stream.h"
 #include <cstddef>
 #include <cstdint>
