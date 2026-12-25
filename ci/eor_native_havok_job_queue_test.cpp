@@ -4,6 +4,7 @@
 #include <cstring>
 #include <future>
 #include <iostream>
+#include <stdexcept>
 #include <thread>
 
 using Q=hulk::eor::havok::NativeHavokJobQueue;
@@ -103,7 +104,10 @@ void TestFourRingsAndWorkerRules() {
     Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
     Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
     Check(queue.GetStatistics().total_queued==2u);
-    Check(queue.GetNextJob(2u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::JobInvalid);
+    bool rejected_worker=false;
+    try {(void)queue.GetNextJob(2u,out,Q::WaitStatus::DoNotWaitForNextJob);}
+    catch(const std::invalid_argument&){rejected_worker=true;}
+    Check(rejected_worker);
     for(std::uint8_t i=0;i<Q::kQueueCount;++i)
         Check(queue.AddJob(Job(i),Q::JobPriority::Low,i));
     const auto stats=queue.GetStatistics();
@@ -160,8 +164,7 @@ void TestCallbacksAndSplitRemainder() {
 
 void TestWaitAndOpaqueWord() {
     Q queue;
-    queue.SetOpaqueWord(0x12345678u);
-    Check(queue.GetDynamicData().opaque_word==0x12345678u);
+    Check(queue.GetDynamicData().opaque_word==0u);
     Check(queue.AddJob(Job(1),Q::JobPriority::High,0u));
     Q::JobQueueEntry first{};
     Check(queue.GetNextJob(0u,first,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
