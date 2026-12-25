@@ -133,12 +133,12 @@ void TestRingGrowthAndWrap() {
     Check(queue.GetStatistics().capacity_by_queue[1]==256u);
     for(std::uint32_t i=7;i<140u;++i) {
         const auto status=queue.FinishJobAndGetNextJob(
-            3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
+            1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob);
         Check(status==Q::JobStatus::GotNextJob);
         Check(Id(out)==i);
     }
     Check(queue.FinishJobAndGetNextJob(
-        3u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+        1u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
 }
 
 void TestCallbacks() {
