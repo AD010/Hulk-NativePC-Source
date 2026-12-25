@@ -184,9 +184,16 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
             else LOGR("[HULK/ASSETS] %.*s",size,message.data());
         },
         [](const std::filesystem::path& candidate) {
-            // Continue discovery/picking until this SAME USA root also has
-            // the pinned texture archive family required by the current EoR texture reader. Static models are loaded from models.hpk.
-            return hulk::eor::source::FindTextureArchives(candidate).has_value();
+            // Authenticate the USA index only. The production renderer reads
+            // immutable geometry and DDS images from models.hpk/textures.hpk;
+            // no original MODELS/TEXTURES/TexStreams ARC is opened here.
+            for(const auto& location:hulk::eor::source::OriginalArchiveLocations(candidate)) {
+                try {
+                    (void)hulk::eor::Index::LoadPinnedUsaGraphicsArchive(location.index);
+                    return true;
+                } catch(const std::exception&) {}
+            }
+            return false;
         }};
     const auto located=hulk::assets::LocateOrSelectGameData(
         configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
@@ -201,20 +208,24 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     }
     root=root.lexically_normal();
 
-    // The global USA index identity is necessary for guest resource lookup,
-    // but the independent renderer also needs the corresponding original
-    // texture archive family. Require both before registering Vulkan.
-    if(!hulk::eor::source::FindTextureArchives(root)) {
+    bool authenticated_usa_index=false;
+    for(const auto& location:hulk::eor::source::OriginalArchiveLocations(root)) {
+        try {
+            (void)hulk::eor::Index::LoadPinnedUsaGraphicsArchive(location.index);
+            authenticated_usa_index=true;
+            break;
+        } catch(const std::exception&) {}
+    }
+    if(!authenticated_usa_index) {
         const auto path=Utf8Path(root);
-        LOGE("[HULK/EOR-ASSETS] pinned USA INDEX.IND is valid but its matching TEXTURES.ARC family is unavailable: %s",
-             path.c_str());
+        LOGE("[HULK/EOR-ASSETS] no SHA-pinned USA resource index was found: %s",path.c_str());
         MessageBoxW(hwnd,
-            L"The USA texture index is valid, but its matching TEXTURES.ARC and optional TexStreams archive could not be found. Keep the original USA texture archives together and select that game's data folder.",
+            L"The selected game-data folder does not contain a recognized USA resource index.",
             L"The Incredible Hulk — Original USA Game Data",MB_OK|MB_ICONERROR);
         return {};
     }
     const auto path=Utf8Path(root);
-    LOGR("[HULK/EOR-ASSETS] one authenticated USA game-data root accepted by both guest and original EoR renderer: %s",
+    LOGR("[HULK/EOR-ASSETS] authenticated USA index accepted; native renderer resources are read from the installed HPK packages: %s",
          path.c_str());
     return root;
 }
