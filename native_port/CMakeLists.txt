@@ -696,6 +696,16 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             endif()
             add_test(NAME ${_native_test} COMMAND ${_native_test})
         endforeach()
+        add_executable(eor_aot_draw_bridge_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_aot_draw_bridge_test.cpp")
+        target_link_libraries(eor_aot_draw_bridge_test PRIVATE hulk_eor_native_resources)
+        hulk_enable_native_host_exceptions(eor_aot_draw_bridge_test)
+        if(MSVC)
+            target_compile_options(eor_aot_draw_bridge_test PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(eor_aot_draw_bridge_test PRIVATE -UNDEBUG)
+        endif()
+        add_test(NAME eor_aot_draw_bridge_test COMMAND eor_aot_draw_bridge_test)
     endif()
     # This target is a source regression suite. Keep all assertions enabled
     # in Release so its checks are executable rather than compiled away.

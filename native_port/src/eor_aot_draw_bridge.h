@@ -195,6 +195,8 @@ class ShaderBindingBackend : public native::Backend {
   virtual bool PreflightOriginalOpenClearPrefix(const xdk::Frame&) {return false;}
   // Optional bounded, source-only detail for the last rejected preflight.
   virtual const char* LastOriginalPreflightFailure() const noexcept {return nullptr;}
+  // Optional bounded reason from the immediately preceding failed native DrawIndexed.
+  virtual const char* LastOriginalDrawFailure() const noexcept {return nullptr;}
   // Full independent presentation must honor the ORIGINAL PPC XDK GPU
   // chronology around Draws (RT/depth binding, ClearF, tiled Resolve,
   // Present). Reject an unhandled command BEFORE BeginScene rather than

@@ -15,6 +15,8 @@ struct Backend final:ShaderBindingBackend {
   bool refuse_samplers=false,refuse_preflight=false;
   bool accept_original_timeline=false,accept_clear_only=false;
   bool refuse_terminal_present=false;
+  bool refuse_draw=false;
+  std::string draw_failure;
   bool allow_terminal_selection=false;
   bool refuse_next_frame_target=false;
   std::vector<xdk::CommandKind> original_gpu_commands;
@@ -111,7 +113,10 @@ struct Backend final:ShaderBindingBackend {
                           std::span<const uint32_t> ps) override {
     assert(vs[0]==0x07230203 && ps[0]==0x07230203);++bind;return true;}
   void AbortScene() noexcept override {++abort;}
-  bool DrawIndexed(const native::IndexedDraw&) override {++draw;return true;}
+  bool DrawIndexed(const native::IndexedDraw&) override {++draw;return !refuse_draw;}
+  const char* LastOriginalDrawFailure() const noexcept override {
+    return draw_failure.empty()?nullptr:draw_failure.c_str();
+  }
   bool ResolveScene(native::Size size) override {assert(size.width==2560);++resolve;return true;}
   bool Composite(native::Rect r,native::Size) override {
     assert(r.height==1600);
@@ -927,6 +932,30 @@ int main(){
                       completeReflection,noFallback);}
   catch(const std::logic_error&){missingWasRejected=true;}
   assert(missingWasRejected && noFallback.begin==0 && noFallback.draw==0);
+
+
+  // Preserve the production Vulkan backend's bounded DrawIndexed rejection
+  // witness through the EoR source replay bridge and frame rollback.
+  Backend drawRejected;
+  drawRejected.refuse_draw=true;
+  drawRejected.draw_failure=
+      "Native Vulkan DrawIndexed rejected: phase=vertex layout; frame=7; ordinal=0; index=0+12";
+  subsetDraws={subsetDraw};
+  bool drawFailureDetail=false;
+  try {
+    ReplayAotScene(geometry,subsetDraws,subsetShaders,completeEffects,
+                   completeReflection,drawRejected);
+  } catch(const std::runtime_error& error) {
+    const std::string diagnostic=error.what();
+    drawFailureDetail=
+        diagnostic.find("rejected at DrawIndexed")!=std::string::npos &&
+        diagnostic.find("phase=vertex layout")!=std::string::npos &&
+        diagnostic.find("frame=7")!=std::string::npos &&
+        diagnostic.find("ordinal=0")!=std::string::npos;
+  }
+  assert(drawFailureDetail && drawRejected.begin==1 && drawRejected.draw==1 &&
+         drawRejected.abort==1 && drawRejected.resolve==0 &&
+         drawRejected.composite==0);
 
 }
 

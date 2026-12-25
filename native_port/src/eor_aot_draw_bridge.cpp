@@ -203,9 +203,10 @@ class ForwardingBackend final : public native::Backend {
     ++position_;
     // Preserve the exact first failed binding stage instead of reporting
     // only a generic native Draw submission failure after frame rollback.
-    const auto reject=[&](const char* stage)->bool {
-      throw std::runtime_error("EoR Vulkan " + draw_context() +
-                               " rejected at " + stage);
+    const auto reject=[&](const char* stage,const char* detail=nullptr)->bool {
+      std::string message="EoR Vulkan " + draw_context() + " rejected at " + stage;
+      if(detail && *detail) {message += ": ";message += detail;}
+      throw std::runtime_error(std::move(message));
     };
     if(!(pair.original_runtime_draw ? target_.BindOriginalRuntimeSurface(pair.original_model_hash,pair.original_surface_ordinal) :
              target_.BindOriginalSurface(pair.original_model_hash,pair.original_surface_ordinal)))
@@ -213,8 +214,10 @@ class ForwardingBackend final : public native::Backend {
     if(draw.original_vertex_only) {
       if(!target_.BindOriginalVertexOnlyProgram(pair.vertex_source_sha256,*vs,*vr))
         return reject("BindOriginalVertexOnlyProgram");
-      if(!target_.BindOriginalSamplers(pair.original_samplers) || !target_.DrawIndexed(draw))
-        return reject("VertexOnlyDrawIndexed");
+      if(!target_.BindOriginalSamplers(pair.original_samplers))
+        return reject("BindOriginalSamplers");
+      if(!target_.DrawIndexed(draw))
+        return reject("VertexOnlyDrawIndexed",target_.LastOriginalDrawFailure());
       RecordPrefix();
       return true;
     }
@@ -228,7 +231,7 @@ class ForwardingBackend final : public native::Backend {
     if(!target_.BindOriginalSamplers(pair.original_samplers))
       return reject("BindOriginalSamplers");
     if(!target_.DrawIndexed(draw))
-      return reject("DrawIndexed");
+      return reject("DrawIndexed",target_.LastOriginalDrawFailure());
     RecordPrefix();
     return true;
   }

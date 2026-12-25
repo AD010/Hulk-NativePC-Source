@@ -1134,6 +1134,9 @@ bool DiligentEorDirectBackend::PreflightOriginalOpenClearPrefix(const xdk::Frame
 const char* DiligentEorDirectBackend::LastOriginalPreflightFailure() const noexcept {
   return state_?state_->preflight_failure.data():nullptr;
 }
+const char* DiligentEorDirectBackend::LastOriginalDrawFailure() const noexcept {
+  return state_?state_->draw_failure.data():nullptr;
+}
 bool DiligentEorDirectBackend::PreflightOriginalScene(
     std::span<const aot::BoundIndexedDraw> draws) {
   return PreflightOriginalDrawBatch(draws,0u,0u,false);
@@ -2086,17 +2089,40 @@ bool DiligentEorDirectBackend::BindOriginalSamplers(
 }
 bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
   auto& s=*state_;
+  s.draw_failure[0]=0;
+  struct FailureWitness {
+    std::array<char,512>& output;
+    const native::IndexedDraw& draw;
+    const State& state;
+    const char* phase="entry validation";
+    bool complete=false;
+    void Record(const char* detail=nullptr) noexcept {
+      const auto* selected=state.selected;
+      const uint32_t owner=selected?selected->original_model_hash:0u;
+      const uint32_t surface=selected?selected->original_surface_ordinal:UINT32_MAX;
+      const uint32_t effect=selected?selected->pipeline.original_effect_hash:0u;
+      const uint32_t pass=selected?selected->pipeline.original_pass_index:UINT32_MAX;
+      std::snprintf(output.data(),output.size(),
+          "Native Vulkan DrawIndexed rejected: phase=%s frame=%llu ordinal=%u index=%u+%u base=%d owner=%08x surface=%u effect=%08x pass=%u%s%s",
+          phase,static_cast<unsigned long long>(draw.source_frame),draw.source_ordinal,
+          draw.first_index,draw.index_count,static_cast<int>(draw.base_vertex),
+          owner,surface,effect,pass,detail?"; ":"",detail?detail:"");
+    }
+    ~FailureWitness() noexcept {if(!complete && !output[0])Record();}
+  } witness{s.draw_failure,draw,s};
   // Per-Draw Vulkan constants/PSO/SRB are single-use. Consume even on a
   // rejected or throwing GPU submission; never reuse the previous object's
   // material or matrices if a caller omits the next original EoR binding.
   const bool source_bindings_ready =
       s.constants_ready && s.program_ready && s.textures_ready;
   s.constants_ready=s.program_ready=s.textures_ready=false;
+  witness.phase="frame state and source bindings";
   if(!s.scene_open || s.finished || !s.selected || !source_bindings_ready ||
      !s.active.pipeline ||
      !s.active.bindings || !draw.index_count || !draw.vertex_buffer ||
      !draw.index_buffer || s.meshes.KindOf(draw.index_buffer)!=2)
     return false;
+  witness.phase="mesh residency and index window";
   auto it=s.draw_buffers.find(draw.vertex_buffer);
   if(it==s.draw_buffers.end())return false;
   const auto& resident=it->second;
@@ -2150,8 +2176,10 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
   if(!index || uint64_t(draw.first_index)+draw.index_count>
                    index->GetDesc().Size/sizeof(uint32_t))
     return false;
+  witness.phase="vertex layout and source buffer ownership";
   bool native_mrt_bound=false;
   try {
+    witness.phase="captured matrices and shader constants";
     // A live native EoR Draw must bind the source guest matrices as typed
     // verified values for this exact frame/call before touching GPU state.
     // Shader-specific SPIR-V UBO layouts are an independent provenance gate.
@@ -2262,6 +2290,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         }
       }
     }
+    witness.phase="shader constants and resolved texture bindings";
     if(!s.bind_constants(resources,s.vertex,s.pixel,draw,*matrices,regs,vs,ps)) {
       s.constants_ready=false;
       s.program_ready=false;
@@ -2361,6 +2390,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
         1,draw.first_index,static_cast<Diligent::Uint32>(draw.base_vertex));
     const auto color_mask=regs.fixed_graphics_state ?
         regs.fixed_graphics_state->ReadOriginalXenosRegister(0x2104u) : std::nullopt;
+    witness.phase="Vulkan pipeline, attachments and indexed submission";
     s.context->DrawIndexed(command);
     // Packed depth snapshots include stencil bytes. A stencil-enabled
     // draw is conservatively a write even if its chosen op is KEEP.
@@ -2383,6 +2413,7 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
           color_mask?std::optional<uint32_t>{*color_mask&15u}:std::nullopt);
     }
     ++s.recorded_draws;
+    witness.complete=true;
     return true;
   } catch (...) {
     if(native_mrt_bound)s.scene.AbortScene();
@@ -2391,6 +2422,8 @@ bool DiligentEorDirectBackend::DrawIndexed(const native::IndexedDraw& draw) {
     s.constants_ready=false;
     s.program_ready=false;
     s.textures_ready=false;
+    witness.phase="Diligent command recording or submission exception";
+    witness.Record("Diligent API raised an exception");
     return false;
   }
 }
