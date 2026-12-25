@@ -91,7 +91,7 @@ void TestAbiAndPriority() {
     Check(Id(out)==3u);
     Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==1u);
-    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+    Check(queue.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
 void TestFourRingsAndWorkerRules() {
@@ -101,8 +101,8 @@ void TestFourRingsAndWorkerRules() {
     Q::JobQueueEntry out{};
     // Both USA query rows contain only queues 0 and 1. Queues 2/3 are
     // independent ring storage and are not returned by these two selectors.
-    Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
-    Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
+    Check(queue.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.GetNextJob(1u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
     Check(queue.GetStatistics().total_queued==2u);
     bool rejected_worker=false;
     try {(void)queue.GetNextJob(2u,out,Q::WaitStatus::DoNotWaitForNextJob);}
@@ -136,7 +136,7 @@ void TestRingGrowthAndWrap() {
         Check(Id(out)==i);
     }
     Check(queue.FinishJobAndGetNextJob(
-        0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+        0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
 void TestCallbacksAndSplitRemainder() {
@@ -150,7 +150,7 @@ void TestCallbacksAndSplitRemainder() {
     Q::JobQueueEntry next{};
     Check(kept.FinishJobAndGetNextJob(0u,&out,next,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(next)==42u);
-    Check(kept.FinishJobAndGetNextJob(0u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+    Check(kept.FinishJobAndGetNextJob(0u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 
     FinishContext context{};
     Q finished(&Transform,&Finish,&context);
@@ -159,7 +159,7 @@ void TestCallbacksAndSplitRemainder() {
     Check(Id(out)==101u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==301u);
-    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+    Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
 void TestWaitAndOpaqueWord() {
@@ -187,7 +187,7 @@ void TestWaitAndOpaqueWord() {
     worker_thread.join();
     Check(worker_status==Q::JobStatus::GotNextJob && Id(worker_out)==2u);
     Check(queue.FinishJobAndGetNextJob(0u,&first,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::NoJobsAvailable);
-    Check(queue.FinishJobAndGetNextJob(0u,&worker_out,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::AllJobsFinished);
+    Check(queue.FinishJobAndGetNextJob(0u,&worker_out,worker_out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 }
 
 }
