@@ -17,7 +17,8 @@ namespace hulk::eor::havok {
 class NativeHavokJobQueue final {
 public:
     static constexpr std::size_t kJobEntryBytes=128u;
-    static constexpr std::size_t kQueueCount=16u;
+    static constexpr std::size_t kQueueCount=4u;
+    static constexpr std::size_t kWorkerSelectorCount=2u;
     static constexpr std::size_t kInitialQueueCapacity=128u;
     static constexpr std::size_t kMaxQueuesPerWorker=2u;
 
@@ -133,7 +134,7 @@ public:
     NativeHavokJobQueue(NativeHavokJobQueue&&)=delete;
     NativeHavokJobQueue& operator=(NativeHavokJobQueue&&)=delete;
 
-    // Install the exact three-byte query row for one worker/semaphore selector.
+    // Install one of the two three-byte USA worker query rows.
     void ConfigureQueueQuery(std::uint8_t worker_selector,
         std::span<const std::uint8_t> queue_indices);
 
@@ -186,7 +187,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable state_changed_;
     DynamicData data_{};
-    std::array<QueueQueryRule,256> query_rules_{};
+    std::array<QueueQueryRule,kWorkerSelectorCount> query_rules_{};
     WaitPolicy wait_policy_=WaitPolicy::WaitUntilAllWorkComplete;
     JobPopFunction pop_=nullptr;
     FinishJobFunction finish_=nullptr;
