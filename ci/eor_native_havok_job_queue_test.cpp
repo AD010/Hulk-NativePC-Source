@@ -82,7 +82,7 @@ Q::PopResult RecordPop(void* opaque,const Q::DynamicDataView&,
     return Q::PopResult::PopQueueEntry;
 }
 Q::JobCreationStatus Finish(void* ptr,const Q::DynamicDataView&,
-    std::span<const std::byte> completion_input,Q::JobQueueEntryInput& out) noexcept {
+    std::span<const std::byte> completion_input,Q::JobQueueEntryBatch& out) noexcept {
     auto& context=*static_cast<FinishContext*>(ptr);
     context.completion_bytes=completion_input.size();
     context.completion_tag=0u;
@@ -93,9 +93,42 @@ Q::JobCreationStatus Finish(void* ptr,const Q::DynamicDataView&,
     }
     if(!context.create)return Q::JobCreationStatus::NoJobCreated;
     context.create=false;
-    out.queue_index=1u;
-    out.job_priority=static_cast<std::uint32_t>(Q::JobPriority::Low);
-    out.job=Job(++context.id);
+    auto& entry=out.entries[0];
+    entry.queue_index=1u;
+    entry.job_priority=static_cast<std::uint32_t>(Q::JobPriority::Low);
+    entry.job=Job(++context.id);
+    out.count=1u;
+    return Q::JobCreationStatus::JobCreated;
+}
+
+struct FinishPairContext { bool create=true; };
+Q::JobCreationStatus FinishPair(void* ptr,const Q::DynamicDataView&,
+    std::span<const std::byte>,Q::JobQueueEntryBatch& out) noexcept {
+    auto& context=*static_cast<FinishPairContext*>(ptr);
+    if(!context.create)return Q::JobCreationStatus::NoJobCreated;
+    context.create=false;
+    // The source FinishJobFunc's tag-4 branch first inserts the tag-5
+    // continuation directly at the front of ring 0, then returns the
+    // primary tag-6/tag-7 descriptor. The common completion helper inserts
+    // that primary record afterwards, also at the front.
+    out.entries[0].queue_index=0u;
+    out.entries[0].job_priority=static_cast<std::uint32_t>(Q::JobPriority::High);
+    out.entries[0].job=Job(500u); // direct tag-5 continuation
+    out.entries[1].queue_index=0u;
+    out.entries[1].job_priority=static_cast<std::uint32_t>(Q::JobPriority::High);
+    out.entries[1].job=Job(600u); // returned primary descriptor
+    out.count=2u;
+    return Q::JobCreationStatus::JobCreated;
+}
+Q::JobCreationStatus FinishInvalidSecond(void*,const Q::DynamicDataView&,
+    std::span<const std::byte>,Q::JobQueueEntryBatch& out) noexcept {
+    out.entries[0].queue_index=0u;
+    out.entries[0].job_priority=static_cast<std::uint32_t>(Q::JobPriority::High);
+    out.entries[0].job=Job(700u);
+    out.entries[1].queue_index=static_cast<std::uint32_t>(Q::kQueueCount);
+    out.entries[1].job_priority=static_cast<std::uint32_t>(Q::JobPriority::High);
+    out.entries[1].job=Job(701u);
+    out.count=2u;
     return Q::JobCreationStatus::JobCreated;
 }
 
@@ -212,6 +245,49 @@ void TestCallbacksAndTransformedRemainder() {
     Check(context.completion_tag==2u);
 }
 
+void TestFinishCallbackCanPublishTag5AndPrimaryDescriptor() {
+    FinishPairContext context{};
+    Q queue(nullptr,&FinishPair,&context);
+    Q::JobQueueEntry current{};
+    Check(queue.AddJob(Job(100u),Q::JobPriority::High,0u));
+    Check(queue.GetNextJob(0u,current,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob && Id(current)==100u);
+    const auto completion=std::span<const std::byte>(current.data);
+    // Callback emits tag-5 first, then the ordinary primary descriptor. Both
+    // are pushed to the front; therefore the later primary descriptor must
+    // be the next job observed by the worker.
+    Check(queue.FinishJobAndGetNextJob(0u,completion,current,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(current)==600u);
+    Check(queue.GetDynamicData().queued_by_queue[0]==1u);
+    Q::JobQueueEntry next{};
+    Check(queue.FinishJobAndGetNextJob(0u,
+        std::span<const std::byte>(current.data),next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(next)==500u);
+    Check(queue.FinishJobAndGetNextJob(0u,
+        std::span<const std::byte>(next.data),current,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.GetDynamicData().active_jobs==0);
+}
+
+void TestFinishBatchValidatesBeforeQueueMutation() {
+    Q queue(nullptr,&FinishInvalidSecond,nullptr);
+    Q::JobQueueEntry current{};
+    Check(queue.AddJob(Job(1u),Q::JobPriority::High,0u));
+    Check(queue.GetNextJob(0u,current,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    bool rejected=false;
+    try {
+        (void)queue.FinishJobAndGetNextJob(0u,
+            std::span<const std::byte>(current.data),current,
+            Q::WaitStatus::DoNotWaitForNextJob);
+    } catch(const std::invalid_argument&) { rejected=true; }
+    Check(rejected);
+    const auto stats=queue.GetStatistics();
+    Check(stats.total_queued==0u && stats.active_jobs==1u);
+}
+
 void TestFinishAddAndGetNextJob() {
     PopContext callback_context{};
     Q queue(&RecordPop,nullptr,&callback_context);
@@ -267,6 +343,8 @@ int main() {
     TestFourRingsAndWorkerRules();
     TestRingGrowthAndWrap();
     TestCallbacksAndTransformedRemainder();
+    TestFinishCallbackCanPublishTag5AndPrimaryDescriptor();
+    TestFinishBatchValidatesBeforeQueueMutation();
     TestFinishAddAndGetNextJob();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
