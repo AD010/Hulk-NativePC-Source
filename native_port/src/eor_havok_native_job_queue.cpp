@@ -162,7 +162,7 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::GetNextLocked(
         ++data_.header.threads_waiting;
         state_changed_.wait(lock,[&]{
             return HasJobForWorkerLocked(worker) ||
-                (data_.header.active_jobs==0 &&
+                (!HasAnyQueuedJobLocked() && data_.header.active_jobs==0 &&
                  wait_policy_==WaitPolicy::WaitUntilAllWorkComplete);
         });
         --data_.header.threads_waiting;
@@ -186,9 +186,11 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
             if(status==JobCreationStatus::JobCreated) {
                 if(created.job_priority>static_cast<std::uint32_t>(JobPriority::Low))
                     throw std::invalid_argument("finish callback returned an invalid priority");
+                if(created.queue_index>=kQueueCount)
+                    throw std::invalid_argument("finish callback returned an invalid queue index");
                 EnqueueLocked(created.job,
                     static_cast<JobPriority>(created.job_priority),
-                    ValidateQueueIndex(static_cast<std::uint8_t>(created.queue_index)));
+                    static_cast<std::uint8_t>(created.queue_index));
                 WakeWaitingWorkersLocked();
             } else if(status!=JobCreationStatus::NoJobCreated) {
                 throw std::logic_error("invalid Havok finish callback result");
@@ -221,7 +223,7 @@ void NativeHavokJobQueue::SetWaitPolicy(WaitPolicy policy) {
     WakeWaitingWorkersLocked();
 }
 
-void NativeHavokJobQueue::SetControlWord(std::uint32_t value) noexcept {
+void NativeHavokJobQueue::SetControlWord(std::uint32_t value) {
     std::lock_guard lock(mutex_);
     data_.header.control_word=value;
 }
