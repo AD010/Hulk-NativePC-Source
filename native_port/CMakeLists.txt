@@ -308,6 +308,33 @@ function(hulk_add_eor_vulkan_host_target)
         Diligent-Common PRIVATE volk::volk Vulkan::Headers)
 endfunction()
 
+# Converted NativePC packages have their own resource dependency graph.
+# This target is intentionally independent from XDK Draw capture and Xenos
+# texture decoding: models.hpk/textures.hpk are already normalized host data.
+# The legacy EoR renderer links this same library transitively, so geometry
+# and package objects are compiled once and shared without duplicate symbols.
+function(hulk_add_eor_native_pc_resources_target)
+    if(TARGET hulk_eor_native_pc_resources)
+        return()
+    endif()
+    add_library(hulk_eor_native_pc_resources STATIC
+        src/eor_model_resource.cpp
+        src/eor_model_surfaces.cpp
+        src/eor_native_mesh_geometry.cpp
+        src/eor_native_attributes.cpp
+        src/eor_native_mesh_upload.cpp
+        src/eor_native_world_stream.cpp
+        src/eor_native_pc_package.cpp
+        src/eor_native_pc_texture_package.cpp)
+    target_include_directories(hulk_eor_native_pc_resources PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_pc_resources PUBLIC hulk_native_core)
+    hulk_enable_native_host_exceptions(hulk_eor_native_pc_resources)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_pc_resources PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
 # The production game and isolated host build use the very same native
 # archive/geometry/shader library. SDK target settings stay on the adapter.
 function(hulk_add_eor_native_resources_target)
@@ -315,22 +342,15 @@ function(hulk_add_eor_native_resources_target)
         return()
     endif()
     find_package(Threads REQUIRED)
+    hulk_add_eor_native_pc_resources_target()
     add_library(hulk_eor_native_resources STATIC
         src/eor_verified_sampler_bindings.cpp
-        src/eor_model_resource.cpp
-        src/eor_model_surfaces.cpp
-        src/eor_native_mesh_geometry.cpp
-        src/eor_native_attributes.cpp
-        src/eor_native_mesh_upload.cpp
         src/eor_original_texture_streams.cpp
         src/eor_original_texture_mip_ranges.cpp
         src/eor_original_texture_gpu_layout.cpp
         src/eor_source_mip_resolver.cpp
         src/eor_xenos_texture_mips.cpp
         src/eor_original_model_upload.cpp
-        src/eor_native_world_stream.cpp
-        src/eor_native_pc_package.cpp
-        src/eor_native_pc_texture_package.cpp
         src/eor_font_pack.cpp
         src/eor_native_font_geometry.cpp
         src/eor_motion_vectors.cpp
@@ -346,7 +366,8 @@ function(hulk_add_eor_native_resources_target)
         src/eor_ui_original_dds.cpp)
     target_include_directories(hulk_eor_native_resources PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core Threads::Threads)
+    target_link_libraries(hulk_eor_native_resources PUBLIC
+        hulk_native_core hulk_eor_native_pc_resources Threads::Threads)
     hulk_enable_native_host_exceptions(hulk_eor_native_resources)
     if(WIN32)
         target_compile_definitions(hulk_eor_native_resources PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -433,8 +454,8 @@ function(hulk_add_eor_native_pc_gpu_target)
     if(TARGET hulk_eor_native_pc_gpu)
         return()
     endif()
-    if(NOT TARGET hulk_eor_native_resources)
-        hulk_add_eor_native_resources_target()
+    if(NOT TARGET hulk_eor_native_pc_resources)
+        hulk_add_eor_native_pc_resources_target()
     endif()
     add_library(hulk_eor_native_pc_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
@@ -445,7 +466,7 @@ function(hulk_add_eor_native_pc_gpu_target)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
-        hulk_eor_native_resources hulk_native_core
+        hulk_eor_native_pc_resources hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_pc_gpu)
