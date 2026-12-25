@@ -134,7 +134,7 @@ public:
     };
 
     using JobPopFunction=PopResult (*)(void*,const DynamicDataView&,
-        std::uint8_t worker_selector,JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
+        std::uint32_t callback_argument,JobQueueEntry& job_in,JobQueueEntry& job_out) noexcept;
     using FinishJobFunction=JobCreationStatus (*)(void*,const DynamicDataView&,
         const JobQueueEntry& finished_job,JobQueueEntryInput& created_job) noexcept;
 
@@ -147,13 +147,13 @@ public:
 
     [[nodiscard]] bool AddJob(const JobQueueEntry&,JobPriority,std::uint8_t queue_index);
     [[nodiscard]] JobStatus GetNextJob(std::uint8_t worker_selector,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob);
+        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
     [[nodiscard]] JobStatus FinishJobAndGetNextJob(std::uint8_t worker_selector,
         const JobQueueEntry* finished,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob);
+        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
     [[nodiscard]] JobStatus AddJobAndGetNextJob(std::uint8_t queue_index,
         JobPriority,std::uint8_t worker_selector,JobQueueEntry&,
-        WaitStatus=WaitStatus::WaitForNextJob);
+        WaitStatus=WaitStatus::WaitForNextJob,std::uint32_t callback_argument=0u);
 
     // This only preserves the unclassified dword at DynamicData +8; it does
     // not assign a policy meaning to it.
@@ -189,8 +189,8 @@ private:
     [[nodiscard]] bool HasAnyWorkerQueuedJobLocked() const noexcept;
     void EnqueueLocked(const JobQueueEntry&,JobPriority,std::uint8_t);
     void WakeWaitingWorkersLocked() noexcept;
-    [[nodiscard]] JobStatus FindNextLocked(std::uint8_t,JobQueueEntry&);
-    [[nodiscard]] JobStatus GetNextLocked(std::uint8_t,JobQueueEntry&,
+    [[nodiscard]] JobStatus FindNextLocked(std::uint8_t,std::uint32_t,JobQueueEntry&);
+    [[nodiscard]] JobStatus GetNextLocked(std::uint8_t,std::uint32_t,JobQueueEntry&,
         WaitStatus,std::unique_lock<std::mutex>&);
 
     mutable std::mutex mutex_;
