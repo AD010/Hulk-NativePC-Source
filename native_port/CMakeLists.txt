@@ -389,6 +389,9 @@ endfunction()
 # only the game-side adapter links NativeX. Keep all rendering code here
 # in both production and standalone host modes.
 function(hulk_add_eor_native_gpu_target)
+    if(NOT TARGET hulk_eor_native_pc_gpu)
+        hulk_add_eor_native_pc_gpu_target()
+    endif()
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
@@ -405,7 +408,7 @@ function(hulk_add_eor_native_gpu_target)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
-        hulk_eor_native_resources hulk_native_core
+        hulk_eor_native_resources hulk_native_core hulk_eor_native_pc_gpu
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_gpu)
