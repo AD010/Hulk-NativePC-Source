@@ -77,7 +77,14 @@ assert not re.search(
     RECOMP,
 ), "eor_guest_memory.cpp must not be compiled again directly into incredible_hulk"
 
-assert "target_link_libraries(hulk_eor_native_resources PUBLIC hulk_native_core Threads::Threads)" in NATIVE
+assert re.search(
+    r"target_link_libraries\\(hulk_eor_native_resources PUBLIC\\s+"
+    r"hulk_native_core hulk_eor_native_pc_resources Threads::Threads\\s*\\)",
+    NATIVE,
+), "legacy EoR resource target must reuse the isolated NativePC package layer"
+pc_start = NATIVE.index("function(hulk_add_eor_native_pc_resources_target)")
+pc_end = NATIVE.index("endfunction()", pc_start)
+assert "target_link_libraries(hulk_eor_native_pc_resources PUBLIC hulk_native_core)" in NATIVE[pc_start:pc_end]
 resources_start = NATIVE.index("function(hulk_add_eor_native_resources_target)")
 resources_end = NATIVE.index("endfunction()", resources_start)
 gpu_start = NATIVE.index("function(hulk_add_eor_native_gpu_target)")
