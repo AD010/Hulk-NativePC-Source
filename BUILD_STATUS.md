@@ -1,3 +1,39 @@
+# Superseding NativePC audit — 2026-12-25
+
+This section supersedes older build-status statements below wherever the source has advanced. It records the state verified against current `main`; it is a status correction, not a claim that a game build or gameplay test succeeded.
+
+## Revisions and CI
+
+- Public `main` at audit time: `9e3807d694fb843ad02c66150e8823575a79aea2`. The NativePC-relevant callback ABI correction is `69a8ada6e452e77a18e906b52f0a166628badbb8`; later `06f97f5...` and `9e3807d...` commits are separate `pc2008_mod` work and must not be counted as NativePC implementation.
+- Private `AD010/hulk-cloud` `main`: `de3a7210a5d1d4c75a0b880ae96680f76355dc50`, containing CP340.
+- Windows CI #1192 failed in `eor_native_havok_job_queue_test.cpp` because the test callback narrowed the raw PPC argument to `uint8_t`. Commit `69a8ada...` changes that callback argument to `uint32_t`; on #1193 the source-validation step passed.
+- CI #1193 then stopped in the direct builder before a usable compiler diagnostic or package was produced. This is a deliberate policy gate, not a newly observed C++ compiler failure: `ci/build_hulk_nativepc_direct.ps1` throws unless `-AllowTransitionalXexGuest` is supplied, while the release workflow and regression test intentionally do not supply it. Do not add this switch merely to turn CI green: it would re-enable packaging the PPC/XEX guest that the zero-Xbox requirement forbids. No ZIP, release asset or game executable was produced by #1193.
+
+## Corrected HPK integration status
+
+The Dec-23 statement that HPK files were only conversion artifacts is now stale at the renderer-source level:
+
+- `native_port/src/eor_xdk_hook_bridge.cpp` installs a NativePC package root and constructs production `AutomaticEorResources` from `models.hpk` and `textures.hpk`. Static world geometry is loaded through `NativePcPackageModelSource` / `NativeWorldStream`; texture residency is backed by `NativePcTexturePackage`. A missing/corrupt model package is not permitted to fall back to `MODELS.ARC` for that HPK-backed source stream.
+- This does **not** complete the native port or remove the original asset dependency. Startup still resolves the pinned USA `INDEX.IND`; `assets_locator.cpp` still requires original `MODELS.ARC` and `TEXTURES.ARC`; the native FMOD source adapter still reads `FMODPROJ.ARC` and the indexed wave archive. The HPK path therefore coexists with the original archive-backed guest/source path.
+- A second packaging inconsistency remains: `package_runtime.py` requires and audits `models.hpk` and `textures.hpk`, but the current `ci/build_hulk_nativepc_direct.ps1` does not invoke the native model/texture exporters or stage those package files into its build directory before packaging. The builder is currently fail-closed before reaching this stage; do not assume a ZIP can be produced merely by enabling the transitional switch.
+
+## Why this is not yet the requested full-native Windows game
+
+- `native_port/recompiler/CMakeLists.txt` still calls `add_xex_image(incredible_hulk default.xex ...)`, builds XEXRecomp/PPC translation, embeds the normalized USA guest image as a PE resource and links `HULK_XEX_RUNTIME` / XDK compatibility layers. A single EXE with no loose `.xex` file is not an Xbox-independent Win64 port.
+- The EoR/Vulkan host and HPK decoders are real host-native components, but the game still enters through the translated guest and source-call bridge. A complete source-authenticated live Draw/material/texture/target timeline and first independent EoR Vulkan Present remain unproven. CI compilation and unit tests are not game execution.
+- CP340 is a source-boundary map for 14 Havok worker handlers and their common completion protocol. It is not an integrated Win64 Havok world/solver or proof of variable-frame-rate gameplay physics. The PC2008 Retail Bridge `458/818` graph metric and its `818` resources are a separate workstream and must not be used as NativePC completion metrics.
+
+## Required next implementation gates
+
+1. Replace the PPC/XEX guest execution and XDK/XAM/kernel service graph with source-verified Win64 game logic. Do not weaken the zero-Xbox executable audit or enable the transitional guest builder.
+2. Establish one coherent original-resource path: preserve the user's original USA ARC/IND data as source where required by the agreed format policy, but remove the current mixed requirement where HPK renderer resources and Xbox-specific archive services are both needed at runtime. Implement and test the native archive/index/audio/UI loaders before removing their source dependencies.
+3. Make the build pipeline produce or retrieve authenticated model/texture packages deterministically, stage them explicitly, and prove the package inventory and PE audit on the actual final executable.
+4. Integrate the complete Havok scheduler, worker semantics, world and solver from source evidence; then validate real gameplay physics, not just isolated allocation/queue tests.
+5. Prove first real game Draw and EoR Vulkan Present, then test gameplay, menu/keyboard/mouse prompts, audio, saves/reload, display/focus/Alt+Tab and sustained stability on Windows.
+
+No XEX extraction, asset extraction, or prior conversion was repeated for this audit.
+---
+
 # Superseding Windows build/package — 2026-12-23, Build #982
 
 - Workflow: [51438610654 — Build #982](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51438610654).
