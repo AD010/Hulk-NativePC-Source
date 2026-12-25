@@ -276,13 +276,15 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertNotIn("eor_native_audio_xaudio2.h", test_source)
         self.assertNotIn("eor_native_audio_route.h", test_source)
 
-    def test_native_pc_game_data_catalog_owns_only_host_packages(self):
+    def test_native_pc_game_data_catalog_is_optional_preconverted_cache(self):
         header = (ROOT / "native_port/src/eor_native_pc_game_data.h").read_text(encoding="utf-8")
         source = (ROOT / "native_port/src/eor_native_pc_game_data.cpp").read_text(encoding="utf-8")
         for text in (header, source):
             self.assertNotIn("eor_archive.h", text)
             self.assertNotIn("OriginalXboxTextureAssets", text)
             self.assertNotIn("OriginalModelAssets", text)
+        self.assertIn("Optional preconverted host-cache catalog", header)
+        self.assertIn("NOT the canonical installed asset format", header)
         self.assertIn('root_/"models.hpk"', source)
         self.assertIn('root_/"textures.hpk"', source)
         self.assertIn("TakeModelSource()", header)
@@ -290,6 +292,46 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("std::make_unique<NativeWorldStream>", source)
         self.assertIn("InitializeTextureResidency", header)
         self.assertIn("DiligentNativePcTextureResidency", header)
+
+    def test_original_ind_arc_is_the_default_native_game_data_provider(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        gpu = cmake.split("function(hulk_add_eor_native_gpu_target)", 1)[1].split("endfunction()", 1)[0]
+        for required in (
+            "hulk_add_eor_native_resources_target()",
+            "hulk_add_original_archive_compat()",
+            "src/eor_diligent_xenos_textures.cpp",
+            "src/eor_diligent_original_texture_residency.cpp",
+            "src/eor_native_archive_game_data.cpp",
+            "hulk_original_archive_compat",
+        ):
+            self.assertIn(required, gpu)
+        for forbidden in (
+            "hulk_eor_native_pc_gpu",
+            "hulk_add_eor_native_pc_gpu_target()",
+            "eor_diligent_pc_eor_residency.cpp",
+            "models.hpk",
+            "textures.hpk",
+        ):
+            self.assertNotIn(forbidden, gpu)
+        self.assertNotIn("target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)", cmake)
+
+        catalog_header = (ROOT / "native_port/src/eor_native_archive_game_data.h").read_text(encoding="utf-8")
+        catalog = (ROOT / "native_port/src/eor_native_archive_game_data.cpp").read_text(encoding="utf-8")
+        self.assertIn("class NativeOriginalArcGameDataCatalog final", catalog_header)
+        for token in (
+            "source::FindGraphicsArchives(root_)",
+            "Index::LoadPinnedUsaGraphicsArchive(found->index)",
+            "models->second.size()!=4174u",
+            "textures->second.size()!=6669u",
+            "streams->second.size()!=5836u",
+            "ArchiveCoversIndexedGroup(models->second,found->models)",
+            "ArchiveCoversIndexedGroup(textures->second,found->textures)",
+            "ArchiveCoversIndexedGroup(streams->second,found->streams)",
+            "OriginalXboxTextureAssets::OpenPinnedUsa",
+            "std::make_unique<ArchiveModelSource>",
+            "std::make_unique<gpu::DiligentOriginalTextureResidency>",
+        ):
+            self.assertIn(token, catalog)
 
     def test_native_pc_gpu_target_excludes_xbox_texture_runtime(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
@@ -329,7 +371,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("DecodeNativePcDds(image.hash,bytes)", exporter)
         self.assertIn("layout.block==4u", reader)
 
-    def test_native_pc_model_package_is_a_host_only_runtime_source(self):
+    def test_native_pc_model_package_is_an_optional_offline_cache(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         resources = cmake.split("function(hulk_add_eor_native_resources_target)", 1)[1].split("endfunction()", 1)[0]
         package = (ROOT / "native_port/src/eor_native_pc_package.cpp").read_text(encoding="utf-8")
@@ -361,6 +403,10 @@ class NativePortWorkflowTests(unittest.TestCase):
         testing_block = cmake.split("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)", 1)[1].split("return()", 1)[0]
         self.assertLess(testing_block.index("enable_testing()"),
                         testing_block.index("add_test(NAME eor_native_pc_package_test"))
+        gpu = cmake.split("function(hulk_add_eor_native_gpu_target)", 1)[1].split("endfunction()", 1)[0]
+        self.assertNotIn("hulk_eor_native_pc_gpu", gpu)
+        self.assertNotIn("eor_diligent_pc_eor_residency.cpp", gpu)
+        self.assertNotIn("target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)", cmake)
 
     def test_native_host_core_and_renderer_are_xex_guest_runtime_free(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
