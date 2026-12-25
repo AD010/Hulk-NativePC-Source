@@ -5,6 +5,7 @@
 // host vertex buffers and Vulkan images occurs only after indexed reads.
 #include "eor_native_archive_source.h"
 #include "eor_diligent_original_texture_residency.h"
+#include "eor_original_texture_assets.h"
 #include <filesystem>
 #include <memory>
 #include <vector>
