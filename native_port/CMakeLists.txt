@@ -390,11 +390,8 @@ endfunction()
 # only the game-side adapter links NativeX. Keep all rendering code here
 # in both production and standalone host modes.
 function(hulk_add_eor_native_gpu_target)
-    if(NOT TARGET hulk_eor_native_pc_gpu)
-        hulk_add_eor_native_pc_gpu_target()
-    endif()
-    # NativePC reads the original indexed ARC family directly. HPK remains
-    # an optional offline cache/export format, not a required install format.
+    # Production resource path is the original INDEX.IND + ARC family.
+    # Converted HPK/DDS caches are kept out of this target entirely.
     hulk_add_original_archive_compat()
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
@@ -408,14 +405,13 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_backend_materials.cpp
         src/eor_diligent_backend_timeline.cpp
         src/eor_diligent_runtime_texture_upload.cpp
-        src/eor_diligent_pc_eor_residency.cpp
         src/eor_diligent_xenos_textures.cpp
         src/eor_diligent_original_texture_residency.cpp
         src/eor_native_archive_game_data.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
-        hulk_eor_native_resources hulk_native_core hulk_eor_native_pc_gpu
+        hulk_eor_native_resources hulk_native_core
         hulk_original_archive_compat
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
@@ -430,9 +426,10 @@ function(hulk_add_eor_native_gpu_target)
     endif()
 endfunction()
 
-# NativePC-only upload and residency target. It deliberately does not
-# compile the Xenos upload path, original texture resolver, or legacy
-# Diligent material binder; standalone releases link this target instead.
+# Optional preconverted HPK/DDS cache target. This is used only by explicit
+# cache/export workflows; the standard NativePC renderer never links it.
+# Original indexed ARC resources are loaded through hulk_original_archive_compat
+# and DiligentOriginalTextureResidency in hulk_eor_native_gpu.
 function(hulk_add_eor_native_pc_gpu_target)
     if(TARGET hulk_eor_native_pc_gpu)
         return()
