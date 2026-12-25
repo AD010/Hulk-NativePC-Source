@@ -113,10 +113,10 @@ void NativeHavokJobQueue::WakeWaitingWorkersLocked() noexcept {
 
 bool NativeHavokJobQueue::AddJob(
     const JobQueueEntry& job,JobPriority priority,std::uint8_t queue_index) {
-    ValidateQueueIndex(queue_index);
+    const auto checked_queue_index=ValidateQueueIndex(queue_index);
     {
         std::lock_guard lock(mutex_);
-        EnqueueLocked(job,priority,queue_index);
+        EnqueueLocked(job,priority,checked_queue_index);
         WakeWaitingWorkersLocked();
     }
     return true;
@@ -216,9 +216,9 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
 NativeHavokJobQueue::JobStatus NativeHavokJobQueue::AddJobAndGetNextJob(
     std::uint8_t queue_index,JobPriority priority,std::uint8_t worker,
     JobQueueEntry& inout,WaitStatus wait) {
-    ValidateQueueIndex(queue_index);
+    const auto checked_queue_index=ValidateQueueIndex(queue_index);
     std::unique_lock lock(mutex_);
-    EnqueueLocked(inout,priority,queue_index);
+    EnqueueLocked(inout,priority,checked_queue_index);
     WakeWaitingWorkersLocked();
     return GetNextLocked(worker,inout,wait,lock);
 }
