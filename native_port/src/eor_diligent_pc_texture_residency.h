@@ -1,6 +1,7 @@
 #pragma once
-// Standalone PC resource residency. This API has no OriginalXboxTextureAssets,
-// XDK runtime images, guest fetch declarations or archive dependencies.
+// Optional DDS-cache residency for offline conversion/QA. The standard
+// NativePC renderer uses DiligentOriginalTextureResidency from original
+// TEXTURES.ARC and TEXSTREAMS.ARC instead.
 #include "eor_diligent_pc_dds_upload.h"
 #include "eor_native_texture_retention.h"
 #include <cstddef>
