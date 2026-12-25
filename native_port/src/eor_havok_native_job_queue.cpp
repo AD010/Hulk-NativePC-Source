@@ -78,12 +78,6 @@ bool NativeHavokJobQueue::HasJobForWorkerLocked(std::uint8_t worker) const noexc
     return false;
 }
 
-bool NativeHavokJobQueue::HasAnyQueuedJobLocked() const noexcept {
-    for(const auto& queue:data_.queues)
-        if(!queue.Empty())return true;
-    return false;
-}
-
 bool NativeHavokJobQueue::HasAnyWorkerQueuedJobLocked() const noexcept {
     // USA 0x828E77E0 checks DynamicData +0x1C (ring 0 count) and
     // +0x30 (ring 1 count) for this CPU worker set. Rings 2/3 remain
