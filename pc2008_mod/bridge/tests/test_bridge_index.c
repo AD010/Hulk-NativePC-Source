@@ -1,4 +1,5 @@
 #include "../src/BridgeIndex.h"
+#include "../src/BridgeMap.h"
 #include <assert.h>
 #include <string.h>
 static void put(unsigned char *p,uint32_t v){
@@ -39,7 +40,19 @@ int main(void){
  assert(HbIndexCompatible(a,b,4093u));
  assert(HbIndexCompatible(a,b,4096u));
  assert(HbIndexCompatible(a,b,8189u));
- assert(!HbIndexCompatible(a,b,8192u));
+ assert(HbIndexCompatible(a,b,HB_FULL_RETAIL));
+ assert(HbGroupMask(a+0)==HB_OBJECTS);
+ assert(HbGroupMask(a+2)==HB_QDMETADATAS);
+ assert(HbGroupMask(a+11)==HB_FONTS);
+ assert(HbGroupMask(a+19)==HB_BINARIES);
+ assert(HbGroupMask(a+21)==HB_SURFACEDATA);
+ assert(HbGroupMask(a+22)==HB_TONEMAP);
+ assert(HbIndexCompatible(a,b,HB_OBJECTS));
+ assert(HbIndexCompatible(a,b,HB_QDMETADATAS));
+ assert(HbIndexCompatible(a,b,HB_FONTS));
+ assert(HbIndexCompatible(a,b,HB_BINARIES));
+ assert(HbIndexCompatible(a,b,HB_SURFACEDATA));
+ assert(HbIndexCompatible(a,b,HB_TONEMAP));
  put(footer,1);put(footer+4,123);put(footer+8,4);put(footer+12,28);footer[16]='x';
  assert(HbArcDirectory(a+6,32,64,footer,32));
  check_names(a+6);
@@ -49,6 +62,13 @@ int main(void){
  memcpy(q,p,n);((unsigned char*)HbProps(b+6,0))[0]^=1;
  assert(HbIndexCompatible(a,b,1)&&!HbArcDirectory(b+6,32,64,footer,32));
  memcpy(q,p,n);((unsigned char*)b[6].table)[0]^=1;assert(!HbIndexCompatible(a,b,1));
+ const unsigned extra_groups[]={0,2,11,19,21,22};
+ const unsigned extra_masks[]={HB_OBJECTS,HB_QDMETADATAS,HB_FONTS,HB_BINARIES,HB_SURFACEDATA,HB_TONEMAP};
+ for(unsigned i=0;i<sizeof(extra_groups)/sizeof(extra_groups[0]);++i){
+  memcpy(q,p,n);assert(HbIndex(q,n,b));
+  ((unsigned char*)b[extra_groups[i]].table)[0]^=1;
+  assert(!HbIndexCompatible(a,b,extra_masks[i]));
+ }
  q[0]=0;assert(!HbIndex(q,n,b));
  return 0;
 }

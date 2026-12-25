@@ -34,3 +34,13 @@ HULK PC 2008 / DXVK — Native Resource + HLSL Shader Bridge (Win32 x86)
 игре эта версия ещё НЕ ИСПЫТАНА. Она не содержит
 консольных моделей/текстур и НЕ является готовым ремастером. Конвертер всех
 Xenos FX/LOD/теней, render states и недостающих PC-материалов ещё не создан.
+
+Дополнение к категориям ресурсов:
+  Category=11 — единый sidecar полного набора из 19 PC-совместимых ARC и
+  index.ind: MODELS, SHADEREF, TEXTURES, HAVOKS, HAVOKMOP, PCLEFFEC,
+  QUICKDAT, SKELETON, SOUNDS, FMODPROJ, WAVEBANK, DATASETS, ANIMATIO,
+  OBJECTS, QDMETADA, FONTS, BINARIES, SURFACED и TONEMAPC. Все файлы
+  должны происходить из одного проверенного поколения. Пропуски,
+  дубликаты и неизвестные имена отвергаются до установки хука.
+  Category=11 маршрутизирует готовые PC-совместимые архивы; она не
+  конвертирует сырые Xbox-записи и не доказывает игровую корректность.

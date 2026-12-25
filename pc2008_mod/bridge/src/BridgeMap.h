@@ -17,8 +17,21 @@
 #define HB_HD_INTEGRATED (HB_MODELS|HB_PARTICLE_WORLD|HB_PHYSICS|HB_QUICKDATA|HB_SKELETONS|HB_SOUNDS|HB_FMODPROJECTS|HB_WAVEBANKS|HB_DATASETS)
 #define HB_ANIMATIONS 4096u
 #define HB_HD_SKY (HB_HD_INTEGRATED|HB_ANIMATIONS)
-#define HB_ARCHIVE_COUNT 13u
-static const char* const hb_archive_names[HB_ARCHIVE_COUNT]={"MODELS.ARC","SHADEREF.ARC","TEXTURES.ARC","HAVOKS.ARC","HAVOKMOP.ARC","PCLEFFEC.ARC","QUICKDAT.ARC","SKELETON.ARC","SOUNDS.ARC","FMODPROJ.ARC","WAVEBANK.ARC","DATASETS.ARC","ANIMATIO.ARC"};
+/* Six more non-empty groups in the original 26-group PC index. */
+#define HB_OBJECTS (1u<<13)
+#define HB_QDMETADATAS (1u<<14)
+#define HB_FONTS (1u<<15)
+#define HB_BINARIES (1u<<16)
+#define HB_SURFACEDATA (1u<<17)
+#define HB_TONEMAP (1u<<18)
+#define HB_FULL_RETAIL (HB_HD_SKY|HB_SHADERS|HB_OBJECTS|HB_QDMETADATAS|HB_FONTS|HB_BINARIES|HB_SURFACEDATA|HB_TONEMAP)
+#define HB_ARCHIVE_COUNT 19u
+static const char* const hb_archive_names[HB_ARCHIVE_COUNT]={
+ "MODELS.ARC","SHADEREF.ARC","TEXTURES.ARC","HAVOKS.ARC","HAVOKMOP.ARC",
+ "PCLEFFEC.ARC","QUICKDAT.ARC","SKELETON.ARC","SOUNDS.ARC","FMODPROJ.ARC",
+ "WAVEBANK.ARC","DATASETS.ARC","ANIMATIO.ARC","OBJECTS.ARC","QDMETADA.ARC",
+ "FONTS.ARC","BINARIES.ARC","SURFACED.ARC","TONEMAPC.ARC"
+};
 static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* token){
  unsigned i=*pos;
  for(;*token;++token,++i)if(i>=size||data[i]!=*token)return 0;
@@ -29,7 +42,9 @@ static int HbConsume(const char* data,unsigned size,unsigned* pos,const char* to
 static unsigned HbMapMask(const char* data,unsigned size,int category){
  unsigned pos=0,mask=0;
  if(!data||!size)return 0;
- if(category==10){
+ if(category==11){
+  if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-retail-v1\nindex.ind\n"))return 0;
+ }else if(category==10){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-rigid-v1\nindex.ind\n"))return 0;
  }else if(category==9){
   if(!HbConsume(data,size,&pos,"HULKBRIDGE-PC-hd-rgb-v1\nindex.ind\n"))return 0;
@@ -65,6 +80,7 @@ static unsigned HbMapMask(const char* data,unsigned size,int category){
  if(category==5)return mask==HB_PARTICLE_WORLD?mask:0;
  if(category==6)return mask==HB_HD_INTEGRATED?mask:0;
  if(category==7||category==8||category==9||category==10)return mask==HB_HD_SKY?mask:0;
+ if(category==11)return mask==HB_FULL_RETAIL?mask:0;
  return (mask&~(HB_MODELS|HB_SHADERS|HB_TEXTURES))?0:mask;
 }
 #endif

@@ -4,6 +4,7 @@
    No unaligned native loads: archive tables need not be word-aligned. */
 #include <stdint.h>
 #include <stddef.h>
+#include "BridgeMap.h"
 
 typedef struct { const unsigned char *name,*table; uint32_t name_bytes,count; } HbGroup;
 static uint32_t HbU32(const unsigned char *p){
@@ -38,7 +39,11 @@ static unsigned HbGroupMask(const HbGroup *g){
  return HbGroupName(g,"Models")?1u:HbGroupName(g,"ShaderEffects")?2u:HbGroupName(g,"Textures")?4u:
         HbGroupName(g,"Havoks")?8u:HbGroupName(g,"HavokMopps")?16u:HbGroupName(g,"PclEffects")?32u:
         HbGroupName(g,"QuickDatas")?64u:HbGroupName(g,"Skeletons")?128u:HbGroupName(g,"Sounds")?256u:
-        HbGroupName(g,"FmodProjects")?512u:HbGroupName(g,"WaveBanks")?1024u:HbGroupName(g,"Datasets")?2048u:HbGroupName(g,"Animations")?4096u:0u;
+        HbGroupName(g,"FmodProjects")?512u:HbGroupName(g,"WaveBanks")?1024u:HbGroupName(g,"Datasets")?2048u:
+        HbGroupName(g,"Animations")?4096u:HbGroupName(g,"Objects")?HB_OBJECTS:
+        HbGroupName(g,"QDMetadatas")?HB_QDMETADATAS:HbGroupName(g,"Fonts")?HB_FONTS:
+        HbGroupName(g,"Binaries")?HB_BINARIES:HbGroupName(g,"SurfaceDatas")?HB_SURFACEDATA:
+        HbGroupName(g,"ToneMapCurves")?HB_TONEMAP:0u;
 }
 static const unsigned char *HbProps(const HbGroup *g,uint32_t i){return g->table+4*g->count+12*i;}
 static int HbIndexCompatible(const HbGroup old[26],const HbGroup next[26],unsigned mask){

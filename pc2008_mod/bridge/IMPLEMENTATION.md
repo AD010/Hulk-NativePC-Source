@@ -117,6 +117,43 @@ legacy single-archive modes remain supported with the same fail-closed policy.
 A portable map parser regression was compiled and run (10 assertions); the
 full Win32 bridge and actual game behavior are not certified by this test.
 
+## Full original-PC archive generation (Category=11)
+
+Category 11 is a strict, single-generation route for the complete original PC
+index family. It requires the HULKBRIDGE-PC-retail-v1 map header, the sidecar
+HulkBridge/Data/index.ind, and all 19 non-empty PC archive groups:
+
+- MODELS.ARC, SHADEREF.ARC, TEXTURES.ARC, HAVOKS.ARC, HAVOKMOP.ARC,
+  PCLEFFEC.ARC, QUICKDAT.ARC, SKELETON.ARC, SOUNDS.ARC, FMODPROJ.ARC,
+  WAVEBANK.ARC, DATASETS.ARC, ANIMATIO.ARC, OBJECTS.ARC, QDMETADA.ARC,
+  FONTS.ARC, BINARIES.ARC, SURFACED.ARC, and TONEMAPC.ARC.
+
+The index parser still validates all 26 original groups in their original
+order. The six additional groups are now recognized as first-class routed
+groups; the seven empty groups remain byte-identical and do not need physical
+archives. Before publishing the IAT hook, CheckPackageIndex verifies every
+mapped archive's indexed extents and internal name/timestamp directory
+against the same selected index. Duplicate, missing and unknown map entries
+fail closed. The original installed game files remain untouched.
+
+This change only makes a complete, already converted PC archive generation
+addressable as one transaction. It does not create the Advance485 archive
+bytes, convert Xbox resources, translate the unmerged experimental
+Advance486-499 shader deltas, resolve the remaining 360/818 world graphs,
+or implement the missing Havok/renderer lifecycle. The private Advance485
+handoff records a byte-identically replayed 19-ARC + index.ind set and
+rebuild of its ASI, but also explicitly records no Windows/GPU/game test and
+no installation approval. The production map must only be generated from
+that verified checkpoint or an equivalent independently authenticated
+generation; do not combine indices or archives from different Advance
+generations.
+
+The full 19-file map is below the runtime's fixed 512-byte map buffer. The
+existing particle_ready prerequisite remains active for Category 11, as do
+the original PC executable identity check, read-only access policy, pinned
+index and no-fallback-after-generation-selection rules. No claim of live
+Windows gameplay verification follows from this category parser change.
+
 ## Unified HulkPC.asi integration
 
 The MSVC Win32 HulkPC target now links the read-only resource bridge directly.

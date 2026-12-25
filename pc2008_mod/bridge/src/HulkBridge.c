@@ -167,8 +167,7 @@ static int CheckPhysicsPrefix(const char *source,const char *candidate){
  HANDLE heap=GetProcessHeap();
  unsigned char *p=(unsigned char*)HeapAlloc(heap,0,2u*chunk);
  if(!p){CloseHandle(b);CloseHandle(a);return 0;}
- unsigned char *q=p+chunk;
- DWORD x=0,y=0,left=0;int ok=0;
+ unsigned char *q=p+chunk; DWORD x=0,y=0,left=0;int ok=0;
  if(ReadFile(a,p,4,&x,0)&&x==4&&ReadFile(b,q,4,&y,0)&&y==4){
   const uint32_t oldEnd=HbU32(p),newEnd=HbU32(q);
   if(oldEnd>=4&&oldEnd<=512u*1024u*1024u&&newEnd>oldEnd){
@@ -250,7 +249,7 @@ static int InitPaths(void){
 #endif
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
- if(category<1 || category>10)return 0;
+ if(category<1 || category>11)return 0;
  if(category>=5&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
  pinned_generation=category>=5;
  if(!Join(virtual_index,MAX_PATH,path,category>=3 ?
