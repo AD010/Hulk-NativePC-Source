@@ -21,6 +21,7 @@ static volatile long generation;
 static volatile long texture_sidecar;
 static volatile long particle_ready;
 static int pinned_generation;
+static int active_category;
 void HulkBridgeSetParticleMaterialReady(int ready){InterlockedExchange(&particle_ready,ready?1:0);}
 int HulkBridgeParticlesSelected(void){
  return InterlockedCompareExchange(&generation,0,0)==HB_SIDECAR && (active_mask&HB_PARTICLES)!=0;
@@ -128,7 +129,8 @@ static int CheckArc(const char *path,const HbGroup *g){
  if(f==(HANDLE)(-1))return 0;
  DWORD high=0,n=GetFileSize(f,&high),got=0;
  unsigned char prefix[4];int ok=0;
- const DWORD limit=HbGroupName(g,"Textures")&&InterlockedCompareExchange(&particle_ready,0,0)?0x7fffffe0u:512u*1024u*1024u;
+ const DWORD limit=HbCategoryArchiveSizeLimit(active_category,HbGroupName(g,"Textures"),
+                                                InterlockedCompareExchange(&particle_ready,0,0));
  if(!high&&n>=32&&n<=limit&&ReadFile(f,prefix,4,&got,0)&&got==4){
   DWORD end=HbU32(prefix);
   if(end>=4&&end<n&&n-end<=8u*1024u*1024u&&SetFilePointer(f,(long)end,0,0)==end){
@@ -221,7 +223,9 @@ static int PackageReady(int category){
  CloseHandle(f);
  if(!ok)return 0;
  unsigned mask=HbMapMask(buf,got,category);
- if(!mask || !CheckPackageIndex(mask))return 0;
+ if(!mask)return 0;
+ active_category=category;
+ if(!CheckPackageIndex(mask)){active_category=0;return 0;}
  active_mask=mask;
  return 1;
 }
@@ -250,7 +254,7 @@ static int InitPaths(void){
  if(GetPrivateProfileIntA("ResourceBridge","EnableResourceBridge",0,ini)!=1)return 0;
  const int category=GetPrivateProfileIntA("ResourceBridge","Category",0,ini);
  if(category<1 || category>11)return 0;
- if(category>=5&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
+ if(HbCategoryNeedsParticleReady(category)&&!InterlockedCompareExchange(&particle_ready,0,0))return 0;
  pinned_generation=category>=5;
  if(!Join(virtual_index,MAX_PATH,path,category>=3 ?
           "HulkBridge\\Data\\index.ind":"HulkBridge\\index.ind"))return 0;

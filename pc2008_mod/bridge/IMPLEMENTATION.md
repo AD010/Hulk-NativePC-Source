@@ -166,3 +166,39 @@ pins its module and takes the original IAT slot with compare-exchange. It
 must still be tested whether the original executable opens its first index
 before any of these initialization entry points. Do not claim an actual
 Windows build or GPU/game verification based on these source changes.
+
+
+## Advance485 Category=11 staging tool
+
+The stable Advance485 checkpoint already contains the converted PC archive
+generation as a verified manifest and replay delta; do not rerun its Xbox/PC
+asset conversion. Once its exact parent Advance461 directory has been
+reconstructed and `tools/apply485.py` has produced all 20 files, stage those
+bytes without modifying them:
+
+```text
+python tools/apply485.py <retail461-dir> <new-retail485-dir>
+python pc2008_mod/bridge/tools/stage_hulk_pc_retail_sidecar.py ^
+  --archive-dir <new-retail485-dir> ^
+  --manifest <Advance485-checkpoint>/manifest485.json ^
+  --output <new-sidecar-output>
+```
+
+The stager accepts only the exact Advance485 20-file inventory, checks every
+manifest size/SHA-256, parses all 26 original PC IND groups, verifies that
+exactly the 19 named groups are non-empty, and validates each ARC's indexed
+payload extents and internal name/timestamp directory. It then copies
+`index.ind` and all 19 `.ARC` files byte-for-byte into
+`HulkBridge/Data/` and writes the Category=11 map. It does not decompress,
+reconvert, rename, recompress or synthesize resource payloads.
+
+Advance485's actual archive payloads are not embedded in its source checkpoint
+ZIP; they must be supplied from the exact authenticated parent/replay output.
+The stager refuses partial, mixed-generation or hash-mismatched inputs.
+Category 11 now skips the particle-ready startup prerequisite and permits
+checked archive files up to the Win32 2 GiB boundary; categories 5-10 retain
+their previous particle gate and size policy.
+
+This remains a routing/staging step, not a gameplay certification. Advance485
+has 458/818 global graphs with dependencies resolved; 360 remain blocked.
+No Windows/game test is implied by successful offline staging.

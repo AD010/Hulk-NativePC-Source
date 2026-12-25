@@ -204,6 +204,12 @@ if(BUILD_TESTING)
         target_compile_options(hulkpc_bridge_map_test PRIVATE -UNDEBUG)
     endif()
     add_test(NAME hulkpc_bridge_map COMMAND hulkpc_bridge_map_test)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME hulkpc_retail_sidecar_stage
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/bridge/tests/test_stage_hulk_pc_retail_sidecar.py")
+    endif()
     add_executable(hulkpc_present_telemetry_test tests/test_present_telemetry.cpp)
     target_compile_features(hulkpc_present_telemetry_test PRIVATE cxx_std_17)
     if(MSVC)

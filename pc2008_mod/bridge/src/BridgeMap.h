@@ -26,6 +26,13 @@
 #define HB_TONEMAP (1u<<18)
 #define HB_FULL_RETAIL (HB_HD_SKY|HB_SHADERS|HB_OBJECTS|HB_QDMETADATAS|HB_FONTS|HB_BINARIES|HB_SURFACEDATA|HB_TONEMAP)
 #define HB_ARCHIVE_COUNT 19u
+/* Category 11 is the complete retail generation. It may start before a
+   particle is drawn and admits every authenticated ARC below 2 GiB. */
+static int HbCategoryNeedsParticleReady(int category){return category>=5&&category<=10;}
+static uint32_t HbCategoryArchiveSizeLimit(int category,int is_texture,int particle_ready){
+ if(category==11 || (is_texture&&particle_ready))return 0x7fffffe0u;
+ return 512u*1024u*1024u;
+}
 static const char* const hb_archive_names[HB_ARCHIVE_COUNT]={
  "MODELS.ARC","SHADEREF.ARC","TEXTURES.ARC","HAVOKS.ARC","HAVOKMOP.ARC",
  "PCLEFFEC.ARC","QUICKDAT.ARC","SKELETON.ARC","SOUNDS.ARC","FMODPROJ.ARC",

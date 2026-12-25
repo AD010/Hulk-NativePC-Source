@@ -60,6 +60,15 @@ int main(void){
  assert(M(retail,11)==((1u<<19)-1u));
  assert(!M(retail,10));
  assert(!M("HULKBRIDGE-PC-retail-v1\nindex.ind\nMODELS.ARC\n",11));
+ assert(!HbCategoryNeedsParticleReady(1));
+ assert(!HbCategoryNeedsParticleReady(4));
+ for(int c=5;c<=10;++c)assert(HbCategoryNeedsParticleReady(c));
+ assert(!HbCategoryNeedsParticleReady(11));
+ assert(HbCategoryArchiveSizeLimit(11,0,0)==0x7fffffe0u);
+ assert(HbCategoryArchiveSizeLimit(11,1,0)==0x7fffffe0u);
+ assert(HbCategoryArchiveSizeLimit(4,0,0)==512u*1024u*1024u);
+ assert(HbCategoryArchiveSizeLimit(4,1,1)==0x7fffffe0u);
+ assert(HbCategoryArchiveSizeLimit(4,1,0)==512u*1024u*1024u);
  assert(!M("HULKBRIDGE-PC-retail-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\nTEXTURES.ARC\nHAVOKS.ARC\nHAVOKMOP.ARC\nPCLEFFEC.ARC\nQUICKDAT.ARC\nSKELETON.ARC\nSOUNDS.ARC\nFMODPROJ.ARC\nWAVEBANK.ARC\nDATASETS.ARC\nANIMATIO.ARC\nOBJECTS.ARC\nQDMETADA.ARC\nFONTS.ARC\nBINARIES.ARC\nSURFACED.ARC\n",11));
  assert(!M("HULKBRIDGE-PC-retail-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\nTEXTURES.ARC\nHAVOKS.ARC\nHAVOKMOP.ARC\nPCLEFFEC.ARC\nQUICKDAT.ARC\nSKELETON.ARC\nSOUNDS.ARC\nFMODPROJ.ARC\nWAVEBANK.ARC\nDATASETS.ARC\nANIMATIO.ARC\nOBJECTS.ARC\nQDMETADA.ARC\nFONTS.ARC\nBINARIES.ARC\nSURFACED.ARC\nTONEMAPC.ARC\nOBJECTS.ARC\n",11));
  assert(!M("HULKBRIDGE-PC-retail-v1\nindex.ind\nMODELS.ARC\nSHADEREF.ARC\nTEXTURES.ARC\nHAVOKS.ARC\nHAVOKMOP.ARC\nPCLEFFEC.ARC\nQUICKDAT.ARC\nSKELETON.ARC\nSOUNDS.ARC\nFMODPROJ.ARC\nWAVEBANK.ARC\nDATASETS.ARC\nANIMATIO.ARC\nOBJECTS.ARC\nQDMETADA.ARC\nFONTS.ARC\nBINARIES.ARC\nSURFACED.ARC\nTONEMAPC.ARC\nUNKNOWN.ARC\n",11));
