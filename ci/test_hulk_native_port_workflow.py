@@ -81,6 +81,12 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_resources_target()", legacy)
         self.assertIn("hulk_eor_native_pc_resources", legacy)
 
+    def test_nativepc_texture_package_test_imports_the_shared_crc_namespace(self):
+        texture_test = (
+            ROOT / "ci/eor_native_pc_texture_package_test.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("using hulk::eor::BufferCrc32;", texture_test)
+
     def test_nativepc_offline_export_does_not_build_the_legacy_renderer(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         conversion_start = cmake.index(
