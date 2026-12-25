@@ -465,7 +465,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("target_link_libraries(hulk_export_native_models PRIVATE", exporter_target)
         self.assertIn("hulk_eor_native_asset_conversion", exporter_target)
         package_test = cmake.split("add_executable(eor_native_pc_package_test", 1)[1].split("add_test(NAME eor_native_pc_package_test", 1)[0]
-        self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE hulk_eor_native_pc_resources)", package_test)
+        self.assertIn("target_link_libraries(eor_native_pc_package_test PRIVATE", package_test)
+        self.assertIn("hulk_eor_native_pc_resources", package_test)
         testing_block = cmake.split("if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)", 1)[1].split("return()", 1)[0]
         self.assertLess(testing_block.index("enable_testing()"),
                         testing_block.index("add_test(NAME eor_native_pc_package_test"))
