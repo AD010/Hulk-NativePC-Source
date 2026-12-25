@@ -7524,7 +7524,7 @@ std::shared_ptr<const VerifiedWorkerEorOwnerCatalog> BuildAutomaticOriginalOwner
     if(!source)source=g_frames_for_native.Peek();
     previous=g_worker_owner_catalog;
   }
-  const auto game_archives=source::FindGraphicsArchives(game_data_root);
+  const auto game_archives=hulk::eor::source::FindGraphicsArchives(game_data_root);
   if(!source || !pack.shaders || !pack.samplers || !pack.virtual_ids ||
      game_data_root.empty() || !game_archives || game_archives->streams.empty())return {};
   const auto& swap=host.swap_chain()->GetDesc();
