@@ -44,8 +44,14 @@ Q::PopResult KeepOnce(void* context,const Q::DynamicDataView&,std::uint8_t,
     out=in;
     return Q::PopResult::PopQueueEntry;
 }
-Q::PopResult Transform(void*,const Q::DynamicDataView&,std::uint8_t,
+struct PopContext {std::uint8_t worker=0xffu;std::uint32_t calls=0u;};
+Q::PopResult Transform(void* opaque,const Q::DynamicDataView&,std::uint8_t worker,
     Q::JobQueueEntry& in,Q::JobQueueEntry& out) noexcept {
+    if(opaque) {
+        auto& context=*static_cast<PopContext*>(opaque);
+        context.worker=worker;
+        ++context.calls;
+    }
     auto id=Id(in)+1u;
     std::memcpy(in.data.data()+16u,&id,4u);
     out=in;
@@ -153,6 +159,7 @@ void TestCallbacksAndSplitRemainder() {
     Check(kept.FinishJobAndGetNextJob(0u,&next,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
 
     FinishContext context{};
+    PopContext pop_context{};
     Q finished(&Transform,&Finish,&context);
     Check(finished.AddJob(Job(1),Q::JobPriority::High,0u));
     Check(finished.GetNextJob(0u,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
@@ -160,6 +167,28 @@ void TestCallbacksAndSplitRemainder() {
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
     Check(Id(out)==301u);
     Check(finished.FinishJobAndGetNextJob(0u,&out,out,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+}
+
+void TestFinishAddAndGetNextJob() {
+    Q queue;
+    Check(queue.AddJob(Job(500),Q::JobPriority::High,0u));
+    Q::JobQueueEntry active{};
+    Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(queue.GetDynamicData().active_jobs==1);
+    auto continuation=Job(501);
+    Check(queue.AddJobAndGetNextJob(1u,Q::JobPriority::High,0u,continuation,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Q::JobQueueEntry next{};
+    // Queue 0 is examined before queue 1, so the active job 500's queue
+    // drains before the just-added continuation on queue 1.
+    Check(queue.GetDynamicData().active_jobs==1);
+    Check(queue.FinishJobAndGetNextJob(0u,&active,next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(Id(next)==501u);
+    Check(queue.GetDynamicData().active_jobs==1);
+    Check(queue.FinishJobAndGetNextJob(0u,&next,active,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.GetDynamicData().active_jobs==0);
 }
 
 void TestWaitAndOpaqueWord() {
@@ -197,6 +226,7 @@ int main() {
     TestFourRingsAndWorkerRules();
     TestRingGrowthAndWrap();
     TestCallbacksAndSplitRemainder();
+    TestFinishAddAndGetNextJob();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
