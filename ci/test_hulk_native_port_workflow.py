@@ -799,8 +799,8 @@ class NativePortWorkflowTests(unittest.TestCase):
         host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
         self.assertIn('rex::cvar::Query<std::string>("game_data_root")', host)
         self.assertIn("hulk::assets::LocateOrSelectGameData(", host)
-        self.assertIn("hulk::eor::source::FindTextureArchives(root)", host)
-        self.assertIn("FindTextureArchives(candidate).has_value()", host)
+        self.assertIn("hulk::eor::source::FindPinnedUsaIndex(root)", host)
+        self.assertIn("FindPinnedUsaIndex(candidate).has_value()", host)
         asset_header = (ROOT / "native_port/src/assets_locator.h").read_text(encoding="utf-8")
         asset_locator = (ROOT / "native_port/src/assets_locator.cpp").read_text(encoding="utf-8")
         self.assertIn("validate_data_root", asset_header)
@@ -836,8 +836,7 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("host->FailureReason()", startup)
         self.assertIn("StartExclusiveEorFrames(std::move(host),std::move(services.post),&session_failure)", startup)
         for failure in (
-            "the original USA texture data root is empty",
-            "no authenticated original USA texture archive family was found",
+            "the required NativePC models.hpk/textures.hpk packages are missing or incomplete",
             "the original USA shader identity catalog was not installed",
             "the original USA ShaderEffects/effect-pass catalog was not installed",
         ):
