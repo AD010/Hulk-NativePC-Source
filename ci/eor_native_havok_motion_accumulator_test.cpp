@@ -188,6 +188,23 @@ void TestKeyframedAndFixed() {
 }
 
 
+void TestCenterInterpolationUsesVmxFusedMultiplyAdd() {
+    auto motion=MakeMotion(MotionType::BoxInertia);
+    constexpr float epsilon=0x1p-23f;
+    motion.state.center_of_mass0=V(0x1p23f,0.0f,0.0f,0.0f);
+    motion.state.center_of_mass1=V(1.0f-epsilon,0.0f,0.0f,1.0f);
+    std::array<RigidMotion*,1> motions{&motion};
+    std::array<VelocityAccumulator,1> output{SentinelAccumulator()};
+    const float amount=1.0f+epsilon;
+    const StepInfo step{amount,amount,0.0f,0.0f};
+    Check(BuildAccumulators(motions,output,step)==BuildAccumulatorStatus::Completed,
+          "VMX swept-center interpolation status");
+    constexpr float expected=-0x1p-46f;
+    Check(std::bit_cast<std::uint32_t>(output[0].scratch0[0])==
+          std::bit_cast<std::uint32_t>(expected),
+          "swept-center VMADD retains the fused cancellation residual");
+}
+
 void TestRotationUsesVmxFusedMultiplyAdd() {
     auto motion=MakeMotion(MotionType::BoxInertia);
     constexpr float epsilon=0x1p-23f;
@@ -346,6 +363,7 @@ int main() {
     TestKeyframedAndFixed();
     TestFusedPpcDampingRounding();
     TestRotationUsesVmxFusedMultiplyAdd();
+    TestCenterInterpolationUsesVmxFusedMultiplyAdd();
     TestDynamicAndUnknownMotionTypes();
     TestBuildAccumulatorJobWindow();
     std::cout<<"Native USA Havok motion accumulator PASS\n";
