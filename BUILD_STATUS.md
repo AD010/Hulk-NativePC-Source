@@ -1,3 +1,54 @@
+# Current status — 2026-12-26, post zero-Xbox workflow cutover
+
+This section supersedes older statements below about the active NativePC build path. The older audit entries remain as historical evidence for the former guest-backed candidate.
+
+## Public source and CI
+
+- Public `main`: `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (merged PR #11, “NativePC: remove XEX guest from active build path”).
+- Private reverse-engineering repository `AD010/hulk-cloud` latest observed head: `4bd96f7840d3b41ac1d440d3d5ec2aa2388dbbec` (2026-12-26 10:31 UTC; CP353).
+- Active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not invoke `ci/build_hulk_nativepc_direct.ps1`, construct an XEXRecomp guest, create a game executable, package a runtime ZIP or publish a NativePC release.
+- Original PC2008 ASI remains in a separate manual-dispatch-only workflow job.
+- PR CI run #1227 / Actions run [51935642613](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) completed successfully on the merged PR head. It passed the no-XEX policy test; configured the offline HPK exporter graph and the isolated Win32/Vulkan PC-GPU graph; compiled model/texture exporters, HPK/DDS package tests, the Win32 Vulkan host library, NativePC package GPU library and eight native Havok CPU regression executables; then passed CTest.
+- The post-merge main-branch run #1228 / [51936100329](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329) was queued when this status was written. Verify its result before calling the main-branch run itself green.
+
+## What that build proves — and does not prove
+
+CMake mode `HULK_NATIVE_EOR_VULKAN_ONLY=ON` + `HULK_NATIVE_EOR_PC_GPU_ONLY=ON` now builds only:
+- `hulk_eor_win32_vulkan_host`: the existing native Win32/Vulkan device, swapchain and presentation library;
+- `hulk_eor_native_pc_gpu`: the converted-PC-package resource/GPU upload and residency library;
+- eight native Havok heap/backend/packfile/scheduler/provider/thread-memory/motion-accumulator/job-queue regression executables.
+
+The PC-GPU-only branch returns before constructing the original EoR XDK Draw/Present capture and legacy Xenos-renderer source graph. The separate `HULK_NATIVE_RESOURCE_EXPORT_ONLY=ON` build compiles the offline USA-source model/texture exporters and the HPK/DDS package regression targets. Those tools are build-time converters only; they are not linked into or packaged with the PC runtime.
+
+**This is not a playable game build.** The host-only graph creates no `incredible_hulk.exe`, performs no actual source asset extraction/conversion in the current CI job, does not instantiate the PC package loader in a game loop, and does not prove a real Vulkan scene frame. No full gameplay test was run.
+
+## Updated CPU/Havok evidence
+
+The private checkpoints CP348–CP353 are newer than the CP334–CP340 snapshot described in the older audit section:
+
+- CP348 resolves the Havok scheduler callback slots and corrects the tag-5 path: tag 5 decrements the work counter by one and does not consume record offsets +0x24/+0x28. The former CP347 tag-5 field-copy candidate must not be integrated.
+- CP349 confirms the two recovered tag-11 builders populate +0x24/+0x26 but do not write +0x28; the latter field's producer/provenance remains unresolved.
+- CP350 verifies the inline tag-5 path and the state+0x48 descriptor lineage for tag 6. It also confirms the JobPop split/requeue contract: mutable input/remainder in r5, executable chunk in r6, return 1 requeues the mutated input record.
+- CP352 maps the USA 15-way worker selector: 14 direct task-body targets plus a shared fallback/no per-type executor. This is a dispatch map, not 14 completed native jobs.
+- CP353 maps the nested motion-record transform helper at 0x8252CD00 and its 10-entry USA motion-type dispatch. The VMX numerical operations and all calling job bodies are not yet fully translated.
+
+The public code contains the generic native job queue and an isolated native BUILD_ACCUMULATORS helper with source-matched USA motion-type values. Neither is integrated into a native hkpWorld, full worker/pool, solver, collision/destruction step or gameplay loop. The queue, heap, TLS/thread-memory and accumulator regressions are bounded components, not evidence of a complete Havok runtime.
+
+## Remaining product blockers
+
+1. Implement a real non-ReX Win64 application entry point and game lifecycle; do not restore the PPC guest to obtain an EXE.
+2. Recover and implement the gameplay/engine CPU logic on x64, including all required task bodies and transitive helpers.
+3. Replace the XDK Draw/Present capture model with a PC-native scene/frame producer that consumes normalized model, texture, material, animation, world and UI packages through the Vulkan host.
+4. Integrate the package loader and actually convert/authenticate the required source assets; a successful exporter build is not a conversion run.
+5. Complete Havok world/island/entity/motion/solver/worker/TLS/job lifecycle and destruction/collision integration.
+6. Integrate PC input/camera, menu/settings, animation, audio, save/load and display/focus behavior with the native game loop.
+7. Produce and audit the real x64 game PE and dependency/module closure; prove no embedded PPC image, XEXRecomp/ReX runtime, XDK/XAM/XboxKrnl, Xenos/PM4/EDRAM renderer, Xbox archive runtime or stray proprietary input.
+8. Launch the exact executable with authentic converted assets and verify first scene frame, gameplay, physics, sound, save/reload and sustained stability.
+
+Do not pass `-AllowTransitionalXexGuest`, restore `default.xex` staging, or label the host-validation output a game release. The old `native_port/recompiler/` material remains only as retained reverse-engineering/migration evidence; it is excluded from the active NativePC workflow and must not enter the final product.
+
+---
+
 # Follow-up architecture audit — 2026-12-25
 
 This section adds the deeper host-only and Havok integration findings from the Dec-25 continuation. It supersedes no verified source evidence above; it narrows the remaining native-runtime boundary.
