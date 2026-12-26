@@ -156,6 +156,12 @@ NativePcTexturePackage::NativePcTexturePackage(const std::filesystem::path& pack
  if(previous_end!=file_size_)
   throw std::invalid_argument("Native PC texture package contains trailing/unindexed bytes");
 }
+bool NativePcTexturePackage::Contains(uint32_t hash) const noexcept {
+ if(!hash)return false;
+ const auto it=std::lower_bound(entries_.begin(),entries_.end(),hash,
+   [](const Entry& e,uint32_t value){return e.hash<value;});
+ return it!=entries_.end() && it->hash==hash;
+}
 std::optional<NativePcDdsImage> NativePcTexturePackage::Load(uint32_t hash) const {
  if(!hash)return std::nullopt;
  const auto it=std::lower_bound(entries_.begin(),entries_.end(),hash,
