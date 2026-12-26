@@ -1,54 +1,61 @@
-# Current authoritative continuation — 2026-12-26
+# Current authoritative continuation — 2026-12-26, CP356 merged
 
-This update supersedes the older “NativePC XEX recomp” build description and immediate priorities below wherever they conflict. Historical startup logs, PPC traces, migration code and CP reports remain research evidence; they are not instructions to restore the old guest-backed product path.
+This section supersedes older “NativePC XEX recomp” descriptions and immediate priorities below wherever they conflict. PPC/XEX research remains valuable evidence, but the final product path must not execute a guest.
 
 ## Active repository state
 
-- Public cutover merge: `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (PR #11). Re-fetch `main` before each subsequent source edit; this handoff itself is updated by follow-up documentation commits.
-- Private `AD010/hulk-cloud/main`: `2d11b8eeac884569d56a4cb99973e9a5f373621a`; current private Havok research includes CP348–CP355.
-- PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`. It removes the default.xex/XEXRecomp staging/build route from the active NativePC workflow and introduces an isolated PC-GPU-only CMake graph. Follow-up documentation commits record this state.
-- The active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not create a game EXE, game ZIP or NativePC release. Original PC2008 ASI remains a separate manual-dispatch job.
+- Public AD010/Hulk-NativePC-Source/main: e3cbab12d6e452564332d7dc8f8bdd99edcdc226 (PR #12 squash merge).
+- Private AD010/hulk-cloud/main: latest observed 226e61e3d6f520c7c6230fc942bf46b6c3dd4e46; CP356 FinishJobFunc audit.
+- PR #11 removed XEX staging/build/guest execution from the active NativePC workflow. The legacy XEX builder is permanently fail-closed; no bypass switch.
+- PR #12 adds a bounded CP356 FinishJobFunc host translation. It does not complete the Havok runtime.
 
 ## Proven Windows validation
 
-PR Actions run [#1227](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) passed all steps on Windows 2022:
-- zero-Xbox workflow/CMake policy test;
-- offline model/texture exporter configure, compile and HPK/DDS package regression tests;
-- isolated Win32/Vulkan host and PC package GPU graph configure;
-- build of `hulk_eor_win32_vulkan_host`, `hulk_eor_native_pc_gpu`, and eight native Havok CPU regression executables;
-- the native Havok CTest suite.
+- Run #1228 / https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329 passed the post-PR #11 zero-XEX host validation.
+- Run #1236 / https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51937083867 passed Win64/Vulkan host and eight Havok tests, including the CP355 fused VMX rounding regressions.
+- Run #1256 / https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939375919 passed Win64/Vulkan host, NativePC PC-GPU library, HPK/DDS exporter/package tests, the model-to-texture package catalog regression and eight Havok tests.
+- PR #12 Windows run #1261 / https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939869443 passed on head 8bbb05e82dda2213f8ef9db1b26be77e2b88b5d2: zero-XEX policy, offline exporter and host CMake configure, build of Vulkan host/PC GPU/package and Havok targets, and all CTest. The tested squash merge is e3cbab12d6e452564332d7dc8f8bdd99edcdc226.
+- Post-merge run #1262 / https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51940408627 was queued when this handoff was updated. Check its conclusion before attributing a green run to that exact post-merge SHA.
 
-The post-merge main workflow run [#1228](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329) was queued after merge. Check its result before attributing the same green status to that exact main SHA.
+**Validation boundary:** these are host libraries, package regressions and bounded CPU tests. No game executable was produced, no full source archive set converted in CI, no authentic game scene rendered, and no gameplay acceptance performed.
 
-**Important:** #1227 did not build a game executable, convert actual retail assets, launch the title, render an authentic game scene, or run gameplay. It validates host libraries, offline exporter/test targets and bounded native CPU services only.
+## Havok current source evidence — CP348–CP356
 
-## Correct workstream separation
+- CP348: tag5 decrements the work counter once; it does not consume record offsets +0x24/+0x28.
+- CP349: tag11 +0x28 producer remains unresolved. Do not guess.
+- CP350: JobPop mutable input/remainder is PPC r5; executable output chunk is r6; return1 requeues mutated input.
+- CP352: 14 direct task-body targets plus shared fallback are mapped, not fully implemented.
+- CP353: shared motion/accumulator helper and ten-way USA MotionType dispatch are mapped.
+- CP354: six direct callers; four pass r6=0xD0, two pre-adjust pointer and pass r6=0. Do not use a universal +0xD0 adapter.
+- CP355: VMX vmulfp128/vmaddfp dataflow for swept center and angular basis is byte-verified. Native std::fma preserves those fused boundaries; exact-bit tests pass on Windows CI. MSVC/clang-cl now use /fp:strict; GNU/regular Clang use -ffp-contract=off.
+- CP356: FinishJobFunc 0x8253DF88..0x8253E6B0, 13-entry table, plus tag3 shared tag4 helper are mapped. Public Win64 translation now handles only:
+  - tag3 → tag4 continuation (copies state+0x68, +0x4C, byte +0x58; transfers counter +0x6C to +0x00);
+  - tag5 → decrement BE32 state+0x04 by one, modulo 2^32;
+  - tag7 → decrement BE32 state+0x00; on zero emit tag8 with state+0x78 and restore state+0x00 from BE16 +0x7C;
+  - tag12 → no-output common return.
+  The adapter translates 32-bit USA addresses only through an explicit, range-checked host-owned region map; no guest pointer is cast to a native pointer. Unsupported tags reject without decrementing the active-job count or enqueueing partial output.
 
-1. **NativePC product:** pure Win64 application/runtime, native CPU game logic, Win32/Vulkan scene/render pipeline, normalized HPK runtime assets, native Havok, PC input/menu/audio/save. No PPC guest, XEX runtime, Xbox kernel/XAM, XDK Draw capture or Xenos command processor in the final product.
-2. **USA PPC/XEX reverse-engineering:** source-of-truth machine code, Ghidra analyses, exact address/hash ledgers and replay harnesses. Retained as an independent research workstream; never embed or execute it in the product.
-3. **Original PC2008 bridge:** separate x86/D3D9 ASI/proxy project under `pc2008_mod/`. Do not mix its ABI or outputs into NativePC.
-4. **Retail Bridge Advance research:** separate experiment; not an installable PC2008 or NativePC release.
+Still unsupported in FinishJobFunc: tags1/2 in-place rewrite; tag4 inline tag5 publication plus tag6/tag7 selection; tag6 callback byte/state update; tags8/9; tag10 cleanup; tag11 chunk counter; tag13 pointer/counter. The current FinishJob callback is not a complete 13-tag state machine.
 
-The historical `native_port/recompiler/` files remain for research/migration evidence only. The active NativePC workflow excludes them. Do not delete evidence or move it into the runtime graph merely to hide it; product acceptance is the absence of guest execution in the actual shipped PE and loaded modules.
+## Workstream separation
 
-## Latest USA Havok source evidence — CP354/CP355
+1. **NativePC product:** independent Win64 application/runtime, native game CPU logic, Win32/Vulkan scene/render path, normalized PC runtime packages, full native Havok, original game UI, keyboard/mouse, audio and save/load. No PPC guest, XEX runtime, Xbox kernel/XAM, XDK Draw capture, Xenos command processor or console archive runtime in the shipped product.
+2. **USA PPC/XEX reverse engineering:** authenticated machine code, Ghidra analysis, ABI, address/hash ledgers and static/differential harnesses. Evidence only; never embed/execute PPC in product.
+3. **Original PC2008 bridge:** original x86/D3D9 ASI/proxy path, separate ABI and deliverable.
+4. **Retail Bridge Advance research:** separate experimental workstream, not NativePC or installable PC2008.
 
-- CP354 verified six direct callers of the shared accumulator helper. Four provide the unadjusted array and pass motion offset `0xD0`; two provide a pointer already advanced by `0xD0` and pass offset zero. The existing selector-1 `ExecuteBuildAccumulatorJob` path is not the adapter for all six. Implement independent wrappers only after the associated native owner/array lifetimes are recovered.
-- CP355 validates the exact VMX instruction words and register dataflow for swept-center interpolation and angular-velocity transform. The native translation uses explicit `std::fma` only at the fused `vmaddfp` boundaries, preserving the separately rounded preceding product. Exact cancellation tests were added. Current Windows validation run #1236 is still the acceptance gate for the latest implementation/fixture revision.
-- The full native hkpWorld, six owner call paths, all 14 task bodies, collision/solver, worker lifecycle and game integration remain incomplete.
+## Remaining product gates — not complete
 
-## Next technical priorities — not yet complete
+- Build the real x64 application entry point, event loop, game lifecycle, service ownership and shutdown. Current Win32/Vulkan host is a library, not a game.
+- Recover and implement the actual gameplay/engine CPU runtime, all required task bodies and transitive helpers. No no-op stubs or PPC callbacks.
+- Replace XDK Draw/Present capture with a PC-native scene/frame producer. Bind verified model geometry, materials, shaders, textures, render state, depth/resolve and Present to a real game-world update.
+- Authenticate and convert the full retail model/texture/animation/world/UI resource set using existing saved source inputs; connect package loading/residency to the live world. Exporter compilation and synthetic package tests are not full conversion.
+- Complete Havok owner/state lifetime, remaining FinishJob/JobPop paths, all 14 task bodies, worker TLS/scheduler, hkpWorld/islands/entities/motion, collision/broadphase/constraints/solver/destruction and a verified completion barrier.
+- Integrate keyboard/mouse, camera, game menu/HUD, settings, animations, audio, native save/load and DPI/display/focus behavior.
+- Build and audit the real x64 PE/module closure. Verify no embedded PPC/XEX/ReX/XDK/XAM/XboxKrnl/Xenos/PM4/EDRAM/Xbox archive/runtime dependencies.
+- Launch the exact executable with authentic converted assets and verify first real scene frame, gameplay, physics, audio, save/reload, Alt+Tab and sustained stability.
 
-- Implement the standalone Win64 application entry point, game lifecycle, event loop, native service ownership and shutdown. The current Win32/Vulkan host is a library, not a game.
-- Recover and implement real gameplay/engine CPU logic natively. Map each USA function's image identity, ABI, control/data flow and side effects; do not insert no-op stubs or PPC function-pointer callbacks.
-- Replace guest-driven XDK Draw/Present capture with a PC-native scene/frame producer, material/texture/geometry binding, render-target/depth/blend/resolve and Present path. The PC-GPU-only graph intentionally excludes the existing guest/XDK source-capture renderer.
-- Authenticate and run the offline converters on the full source asset set, produce the normalized model/texture packages, and connect the package loader/residency to the live native world renderer.
-- Continue Havok from CP348–CP353: implement the task producer/consumer ABI and complete the 14 worker bodies and helper call graph; finish tag-11 +0x28 provenance; differentially verify VMX math; integrate world/island/entity/motion/constraint/collision/solver, actual worker TLS/job scheduling and destruction.
-- Integrate animations, game state, PC keyboard/mouse prompts and camera, menu/settings, audio, native save/load and display/focus behavior.
-- Build and audit the real x64 game PE and package. Prove absence of embedded PPC/XEX/ReX/XDK/XAM/XboxKrnl/Xenos/PM4/EDRAM and Xbox archive/runtime dependencies.
-- Launch that exact binary with authentic converted assets and test first real scene frame, gameplay, physics, audio, save/reload, alt-tab/display handling and sustained stability.
-
-Do not call the project complete until all of these product and gameplay gates pass. A green host-library CI run is not a release.
+Do not call the project complete until those product/gameplay gates pass. Green host-library CI is not a release, and no official-remaster-level build exists yet.
 
 ---
 
