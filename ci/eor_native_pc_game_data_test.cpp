@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -151,8 +152,8 @@ int main() {
   WriteFile(damaged.path/"textures.hpk",TexturePackage(texture_hash));
   {
     std::fstream file(damaged.path/"models.hpk",std::ios::binary|std::ios::in|std::ios::out);
-    file.seekp(32+24+64+10+5+24+5);
-    file.put(static_cast<char>(texture_hash&0xffu));
+    file.seekp(56);
+    file.put('X');
   }
   // Corrupt the indexed payload after the package directory has been written.
   // Catalog startup validates model payload CRC before trusting its texture map.
