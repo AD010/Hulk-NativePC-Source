@@ -86,11 +86,17 @@ int main() {
         const auto path=WriteBank(3u,2u,false,false);
         ShaderBank bank;
         bank.Load(path);
-        std::filesystem::remove(path);
         Check(bank.expected()==3u && bank.size()==2u,"partial bank can be inspected");
         Check(!bank.HasFullArchiveCoverage(),"partial coverage never reported full");
-        Check(Reject([&]{hulk::eor::world::NativePcAotShaderPackage package(path);}),
-              "production NativePC AOT package rejects non-full USA coverage");
+        // Keep the fixture on disk while the production package constructor
+        // parses it. Otherwise this assertion would only test a missing file,
+        // not the mandatory 5,194-source USA coverage gate.
+        const bool rejected=Reject([&]{
+            hulk::eor::world::NativePcAotShaderPackage package(path);
+        });
+        std::filesystem::remove(path);
+        Check(rejected,
+              "production NativePC AOT package rejects a real partial bank");
     }
     for(const bool duplicate:{false,true}) {
         const auto path=WriteBank(2u,2u,duplicate,true);
