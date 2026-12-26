@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_spirv_bank.h"
+#include "../native_port/src/eor_native_pc_aot_shader_package.h"
 
 #include <array>
 #include <chrono>
@@ -88,6 +89,8 @@ int main() {
         std::filesystem::remove(path);
         Check(bank.expected()==3u && bank.size()==2u,"partial bank can be inspected");
         Check(!bank.HasFullArchiveCoverage(),"partial coverage never reported full");
+        Check(Reject([&]{hulk::eor::world::NativePcAotShaderPackage package(path);}),
+              "production NativePC AOT package rejects non-full USA coverage");
     }
     for(const bool duplicate:{false,true}) {
         const auto path=WriteBank(2u,2u,duplicate,true);
