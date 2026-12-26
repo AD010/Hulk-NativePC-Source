@@ -1,4 +1,5 @@
 #include "eor_native_pc_game_data.h"
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 namespace hulk::eor::world {
@@ -11,6 +12,23 @@ NativePcGameDataCatalog::NativePcGameDataCatalog(
      !model_source_ || !model_source_->IndexedModelCount() ||
      !texture_package_.IndexedTextureCount())
     throw std::invalid_argument("NativePC installation has incomplete model/texture packages");
+
+  // Cross-check every source-indexed surface texture hash before a world can
+  // publish its first model. A missing DDS must fail installation validation,
+  // not emerge later as an arbitrary texture-residency miss during a Draw.
+  const auto references=model_source_->ReadSurfaceTextureReferences();
+  surface_count_=references.size();
+  for(const auto& reference:references) {
+    if(!reference.texture_hash)continue;
+    if(!texture_package_.Contains(reference.texture_hash)) {
+      char message[160]{};
+      std::snprintf(message,sizeof(message),
+          "NativePC models.hpk surface references missing texture 0x%08X",
+          reference.texture_hash);
+      throw std::invalid_argument(message);
+    }
+    ++texture_reference_count_;
+  }
 }
 NativePcGameDataCatalog::~NativePcGameDataCatalog() noexcept=default;
 size_t NativePcGameDataCatalog::ModelCount() const noexcept {
