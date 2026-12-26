@@ -62,7 +62,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         builder = (
             ROOT / "ci" / "build_hulk_nativepc_direct.ps1"
         ).read_text(encoding="utf-8")
-        self.assertTrue(builder.startswith("[CmdletBinding()]\\nparam()\\n"))
+        self.assertTrue(builder.startswith("[CmdletBinding()]\nparam()\n"))
         self.assertNotIn("AllowTransitionalXexGuest", builder)
         disabled = builder.index("throw 'Disabled: the legacy builder")
         first_build_function = builder.index("function Invoke-Checked")
