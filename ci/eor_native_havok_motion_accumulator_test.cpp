@@ -197,9 +197,9 @@ void TestRotationUsesVmxFusedMultiplyAdd() {
     // Build the post-transpose inertia frame so lane 0 detects the first
     // VMADD (CF28), while lane 1 detects the second VMADD (CF2C).
     motion.state.transform_rotation=Matrix3{{
-        V(-1.0f,-1.0f,0.0f,0.0f),
-        V(0.0f,0.0f,0.0f,0.0f),
-        V(below_one,0.0f,0.0f,0.0f)
+        V(-1.0f,below_one,0.0f,0.0f),
+        V(-1.0f,0.0f,below_one,0.0f),
+        V(0.0f,0.0f,0.0f,0.0f)
     }};
     // The transpose produces:
     // lane 0: col0=-1, col1=below_one, col2=0;
