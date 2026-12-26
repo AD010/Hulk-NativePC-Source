@@ -222,12 +222,20 @@ class ShaderBank {
       const Digest& shader_sha256,Stage stage) const;
   size_t size() const noexcept { return shaders_.size(); }
   size_t expected() const noexcept { return expected_; }
+  size_t vertex_count() const noexcept { return vertex_count_; }
+  size_t pixel_count() const noexcept { return pixel_count_; }
+  bool HasFullUsaArchiveCoverage() const noexcept {
+    return expected_==5194u && shaders_.size()==5194u &&
+        vertex_count_==2597u && pixel_count_==2597u;
+  }
   bool HasFullArchiveCoverage() const noexcept {
     return expected_ > 0 && expected_ == shaders_.size();
   }
-  void Clear() noexcept { shaders_.clear(); expected_ = 0; }
+  void Clear() noexcept { shaders_.clear(); expected_=0; vertex_count_=0; pixel_count_=0; }
  private:
   size_t expected_ = 0;
+  size_t vertex_count_ = 0;
+  size_t pixel_count_ = 0;
   std::map<Digest, Blob> shaders_;
 };
 } // namespace hulk::eor::aot
