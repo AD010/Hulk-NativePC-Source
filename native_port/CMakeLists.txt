@@ -217,9 +217,10 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_format.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-# The recovered Havok helper contains two explicit FP contracts:
-# std::fma for PPC fnmsubs damping, and non-fused multiply/add in setInterpolate4
-# and _setMul3. Keep contraction disabled only for this source file.
+# The recovered Havok helper contains explicit PowerPC FP contracts:
+# std::fma for fnmsubs and VMADD operations, with ordinary products kept at
+# their original rounding boundaries. Disable implicit contraction so only
+# the source-level std::fma operations are fused. Keep this setting local.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
         COMPILE_OPTIONS "-ffp-contract=off")
