@@ -137,7 +137,7 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
     // address at input+0x08. It is resolved only through the explicit host
     // address map; no guest pointer is converted directly to a host pointer.
     const std::uint32_t state_address=ReadBe32(input,8u);
-    if(!state_address) {
+    if(tag!=13u && !state_address) {
         last_error_.store(NativeHavokFinishDispatchError::NullStateAddress,
                           std::memory_order_relaxed);
         return Status::JobRejected;
