@@ -1,6 +1,6 @@
 # Superseding NativePC status — 2026-12-26
 
-The active NativePC build workflow has been cut over. It no longer stages `default.xex`, invokes XEXRecomp, embeds/runs a PPC guest, or creates an executable/package. PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`; PR CI run [#1227](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) passed. Main-branch run #1228 was queued at the time of the 2026-12-26 status update.
+The active NativePC build workflow has been cut over. It no longer stages `default.xex`, invokes XEXRecomp, embeds/runs a PPC guest, or creates an executable/package. The former `ci/build_hulk_nativepc_direct.ps1` is permanently fail-closed (`param()` plus unconditional `throw` before build functions); its guest bypass switch was removed. PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`; PR CI run [#1227](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) passed, as did post-merge main run [#1228](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329). Current FMA/host revalidation run [#1236](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51937083867) is in progress at this snapshot.
 
 This change closes the old workflow's **XEX input/build route**, not the actual game port. The `native_port/recompiler/` tree and guest/PPC analyses remain in the repository as historical reverse-engineering material only. They are not part of the active host-validation CMake graph. Do not mistake retained research files for a supported product runtime.
 
@@ -14,7 +14,19 @@ This change closes the old workflow's **XEX input/build route**, not the actual 
 - **Gameplay integration remains open:** native input/camera/menu/settings, animation, audio, save/reload and display/focus are not verified in a playable native game.
 - **No gameplay acceptance:** no current zero-Xbox game PE has been built, dependency-audited, launched or tested to a first authentic frame or sustained gameplay.
 
-## Source-derived Havok continuation — CP348–CP353
+## Source-derived Havok continuation — CP348–CP355
+
+Private research head: `AD010/hulk-cloud/main` `2d11b8eeac884569d56a4cb99973e9a5f373621a`.
+
+- CP348: tag-5 handler decrements the work counter; it does not consume record offsets +0x24/+0x28. Never revive the withdrawn CP346/347 field-copy candidate.
+- CP349: two tag-11 producers populate +0x24/+0x26 but leave +0x28 untouched; provenance of +0x28 remains unresolved.
+- CP350: JobPop uses mutable input/remainder (PPC r5) and current executable chunk (PPC r6); return 1 requeues the mutated input record.
+- CP352: USA worker selector maps 14 direct task bodies plus one shared fallback. These are dispatch targets, not translated worker implementations.
+- CP353: nested 128-byte motion-record transform helper and 10-way motion-type table are mapped, but its task-body arithmetic remained incomplete at that checkpoint.
+- CP354: six direct callers of `0x8252CD00` are byte-verified. Four pass `r6=0xD0`; two pre-adjust the source pointer by `0xD0` and pass `r6=0`. The selector-1 job route is only one call form. Current `ExecuteBuildAccumulatorJob` must not be misused as a universal adapter for every caller.
+- CP355: byte-verified VMX arithmetic shows a rounded `vmulfp128` followed by fused `vmaddfp` for swept-center interpolation, and one rounded multiply followed by two fused `vmaddfp` operations for angular-velocity basis transform. Public C++ uses explicit `std::fma` and exact cancellation tests. This proves those two helper sequences, not the complete Havok runtime.
+
+
 
 Private `AD010/hulk-cloud` research on 2026-12-26 advances the previous CP334–CP340 notes:
 
