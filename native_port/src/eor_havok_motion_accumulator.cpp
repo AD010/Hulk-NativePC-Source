@@ -59,8 +59,14 @@ constexpr Vector4 Interpolate4(
     const Vector4& start,const Vector4& end,float amount) noexcept {
     Vector4 result{};
     const float inverse=1.0f-amount;
-    for(std::size_t lane=0;lane<4u;++lane)
-        result[lane]=(inverse*start[lane])+(amount*end[lane]);
+    for(std::size_t lane=0;lane<4u;++lane) {
+        // USA 0x8252CEFC is vmulfp128: (1-t) * swept-start.
+        // USA 0x8252CF00 is vmaddfp: t * swept-end + partial.
+        // Keep that exact rounding boundary; a second standalone multiply
+        // followed by an add is not bit-equivalent to the original VMX path.
+        const float partial=inverse*start[lane];
+        result[lane]=std::fma(amount,end[lane],partial);
+    }
     return result;
 }
 
