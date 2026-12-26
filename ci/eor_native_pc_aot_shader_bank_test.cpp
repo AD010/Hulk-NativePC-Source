@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_spirv_bank.h"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
