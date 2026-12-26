@@ -10,6 +10,7 @@ on:
       - 'native_port/tools/prepare_diligent_vulkan.py'
       - 'native_port/thirdparty/diligent-vulkan-patches/**'
       - 'ci/eor_native_havok_*_test.cpp'
+      - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - 'native_port/tools/prepare_diligent_vulkan.py'
       - 'native_port/thirdparty/diligent-vulkan-patches/**'
       - 'ci/eor_native_havok_*_test.cpp'
+      - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
   workflow_dispatch:
     inputs:
@@ -109,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_native_havok_.*_test|eor_native_pc_game_data_test)
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R 'eor_native_havok_.*_test|eor_native_pc_game_data_test' --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'NativePC game-data package closure or Havok CPU regression suite failed.' }
       - name: Report build boundary
         shell: pwsh
