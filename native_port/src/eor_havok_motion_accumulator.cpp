@@ -37,9 +37,10 @@ constexpr Matrix3 Transpose(const Matrix3& source) noexcept {
     return result;
 }
 
-// hkVector4::_setMul3: (x * column0 + y * column1) + z * column2.
-// Keep the operation order explicit; the source uses separate multiplies
-// followed by two ordered additions (no fused multiply-add here).
+// CP355 verifies the exact USA VMX sequence at 0x8252CF24..0x8252CF30:
+// VMULFP128 column0*X rounds the first product; VMADDFP at CF28 and CF2C
+// each performs a fused multiply-add. Preserve that exact operation order;
+// replacing either std::fma with a multiply followed by an add changes bits.
 constexpr Vector4 Rotate(const Matrix3& matrix,const Vector4& value) noexcept {
     Vector4 result{};
     for(std::size_t lane=0;lane<4u;++lane) {
