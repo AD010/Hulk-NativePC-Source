@@ -1,6 +1,54 @@
+# Current authoritative continuation — 2026-12-26
+
+This update supersedes the older “NativePC XEX recomp” build description and immediate priorities below wherever they conflict. Historical startup logs, PPC traces, migration code and CP reports remain research evidence; they are not instructions to restore the old guest-backed product path.
+
+## Active repository state
+
+- Public `main`: `418914569f8e04fe8cf9f1075ad344cbd4784240` at the time of this handoff update.
+- Private `AD010/hulk-cloud/main`: `4bd96f7840d3b41ac1d440d3d5ec2aa2388dbbec`; current private Havok research includes CP348–CP353.
+- PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`. It removes the default.xex/XEXRecomp staging/build route from the active NativePC workflow and introduces an isolated PC-GPU-only CMake graph. Follow-up documentation commits record this state.
+- The active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not create a game EXE, game ZIP or NativePC release. Original PC2008 ASI remains a separate manual-dispatch job.
+
+## Proven Windows validation
+
+PR Actions run [#1227](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) passed all steps on Windows 2022:
+- zero-Xbox workflow/CMake policy test;
+- offline model/texture exporter configure, compile and HPK/DDS package regression tests;
+- isolated Win32/Vulkan host and PC package GPU graph configure;
+- build of `hulk_eor_win32_vulkan_host`, `hulk_eor_native_pc_gpu`, and eight native Havok CPU regression executables;
+- the native Havok CTest suite.
+
+The post-merge main workflow run [#1228](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329) was queued after merge. Check its result before attributing the same green status to that exact main SHA.
+
+**Important:** #1227 did not build a game executable, convert actual retail assets, launch the title, render an authentic game scene, or run gameplay. It validates host libraries, offline exporter/test targets and bounded native CPU services only.
+
+## Correct workstream separation
+
+1. **NativePC product:** pure Win64 application/runtime, native CPU game logic, Win32/Vulkan scene/render pipeline, normalized HPK runtime assets, native Havok, PC input/menu/audio/save. No PPC guest, XEX runtime, Xbox kernel/XAM, XDK Draw capture or Xenos command processor in the final product.
+2. **USA PPC/XEX reverse-engineering:** source-of-truth machine code, Ghidra analyses, exact address/hash ledgers and replay harnesses. Retained as an independent research workstream; never embed or execute it in the product.
+3. **Original PC2008 bridge:** separate x86/D3D9 ASI/proxy project under `pc2008_mod/`. Do not mix its ABI or outputs into NativePC.
+4. **Retail Bridge Advance research:** separate experiment; not an installable PC2008 or NativePC release.
+
+The historical `native_port/recompiler/` files remain for research/migration evidence only. The active NativePC workflow excludes them. Do not delete evidence or move it into the runtime graph merely to hide it; product acceptance is the absence of guest execution in the actual shipped PE and loaded modules.
+
+## Next technical priorities — not yet complete
+
+- Implement the standalone Win64 application entry point, game lifecycle, event loop, native service ownership and shutdown. The current Win32/Vulkan host is a library, not a game.
+- Recover and implement real gameplay/engine CPU logic natively. Map each USA function's image identity, ABI, control/data flow and side effects; do not insert no-op stubs or PPC function-pointer callbacks.
+- Replace guest-driven XDK Draw/Present capture with a PC-native scene/frame producer, material/texture/geometry binding, render-target/depth/blend/resolve and Present path. The PC-GPU-only graph intentionally excludes the existing guest/XDK source-capture renderer.
+- Authenticate and run the offline converters on the full source asset set, produce the normalized model/texture packages, and connect the package loader/residency to the live native world renderer.
+- Continue Havok from CP348–CP353: implement the task producer/consumer ABI and complete the 14 worker bodies and helper call graph; finish tag-11 +0x28 provenance; differentially verify VMX math; integrate world/island/entity/motion/constraint/collision/solver, actual worker TLS/job scheduling and destruction.
+- Integrate animations, game state, PC keyboard/mouse prompts and camera, menu/settings, audio, native save/load and display/focus behavior.
+- Build and audit the real x64 game PE and package. Prove absence of embedded PPC/XEX/ReX/XDK/XAM/XboxKrnl/Xenos/PM4/EDRAM and Xbox archive/runtime dependencies.
+- Launch that exact binary with authentic converted assets and test first real scene frame, gameplay, physics, audio, save/reload, alt-tab/display handling and sustained stability.
+
+Do not call the project complete until all of these product and gameplay gates pass. A green host-library CI run is not a release.
+
+---
+
 # Master handoff — The Incredible Hulk Windows projects
 
-**Snapshot date:** 2026-12-21  
+**Snapshot date:** 2026-12-26  
 **Public source:** [AD010/Hulk-NativePC-Source](https://github.com/AD010/Hulk-NativePC-Source), `main`  
 **Private evidence:** [AD010/hulk-cloud](https://github.com/AD010/hulk-cloud), `main` (access-controlled)
 
