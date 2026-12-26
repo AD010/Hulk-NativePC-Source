@@ -321,6 +321,11 @@ void PutBe32(std::span<std::byte> bytes,std::size_t offset,std::uint32_t value) 
     bytes[offset+2u]=std::byte((value>>8u)&0xffu);
     bytes[offset+3u]=std::byte(value&0xffu);
 }
+std::uint16_t ReadBe16(std::span<const std::byte> bytes,std::size_t offset) {
+    return static_cast<std::uint16_t>(
+        (std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset]))<<8u)|
+        std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset+1u])));
+}
 std::uint32_t ReadBe32(std::span<const std::byte> bytes,std::size_t offset) {
     return (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset]))<<24u)|
         (std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset+1u]))<<16u)|
@@ -450,9 +455,9 @@ void TestCp356Tag3AndTag7Continuations() {
     Check(batch.entries[0].job_priority==static_cast<std::uint32_t>(Q::JobPriority::High));
     const auto& tag4=batch.entries[0].job.data;
     Check(ReadBe32(tag3_state,0u)==0x6c6c6c6cu);
-    Check(ReadBe32(tag4,0u)==4u);
-    Check(ReadBe32(tag4,4u)==0x12344567u /* overwritten below by exact half/dword checks */ ||
-          ReadBe32(tag4,4u)==0x456789abu);
+    Check(ReadBe16(tag4,0u)==4u);
+    Check(ReadBe16(tag4,2u)==0x1234u);
+    Check(ReadBe32(tag4,4u)==0x456789abu);
     Check(ReadBe32(tag4,8u)==tag3_state_address);
     Check(ReadBe32(tag4,0x10u)==0x68686868u);
     Check(ReadBe32(tag4,0x14u)==0x4c4c4c4cu);
@@ -477,9 +482,8 @@ void TestCp356Tag3AndTag7Continuations() {
     Check(batch.entries[0].queue_index==0u);
     Check(batch.entries[0].job_priority==static_cast<std::uint32_t>(Q::JobPriority::High));
     const auto& tag8=batch.entries[0].job.data;
-    Check(ReadBe32(tag8,0u)==8u);
-    Check(std::to_integer<std::uint8_t>(tag8[2u])==0xABu);
-    Check(std::to_integer<std::uint8_t>(tag8[3u])==0xCDu);
+    Check(ReadBe16(tag8,0u)==8u);
+    Check(ReadBe16(tag8,2u)==0xABCDu);
     Check(ReadBe32(tag8,4u)==0x10293847u);
     Check(ReadBe32(tag8,8u)==tag7_state_address);
     Check(ReadBe32(tag8,0x10u)==0u);
