@@ -1,3 +1,40 @@
+# Current blocker snapshot — 2026-12-26 (CP356 tag13)
+
+This section supersedes stale blocker wording below. Public `main`: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Windows run #1288 / [51958131670](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51958131670) passed on that exact HEAD: no-XEX policy, Windows host/package build, and 10/10 CTest.
+
+## Closed or advanced
+
+- Active NativePC CI remains separated from XEX/PPC guest execution; the retired XEX builder stays fail-closed.
+- Host Win32/Vulkan and converted-package NativePC GPU libraries compile on Windows.
+- AOT shader package partial-coverage gate has a live fixture; package tests pass. The private 5,194-module bank and metadata sidecars were independently validated.
+- The USA source index and MODELS/TEXTURES/TEXSTREA archives are hash-pinned and all 16,679 indexed byte ranges are in bounds.
+- CP356 FinishJobFunc subset now supports tags 1/2/3/5/7/12/13, with tag13 publishing tag14 through the native queue. Windows CTest 10/10 passed.
+
+## Still open in FinishJobFunc
+
+- Tag4: inline tag5 publication plus callback-r6-dependent choice of tag6/tag7; no guessed r6 default.
+- Tag6: callback byte and associated state-owner semantics.
+- Tags8/9: pointer/counter-gated continuation records.
+- Tag10: linked-list cleanup/state mutation.
+- Tag11: batch counter uses ceil(record+0x24 / 128), optional tag12 construction and a +0x28 discriminator/pointer whose source provenance is not fully proven.
+- The 32-bit USA address map is only a checked bridge over explicitly registered host-owned byte spans; actual world/scheduler state object creation and lifetime are not integrated.
+- 14 USA worker task bodies and their transitive helper graph are still not translated into a complete Win64 worker pipeline.
+
+## Remaining product blockers
+
+1. No standalone `incredible_hulk.exe`, native WinMain, lifecycle, message loop or shutdown path.
+2. No complete x64 game CPU/engine implementation.
+3. The Win32/Vulkan host remains a library; no independent PC-native scene/frame producer is connected to live game state.
+4. Source archives are authenticated, but full USA asset export has not been executed and normalized runtime packages are not connected to the world renderer.
+5. No integrated hkpWorld/entity/island/solver/broadphase/collision/destruction lifecycle.
+6. No fully integrated original game UI/HUD, keyboard/mouse/camera, animation, audio, PC save/load.
+7. No final standalone PE and dependency/module closure audit proving zero PPC/XEX/ReX/XDK/XAM/XboxKrnl/Xenos/PM4/EDRAM.
+8. No first authentic gameplay frame or end-to-end gameplay/save/reload acceptance.
+
+Do not label the current host/test build a release or an official-remaster-level product.
+
+---
+
 # Superseding NativePC status — 2026-12-26 (CP356 merged)
 
 PR #12 is merged into public `main` as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`. Its Windows PR run #1261 / [51939869443](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939869443) passed the Win64/Vulkan host build, converted-package GPU library, package integrity test and eight Havok CTests.
