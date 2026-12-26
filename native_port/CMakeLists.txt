@@ -324,6 +324,7 @@ function(hulk_add_eor_native_pc_resources_target)
     add_library(hulk_eor_native_pc_resources STATIC
         src/eor_model_resource.cpp
         src/eor_model_surfaces.cpp
+        src/eor_spirv_bank.cpp
         src/eor_native_mesh_geometry.cpp
         src/eor_native_attributes.cpp
         src/eor_native_mesh_upload.cpp
@@ -393,7 +394,6 @@ function(hulk_add_eor_native_resources_target)
         src/eor_motion_vectors.cpp
         src/eor_native_raster.cpp
         src/eor_native_frame.cpp
-        src/eor_spirv_bank.cpp
         src/eor_original_virtual_shader_identity.cpp
         src/eor_native_shader_constants.cpp
         src/eor_spirv_texture_bindings.cpp
@@ -499,7 +499,9 @@ function(hulk_add_eor_native_pc_gpu_target)
         src/eor_diligent_pc_texture.cpp
         src/eor_diligent_pc_dds_upload.cpp
         src/eor_diligent_pc_texture_residency.cpp
-        src/eor_native_pc_game_data.cpp)
+        src/eor_diligent_spirv_shaders.cpp
+        src/eor_native_pc_game_data.cpp
+        src/eor_native_pc_aot_shader_package.cpp)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
