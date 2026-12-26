@@ -43,10 +43,14 @@ constexpr Matrix3 Transpose(const Matrix3& source) noexcept {
 constexpr Vector4 Rotate(const Matrix3& matrix,const Vector4& value) noexcept {
     Vector4 result{};
     for(std::size_t lane=0;lane<4u;++lane) {
-        const float x= value[0]*matrix.column[0][lane];
-        const float y= value[1]*matrix.column[1][lane];
-        const float z= value[2]*matrix.column[2][lane];
-        result[lane]=(x+y)+z;
+        // USA 0x8252CF24 performs vmulfp128 (column 0 * angular X),
+        // then 0x8252CF28 and 0x8252CF2C perform two vmaddfp operations:
+        // column 1 * Y + partial, followed by column 2 * Z + partial.
+        // VMADD is fused; replacing these with separate multiply/add pairs
+        // changes the single-precision result for cancellation-sensitive data.
+        const float first=value[0]*matrix.column[0][lane];
+        const float second=std::fma(value[1],matrix.column[1][lane],first);
+        result[lane]=std::fma(value[2],matrix.column[2][lane],second);
     }
     return result;
 }
