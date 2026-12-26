@@ -214,6 +214,13 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
             } else if(status==JobCreationStatus::NoJobCreated) {
                 if(created.count!=0u)
                     throw std::logic_error("finish callback returned records with NoJobCreated");
+            } else if(status==JobCreationStatus::JobRejected) {
+                if(created.count!=0u)
+                    throw std::logic_error("rejected Havok completion callback returned jobs");
+                // Preserve the active-job count and all queue records. The
+                // caller may repair/register the source-proven host mapping
+                // and retry this completion; never silently discard it.
+                throw std::runtime_error("Havok FinishJob callback rejected completion record");
             } else {
                 throw std::logic_error("invalid Havok finish callback result");
             }
