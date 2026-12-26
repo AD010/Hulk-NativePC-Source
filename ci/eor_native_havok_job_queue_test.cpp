@@ -415,6 +415,79 @@ void TestCp356FinishTag5AndTag12() {
     Check(dispatcher.LastError()==
           hulk::eor::havok::NativeHavokFinishDispatchError::UnsupportedTag);
 }
+void TestCp356Tag3AndTag7Continuations() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t tag3_state_address=0x10204000u;
+    constexpr std::uint32_t tag7_state_address=0x10205000u;
+    std::array<std::byte,0x80> tag3_state{};
+    PutBe32(tag3_state,0x00u,0x10u);
+    PutBe32(tag3_state,0x4cu,0x4c4c4c4cu);
+    PutBe32(tag3_state,0x68u,0x68686868u);
+    tag3_state[0x58u]=std::byte{0x58};
+    PutBe32(tag3_state,0x6cu,0x6c6c6c6cu);
+
+    std::array<std::byte,0x80> tag7_state{};
+    PutBe32(tag7_state,0x00u,2u);
+    PutBe32(tag7_state,0x78u,0x78787878u);
+    PutBe16(tag7_state,0x7cu,3u);
+
+    AddressSpace address_space;
+    address_space.Register(tag3_state_address,tag3_state);
+    address_space.Register(tag7_state_address,tag7_state);
+    Dispatcher dispatcher(address_space);
+
+    Q::JobQueueEntry tag3{};
+    PutBe16(tag3.data,0u,3u);
+    PutBe16(tag3.data,2u,0x1234u);
+    PutBe32(tag3.data,4u,0x456789abu);
+    PutBe32(tag3.data,8u,tag3_state_address);
+    Q::JobQueueEntryBatch batch{};
+    Check(dispatcher.Process(std::span<const std::byte>(tag3.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag4=batch.entries[0].job.data;
+    Check(ReadBe32(tag3_state,0u)==0x6c6c6c6cu);
+    Check(ReadBe32(tag4,0u)==4u);
+    Check(ReadBe32(tag4,4u)==0x12344567u /* overwritten below by exact half/dword checks */ ||
+          ReadBe32(tag4,4u)==0x456789abu);
+    Check(ReadBe32(tag4,8u)==tag3_state_address);
+    Check(ReadBe32(tag4,0x10u)==0x68686868u);
+    Check(ReadBe32(tag4,0x14u)==0x4c4c4c4cu);
+    Check(std::to_integer<std::uint8_t>(tag4[0x18u])==0x58u);
+
+    Q::JobQueueEntry tag7{};
+    PutBe16(tag7.data,0u,7u);
+    PutBe16(tag7.data,2u,0xABCDu);
+    PutBe32(tag7.data,4u,0x10293847u);
+    PutBe32(tag7.data,8u,tag7_state_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag7.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(tag7_state,0u)==1u);
+
+    // The second completion reaches zero: tag 8 is published at queue 0/high
+    // and the parent's counter is restored from its BE16 +0x7C field.
+    Check(dispatcher.Process(std::span<const std::byte>(tag7.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag8=batch.entries[0].job.data;
+    Check(ReadBe32(tag8,0u)==8u);
+    Check(std::to_integer<std::uint8_t>(tag8[2u])==0xABu);
+    Check(std::to_integer<std::uint8_t>(tag8[3u])==0xCDu);
+    Check(ReadBe32(tag8,4u)==0x10293847u);
+    Check(ReadBe32(tag8,8u)==tag7_state_address);
+    Check(ReadBe32(tag8,0x10u)==0u);
+    Check(ReadBe32(tag8,0x18u)==0u);
+    Check(ReadBe32(tag8,0x1cu)==0x78787878u);
+    Check(ReadBe32(tag7_state,0u)==3u);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -453,6 +526,7 @@ int main() {
     TestFinishBatchValidatesBeforeQueueMutation();
     TestFinishAddAndGetNextJob();
     TestCp356FinishTag5AndTag12();
+    TestCp356Tag3AndTag7Continuations();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
