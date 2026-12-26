@@ -50,7 +50,7 @@ public:
 
     enum class JobPriority : std::uint32_t { High=0u,Low=1u };
     enum class PopResult : std::uint32_t { PopQueueEntry=0u,DoNotPopQueueEntry=1u };
-    enum class JobCreationStatus : std::uint32_t { JobCreated=0u,NoJobCreated=1u };
+    enum class JobCreationStatus : std::uint32_t { JobCreated=0u,NoJobCreated=1u,JobRejected=2u };
     enum class WaitStatus : std::uint32_t { WaitForNextJob=0u,DoNotWaitForNextJob=1u };
     enum class JobStatus : std::int32_t {
         JobInvalid=-1,
