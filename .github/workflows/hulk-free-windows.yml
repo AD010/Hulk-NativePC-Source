@@ -98,7 +98,7 @@ jobs:
           $resourceBuild = 'B:\hulk-nativepc-resource-export'
           cmake -S R:\native_port -B $resourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_RESOURCE_EXPORT_ONLY=ON
           if ($LASTEXITCODE -ne 0) { throw 'NativePC offline resource-export configure failed.' }
-          cmake --build $resourceBuild --target hulk_export_native_models hulk_export_native_textures eor_native_pc_package_test eor_native_pc_texture_package_test eor_native_dds_export_test eor_original_texture_packed_uncompressed_test --config Release
+          cmake --build $resourceBuild --target hulk_export_native_models hulk_export_native_textures hulk_verify_native_pc_packages eor_native_pc_package_test eor_native_pc_texture_package_test eor_native_dds_export_test eor_original_texture_packed_uncompressed_test --config Release
           if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK exporters or package regression targets failed to build.' }
           ctest --test-dir $resourceBuild -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK/DDS package regressions failed.' }
@@ -136,7 +136,7 @@ jobs:
       - name: Configure offline NativePC resource exporters
         run: cmake -S native_port -B build-nativepc-export -G Ninja -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_RESOURCE_EXPORT_ONLY=ON -DBUILD_TESTING=ON
       - name: Build model/texture exporters and package regression tests
-        run: cmake --build build-nativepc-export --target hulk_export_native_models hulk_export_native_textures eor_native_pc_package_test eor_native_pc_texture_package_test eor_native_dds_export_test eor_original_texture_packed_uncompressed_test --parallel 4
+        run: cmake --build build-nativepc-export --target hulk_export_native_models hulk_export_native_textures hulk_verify_native_pc_packages eor_native_pc_package_test eor_native_pc_texture_package_test eor_native_dds_export_test eor_original_texture_packed_uncompressed_test --parallel 4
       - name: Run offline exporter/package regressions
         run: ctest --test-dir build-nativepc-export --output-on-failure
       - name: Record portable exporter toolchain
@@ -155,6 +155,7 @@ jobs:
           path: |
             build-nativepc-export/hulk_export_native_models
             build-nativepc-export/hulk_export_native_textures
+            build-nativepc-export/hulk_verify_native_pc_packages
             build-nativepc-export/RESOURCE_EXPORT_TOOLCHAIN.txt
           if-no-files-found: error
           retention-days: 7
