@@ -534,6 +534,9 @@ if(HULK_NATIVE_RESOURCE_EXPORT_ONLY)
         hulk_eor_native_asset_conversion)
     target_compile_definitions(hulk_export_native_models PRIVATE
         HULK_EXPORT_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_executable(hulk_verify_native_pc_packages ../ci/eor_verify_native_pc_packages.cpp)
+    target_link_libraries(hulk_verify_native_pc_packages PRIVATE
+        hulk_eor_native_asset_conversion)
     if(MINGW)
         target_link_options(hulk_export_native_models PRIVATE -municode)
         target_link_options(hulk_export_native_textures PRIVATE -municode)
