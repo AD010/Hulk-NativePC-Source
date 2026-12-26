@@ -4,6 +4,7 @@
 #include "eor_native_pc_package.h"
 #include "eor_native_pc_texture_package.h"
 #include "eor_diligent_pc_texture_residency.h"
+#include "eor_native_pc_aot_shader_package.h"
 #include <filesystem>
 #include <memory>
 #include <vector>
@@ -32,6 +33,17 @@ class NativePcGameDataCatalog final {
   // Initialize on the Vulkan render thread. The catalog owns the referenced
   // texture package and destroys the residency/cache before that package.
   void InitializeTextureResidency(Diligent::IRenderDevice* device);
+  void InitializeAotShaderPackage(Diligent::IRenderDevice* device);
+  [[nodiscard]] Diligent::IShader* AcquireAotShader(
+      const aot::Digest& source,aot::Stage stage);
+  [[nodiscard]] bool HasEffectPassCandidate(
+      uint32_t effect_hash,uint32_t pass_index,
+      const aot::Digest& vertex,const aot::Digest& pixel) const noexcept;
+  [[nodiscard]] const aot::ReflectedShader* FindShaderReflection(
+      const aot::Digest& source,aot::Stage stage) const noexcept;
+  [[nodiscard]] const std::vector<aot::OriginalXdkShaderSampler>*
+      FindXdkSamplerDeclarations(const aot::Digest& source,aot::Stage stage) const noexcept;
+  void ClearAotShaderPackageAfterGpuCompletion() noexcept;
   std::shared_ptr<const gpu::NativePcUploadedTexture> AcquireTexture(
       uint32_t original_texture_hash,
       gpu::NativePcTextureColorSpace material_color_space,
@@ -42,6 +54,7 @@ class NativePcGameDataCatalog final {
   std::unique_ptr<NativePcPackageModelSource> model_source_;
   textures::NativePcTexturePackage texture_package_;
   std::unique_ptr<gpu::DiligentNativePcTextureResidency> texture_residency_;
+  std::unique_ptr<NativePcAotShaderPackage> aot_shader_package_;
   size_t surface_count_=0;
   size_t texture_reference_count_=0;
   size_t missing_texture_reference_count_=0;
