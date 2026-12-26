@@ -29,6 +29,32 @@ USA_EFFECTS_SHA256 = (
 SAFE_NAME=re.compile(rb"^[A-Za-z][A-Za-z0-9_]{0,95}$")
 
 
+def _ordinal_source_pairs(stages: dict[str, list[tuple[int, str, str]]]):
+    """Pair source-ordered VS/PS entries by ordinal and authored technique.
+
+    A technique label is not unique within an effect: e.g. the original Rope
+    effect has two Deferred pairs (DepthFill and RopeDepthFill). Keep both
+    distinct ordinal pairs; reject mismatched technique labels and duplicate
+    shader-digest pairs instead of rejecting a repeated technique name.
+    """
+    vertex=sorted(stages["VS"])
+    pixel=sorted(stages["PS"])
+    if len(vertex)!=len(pixel):
+        raise ValueError("Original effect stage count differs")
+    output=[]
+    seen_pairs=set()
+    for ordinal,(v,p) in enumerate(zip(vertex,pixel)):
+        if v[2]!=p[2]:
+            raise ValueError("Original source PDB technique pairing mismatch")
+        pair=(v[1],p[1])
+        if pair in seen_pairs:
+            raise ValueError("Original VS/PS source pair is ambiguous")
+        seen_pairs.add(pair)
+        output.append((ordinal,v,p))
+    return output
+
+
+
 def inspect(index: bytes, effects: bytes, class_witness: dict) -> dict:
     if hashlib.sha256(index).hexdigest() != USA_INDEX_SHA256 or (
         hashlib.sha256(effects).hexdigest() != USA_EFFECTS_SHA256
@@ -86,12 +112,7 @@ def inspect(index: bytes, effects: bytes, class_witness: dict) -> dict:
                     no_samplers+=1
         if len(stages["VS"])!=len(stages["PS"]):
             raise ValueError("Original effect stage count differs")
-        stages["VS"].sort();stages["PS"].sort()
-        used=set()
-        for ordinal, (v,p) in enumerate(zip(stages["VS"],stages["PS"])):
-            if v[2]!=p[2] or v[2] in used:
-                raise ValueError("Original source PDB technique pairing mismatch")
-            used.add(v[2])
+        for ordinal,v,p in _ordinal_source_pairs(stages):
             pair=(v[1],p[1])
             if pair in pairs:
                 raise ValueError("Original VS/PS source pair is ambiguous")

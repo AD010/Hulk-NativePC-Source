@@ -14,6 +14,8 @@ on:
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
+      - 'ci/hulk_verify_usa_original_shader_effects.py'
+      - 'ci/test_hulk_verify_usa_original_shader_effects.py'
   pull_request:
     paths:
       - '.github/workflows/hulk-free-windows.yml'
@@ -26,6 +28,8 @@ on:
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
+      - 'ci/hulk_verify_usa_original_shader_effects.py'
+      - 'ci/test_hulk_verify_usa_original_shader_effects.py'
   workflow_dispatch:
     inputs:
       target:
@@ -85,6 +89,8 @@ jobs:
           }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
+          python ci/test_hulk_verify_usa_original_shader_effects.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA shader source-verifier regression failed.' }
       - name: Configure isolated Win32 Vulkan and PC package graph
         shell: pwsh
         run: |

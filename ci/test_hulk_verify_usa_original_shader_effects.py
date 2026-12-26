@@ -12,7 +12,7 @@ import unittest
 import zlib
 
 from hulk_verify_usa_original_shader_effects import (
-    USA_INDEX_SHA256, USA_EFFECTS_SHA256,
+    USA_INDEX_SHA256, USA_EFFECTS_SHA256, _ordinal_source_pairs,
 )
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -76,6 +76,32 @@ class OriginalUsaSourceShaderContractTests(unittest.TestCase):
                      "runtime_effect_pass_to_material_verified",
                      "runtime_sampler_to_guest_texture_verified"):
             self.assertFalse(w[flag])
+
+    def test_repeated_technique_labels_keep_distinct_ordinal_program_pairs(self):
+        stages={
+            "VS":[
+                (100,"a"*64,"Deferred"),
+                (200,"b"*64,"Forward"),
+                (400,"c"*64,"Deferred"),
+            ],
+            "PS":[
+                (1000,"d"*64,"Deferred"),
+                (1100,"e"*64,"Forward"),
+                (1200,"f"*64,"Deferred"),
+            ],
+        }
+        pairs=_ordinal_source_pairs(stages)
+        self.assertEqual([ordinal for ordinal,_,_ in pairs],[0,1,2])
+        self.assertEqual([vs[2] for _,vs,_ in pairs],
+                         ["Deferred","Forward","Deferred"])
+        self.assertEqual([ps[2] for _,_,ps in pairs],
+                         ["Deferred","Forward","Deferred"])
+        self.assertEqual(len({(vs[1],ps[1]) for _,vs,ps in pairs}),3)
+
+        mismatched={key:list(value) for key,value in stages.items()}
+        mismatched["PS"][1]=(1100,"e"*64,"Deferred")
+        with self.assertRaisesRegex(ValueError,"technique pairing mismatch"):
+            _ordinal_source_pairs(mismatched)
 
     def test_original_sampler_source_bank_flows_to_real_eor_vulkan_worker(self):
         app=(PORT/"src/incredible_hulk_app.h").read_text(encoding="utf-8")
