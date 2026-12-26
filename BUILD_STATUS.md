@@ -7,7 +7,7 @@ This section supersedes earlier snapshots below.
 - Public `main`: `e3cbab12d6e452564332d7dc8f8bdd99edcdc226` (PR #12 merged).
 - The zero-XEX NativePC workflow remains active: it does not download, stage, hash, embed, recompile or execute `default.xex`, does not invoke the retired XEX builder and does not publish a fake game release.
 - Run #1261 / [51939869443](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939869443) passed on PR head `8bbb05e82dda2213f8ef9db1b26be77e2b88b5d2`: Win64/Vulkan host, NativePC package GPU layer, model-to-texture package validation, all eight Havok CPU tests including CP356 tag 3/5/7/12, and post steps.
-- PR #12 was squash merged as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`. Post-merge main run #1262 / [51940408627](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51940408627) was queued at the time of this edit; confirm its result before claiming that exact main SHA has independently passed.
+- PR #12 was squash merged as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`. Post-merge main run #1262 / [51940408627](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51940408627) also completed successfully on that exact main SHA.
 - The most recent independent successful zero-XEX main baseline before this merge is run #1228 / [51936100329](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329).
 
 ## CP356 native FinishJobFunc subset now in main
@@ -20,7 +20,7 @@ The new source files `native_port/src/eor_havok_native_finish_dispatch.h/.cpp` a
 - tag 12: common no-output return;
 - unsupported tags and unmapped state addresses fail closed. Queue callback rejection does not decrement active-job count or enqueue partial output.
 
-Regression coverage tests tag 3/5/7/12, byte order, generated continuation metadata/fields, tag-5 wraparound, tag-7 counter reload, unmapped pointers and unsupported tags. Windows run #1261 passed all.
+Regression coverage tests tag 3/5/7/12, byte order, generated continuation metadata/fields, tag-5 wraparound, tag-7 counter reload, unmapped pointers and unsupported tags. Windows run #1261 and post-merge main run #1262 passed all.
 
 **CP356 remains a 4-of-13 tag subset**, not a complete FinishJobFunc:
 - tag 1/2 in-place tag-4 rewrite is unsupported;
