@@ -1,5 +1,25 @@
-name: Hulk - Original PC 2008 ASI Bridge
+name: Hulk NativePC Host Validation and Original PC2008 Bridge
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/hulk-free-windows.yml'
+      - 'native_port/CMakeLists.txt'
+      - 'native_port/src/**'
+      - 'native_port/tools/prepare_diligent_vulkan.py'
+      - 'native_port/thirdparty/diligent-vulkan-patches/**'
+      - 'ci/eor_native_havok_*_test.cpp'
+      - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
+  pull_request:
+    paths:
+      - '.github/workflows/hulk-free-windows.yml'
+      - 'native_port/CMakeLists.txt'
+      - 'native_port/src/**'
+      - 'native_port/tools/prepare_diligent_vulkan.py'
+      - 'native_port/thirdparty/diligent-vulkan-patches/**'
+      - 'ci/eor_native_havok_*_test.cpp'
+      - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
   workflow_dispatch:
     inputs:
       target:
@@ -20,8 +40,72 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hulk-pc2008-asi-windows
+  group: hulk-nativepc-zero-xbox-host
   cancel-in-progress: false
+jobs:
+  native_host:
+    name: Win64 Vulkan host and native CPU validation (no game EXE)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && (github.event_name == 'push' || github.event_name == 'pull_request')
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure MSVC and clang-cl
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Checkout pinned standalone DiligentCore
+        uses: actions/checkout@v4
+        with:
+          repository: DiligentGraphics/DiligentCore
+          ref: 074060cfd1db73064d7a18cf40df86af6531520c
+          path: dcore
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify zero-Xbox build policy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','python','subst')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing required native host tool: $tool" }
+          }
+          python ci/test_hulk_nativepc_zero_xbox_workflow.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
+      - name: Configure isolated Win32 Vulkan and PC package graph
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          subst R: $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot map short NativePC source drive.' }
+          subst B: $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot map short NativePC build drive.' }
+          cmake -S R:\native_port -B B:\hulk-nativepc-zero-xbox -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DHULK_NATIVE_EOR_PC_GPU_ONLY=ON -DBUILD_TESTING=ON -DDILIGENT_NO_GLSLANG=ON -DDILIGENT_NO_HLSL=ON -DSPIRV_CROSS_ENABLE_GLSL=OFF -DHULK_NATIVE_DILIGENT_SOURCE_DIR=R:\dcore
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC host-only Vulkan CMake configure failed.' }
+      - name: Compile native Vulkan host, converted-package GPU path and Havok CPU tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, PC GPU package path or Havok CPU test build failed.' }
+      - name: Run native Havok CPU regression suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^eor_native_havok_.*_test$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Havok CPU regression suite failed.' }
+      - name: Report build boundary
+        shell: pwsh
+        run: |
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64 Vulkan host and converted-package GPU libraries compiled; native Havok CPU tests passed.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] This job creates no game executable, no game ZIP and no release candidate.'
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
