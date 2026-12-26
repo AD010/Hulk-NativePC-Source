@@ -137,7 +137,7 @@ int main() {
     auto loaded=source->Load(model_hash);
     assert(loaded && loaded->original_surfaces.size()==2u);
     assert(loaded->original_surfaces[0].indexed_texture_references.size()==1u);
-    assert(loaded->original_surfaces[0].indexed_texture_references[0]==texture_hash);
+    assert(loaded->original_surfaces[0].indexed_texture_references[0].original_texture_hash==texture_hash);
   }
 
   TempDirectory missing;
