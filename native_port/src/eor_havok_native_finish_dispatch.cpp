@@ -1,5 +1,6 @@
 #include "eor_havok_native_finish_dispatch.h"
 
+#include <algorithm>
 #include <bit>
 #include <iterator>
 #include <limits>
@@ -126,7 +127,7 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
                           std::memory_order_relaxed);
         return Status::JobRejected;
     }
-    if(input.size()<NativeHavokJobQueue::kJobEntryBytes) {
+    if(input.size()!=NativeHavokJobQueue::kJobEntryBytes) {
         last_error_.store(NativeHavokFinishDispatchError::InvalidRecord,
                           std::memory_order_relaxed);
         return Status::JobRejected;
