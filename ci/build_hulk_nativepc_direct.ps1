@@ -1,25 +1,12 @@
 [CmdletBinding()]
-param(
-    [Parameter(Mandatory=$true)][string]$GameXex,
-    [Parameter(Mandatory=$true)][string]$EorPack,
-    [Parameter(Mandatory=$true)][string]$PcUiBank,
-    [Parameter(Mandatory=$true)][string]$OutputZip,
-    [Parameter(Mandatory=$true)][string]$SourceSha,
-    [Parameter(Mandatory=$true)][string]$SourceTree,
-    [switch]$AllowTransitionalXexGuest
-)
+param()
 
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $false
-$ProgressPreference = 'SilentlyContinue'
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
-# This script still compiles and executes the USA PPC guest through XEXRecomp.
-# It is retained only for explicitly requested developer/research QA. The
-# NativePC release workflow must never invoke it as a finished native build.
-if (-not $AllowTransitionalXexGuest) {
-    throw 'Blocked: this builder embeds and executes the USA XEX guest and requires Xbox-format runtime services. It is not a zero-Xbox NativePC build. Use -AllowTransitionalXexGuest only for explicit developer QA; do not package its output as the finished port.'
-}
+# Permanently retired. The former body is retained below as historical
+# migration evidence, but this entry point accepts no XEX inputs and cannot
+# build, embed or execute a guest. Never add a bypass switch here.
+throw 'Disabled: the legacy builder embeds and executes an Xbox PPC guest. NativePC builds must use the zero-Xbox Win64 host path; this script cannot be enabled.'
 $XexProject = Join-Path $RepoRoot 'native_port/recompiler'
 $XexAssets = Join-Path $XexProject 'assets'
 $BuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-build'
