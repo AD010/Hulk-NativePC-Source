@@ -481,6 +481,45 @@ void TestCp356Tag13Tag14Continuation() {
           hulk::eor::havok::NativeHavokFinishDispatchError::UnmappedStateAddress);
 }
 
+void TestCp356Tag13IsPublishedThroughNativeQueue() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t continuation_address=0x1020A000u;
+    std::array<std::byte,8> continuation{};
+    PutBe32(continuation,4u,1u);
+
+    AddressSpace address_space;
+    address_space.Register(continuation_address,continuation);
+    Dispatcher dispatcher(address_space);
+    Q queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
+
+    auto tag13=Job(616u);
+    PutBe16(tag13.data,0u,13u);
+    PutBe16(tag13.data,2u,0x4321u);
+    PutBe32(tag13.data,4u,0x12345678u);
+    PutBe32(tag13.data,8u,0u);
+    PutBe32(tag13.data,0x28u,continuation_address);
+    Check(queue.AddJob(tag13,Q::JobPriority::High,0u));
+
+    Q::JobQueueEntry active{};
+    Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Q::JobQueueEntry next{};
+    Check(queue.FinishJobAndGetNextJob(0u,
+        std::span<const std::byte>(active.data),next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+
+    Check(ReadBe16(next.data,0u)==14u);
+    Check(ReadBe16(next.data,2u)==0x4321u);
+    Check(ReadBe32(next.data,4u)==0x12345678u);
+    Check(ReadBe32(next.data,0x10u)==continuation_address);
+    Check(ReadBe32(continuation,4u)==0u);
+    Check(queue.GetDynamicData().active_jobs==1);
+    Check(queue.GetDynamicData().queued_by_queue[0]==0u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+}
+
 void TestCp356Tag1AndTag2CounterPaths() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -670,6 +709,7 @@ int main() {
     TestFinishAddAndGetNextJob();
     TestCp356FinishTag5AndTag12();
     TestCp356Tag13Tag14Continuation();
+    TestCp356Tag13IsPublishedThroughNativeQueue();
     TestCp356Tag1AndTag2CounterPaths();
     TestCp356Tag3AndTag7Continuations();
     TestWaitAndOpaqueWord();
