@@ -188,6 +188,36 @@ void TestKeyframedAndFixed() {
 }
 
 
+void TestRotationUsesVmxFusedMultiplyAdd() {
+    auto motion=MakeMotion(MotionType::BoxInertia);
+    constexpr float epsilon=0x1p-23f;
+    const float above_one=1.0f+epsilon;
+    const float below_one=1.0f-epsilon;
+
+    // Build the post-transpose inertia frame so lane 0 detects the first
+    // VMADD (CF28), while lane 1 detects the second VMADD (CF2C).
+    motion.state.transform_rotation=Matrix3{{
+        V(-1.0f,-1.0f,0.0f,0.0f),
+        V(0.0f,0.0f,0.0f,0.0f),
+        V(below_one,0.0f,0.0f,0.0f)
+    }};
+    // The transpose produces:
+    // lane 0: col0=-1, col1=below_one, col2=0;
+    // lane 1: col0=-1, col1=0, col2=below_one.
+    motion.angular_velocity=V(1.0f,above_one,above_one,0.0f);
+    std::array<RigidMotion*,1> motions{&motion};
+    std::array<VelocityAccumulator,1> output{SentinelAccumulator()};
+    const StepInfo step{0.0f,0.0f,0.0f,0.0f};
+    Check(BuildAccumulators(motions,output,step)==BuildAccumulatorStatus::Completed,
+          "VMX rotation FMA status");
+    constexpr float expected=-0x1p-46f;
+    const auto expected_bits=std::bit_cast<std::uint32_t>(expected);
+    Check(std::bit_cast<std::uint32_t>(output[0].angular_velocity[0])==expected_bits,
+          "first VMADD retains the fused cancellation residual");
+    Check(std::bit_cast<std::uint32_t>(output[0].angular_velocity[1])==expected_bits,
+          "second VMADD retains the fused cancellation residual");
+}
+
 void TestFusedPpcDampingRounding() {
     auto motion=MakeMotion(MotionType::BoxInertia);
     motion.state.linear_damping=0x1.7cc94p-1f;
@@ -315,6 +345,7 @@ int main() {
     TestSphereAndCharacter();
     TestKeyframedAndFixed();
     TestFusedPpcDampingRounding();
+    TestRotationUsesVmxFusedMultiplyAdd();
     TestDynamicAndUnknownMotionTypes();
     TestBuildAccumulatorJobWindow();
     std::cout<<"Native USA Havok motion accumulator PASS\n";
