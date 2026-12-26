@@ -686,7 +686,7 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             add_executable(eor_native_pc_aot_shader_bank_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_aot_shader_bank_test.cpp")
             target_link_libraries(eor_native_pc_aot_shader_bank_test PRIVATE
-                hulk_eor_native_pc_resources)
+                hulk_eor_native_pc_gpu)
             hulk_enable_native_host_exceptions(eor_native_pc_aot_shader_bank_test)
             if(MSVC)
                 target_compile_options(eor_native_pc_aot_shader_bank_test PRIVATE /UNDEBUG)
