@@ -4,7 +4,7 @@ This update supersedes the older “NativePC XEX recomp” build description and
 
 ## Active repository state
 
-- Public `main`: `418914569f8e04fe8cf9f1075ad344cbd4784240` at the time of this handoff update.
+- Public cutover merge: `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (PR #11). Re-fetch `main` before each subsequent source edit; this handoff itself is updated by follow-up documentation commits.
 - Private `AD010/hulk-cloud/main`: `4bd96f7840d3b41ac1d440d3d5ec2aa2388dbbec`; current private Havok research includes CP348–CP353.
 - PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`. It removes the default.xex/XEXRecomp staging/build route from the active NativePC workflow and introduces an isolated PC-GPU-only CMake graph. Follow-up documentation commits record this state.
 - The active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not create a game EXE, game ZIP or NativePC release. Original PC2008 ASI remains a separate manual-dispatch job.
