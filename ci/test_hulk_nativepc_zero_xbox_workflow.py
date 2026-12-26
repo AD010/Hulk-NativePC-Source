@@ -58,6 +58,16 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
+    def test_legacy_xex_guest_builder_has_no_bypass_and_fails_before_work(self):
+        builder = (
+            ROOT / "ci" / "build_hulk_nativepc_direct.ps1"
+        ).read_text(encoding="utf-8")
+        self.assertTrue(builder.startswith("[CmdletBinding()]\\nparam()\\n"))
+        self.assertNotIn("AllowTransitionalXexGuest", builder)
+        disabled = builder.index("throw 'Disabled: the legacy builder")
+        first_build_function = builder.index("function Invoke-Checked")
+        self.assertLess(disabled, first_build_function)
+
     def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
         self.assertIn("option(HULK_NATIVE_EOR_PC_GPU_ONLY", cmake)
