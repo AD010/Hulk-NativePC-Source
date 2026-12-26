@@ -5,15 +5,53 @@
 namespace hulk::eor::world {
 
 NativePcAotShaderPackage::NativePcAotShaderPackage(
-    const std::filesystem::path& shader_bank) {
+    const std::filesystem::path& shader_bank,
+    const std::filesystem::path& effect_catalog,
+    const std::filesystem::path& shader_reflection,
+    const std::filesystem::path& original_sampler_catalog) {
     bank_.Load(shader_bank);
     if(!bank_.HasFullUsaArchiveCoverage())
         throw std::invalid_argument(
             "NativePC requires the complete USA AOT shader bank: "
             "2597 vertex + 2597 pixel modules");
+    if(effect_catalog.empty() || shader_reflection.empty() ||
+       original_sampler_catalog.empty())
+        throw std::invalid_argument(
+            "NativePC AOT package requires HEORMAT2, HEORREF1 and HEORSMP1 metadata");
+    effects_.Load(effect_catalog);
+    reflection_.Load(shader_reflection);
+    samplers_.Load(original_sampler_catalog);
+
+    if(effects_.EffectCount()!=231u || effects_.PairCount()!=2597u ||
+       effects_.ShaderCount()!=bank_.size())
+        throw std::invalid_argument("NativePC HEORMAT2 does not cover the complete USA shader pair census");
+    if(reflection_.size()!=bank_.size())
+        throw std::invalid_argument("NativePC HEORREF1 does not cover all USA shader sources");
+    if(samplers_.ShaderCount()!=bank_.size())
+        throw std::invalid_argument("NativePC HEORSMP1 does not cover all USA shader sources");
+
+    // The metadata readers independently validate every SHA and stage. The
+    // exact pair and reflection lookups below remain stage-aware and fail closed.
 }
 
 NativePcAotShaderPackage::~NativePcAotShaderPackage() noexcept = default;
+
+bool NativePcAotShaderPackage::HasEffectPassCandidate(
+    uint32_t effect_hash,uint32_t pass_index,
+    const aot::Digest& vertex,const aot::Digest& pixel) const noexcept {
+    return effects_.HasPair(effect_hash,pass_index,vertex,pixel);
+}
+
+const aot::ReflectedShader* NativePcAotShaderPackage::FindOriginalReflection(
+    const aot::Digest& source,aot::Stage stage) const noexcept {
+    return reflection_.Find(source,stage);
+}
+
+const std::vector<aot::OriginalXdkShaderSampler>*
+NativePcAotShaderPackage::FindOriginalXdkSamplerDeclarations(
+    const aot::Digest& source,aot::Stage stage) const noexcept {
+    return samplers_.Find(source,stage);
+}
 
 void NativePcAotShaderPackage::AttachVulkanDevice(Diligent::IRenderDevice* device) {
     if(!device)throw std::invalid_argument("NativePC AOT shader package requires a live Diligent Vulkan device");
