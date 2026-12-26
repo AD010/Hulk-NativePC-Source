@@ -563,6 +563,11 @@ endif()
 option(HULK_NATIVE_CORE_ONLY "Build native host services without the transitional runtime" OFF)
 option(HULK_NATIVE_EOR_VULKAN_ONLY
     "Build the existing Win32 EoR/Vulkan device and swapchain without ReXGlue or NativeX" OFF)
+option(HULK_NATIVE_EOR_PC_GPU_ONLY
+    "Build only the NativePC Vulkan host and converted-package GPU path; exclude XDK Draw capture and guest renderer sources" OFF)
+if(HULK_NATIVE_EOR_PC_GPU_ONLY AND NOT HULK_NATIVE_EOR_VULKAN_ONLY)
+    message(FATAL_ERROR "HULK_NATIVE_EOR_PC_GPU_ONLY requires HULK_NATIVE_EOR_VULKAN_ONLY=ON")
+endif()
 if(HULK_NATIVE_EOR_VULKAN_ONLY)
     if(NOT WIN32)
         message(FATAL_ERROR "EoR Win32/Vulkan host target requires Windows")
@@ -631,6 +636,38 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     hulk_add_eor_vulkan_host_target()
     if(_hulk_pinned_standalone)
         target_compile_definitions(hulk_eor_win32_vulkan_host PRIVATE HULK_DILIGENT_PRESENT_RESULT=1)
+    endif()
+    if(HULK_NATIVE_EOR_PC_GPU_ONLY)
+        # This graph is the zero-guest NativePC asset/GPU foundation. It uses
+        # only normalized host packages and native CPU services. Deliberately
+        # do not construct the original EoR source-call graph: that graph
+        # still contains XDK Draw/Present capture and is not a PC renderer.
+        message(STATUS "Hulk NativePC PC-GPU-only graph: no XEX guest, XDK capture, Xenos command processor, or ReXGlue")
+        hulk_add_eor_native_pc_gpu_target()
+        if(BUILD_TESTING)
+            enable_testing()
+            foreach(_native_test IN ITEMS
+                eor_native_havok_heap_test
+                eor_native_havok_backend_test
+                eor_native_havok_packfile_image_test
+                eor_native_havok_scheduler_test
+                eor_native_havok_fixed_provider_test
+                eor_native_havok_thread_memory_test
+                eor_native_havok_motion_accumulator_test
+                eor_native_havok_job_queue_test)
+                add_executable(${_native_test} EXCLUDE_FROM_ALL
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
+                target_link_libraries(${_native_test} PRIVATE hulk_native_core)
+                hulk_enable_native_host_exceptions(${_native_test})
+                if(MSVC)
+                    target_compile_options(${_native_test} PRIVATE /UNDEBUG)
+                else()
+                    target_compile_options(${_native_test} PRIVATE -UNDEBUG)
+                endif()
+                add_test(NAME ${_native_test} COMMAND ${_native_test})
+            endforeach()
+        endif()
+        return()
     endif()
     # Original EoR archives, models, materials, LOD, image decoding,
     # ShaderEffects, SPIR-V bank, source Draw and render-target chronology.

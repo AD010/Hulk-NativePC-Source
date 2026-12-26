@@ -1,47 +1,54 @@
-# NativePC — Windows x64 direct XEXRecomp + EoR Vulkan
+# Hulk NativePC — pure Win64 cutover in progress
 
-This directory contains the Windows x64 NativePC host, guest/runtime integration, EoR Vulkan renderer, shader/material/asset readers and technical evidence. Original game data, the USA XEX, decoded PPC images and owner-only shader banks remain in private storage.
+This directory contains the recovered NativePC host subsystems, the Win32/Vulkan host, converted host-package readers and GPU upload code, native CPU/Havok components, and the separate historical XEX research material.
 
-## Active build entrypoint
+**The standalone game port is not complete.** There is currently no verified, playable, zero-Xbox 'incredible_hulk.exe'. A successful compile of the host libraries is not a game build and must never be presented as one.
 
-The current direct NativePC runtime candidate is built through:
+## Active NativePC validation path
 
-- Workflow: `.github/workflows/hulk-free-windows.yml` (single project workflow).
-- Orchestrator: `ci/build_hulk_nativepc_direct.ps1`.
-- Direct guest CMake project: `native_port/recompiler/CMakeLists.txt`.
-- Guest configuration/profile: `native_port/recompiler/config/game.toml` and `profile/6534/`.
-- EoR/Vulkan host and renderer: `native_port/src/`, composed through the parent `native_port/CMakeLists.txt` in `HULK_NATIVE_EOR_VULKAN_ONLY` mode.
-- Runtime/package contract: `native_port/recompiler/NATIVEPC-RUNTIME-README.txt`.
+The main-branch workflow is being cut over to a host-only validation path:
 
-The direct CMake target is `incredible_hulk.exe`. It embeds a normalized USA guest image into the PE at build time; the installed game does not require a loose `default.xex` loader file. The player still supplies the matching USA game-data root (INDEX.IND/ARC assets); the current runtime candidate is not yet a self-contained retail-data installation.
+- Workflow: '.github/workflows/hulk-free-windows.yml'.
+- CMake mode: 'HULK_NATIVE_EOR_VULKAN_ONLY=ON' together with 'HULK_NATIVE_EOR_PC_GPU_ONLY=ON'.
+- Native package GPU layer: 'hulk_eor_native_pc_gpu'.
+- Native Win32/Vulkan device and swapchain library: 'hulk_eor_win32_vulkan_host'.
+- Native CPU/Havok regression targets: the 'eor_native_havok_*_test' targets.
+- Converted package contract: 'models.hpk' and 'textures.hpk'.
 
-## Important status boundary
+The PC-GPU-only CMake graph returns before constructing the original EoR source-call graph. It does not add the XDK Draw/Present capture, Xenos source texture decoder, XEX guest bridge, ReXGlue application, or an executable target. It builds native libraries and CPU regression executables only.
 
-The current build is a **runtime candidate**, not a certified pure-native rewrite. It runs translated USA PPC guest code and uses host implementations for guest kernel/XAM/XDK contracts. Transitional compatibility components remain in the direct CMake composition (guest ABI, XMA/audio and original archive providers). Do not describe it as ReX-free, Xbox-service-free or fully native until those boundaries are replaced and verified.
+The validation workflow does **not** download, stage, embed, recompile or package 'default.xex'. It does not produce a game ZIP or a release candidate.
 
-Build #970 (Actions run 50777161373) completed the configured Windows compile/package job. The workflow did not launch the packaged EXE. The user-supplied log dated 2026-12-21 shows a manual run that initialized the standalone Vulkan host, booted the embedded USA guest, opened game archives and started guest threads; it stops before the first recorded original frame. See [startup log analysis](analysis/BUILD_LOG_2026-12-21.md), [direct runtime audit](analysis/DIRECT_RUNTIME_AUDIT_2026-12-21.md), and [BUILD_STATUS.md](../BUILD_STATUS.md).
+## Architecture boundary
 
-## Source tree map
+There are three materially different pieces of work; they must not be conflated:
 
-| Path | Responsibility |
-| --- | --- |
-| `recompiler/` | Active XEXRecomp direct guest project: pinned SDK setup, USA 6534 profile, source overrides, code generation, host bridge and runtime package contract. |
-| `src/` | Windows host, EoR Vulkan renderer, guest bridge, resource providers, XDK capture and native subsystems. |
-| `shaders/` | Source-side shader resources and renderer support; private original shader banks are not stored here. |
-| `analysis/` | Decompilation resumes, startup/build evidence and subsystem-specific static/reproducer findings. |
-| `docs/` | Architecture decisions, historical evidence, subsystem references and archived documentation. |
-| `tests/` | NativePort-specific focused tests. Most shared cross-component regression executables live in the repository-level `ci/` directory; see [ci/README.md](../ci/README.md). |
-| `thirdparty/` | Pinned/licensed source dependencies or patch metadata; generated build trees are ignored. |
-| `dev/` | Opt-in diagnostics and the legacy NativeX profile area. Not a release payload. |
+1. **NativePC host foundation.** Native Win64 CPU services, the Win32/Vulkan host, normalized HPK package access/upload, save/options/input services and the source-recovered Havok pieces. This is the current isolated build/test boundary.
+2. **Original EoR renderer research.** The separate 'HULK_NATIVE_EOR_VULKAN_ONLY' graph still contains the original XDK source Draw/Present capture and source-call chronology. That is useful reverse-engineering material, but it is not the required PC-native renderer and is excluded from the PC-GPU-only graph.
+3. **Legacy XEX/PPC research.** 'recompiler/', generated PPC code, guest ABI/runtime adapters and their tests are retained as historical/research evidence only. They are not the active NativePC validation path and must not be linked into or packaged with the final game.
 
-## Legacy build material — retained, not the active direct Release path
+Original Xbox-derived data may still be used offline as source material for decoding and conversion. That does not authorize an Xbox executable, guest CPU, emulated ABI, kernel/XAM layer, Xenos command processor, EDRAM path or XDK frame submission in the delivered Windows game.
 
-`BUILD_WINDOWS.cmd`, `BUILD_WINDOWS.ps1`, the legacy ReXGlue/NativeX CMake branches, `generated/rexglue.cmake`, `indirect_funcs.toml`, `missing_funcs.toml`, `incredible_hulk_manifest.toml` and `native_hook_addresses.txt` belong to the historical/developer NativePort pipeline and its NativeX/PM4 investigations. Some of these files are consumed by the legacy builder and its code generator; they are not disposable merely because the current direct guest target uses a different CMake entrypoint.
+## Remaining work before a real NativePC release
 
-The prior `native_port/README.md` describing that pipeline has been preserved at [docs/archive/LEGACY_NATIVEPORT_README_2026-12-21.md](docs/archive/LEGACY_NATIVEPORT_README_2026-12-21.md). Do not use its build command as the current direct NativePC build instruction.
+The current isolated build is deliberately not called a port. The following production items remain open:
 
-## Engineering acceptance
+- Recover and integrate the actual game/engine CPU logic as Win64 code; do not execute PPC code or emulate the guest ABI.
+- Build a PC-native scene/frame pipeline that consumes normalized model, texture, material, animation, world and UI resources. Do not route runtime rendering through XDK Draw/Present capture or Xenos command processing.
+- Finish Havok world, solver, collision, job/TLS and destruction integration from the source-derived ABI evidence. The current heap, memory-context, scheduler and queue tests do not prove full gameplay physics.
+- Connect world streaming, animations, gameplay state, UI/menu, keyboard/mouse and camera, audio, native save/load and options to the recovered game logic.
+- Add a real WinMain application target that initializes the native services and Vulkan host, loads the PC packages and runs the title without any console runtime dependency.
+- Run the exact Windows x64 executable with authentic converted assets; verify a first scene frame, input, physics, audio, save/reload, alt-tab/display behavior and sustained gameplay.
+- Audit the produced PE imports, resources, package contents and loaded modules. Reject 'default.xex', embedded PPC images, XEXRecomp/ReX runtime, XDK/XAM/XboxKrnl, Xenos/PM4/EDRAM and Xbox archive dependencies.
 
-A successful compile/ZIP is not gameplay acceptance. The release candidate still needs a complete authentic EoR Draw/material/shader/texture/depth/resolve/Present frame, correct pixels, native menu/input/camera, display/focus/Alt+Tab, Havok world/solver/TLS, audio routing, save/reload, runtime dependency audit and sustained gameplay validation. Never add empty HLE stubs to reduce the missing-import count; recover each USA ABI and caller behavior first.
+No empty HLE stubs, synthetic gameplay placeholders or fake release ZIPs are acceptable. Each recovered function must be tied to the USA image identity, calling convention, data flow and an appropriate regression/integration test.
 
-Read [MASTER_HANDOFF.md](../MASTER_HANDOFF.md), [HULK_CONTINUITY_INDEX.md](../HULK_CONTINUITY_INDEX.md), [KNOWN_BLOCKERS.md](../KNOWN_BLOCKERS.md), and [RESEARCH_INDEX.md](../RESEARCH_INDEX.md) before changing the architecture.
+## Legacy files and research separation
+
+'BUILD_WINDOWS.cmd', 'BUILD_WINDOWS.ps1', 'generated/rexglue.cmake', 'recompiler/', 'indirect_funcs.toml', 'missing_funcs.toml', 'incredible_hulk_manifest.toml' and 'native_hook_addresses.txt' are retained for historical analysis and migration research. They are not instructions for building the final NativePC game.
+
+The original PC 2008 ASI bridge is a separate product path in '.github/workflows/hulk-free-windows.yml', which is now a manual-dispatch-only PC2008 workflow. Do not mix its x86/D3D9 deliverables or 'pc2008_mod/' sources into the x64 NativePC game.
+
+## Acceptance rule
+
+A Windows compile, static library, test executable or package-exporter success is not gameplay acceptance. The project is complete only when a standalone x64 game executable launches and sustains authentic gameplay while the runtime dependency audit proves that no Xbox CPU, GPU, kernel or archive runtime is present.

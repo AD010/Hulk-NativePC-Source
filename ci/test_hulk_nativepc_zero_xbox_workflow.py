@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Enforce the no-XEX NativePC host-validation build boundary."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
+CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
+
+
+def native_port_job(workflow: str) -> str:
+    start = workflow.index("  native_host:")
+    end = workflow.index("  pc2008_asi:", start)
+    return workflow[start:end]
+
+
+class NativePcZeroXboxWorkflowTests(unittest.TestCase):
+    def test_nativepc_job_never_downloads_or_stages_a_default_xex(self):
+        workflow = native_port_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        for forbidden in (
+            "default.xex",
+            "HULK_PINNED_XEX_SHA256",
+            "GameXex",
+            "build_hulk_nativepc_direct.ps1",
+            "Hulk_PC_GUEST_IMAGE",
+            "recompile_incredible_hulk",
+            "XEXRecomp",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden.casefold(), workflow.casefold())
+
+    def test_nativepc_job_is_validation_only_and_never_publishes_a_game_zip(self):
+        workflow = native_port_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        self.assertIn("no game EXE", workflow)
+        self.assertIn("-DHULK_NATIVE_EOR_PC_GPU_ONLY=ON", workflow)
+        self.assertIn("hulk_eor_win32_vulkan_host", workflow)
+        self.assertIn("hulk_eor_native_pc_gpu", workflow)
+        self.assertNotIn("hulk_eor_native_gpu", workflow)
+        # Offline conversion remains available, but its tools are never linked
+        # into the PC runtime or shipped executable.
+        self.assertIn("HULK_NATIVE_RESOURCE_EXPORT_ONLY=ON", workflow)
+        for target in (
+            "hulk_export_native_models",
+            "hulk_export_native_textures",
+            "eor_native_pc_package_test",
+            "eor_native_pc_texture_package_test",
+            "eor_native_dds_export_test",
+            "eor_original_texture_packed_uncompressed_test",
+        ):
+            self.assertIn(target, workflow)
+        self.assertIn("ctest --test-dir $resourceBuild -C Release --output-on-failure", workflow)
+        for forbidden in (
+            "OutputZip",
+            "Hulk-NativePC-Vulkan-PresentFix",
+            "gh release upload",
+            "Verify final private NativePC package",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden.casefold(), workflow.casefold())
+
+    def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
+        cmake = CMAKE_PATH.read_text(encoding="utf-8")
+        self.assertIn("option(HULK_NATIVE_EOR_PC_GPU_ONLY", cmake)
+        self.assertIn(
+            "HULK_NATIVE_EOR_PC_GPU_ONLY requires HULK_NATIVE_EOR_VULKAN_ONLY=ON",
+            cmake,
+        )
+        start = cmake.index("    if(HULK_NATIVE_EOR_PC_GPU_ONLY)\n")
+        end = cmake.index("    # Original EoR archives", start)
+        pc_only = cmake[start:end]
+        self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
+        self.assertIn("return()", pc_only)
+        for forbidden in (
+            "hulk_add_eor_native_resources_target()",
+            "hulk_add_eor_native_gpu_target()",
+            "hulk_add_original_archive_compat()",
+            "eor_xdk_draw_capture.cpp",
+            "eor_aot_draw_bridge.cpp",
+            "xex_guest_runtime_api.cpp",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, pc_only)
+
+    def test_pc_gpu_target_uses_only_native_host_package_sources(self):
+        cmake = CMAKE_PATH.read_text(encoding="utf-8")
+        start = cmake.index("function(hulk_add_eor_native_pc_gpu_target)")
+        end = cmake.index("endfunction()", start)
+        target = cmake[start:end]
+        for source in (
+            "src/eor_diligent_mesh_buffers.cpp",
+            "src/eor_diligent_pc_texture.cpp",
+            "src/eor_diligent_pc_dds_upload.cpp",
+            "src/eor_diligent_pc_texture_residency.cpp",
+            "src/eor_native_pc_game_data.cpp",
+        ):
+            self.assertIn(source, target)
+        for required in (
+            "hulk_eor_native_pc_resources",
+            "hulk_native_core",
+            "Diligent-GraphicsEngineVkInterface",
+            "Diligent-Common",
+        ):
+            self.assertIn(required, target)
+        for forbidden in (
+            "eor_xdk_draw_capture.cpp",
+            "eor_aot_draw_bridge.cpp",
+            "eor_diligent_original_pipeline.cpp",
+            "eor_xenos_texture_mips.cpp",
+            "eor_guest_memory.cpp",
+            "xex_guest_runtime_api.cpp",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, target)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
