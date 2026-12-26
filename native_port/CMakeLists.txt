@@ -222,12 +222,14 @@ target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/
 # std::fma for fnmsubs and VMADD operations, with ordinary products kept at
 # their original rounding boundaries. Disable implicit contraction so only
 # the source-level std::fma operations are fused. Keep this setting local.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
-        COMPILE_OPTIONS "-ffp-contract=off")
-elseif(MSVC)
+if(MSVC)
+    # MSVC and clang-cl both use the MSVC driver flag; clang-cl does not
+    # accept the GCC-style -ffp-contract option.
     set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
         COMPILE_OPTIONS "/fp:strict")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_source_files_properties(src/eor_havok_motion_accumulator.cpp PROPERTIES
+        COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 target_link_libraries(hulk_native_core PUBLIC Threads::Threads)
 # These libraries contain only native Win32/Vulkan host services and resource
