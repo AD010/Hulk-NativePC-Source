@@ -24,6 +24,7 @@ class NativePcTexturePackage final {
  public:
   explicit NativePcTexturePackage(const std::filesystem::path& package);
   std::optional<NativePcDdsImage> Load(uint32_t original_texture_hash) const;
+  bool Contains(uint32_t original_texture_hash) const noexcept;
   size_t IndexedTextureCount() const noexcept{return entries_.size();}
  private:
   struct Entry {uint32_t hash=0,crc32=0;uint64_t offset=0,size=0;};
