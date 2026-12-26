@@ -5,7 +5,7 @@ This update supersedes the older “NativePC XEX recomp” build description and
 ## Active repository state
 
 - Public cutover merge: `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (PR #11). Re-fetch `main` before each subsequent source edit; this handoff itself is updated by follow-up documentation commits.
-- Private `AD010/hulk-cloud/main`: `4bd96f7840d3b41ac1d440d3d5ec2aa2388dbbec`; current private Havok research includes CP348–CP353.
+- Private `AD010/hulk-cloud/main`: `2d11b8eeac884569d56a4cb99973e9a5f373621a`; current private Havok research includes CP348–CP355.
 - PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`. It removes the default.xex/XEXRecomp staging/build route from the active NativePC workflow and introduces an isolated PC-GPU-only CMake graph. Follow-up documentation commits record this state.
 - The active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not create a game EXE, game ZIP or NativePC release. Original PC2008 ASI remains a separate manual-dispatch job.
 
@@ -30,6 +30,12 @@ The post-merge main workflow run [#1228](https://github.com/AD010/Hulk-NativePC-
 4. **Retail Bridge Advance research:** separate experiment; not an installable PC2008 or NativePC release.
 
 The historical `native_port/recompiler/` files remain for research/migration evidence only. The active NativePC workflow excludes them. Do not delete evidence or move it into the runtime graph merely to hide it; product acceptance is the absence of guest execution in the actual shipped PE and loaded modules.
+
+## Latest USA Havok source evidence — CP354/CP355
+
+- CP354 verified six direct callers of the shared accumulator helper. Four provide the unadjusted array and pass motion offset `0xD0`; two provide a pointer already advanced by `0xD0` and pass offset zero. The existing selector-1 `ExecuteBuildAccumulatorJob` path is not the adapter for all six. Implement independent wrappers only after the associated native owner/array lifetimes are recovered.
+- CP355 validates the exact VMX instruction words and register dataflow for swept-center interpolation and angular-velocity transform. The native translation uses explicit `std::fma` only at the fused `vmaddfp` boundaries, preserving the separately rounded preceding product. Exact cancellation tests were added. Current Windows validation run #1236 is still the acceptance gate for the latest implementation/fixture revision.
+- The full native hkpWorld, six owner call paths, all 14 task bodies, collision/solver, worker lifecycle and game integration remain incomplete.
 
 ## Next technical priorities — not yet complete
 
