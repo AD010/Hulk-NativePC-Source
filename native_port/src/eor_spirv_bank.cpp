@@ -219,6 +219,8 @@ void ShaderBank::Load(const std::filesystem::path& path) {
   if (expected == 0 || expected > kMaxShaders || compiled > expected)
     throw std::invalid_argument("Invalid EoR shader-cache coverage");
   std::map<Digest, Blob> next;
+  size_t vertex_count=0;
+  size_t pixel_count=0;
   for (uint32_t i = 0; i < compiled; ++i) {
     std::array<uint8_t,40> record{};
     ReadExact(f, record.data(), record.size(), remaining);
@@ -229,6 +231,8 @@ void ShaderBank::Load(const std::filesystem::path& path) {
     if ((stage != 1 && stage != 2) || words < 5 || words > (8u << 20) / 4 ||
         size_t(words) > remaining / 4)
       throw std::invalid_argument("Invalid EoR SPIR-V shader record");
+    if(stage==static_cast<uint32_t>(Stage::Vertex))++vertex_count;
+    else ++pixel_count;
     Blob blob;
     blob.stage = static_cast<Stage>(stage);
     // Read directly into the final module allocation. A partial-bank
@@ -272,6 +276,8 @@ void ShaderBank::Load(const std::filesystem::path& path) {
   if (remaining != 0 || f.peek() != std::char_traits<char>::eof() || f.bad())
     throw std::invalid_argument("Trailing unvalidated shader-cache data");
   expected_ = expected;
+  vertex_count_=vertex_count;
+  pixel_count_=pixel_count;
   shaders_.swap(next); // Existing good shader bank survives a bad reload.
 }
 
