@@ -8,7 +8,7 @@ This directory contains the recovered NativePC host subsystems, the Win32/Vulkan
 
 The main-branch workflow is being cut over to a host-only validation path:
 
-- Workflow: '.github/workflows/hulk-nativepc-zero-xbox.yml'.
+- Workflow: '.github/workflows/hulk-free-windows.yml'.
 - CMake mode: 'HULK_NATIVE_EOR_VULKAN_ONLY=ON' together with 'HULK_NATIVE_EOR_PC_GPU_ONLY=ON'.
 - Native package GPU layer: 'hulk_eor_native_pc_gpu'.
 - Native Win32/Vulkan device and swapchain library: 'hulk_eor_win32_vulkan_host'.
