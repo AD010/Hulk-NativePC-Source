@@ -216,6 +216,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_options_store.cpp
     src/native_pc_save_path.cpp
     src/native_pc_save_format.cpp
+    src/native_pc_achievement_store.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # The recovered Havok helper contains explicit PowerPC FP contracts:
@@ -697,6 +698,16 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_aot_shader_bank_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_aot_shader_bank_test COMMAND eor_native_pc_aot_shader_bank_test)
+            add_executable(eor_native_pc_achievement_store_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_achievement_store_test.cpp")
+            target_link_libraries(eor_native_pc_achievement_store_test PRIVATE hulk_native_core)
+            hulk_enable_native_host_exceptions(eor_native_pc_achievement_store_test)
+            if(MSVC)
+                target_compile_options(eor_native_pc_achievement_store_test PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(eor_native_pc_achievement_store_test PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME eor_native_pc_achievement_store_test COMMAND eor_native_pc_achievement_store_test)
         endif()
         return()
     endif()
