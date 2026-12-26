@@ -4,10 +4,12 @@ This section supersedes earlier snapshots below.
 
 ## Public source and CI
 
-- Public `main`: `e3cbab12d6e452564332d7dc8f8bdd99edcdc226` (PR #12 merged).
+- Public `main`: `4bc0ff13d2740ffc38afd775ea789b56ca6a4633` (PR #13 merged; prior CP356 base `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`).
 - The zero-XEX NativePC workflow remains active: it does not download, stage, hash, embed, recompile or execute `default.xex`, does not invoke the retired XEX builder and does not publish a fake game release.
 - Run #1261 / [51939869443](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939869443) passed on PR head `8bbb05e82dda2213f8ef9db1b26be77e2b88b5d2`: Win64/Vulkan host, NativePC package GPU layer, model-to-texture package validation, all eight Havok CPU tests including CP356 tag 3/5/7/12, and post steps.
 - PR #12 was squash merged as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`. Post-merge main run #1262 / [51940408627](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51940408627) also completed successfully on that exact main SHA.
+- PR #13 Windows run #1264 / [51941440615](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51941440615) passed all steps on head `cb020d1bcb860b6727a254ace554c306ca6981ed`, including tag1/tag2 counter tests, package validation, Vulkan host build and all eight Havok CTests. PR #13 was squash-merged as `4bc0ff13d2740ffc38afd775ea789b56ca6a4633`.
+- Post-merge main run #1265 / [51941948963](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51941948963) is validating that merge SHA; its latest observed state was in progress.
 - The most recent independent successful zero-XEX main baseline before this merge is run #1228 / [51936100329](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329).
 
 ## CP356 native FinishJobFunc subset now in main
@@ -22,8 +24,8 @@ The new source files `native_port/src/eor_havok_native_finish_dispatch.h/.cpp` a
 
 Regression coverage tests tag 3/5/7/12, byte order, generated continuation metadata/fields, tag-5 wraparound, tag-7 counter reload, unmapped pointers and unsupported tags. Windows run #1261 and post-merge main run #1262 passed all.
 
-**CP356 in public main remains a 4-of-13 tag subset**, not a complete FinishJobFunc. PR #13 proposes extending this to 6/13 (tags1/2) but has not passed/merged yet:
-- tag 1/2 in-place tag-4 rewrite is unsupported;
+**CP356 in public main now supports 6 of 13 tags (1, 2, 3, 5, 7, 12)**, not a complete FinishJobFunc:
+- tag 1/2 use the source-proven shared counter path: nonzero remainder returns no-output; on zero, signed-positive state+0x74 emits tag3, otherwise a host-owned 128-byte copy is rewritten to tag4 using the verified helper field map;
 - tag 4's inline tag-5 publication plus primary tag-6/tag-7 selection is unsupported;
 - tag 6's callback byte/state mapping is unsupported;
 - tags 8/9, tag10 cleanup, tag11 chunk counter/optional tag12 and tag13 pointer-counter path remain unsupported.
