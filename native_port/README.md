@@ -8,7 +8,7 @@ This directory contains the recovered NativePC host subsystems, the Win32/Vulkan
 
 The main-branch workflow is being cut over to a host-only validation path:
 
-- Workflow: '.github/workflows/hulk-free-windows.yml'.
+- Workflow: '.github/workflows/hulk-nativepc-zero-xbox.yml'.
 - CMake mode: 'HULK_NATIVE_EOR_VULKAN_ONLY=ON' together with 'HULK_NATIVE_EOR_PC_GPU_ONLY=ON'.
 - Native package GPU layer: 'hulk_eor_native_pc_gpu'.
 - Native Win32/Vulkan device and swapchain library: 'hulk_eor_win32_vulkan_host'.
@@ -47,7 +47,7 @@ No empty HLE stubs, synthetic gameplay placeholders or fake release ZIPs are acc
 
 'BUILD_WINDOWS.cmd', 'BUILD_WINDOWS.ps1', 'generated/rexglue.cmake', 'recompiler/', 'indirect_funcs.toml', 'missing_funcs.toml', 'incredible_hulk_manifest.toml' and 'native_hook_addresses.txt' are retained for historical analysis and migration research. They are not instructions for building the final NativePC game.
 
-The original PC 2008 ASI bridge is a separate product path and remains in the 'pc2008_asi' workflow job. Do not mix its x86/D3D9 deliverables or 'pc2008_mod/' sources into the x64 NativePC game.
+The original PC 2008 ASI bridge is a separate product path in '.github/workflows/hulk-free-windows.yml', which is now a manual-dispatch-only PC2008 workflow. Do not mix its x86/D3D9 deliverables or 'pc2008_mod/' sources into the x64 NativePC game.
 
 ## Acceptance rule
 
