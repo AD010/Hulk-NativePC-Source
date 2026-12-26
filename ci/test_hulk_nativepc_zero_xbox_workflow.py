@@ -36,7 +36,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
-        self.assertIn("eor_native_pc_game_data_test", cmake_test_branch())
         self.assertIn("eor_native_pc_game_data_test", workflow)
         self.assertIn("eor_native_pc_game_data_test$", workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
@@ -83,6 +82,8 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         end = cmake.index("    # Original EoR archives", start)
         pc_only = cmake[start:end]
         self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
+        self.assertIn("eor_native_pc_game_data_test", pc_only)
+        self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)
         self.assertIn("return()", pc_only)
         for forbidden in (
             "hulk_add_eor_native_resources_target()",
