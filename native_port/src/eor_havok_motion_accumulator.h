@@ -110,9 +110,11 @@ enum class BuildAccumulatorStatus : std::uint8_t {
 
 // USA-dispatch-matched native translation of the
 // hkRigidMotionUtilApplyForcesAndBuildAccumulators contract. The USA table,
-// numeric motion cases and call-site stride are byte-verified; the detailed
-// vector arithmetic follows the pinned Havok-family source crosswalk and is
-// not yet claimed to have passed an instruction-level VMX differential.
+// numeric motion cases, helper extent, and swept-center/angular-basis VMX
+// fused-arithmetic sequences are byte-verified against the pinned mapped USA
+// image (CP355). This remains a bounded helper translation, not a full
+// per-instruction differential of every operation or an integrated
+// hkpWorld/solver implementation.
 //
 // The caller passes motions already resolved by its native world/entity
 // layer; the historical +0xD0 entity-to-motion adjustment and +0x80 output
