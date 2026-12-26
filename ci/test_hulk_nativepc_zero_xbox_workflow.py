@@ -61,15 +61,35 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
-    def test_legacy_xex_guest_builder_has_no_bypass_and_fails_before_work(self):
+    def test_retired_builder_contains_no_legacy_guest_or_xbox_build_path(self):
         builder = (
             ROOT / "ci" / "build_hulk_nativepc_direct.ps1"
         ).read_text(encoding="utf-8")
-        self.assertTrue(builder.startswith("[CmdletBinding()]\nparam()\n"))
-        self.assertNotIn("AllowTransitionalXexGuest", builder)
-        disabled = builder.index("throw 'Disabled: the legacy builder")
-        first_build_function = builder.index("function Invoke-Checked")
-        self.assertLess(disabled, first_build_function)
+        self.assertEqual(
+            builder,
+            "[CmdletBinding()]\\n"
+            "param()\\n"
+            "\\n"
+            "$ErrorActionPreference = 'Stop'\\n"
+            "\\n"
+            "throw 'Retired: this entry point does not build a game executable. "
+            "NativePC currently has no standalone application target; use the "
+            "Windows host-validation workflow for the supported library and package tests.'\\n"
+        )
+        for forbidden in (
+            "default.xex",
+            "XEXRecomp",
+            "HULK_PC_GUEST_IMAGE",
+            "xboxkrnl",
+            "xam.xex",
+            "rexruntime",
+            "Copy-Item",
+            "clang-cl",
+            "cmake",
+            "diligent",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden.casefold(), builder.casefold())
 
     def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
