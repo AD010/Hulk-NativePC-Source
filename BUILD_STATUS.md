@@ -4,12 +4,12 @@ This section supersedes older statements below about the active NativePC build p
 
 ## Public source and CI
 
-- Public `main`: `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (merged PR #11, “NativePC: remove XEX guest from active build path”).
-- Private reverse-engineering repository `AD010/hulk-cloud` latest observed head: `4bd96f7840d3b41ac1d440d3d5ec2aa2388dbbec` (2026-12-26 10:31 UTC; CP353).
-- Active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not invoke `ci/build_hulk_nativepc_direct.ps1`, construct an XEXRecomp guest, create a game executable, package a runtime ZIP or publish a NativePC release.
+- Public `main` last checked: `51d6550fa3be1e9b0bf1d478133b47da06384327` (2026-12-26 10:50 UTC); zero-XEX cutover merge `a11b43457a9a3ba344ff64192d33e6cdaad71eeb` (PR #11).
+- Private reverse-engineering repository `AD010/hulk-cloud` latest observed head: `2d11b8eeac884569d56a4cb99973e9a5f373621a` (2026-12-26 10:49 UTC; CP355).
+- Active NativePC workflow no longer downloads, stages, hashes, embeds, recompiles or executes `default.xex`. It does not invoke `ci/build_hulk_nativepc_direct.ps1`, construct an XEXRecomp guest, create a game executable, package a runtime ZIP or publish a NativePC release. The former builder is also permanently fail-closed: `param()` only, unconditional `throw` before any build function, and no `-AllowTransitionalXexGuest` or XEX input parameters.
 - Original PC2008 ASI remains in a separate manual-dispatch-only workflow job.
 - PR CI run #1227 / Actions run [51935642613](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) completed successfully on the merged PR head. It passed the no-XEX policy test; configured the offline HPK exporter graph and the isolated Win32/Vulkan PC-GPU graph; compiled model/texture exporters, HPK/DDS package tests, the Win32 Vulkan host library, NativePC package GPU library and eight native Havok CPU regression executables; then passed CTest.
-- The post-merge main-branch run #1228 / [51936100329](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329) was queued when this status was written. Verify its result before calling the main-branch run itself green.
+- The post-merge main-branch run #1228 / [51936100329](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329) completed successfully on merge commit `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`. Later native Havok FMA changes are being revalidated in run #1236 / [51937083867](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51937083867); at this snapshot its isolated Win64/Vulkan compile step is still running after a successful policy test and CMake configure. Run #1232 / [51936721618](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936721618) built the same host graph but had 7/8 Havok tests pass; the sole motion-accumulator FMA cancellation test failed because the test matrix fixture was transposed incorrectly. CP355 corrected PPC evidence and commits `fcb29218...`, `37be77eb...`, `94587f8c...` corrected implementation/fixture/test; #1236 is the current validation, not yet green.
 
 ## What that build proves — and does not prove
 
@@ -24,13 +24,15 @@ The PC-GPU-only branch returns before constructing the original EoR XDK Draw/Pre
 
 ## Updated CPU/Havok evidence
 
-The private checkpoints CP348–CP353 are newer than the CP334–CP340 snapshot described in the older audit section:
+Private checkpoints CP348–CP355 supersede the CP334–CP340 and CP353-only snapshots described in older sections:
 
 - CP348 resolves the Havok scheduler callback slots and corrects the tag-5 path: tag 5 decrements the work counter by one and does not consume record offsets +0x24/+0x28. The former CP347 tag-5 field-copy candidate must not be integrated.
 - CP349 confirms the two recovered tag-11 builders populate +0x24/+0x26 but do not write +0x28; the latter field's producer/provenance remains unresolved.
 - CP350 verifies the inline tag-5 path and the state+0x48 descriptor lineage for tag 6. It also confirms the JobPop split/requeue contract: mutable input/remainder in r5, executable chunk in r6, return 1 requeues the mutated input record.
 - CP352 maps the USA 15-way worker selector: 14 direct task-body targets plus a shared fallback/no per-type executor. This is a dispatch map, not 14 completed native jobs.
-- CP353 maps the nested motion-record transform helper at 0x8252CD00 and its 10-entry USA motion-type dispatch. The VMX numerical operations and all calling job bodies are not yet fully translated.
+- CP353 maps the nested motion-record transform helper at `0x8252CD00`, its 10-entry USA motion-type dispatch and six direct callers.
+- CP354 byte-verifies those six direct callers and their PData ranges/hashes. Four callers pass `r6=0xD0`; two callers have already advanced the source pointer by `0xD0` and pass `r6=0`. The selector-1 job is only one of six forms. `ExecuteBuildAccumulatorJob` is not a universal adapter for all six; do not add `0xD0` indiscriminately or infer unverified owner-object layouts.
+- CP355 pins the USA mapped-image/PData hashes and proves the VMX instruction words/register fields for two fused-rounding sites: `0x8252CEFC` `vmulfp128` followed by `0x8252CF00` `vmaddfp` for swept-center interpolation, and `0x8252CF24` `vmulfp128`, `0x8252CF28`/`0x8252CF2C` `vmaddfp` for angular velocity. Public native code uses one rounded product plus explicit `std::fma` in each sequence, with cancellation-sensitive exact-bit tests. This is static PPC→host arithmetic parity for these two helper paths only, not full Havok numerical or gameplay parity.
 
 The public code contains the generic native job queue and an isolated native BUILD_ACCUMULATORS helper with source-matched USA motion-type values. Neither is integrated into a native hkpWorld, full worker/pool, solver, collision/destruction step or gameplay loop. The queue, heap, TLS/thread-memory and accumulator regressions are bounded components, not evidence of a complete Havok runtime.
 
