@@ -143,9 +143,14 @@ int main() {
   TempDirectory missing;
   WriteFile(missing.path/"models.hpk",ModelPackage(texture_hash));
   WriteFile(missing.path/"textures.hpk",TexturePackage(texture_hash+1u));
-  const auto error=Reject([&]{NativePcGameDataCatalog catalog(missing.path);});
-  assert(error.find("0x87654321")!=std::string::npos);
-  assert(error.find("missing texture")!=std::string::npos);
+  {
+    NativePcGameDataCatalog catalog(missing.path);
+    assert(catalog.ModelCount()==1u && catalog.TextureCount()==1u);
+    assert(catalog.TextureReferenceCount()==1u);
+    assert(catalog.MissingTextureReferenceCount()==1u);
+    assert(!catalog.ContainsTexture(texture_hash));
+    assert(catalog.ContainsTexture(texture_hash+1u));
+  }
 
   TempDirectory damaged;
   WriteFile(damaged.path/"models.hpk",ModelPackage(texture_hash));
