@@ -103,13 +103,113 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test --parallel 4
-          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, PC GPU package path or Havok CPU test build failed.' }
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_pc_game_data_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, PC GPU package path, install validation or Havok CPU test build failed.' }
       - name: Run native Havok CPU regression suite
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^eor_native_havok_.*_test$' --output-on-failure
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_native_havok_.*_test|eor_native_pc_game_data_test)
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC game-data package closure or Havok CPU regression suite failed.' }
+      - name: Report build boundary
+        shell: pwsh
+        run: |
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64 Vulkan host and PC GPU libraries compiled; NativePC package-reference validation and native Havok CPU tests passed.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] This job creates no game executable, no game ZIP and no release candidate.'
+  pc2008_asi:
+    name: Original PC 2008 - Win32 ASI Release candidate
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'pc2008_asi'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python for PC resource tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned PC resource test dependency
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check numpy==2.2.6
+          if ($LASTEXITCODE -ne 0) { throw 'NumPy installation failed' }
+      - name: Run PC resource and shader converter regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC resource converter regression failed' }
+          python -m unittest discover -s pc2008_mod/tests -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC engine and resource regression failed' }
+          python -m unittest discover -s pc2008_mod/bridge/tools -p 'test_port_xenos_ps.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'PC shader converter regression failed' }
+      - name: Compile original PC ASI and run Win32 loader tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
+          $output = Join-Path $env:RUNNER_TEMP 'hulk-pc2008-candidates'
+          & ./pc2008_mod/Build-PC-ASI.ps1 -OutputRoot $output
+          if (-not $?) { throw 'PC ASI build failed' }
+          $candidate = @(Get-ChildItem -LiteralPath $output -Directory)
+          if ($candidate.Count -ne 1) { throw 'Expected one verified candidate directory' }
+          $manifest = Get-Content -LiteralPath (Join-Path $candidate[0].FullName 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.architecture -ne 'PE32/i386' -or $manifest.visual_game_acceptance -ne $false) { throw 'Invalid candidate metadata' }
+          $expected = @('HulkPC.asi','dinput8.dll','HulkPC.ini')
+          $actual = @($manifest.files | ForEach-Object { $_.path })
+          if ($actual.Count -ne $expected.Count -or @(Compare-Object $expected $actual).Count -ne 0) { throw 'Unexpected candidate file manifest' }
+          foreach ($file in $manifest.files) {
+            $digest = (Get-FileHash -LiteralPath (Join-Path $candidate[0].FullName $file.path) -Algorithm SHA256).Hash
+            if ($digest -ne $file.sha256) { throw 'Candidate SHA256 mismatch' }
+          }
+          $manifest | Add-Member -NotePropertyName source_commit -NotePropertyValue $env:GITHUB_SHA
+          $stage = Join-Path $env:RUNNER_TEMP 'hulk-pc2008-artifact'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          foreach ($name in $expected) { Copy-Item -LiteralPath (Join-Path $candidate[0].FullName $name) -Destination $stage }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage 'manifest.json') -Encoding UTF8
+          git diff --exit-code -- pc2008_mod
+          if ($LASTEXITCODE -ne 0) { throw 'PC source changed during build' }
+          "HULKPC_ARTIFACT=$stage" >> $env:GITHUB_ENV
+          Write-Host 'Win32 build candidate only; no original game files or GPU acceptance.'
+      - name: Build pinned private-port tools and verify actual FXC profiles
+        if: inputs.pc2008_toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python pc2008_mod/bridge/tools/bootstrap_stuff_pack_tools.py --work (Join-Path $env:RUNNER_TEMP 'hulk-pc-tools')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned toolchain build or FXC smoke test failed' }
+      - name: Upload PC-only test candidate (not game release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HulkPC-ASI-x86-candidate-${{ github.sha }}
+          path: ${{ env.HULKPC_ARTIFACT }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Authenticate existing private SM3 runtime bank
+        if: inputs.pc2008_sm3_bank_check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private bank token unavailable' }
+          $work = Join-Path $env:RUNNER_TEMP 'hulk-pc-sm3-existing'
+          New-Item -ItemType Directory -Path $work -Force | Out-Null
+          # Use the existing pinned specialized shader bank, not a new
+          # compiler job or an arbitrary newer archive with the same size.
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Private bank repository not verified' }
+          $gammaName = 'HSM3GNV1-private-47409690095-1.bin'
+          $gamma = Join-Path $work $gammaName
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $gammaName --dir $work
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native gamma bank download failed' }
+          python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work --gamma $gamma
+          if ($LASTEXITCODE -ne 0) { throw 'Existing private SM3/ABI bank validation failed' }
+          Write-Host 'Private program bytes verified; no private bank uploaded and no live game acceptance.'
+ --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Havok CPU regression suite failed.' }
       - name: Report build boundary
         shell: pwsh
