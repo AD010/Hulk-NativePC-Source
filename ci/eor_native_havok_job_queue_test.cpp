@@ -420,6 +420,84 @@ void TestCp356FinishTag5AndTag12() {
     Check(dispatcher.LastError()==
           hulk::eor::havok::NativeHavokFinishDispatchError::UnsupportedTag);
 }
+void TestCp356Tag1AndTag2CounterPaths() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t state1_address=0x10206000u;
+    constexpr std::uint32_t state2_address=0x10207000u;
+    constexpr std::uint32_t state_incomplete_address=0x10208000u;
+
+    std::array<std::byte,0x80> state1{};
+    PutBe32(state1,0x00u,1u);
+    PutBe32(state1,0x74u,2u); // signed-positive -> tag3 producer
+    std::array<std::byte,0x80> state2{};
+    PutBe32(state2,0x00u,1u);
+    PutBe32(state2,0x4cu,0x4c4c4c4cu);
+    PutBe32(state2,0x68u,0x68686868u);
+    state2[0x58u]=std::byte{0x58};
+    PutBe32(state2,0x6cu,0x6c6c6c6cu);
+    PutBe32(state2,0x74u,0u); // not signed-positive -> in-place tag4 rewrite
+    std::array<std::byte,0x80> state_incomplete{};
+    PutBe32(state_incomplete,0x00u,2u);
+    PutBe32(state_incomplete,0x74u,1u);
+
+    AddressSpace space;
+    space.Register(state1_address,state1);
+    space.Register(state2_address,state2);
+    space.Register(state_incomplete_address,state_incomplete);
+    Dispatcher dispatcher(space);
+
+    auto tag1=Job(601u);
+    PutBe16(tag1.data,0u,1u);
+    PutBe16(tag1.data,2u,0x1357u);
+    PutBe32(tag1.data,4u,0x2468ACE0u);
+    PutBe32(tag1.data,8u,state1_address);
+    NativeHavokJobQueue::JobQueueEntryBatch batch{};
+    Check(dispatcher.Process(std::span<const std::byte>(tag1.data),batch)==
+          NativeHavokJobQueue::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==
+          static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag3=batch.entries[0].job.data;
+    Check(ReadBe16(tag3,0u)==3u);
+    Check(ReadBe16(tag3,2u)==0x1357u);
+    Check(ReadBe32(tag3,4u)==0x2468ACE0u);
+    Check(ReadBe32(tag3,8u)==state1_address);
+    Check(ReadBe32(state1,0u)==0u);
+
+    auto tag2=Job(602u);
+    PutBe16(tag2.data,0u,2u);
+    PutBe16(tag2.data,2u,0xABCDu);
+    PutBe32(tag2.data,4u,0x10293847u);
+    PutBe32(tag2.data,8u,state2_address);
+    // Retain an unrelated byte to prove the host-owned in-place rewrite
+    // copies the full 128-byte input record rather than zero-filling it.
+    tag2.data[0x70u]=std::byte{0x7A};
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag2.data),batch)==
+          NativeHavokJobQueue::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& rewritten=batch.entries[0].job.data;
+    Check(ReadBe16(rewritten,0u)==4u);
+    Check(ReadBe16(rewritten,2u)==0xABCDu);
+    Check(ReadBe32(rewritten,4u)==0x10293847u);
+    Check(ReadBe32(rewritten,8u)==state2_address);
+    Check(ReadBe32(rewritten,0x10u)==0x68686868u);
+    Check(ReadBe32(rewritten,0x14u)==0x4c4c4c4cu);
+    Check(std::to_integer<std::uint8_t>(rewritten[0x18u])==0x58u);
+    Check(rewritten[0x70u]==std::byte{0x7A});
+    Check(ReadBe32(state2,0u)==0x6c6c6c6cu);
+
+    auto incomplete=Job(603u);
+    PutBe16(incomplete.data,0u,1u);
+    PutBe32(incomplete.data,8u,state_incomplete_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(incomplete.data),batch)==
+          NativeHavokJobQueue::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(state_incomplete,0u)==1u);
+}
 void TestCp356Tag3AndTag7Continuations() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -530,6 +608,7 @@ int main() {
     TestFinishBatchValidatesBeforeQueueMutation();
     TestFinishAddAndGetNextJob();
     TestCp356FinishTag5AndTag12();
+    TestCp356Tag1AndTag2CounterPaths();
     TestCp356Tag3AndTag7Continuations();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
