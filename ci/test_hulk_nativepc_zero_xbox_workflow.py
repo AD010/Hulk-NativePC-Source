@@ -37,7 +37,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
-        self.assertIn("eor_native_pc_game_data_test$", workflow)
+        self.assertIn("eor_native_pc_game_data_test' --output-on-failure", workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
         # Offline conversion remains available, but its tools are never linked
         # into the PC runtime or shipped executable.
