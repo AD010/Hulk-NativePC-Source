@@ -1,5 +1,7 @@
 #include "eor_havok_native_finish_dispatch.h"
 
+#include <algorithm>
+#include <bit>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -120,12 +122,12 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
         // CP356 tag 12 is the common r3=1 return path and has no state writes.
         return Status::NoJobCreated;
     }
-    if(tag!=3u && tag!=5u && tag!=7u) {
+    if(tag!=1u && tag!=2u && tag!=3u && tag!=5u && tag!=7u) {
         last_error_.store(NativeHavokFinishDispatchError::UnsupportedTag,
                           std::memory_order_relaxed);
         return Status::JobRejected;
     }
-    if(input.size()<NativeHavokJobQueue::kJobEntryBytes) {
+    if(input.size()!=NativeHavokJobQueue::kJobEntryBytes) {
         last_error_.store(NativeHavokFinishDispatchError::InvalidRecord,
                           std::memory_order_relaxed);
         return Status::JobRejected;
@@ -143,6 +145,47 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
 
     try {
         std::lock_guard lock(address_space_.mutex_);
+        if(tag==1u || tag==2u) {
+            // CP356 tags 1/2 share the same counter transition. On zero,
+            // a signed-positive state+0x74 emits tag 3. Otherwise the source
+            // enters the shared tag4 helper at its interior entry and rewrites
+            // the current input record in place. The host callback owns a copy
+            // of the 128-byte record in its output batch; it never writes to
+            // the const worker completion span.
+            auto state=address_space_.ResolveLocked(state_address,0x78u);
+            if(state.size()!=0x78u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t remaining=ReadBe32(state,0u)-1u;
+            WriteBe32(state,remaining);
+            if(remaining!=0u)return Status::NoJobCreated;
+
+            const std::int32_t dispatch_count=std::bit_cast<std::int32_t>(
+                ReadBe32(state,0x74u));
+            auto& entry=created.entries[0];
+            entry.queue_index=0u;
+            entry.job_priority=static_cast<std::uint32_t>(
+                NativeHavokJobQueue::JobPriority::High);
+            auto output=std::span<std::byte>(entry.job.data);
+            if(dispatch_count>0) {
+                CopyCompletionHeader(input,output,3u);
+            } else {
+                // This is the tag-1/tag-2 in-place entry 0x8253DB8C path:
+                // preserve the rest of the opaque 0x80-byte job record and
+                // rewrite only the source-verified fields.
+                std::copy(input.begin(),input.end(),output.begin());
+                WriteBe16(output,4u);
+                WriteBe32(output.subspan(0x10u,4u),ReadBe32(state,0x68u));
+                WriteBe32(output.subspan(0x14u,4u),ReadBe32(state,0x4cu));
+                output[0x18u]=state[0x58u];
+                WriteBe32(state,ReadBe32(state,0x6cu));
+            }
+            created.count=1u;
+            return Status::JobCreated;
+        }
+
         if(tag==5u) {
             // CP356 tag 5: subtract the default amount 1 from the pointed
             // object's BE32 field +0x04. PPC dword arithmetic wraps modulo 2^32.
