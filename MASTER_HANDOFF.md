@@ -1,3 +1,35 @@
+# Authoritative handoff — 2026-12-26 (CP356 tag13, verified source inputs)
+
+This update supersedes earlier continuation priorities below wherever they conflict. Public `AD010/Hulk-NativePC-Source/main` at update: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Private `AD010/hulk-cloud/main` latest observed CP356 head: `226e61e3d6f520c7c6230fc942bf46b6c3dd4e46`.
+
+## Latest tested state
+
+- Windows run #1288 / [51958131670](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51958131670), exact public HEAD `f789a60da4da81c99ae1d17d4853fe755c6f3445`, passed.
+- Builds the existing Win32/Vulkan host library, NativePC converted-package GPU library, offline exporters/package test targets, AOT/game-data tests and eight Havok CPU regression tests.
+- CTest 10/10 passed. CP356 tag13 pointer-counter → tag14 continuation is exercised both directly and through NativeHavokJobQueue.
+- Active NativePC job still creates no game EXE, no runtime ZIP and no release artifact.
+
+## Havok continuation state
+
+Native FinishJob dispatcher handles tags 1, 2, 3, 5, 7, 12, 13 through an explicit 32-bit-USA-address to host-owned-span map. It does not cast guest pointer values to host pointers. Tags 4, 6, 8, 9, 10, 11 remain unsupported and fail closed. CP356 tag11 +0x28 producer remains unresolved; do not synthesize it. Tag4's r6-dependent primary continuation and inline tag5 queue operation also remain unimplemented.
+
+## Verified original USA asset input set
+
+The local verification bundle `Hulk-NativePC-Verification-2026-12-26.zip` contains source-verifier code and reports only; no proprietary game data. The exact USA source identities are:
+- `indexXBOX360.ind`, SHA-256 `46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820`, 534,176 bytes, BE, 26 groups;
+- `MODELS.ARC`, SHA-256 `dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c`, 157,919,776 bytes; 4,174 indexed models, all ranges valid;
+- `TEXTURES.ARC`, SHA-256 `fa6506b73759d2b359db70a11d25ebce7da3ee530c59aff43d4b260b2c040b8e`, 351,883,360 bytes; 6,669 indexed textures, all ranges valid;
+- `TEXSTREA.ARC`, SHA-256 `4e49b38f7357f37b8563653e928a034ec3bdb3f77bf533ec0acad5e5a4c76229`, 1,330,443,104 bytes; 5,836 indexed streams, all ranges valid.
+All 16,679 indexed resource ranges pass bounds validation. This is source authentication, not an asset conversion run.
+
+The separate AOT validator confirms 5,194 SPIR-V modules pass Vulkan 1.1 validation and the four metadata sidecars have consistent stage/digest/pair/sampler closures. No live material draw/PSO coverage is proven.
+
+## Product still unfinished
+
+The actual standalone application, game CPU runtime, PC-native frame producer and full renderer integration, complete resource export and runtime package loading, full Havok worker/world/solver, UI/input/audio/save, zero-Xbox PE/dependency audit, and first-scene/gameplay acceptance remain open. Do not call any library/test checkpoint a playable remaster.
+
+---
+
 # Current authoritative continuation — 2026-12-26, CP356 merged
 
 This section supersedes older “NativePC XEX recomp” descriptions and immediate priorities below wherever they conflict. PPC/XEX research remains valuable evidence, but the final product path must not execute a guest.
