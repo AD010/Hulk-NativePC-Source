@@ -452,9 +452,9 @@ void TestCp356Tag1AndTag2CounterPaths() {
     PutBe16(tag1.data,2u,0x1357u);
     PutBe32(tag1.data,4u,0x2468ACE0u);
     PutBe32(tag1.data,8u,state1_address);
-    NativeHavokJobQueue::JobQueueEntryBatch batch{};
+    Q::JobQueueEntryBatch batch{};
     Check(dispatcher.Process(std::span<const std::byte>(tag1.data),batch)==
-          NativeHavokJobQueue::JobCreationStatus::JobCreated);
+          Q::JobCreationStatus::JobCreated);
     Check(batch.count==1u);
     Check(batch.entries[0].queue_index==0u);
     Check(batch.entries[0].job_priority==
@@ -476,7 +476,7 @@ void TestCp356Tag1AndTag2CounterPaths() {
     tag2.data[0x70u]=std::byte{0x7A};
     batch={};
     Check(dispatcher.Process(std::span<const std::byte>(tag2.data),batch)==
-          NativeHavokJobQueue::JobCreationStatus::JobCreated);
+          Q::JobCreationStatus::JobCreated);
     Check(batch.count==1u);
     const auto& rewritten=batch.entries[0].job.data;
     Check(ReadBe16(rewritten,0u)==4u);
@@ -494,7 +494,7 @@ void TestCp356Tag1AndTag2CounterPaths() {
     PutBe32(incomplete.data,8u,state_incomplete_address);
     batch={};
     Check(dispatcher.Process(std::span<const std::byte>(incomplete.data),batch)==
-          NativeHavokJobQueue::JobCreationStatus::NoJobCreated);
+          Q::JobCreationStatus::NoJobCreated);
     Check(batch.count==0u);
     Check(ReadBe32(state_incomplete,0u)==1u);
 }
