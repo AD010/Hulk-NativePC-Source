@@ -16,6 +16,7 @@ NativePcAotShaderPackage::NativePcAotShaderPackage(
 NativePcAotShaderPackage::~NativePcAotShaderPackage() noexcept = default;
 
 void NativePcAotShaderPackage::AttachVulkanDevice(Diligent::IRenderDevice* device) {
+    if(!device)throw std::invalid_argument("NativePC AOT shader package requires a live Diligent Vulkan device");
     if(modules_)
         throw std::logic_error("NativePC AOT shader package already owns a Vulkan device generation");
     modules_=std::make_unique<gpu::DiligentAotShaderModules>(device);
