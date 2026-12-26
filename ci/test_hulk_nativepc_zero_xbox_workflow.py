@@ -35,6 +35,10 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("-DHULK_NATIVE_EOR_PC_GPU_ONLY=ON", workflow)
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
+        self.assertIn("eor_native_pc_game_data_test", workflow)
+        self.assertIn("eor_native_pc_game_data_test", cmake_test_branch())
+        self.assertIn("eor_native_pc_game_data_test", workflow)
+        self.assertIn("eor_native_pc_game_data_test$", workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
         # Offline conversion remains available, but its tools are never linked
         # into the PC runtime or shipped executable.
