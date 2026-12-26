@@ -36,6 +36,19 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
+        # Offline conversion remains available, but its tools are never linked
+        # into the PC runtime or shipped executable.
+        self.assertIn("HULK_NATIVE_RESOURCE_EXPORT_ONLY=ON", workflow)
+        for target in (
+            "hulk_export_native_models",
+            "hulk_export_native_textures",
+            "eor_native_pc_package_test",
+            "eor_native_pc_texture_package_test",
+            "eor_native_dds_export_test",
+            "eor_original_texture_packed_uncompressed_test",
+        ):
+            self.assertIn(target, workflow)
+        self.assertIn("ctest --test-dir $resourceBuild -C Release --output-on-failure", workflow)
         for forbidden in (
             "OutputZip",
             "Hulk-NativePC-Vulkan-PresentFix",
