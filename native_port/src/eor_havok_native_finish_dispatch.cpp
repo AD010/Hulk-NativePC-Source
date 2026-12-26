@@ -1,5 +1,6 @@
 #include "eor_havok_native_finish_dispatch.h"
 
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
