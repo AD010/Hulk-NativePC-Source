@@ -420,6 +420,67 @@ void TestCp356FinishTag5AndTag12() {
     Check(dispatcher.LastError()==
           hulk::eor::havok::NativeHavokFinishDispatchError::UnsupportedTag);
 }
+void TestCp356Tag13Tag14Continuation() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t continuation_address=0x10209000u;
+    std::array<std::byte,8> continuation{};
+    PutBe32(continuation,4u,2u);
+    AddressSpace address_space;
+    address_space.Register(continuation_address,continuation);
+    Dispatcher dispatcher(address_space);
+
+    auto tag13=Job(613u);
+    PutBe16(tag13.data,0u,13u);
+    PutBe16(tag13.data,2u,0x1357u);
+    PutBe32(tag13.data,4u,0x2468ACE0u);
+    // Tag 13 uses its own +0x28 continuation pointer. +0x08 remains an
+    // opaque copied header field and is not used to resolve this counter.
+    PutBe32(tag13.data,8u,0u);
+    PutBe32(tag13.data,0x28u,continuation_address);
+
+    Q::JobQueueEntryBatch batch{};
+    Check(dispatcher.Process(std::span<const std::byte>(tag13.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(continuation,4u)==1u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+
+    Check(dispatcher.Process(std::span<const std::byte>(tag13.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==
+          static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag14=batch.entries[0].job.data;
+    Check(ReadBe16(tag14,0u)==14u);
+    Check(ReadBe16(tag14,2u)==0x1357u);
+    Check(ReadBe32(tag14,4u)==0x2468ACE0u);
+    Check(ReadBe32(tag14,8u)==0u);
+    Check(ReadBe32(tag14,0x10u)==continuation_address);
+    Check(ReadBe32(continuation,4u)==0u);
+
+    auto null_pointer=Job(614u);
+    PutBe16(null_pointer.data,0u,13u);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(null_pointer.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+
+    auto unmapped=Job(615u);
+    PutBe16(unmapped.data,0u,13u);
+    PutBe32(unmapped.data,0x28u,0xDEAD0000u);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(unmapped.data),batch)==
+          Q::JobCreationStatus::JobRejected);
+    Check(batch.count==0u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::UnmappedStateAddress);
+}
+
 void TestCp356Tag1AndTag2CounterPaths() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -608,6 +669,7 @@ int main() {
     TestFinishBatchValidatesBeforeQueueMutation();
     TestFinishAddAndGetNextJob();
     TestCp356FinishTag5AndTag12();
+    TestCp356Tag13Tag14Continuation();
     TestCp356Tag1AndTag2CounterPaths();
     TestCp356Tag3AndTag7Continuations();
     TestWaitAndOpaqueWord();
