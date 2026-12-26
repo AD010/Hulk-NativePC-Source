@@ -66,15 +66,17 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             ROOT / "ci" / "build_hulk_nativepc_direct.ps1"
         ).read_text(encoding="utf-8")
         self.assertEqual(
-            builder,
-            "[CmdletBinding()]\\n"
-            "param()\\n"
-            "\\n"
-            "$ErrorActionPreference = 'Stop'\\n"
-            "\\n"
-            "throw 'Retired: this entry point does not build a game executable. "
-            "NativePC currently has no standalone application target; use the "
-            "Windows host-validation workflow for the supported library and package tests.'\\n"
+            builder.splitlines(),
+            [
+                "[CmdletBinding()]",
+                "param()",
+                "",
+                "$ErrorActionPreference = 'Stop'",
+                "",
+                "throw 'Retired: this entry point does not build a game executable. "
+                "NativePC currently has no standalone application target; use the "
+                "Windows host-validation workflow for the supported library and package tests.'",
+            ],
         )
         for forbidden in (
             "default.xex",
