@@ -16,6 +16,8 @@ class NativePcGameDataCatalog final {
   ~NativePcGameDataCatalog() noexcept;
   size_t ModelCount() const noexcept;
   size_t TextureCount() const noexcept;
+  size_t SurfaceCount() const noexcept{return surface_count_;}
+  size_t TextureReferenceCount() const noexcept{return texture_reference_count_;}
   const std::filesystem::path& Root() const noexcept{return root_;}
   // Create a world stream backed by the converted PC model directory.
   // The source is transferred once; the backend must outlive the returned stream.
@@ -38,5 +40,7 @@ class NativePcGameDataCatalog final {
   std::unique_ptr<NativePcPackageModelSource> model_source_;
   textures::NativePcTexturePackage texture_package_;
   std::unique_ptr<gpu::DiligentNativePcTextureResidency> texture_residency_;
+  size_t surface_count_=0;
+  size_t texture_reference_count_=0;
 };
 } // namespace hulk::eor::world
