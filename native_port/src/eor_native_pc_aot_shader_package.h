@@ -2,6 +2,9 @@
 
 #include "eor_diligent_spirv_shaders.h"
 #include "eor_spirv_bank.h"
+#include "eor_effect_catalog.h"
+#include "eor_shader_reflection.h"
+#include "eor_original_shader_samplers.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -19,7 +22,11 @@ namespace hulk::eor::world {
 // it does not contain Xenos command streams or depend on guest shader objects.
 class NativePcAotShaderPackage final {
 public:
-    explicit NativePcAotShaderPackage(const std::filesystem::path& shader_bank);
+    NativePcAotShaderPackage(
+        const std::filesystem::path& shader_bank,
+        const std::filesystem::path& effect_catalog={},
+        const std::filesystem::path& shader_reflection={},
+        const std::filesystem::path& original_sampler_catalog={});
 
     NativePcAotShaderPackage(const NativePcAotShaderPackage&)=delete;
     NativePcAotShaderPackage& operator=(const NativePcAotShaderPackage&)=delete;
@@ -31,6 +38,20 @@ public:
     [[nodiscard]] std::size_t VertexShaderCount() const noexcept{return bank_.vertex_count();}
     [[nodiscard]] std::size_t PixelShaderCount() const noexcept{return bank_.pixel_count();}
     [[nodiscard]] bool HasFullUsaCoverage() const noexcept{return bank_.HasFullUsaArchiveCoverage();}
+    [[nodiscard]] std::size_t EffectCount() const noexcept{return effects_.EffectCount();}
+    [[nodiscard]] std::size_t EffectPassCandidateCount() const noexcept{return effects_.PairCount();}
+    [[nodiscard]] std::size_t ReflectionShaderCount() const noexcept{return reflection_.size();}
+    [[nodiscard]] std::size_t OriginalSamplerShaderCount() const noexcept{return samplers_.ShaderCount();}
+    // This only validates an offline ordinal source candidate. It does not
+    // establish that the live game Draw selected this effect/pass.
+    [[nodiscard]] bool HasEffectPassCandidate(
+        uint32_t effect_hash,uint32_t pass_index,
+        const aot::Digest& vertex,const aot::Digest& pixel) const noexcept;
+    [[nodiscard]] const aot::ReflectedShader* FindOriginalReflection(
+        const aot::Digest& source,aot::Stage stage) const noexcept;
+    [[nodiscard]] const std::vector<aot::OriginalXdkShaderSampler>*
+        FindOriginalXdkSamplerDeclarations(
+            const aot::Digest& source,aot::Stage stage) const noexcept;
     [[nodiscard]] const aot::ShaderBank& Bank() const noexcept{return bank_;}
 
     // Device attachment is explicit and must occur on the owning Vulkan
@@ -47,6 +68,9 @@ public:
 
 private:
     aot::ShaderBank bank_;
+    aot::EffectCatalog effects_;
+    aot::ReflectionBank reflection_;
+    aot::OriginalXdkShaderSamplers samplers_;
     std::unique_ptr<gpu::DiligentAotShaderModules> modules_;
 };
 
