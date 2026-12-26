@@ -4,14 +4,13 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-nativepc-zero-xbox.yml"
 CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
 def native_port_job(workflow: str) -> str:
-    start = workflow.index("  native_port:")
-    end = workflow.index("  pc2008_asi:", start)
-    return workflow[start:end]
+    start = workflow.index("  native_host:")
+    return workflow[start:]
 
 
 class NativePcZeroXboxWorkflowTests(unittest.TestCase):
