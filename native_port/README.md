@@ -6,7 +6,7 @@ This directory contains the recovered NativePC host subsystems, the Win32/Vulkan
 
 ## Active NativePC validation path
 
-The main-branch workflow is being cut over to a host-only validation path:
+The active main-branch workflow now runs a host-only validation path:
 
 - Workflow: '.github/workflows/hulk-free-windows.yml'.
 - CMake mode: 'HULK_NATIVE_EOR_VULKAN_ONLY=ON' together with 'HULK_NATIVE_EOR_PC_GPU_ONLY=ON'.
