@@ -1,5 +1,6 @@
 #include "eor_native_pc_game_data.h"
 #include <cstdio>
+#include <utility>
 #include <stdexcept>
 #include <utility>
 namespace hulk::eor::world {
@@ -43,6 +44,41 @@ std::unique_ptr<ModelSource> NativePcGameDataCatalog::TakeModelSource() {
   if(!model_source_)
     throw std::logic_error("NativePC model package source has already been transferred");
   return std::move(model_source_);
+}
+void NativePcGameDataCatalog::InitializeAotShaderPackage(Diligent::IRenderDevice* device) {
+  if(aot_shader_package_)
+    throw std::logic_error("NativePC AOT shader package is already initialized");
+  auto package=std::make_unique<NativePcAotShaderPackage>(
+      root_/"hulk_shader_bank.bin",root_/"HEORMAT2.bin",
+      root_/"HEORREF1.bin",root_/"HEORSMP1.bin");
+  package->AttachVulkanDevice(device);
+  aot_shader_package_=std::move(package);
+}
+Diligent::IShader* NativePcGameDataCatalog::AcquireAotShader(
+    const aot::Digest& source,aot::Stage stage) {
+  if(!aot_shader_package_)
+    throw std::logic_error("NativePC AOT shader package requires Vulkan initialization");
+  return aot_shader_package_->GetOrCreate(source,stage);
+}
+bool NativePcGameDataCatalog::HasEffectPassCandidate(
+    uint32_t effect,uint32_t pass,const aot::Digest& vertex,const aot::Digest& pixel) const noexcept {
+  return aot_shader_package_ &&
+      aot_shader_package_->HasEffectPassCandidate(effect,pass,vertex,pixel);
+}
+const aot::ReflectedShader* NativePcGameDataCatalog::FindShaderReflection(
+    const aot::Digest& source,aot::Stage stage) const noexcept {
+  return aot_shader_package_ ? aot_shader_package_->FindOriginalReflection(source,stage) : nullptr;
+}
+const std::vector<aot::OriginalXdkShaderSampler>*
+NativePcGameDataCatalog::FindXdkSamplerDeclarations(
+    const aot::Digest& source,aot::Stage stage) const noexcept {
+  return aot_shader_package_ ? aot_shader_package_->FindOriginalXdkSamplerDeclarations(source,stage) : nullptr;
+}
+void NativePcGameDataCatalog::ClearAotShaderPackageAfterGpuCompletion() noexcept {
+  if(aot_shader_package_) {
+    aot_shader_package_->ClearAfterGpuCompletion();
+    aot_shader_package_.reset();
+  }
 }
 void NativePcGameDataCatalog::InitializeTextureResidency(Diligent::IRenderDevice* device) {
   if(texture_residency_)
