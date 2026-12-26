@@ -1,3 +1,50 @@
+# Verified continuation — 2026-12-26 (CP356 tag13, AOT + USA source archives)
+
+This section supersedes earlier status snapshots below wherever they conflict. Public `main` at this update: `f789a60da4da81c99ae1d17d4853fe755c6f3445`.
+
+## Latest Windows validation
+
+- Run #1288 / [51958131670](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51958131670) completed successfully on this exact HEAD.
+- Win64/Vulkan host and `hulk_eor_native_pc_gpu` built; offline converter/package targets and ten combined AOT/game-data/Havok tests built.
+- CTest: **10/10 passed**. This includes the new CP356 tag13 → tag14 direct-dispatch test and queue-publication test, plus eight Havok core regressions.
+- The job remains explicitly `no game EXE`: it emits host libraries and test executables only. No `incredible_hulk.exe`, game ZIP, or release candidate was created.
+
+## Current CP356 FinishJobFunc support
+
+Private CP356 pins USA image `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`, PData `155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a`, FinishJobFunc `0x8253DF88..0x8253E6B0` and the 13-entry switch table. Public native dispatcher now handles **7 of 13 tags: 1, 2, 3, 5, 7, 12, 13**.
+
+- Tags 1/2: decrement mapped state counter; on terminal transition emit tag3 or rewrite a host-owned 128-byte copy into tag4 using verified fields.
+- Tag3: emit tag4 using the source-proven shared helper fields and counter transfer.
+- Tag5: decrement the mapped BE32 counter at object+0x04 by exactly one, including PPC modulo-2^32 behavior.
+- Tag7: decrement mapped state+0; on zero emit tag8 and restore the counter from BE16 state+0x7C.
+- Tag12: common no-output return.
+- Tag13: resolve its independent pointer at record+0x28 through the host address-space map, decrement mapped object+0x04, and on zero emit tag14.
+- Every 32-bit USA pointer is resolved through explicit registered host-owned byte regions; no guest address is cast to a Win64 pointer. Null/unmapped/unsupported records fail closed.
+
+**Still unsupported:** tags 4, 6, 8, 9, 10 and 11. Tag4's inline tag5 enqueue plus callback-r6-dependent tag6/tag7 branch is not implemented; tag6's callback-byte owner semantics are incomplete; tags8/9 continuation gates, tag10 linked-list cleanup and tag11 batch decrement/output remain open. Tag11 +0x28 producer provenance remains unresolved. Do not guess.
+
+## Authenticated original USA source inputs (local verification, not a CI conversion)
+
+A read-only verifier checked the exact Library-sourced USA index and all three original archive files. It parsed the real big-endian IND tables and validated every indexed record range against the corresponding archive file.
+
+- `indexXBOX360.ind`: 534,176 bytes, SHA-256 `46e6c6ec9f7428ba3a1737ab7ebad564c1b027b006c3e35156d2e036ab8b2820`; 26 groups.
+- `MODELS.ARC`: 157,919,776 bytes, SHA-256 `dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c`; Models group 4,174 unique records.
+- `TEXTURES.ARC`: 351,883,360 bytes, SHA-256 `fa6506b73759d2b359db70a11d25ebce7da3ee530c59aff43d4b260b2c040b8e`; Textures group 6,669 unique records.
+- `TEXSTREA.ARC`: 1,330,443,104 bytes, SHA-256 `4e49b38f7357f37b8563653e928a034ec3bdb3f77bf533ec0acad5e5a4c76229`; TexStreams group 5,836 unique records.
+- Invalid/out-of-range records: **0 across all 16,679 entries**. TEXSTREA was restored byte-for-byte from the supplied split 7z volumes; the full source payload was not normalized or modified.
+
+This authenticates source archive identities and byte ranges only. The Windows CI compiles the offline exporters and package readers, but **the full assets have not been run through those exporters** in the current validation job; no complete `models.hpk`/`textures.hpk` output is claimed.
+
+## AOT shader source package validation (local, private payload not committed)
+
+The existing private `Hulk-EoR-Offline-USA.zip` was verified without repeating source shader extraction. Its bank contains 2,597 vertex + 2,597 fragment SPIR-V modules (5,194 total); all 5,194 passed `spirv-val --target-env vulkan1.1`. The four metadata sidecars HEORMAT2/HEORREF1/HEORSMP1/HEORVRT1 passed stage, digest, pair and sampler closure checks. This proves the shader payload and metadata are structurally valid, not that every Vulkan PSO has been created or bound during live game draws.
+
+## Product boundary — unchanged
+
+There is still no standalone game executable or playable scene. The full Win64 gameplay/engine runtime, independent native scene/frame producer, live model/material/texture binding, all worker tasks and integrated Havok world/solver, UI/input/audio/save lifecycle, real x64 PE/module audit and gameplay acceptance remain incomplete. Do not call the project a finished remaster.
+
+---
+
 # Current status — 2026-12-26, CP356 completion translation
 
 This section supersedes earlier snapshots below.
