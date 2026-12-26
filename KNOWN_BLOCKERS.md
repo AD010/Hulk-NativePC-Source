@@ -1,42 +1,45 @@
-# Superseding NativePC status — 2026-12-26
+# Superseding NativePC status — 2026-12-26 (CP356 merged)
 
-The active NativePC build workflow has been cut over. It no longer stages `default.xex`, invokes XEXRecomp, embeds/runs a PPC guest, or creates an executable/package. The former `ci/build_hulk_nativepc_direct.ps1` is permanently fail-closed (`param()` plus unconditional `throw` before build functions); its guest bypass switch was removed. PR #11 was merged as `a11b43457a9a3ba344ff64192d33e6cdaad71eeb`; PR CI run [#1227](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51935642613) passed, as did post-merge main run [#1228](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51936100329). Current FMA/host revalidation run [#1236](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51937083867) is in progress at this snapshot.
+PR #12 is merged into public `main` as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226`. Its Windows PR run #1261 / [51939869443](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51939869443) passed the Win64/Vulkan host build, converted-package GPU library, package integrity test and eight Havok CTests.
 
-This change closes the old workflow's **XEX input/build route**, not the actual game port. The `native_port/recompiler/` tree and guest/PPC analyses remain in the repository as historical reverse-engineering material only. They are not part of the active host-validation CMake graph. Do not mistake retained research files for a supported product runtime.
+## NativePC no-XEX gate
 
-## Active hard blockers
+- Active workflow contains no USA XEX download, staging, XEXRecomp invocation or guest execution.
+- Legacy `ci/build_hulk_nativepc_direct.ps1` remains permanently fail-closed; no developer bypass switch.
+- Original PC2008 ASI remains separate.
+- No game EXE/runtime ZIP exists as a deliverable from this host-validation workflow.
 
-- **No standalone game executable:** the zero-Xbox CMake branch creates static Win32/Vulkan and PC-package GPU libraries plus regression executables only. It intentionally has no `incredible_hulk.exe` target or WinMain/game-loop integration.
-- **No independent game CPU runtime:** original gameplay/engine logic has not yet been recovered and integrated as a complete Win64 implementation. The existing native CPU services are bounded subsystems, not the title's full engine.
-- **No PC-native scene/frame pipeline:** the separate original EoR renderer graph still contains guest/XDK Draw/Present source capture and Xenos-era renderer logic. It is deliberately excluded from the current PC-GPU-only graph, but the replacement PC scene producer and full frame path are not complete.
-- **Assets are not fully integrated:** offline model/texture exporters and synthetic HPK/DDS regressions compile and pass. The current validation run does not authenticate/export every retail asset, instantiate the package loader in a game loop, or prove full model/material/animation/world/UI coverage.
-- **Havok remains partial:** native heap/provider/thread-memory/job-queue/motion-accumulator components and tests exist. The full USA 14-task worker loop, job producers/consumers, hkpWorld/islands/entities, collision/broadphase/constraints, solver, real worker TLS and destruction lifecycle are not integrated as gameplay physics.
-- **Gameplay integration remains open:** native input/camera/menu/settings, animation, audio, save/reload and display/focus are not verified in a playable native game.
-- **No gameplay acceptance:** no current zero-Xbox game PE has been built, dependency-audited, launched or tested to a first authentic frame or sustained gameplay.
+## Native Havok progress
 
-## Source-derived Havok continuation — CP348–CP355
+- CP355 VMX arithmetic translation and exact-bit tests are in public source. Windows run #1236 / [51937083867](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51937083867) passed all eight Havok CTests.
+- CP356 FinishJobFunc code now handles tags 3, 5, 7 and 12 through explicit registered USA-address-to-host-span mapping. Tag3 produces tag4; tag7 produces tag8 at its source-verified terminal transition; tag5 decrements its mapped BE32 counter; tag12 is no-output.
+- Unsupported tags are rejected with active-job count unchanged. This is deliberately safer than dispatching unknown states into incomplete code.
 
-Private research head: `AD010/hulk-cloud/main` `2d11b8eeac884569d56a4cb99973e9a5f373621a`.
+## Remaining Havok blockers
 
-- CP348: tag-5 handler decrements the work counter; it does not consume record offsets +0x24/+0x28. Never revive the withdrawn CP346/347 field-copy candidate.
-- CP349: two tag-11 producers populate +0x24/+0x26 but leave +0x28 untouched; provenance of +0x28 remains unresolved.
-- CP350: JobPop uses mutable input/remainder (PPC r5) and current executable chunk (PPC r6); return 1 requeues the mutated input record.
-- CP352: USA worker selector maps 14 direct task bodies plus one shared fallback. These are dispatch targets, not translated worker implementations.
-- CP353: nested 128-byte motion-record transform helper and 10-way motion-type table are mapped, but its task-body arithmetic remained incomplete at that checkpoint.
-- CP354: six direct callers of `0x8252CD00` are byte-verified. Four pass `r6=0xD0`; two pre-adjust the source pointer by `0xD0` and pass `r6=0`. The selector-1 job route is only one call form. Current `ExecuteBuildAccumulatorJob` must not be misused as a universal adapter for every caller.
-- CP355: byte-verified VMX arithmetic shows a rounded `vmulfp128` followed by fused `vmaddfp` for swept-center interpolation, and one rounded multiply followed by two fused `vmaddfp` operations for angular-velocity basis transform. Public C++ uses explicit `std::fma` and exact cancellation tests. This proves those two helper sequences, not the complete Havok runtime.
+- Tag1/2 in-place tag4 rewrite and callback mutation ABI.
+- Tag4's inline tag5 push and its primary tag6/tag7 selection.
+- Tag6's r6 byte/state update.
+- Tag8/9 continuation gates, tag10 cleanup, tag11 chunk counter and tag13 pointer/counter flow.
+- Tag11 +0x28 source producer remains unresolved; do not guess.
+- Host mappings do not yet represent all real state owner objects or their lifetime/ownership.
+- All 14 CPU worker bodies and transitive helpers are not implemented as Win64.
+- No integrated hkpWorld, solver, broadphase, collision, constraints, destruction, fixed-step worker/barrier or playable physics loop.
 
+## Remaining product blockers
 
+1. Standalone Win64 entry point, window/event loop, game lifecycle and shutdown.
+2. Full recovered and implemented native gameplay/engine CPU logic.
+3. PC-native scene/frame submission path independent of XDK Draw/Present capture; current Vulkan target is a host library, not a complete scene renderer.
+4. Authenticate/export the full retail asset set, connect runtime package loader, resolve materials/animation/world/UI and prove actual texture residency in gameplay.
+5. Integrate complete Havok state, workers and physics side effects.
+6. Native keyboard/mouse controls, camera, menu/HUD/settings, animation, audio and PC save/load.
+7. Audit actual standalone PE/module closure for no PPC/XEX/ReX/XDK/XAM/XboxKrnl/Xenos/PM4/EDRAM/archive runtime.
+8. Launch authentic assets and verify first game scene, play, physics, audio, save/reload and sustained stability.
 
-Private `AD010/hulk-cloud` research on 2026-12-26 advances the previous CP334–CP340 notes:
+Do not report this project as an official-remaster-level finished PC game until those gates pass.
 
-- CP348 corrects tag-5 semantics: decrement work counter by exactly one; offsets +0x24/+0x28 are not consumed by the tag-5 handler. Do not revive the withdrawn CP346/347 field-copy candidate.
-- CP349 leaves tag-11 record+0x28 provenance unresolved; both known tag-11 producers leave it untouched. Do not guess its value.
-- CP350 confirms JobPop uses mutable `job_in` as r5 and current executable chunk `job_out` as r6; return 1 requeues the mutated input/remainder. The public queue's `PushFront(candidate)` correction is consistent with this.
-- CP352 identifies the 14 direct worker task targets plus a shared fallback; it does not reconstruct all 14 task bodies.
-- CP353 maps the nested 128-byte record transform helper and its USA motion-type dispatch; VMX arithmetic and native task-body integration remain unfinished.
-
-All guest addresses in these notes are evidence from the pinned USA mapped image, not Win64 function pointers. Do not pass them into host callbacks or cast 32-bit guest pointers to native pointers.
+---
 
 # Known blockers and unverified acceptance gates
 
