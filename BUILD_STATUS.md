@@ -22,7 +22,7 @@ The new source files `native_port/src/eor_havok_native_finish_dispatch.h/.cpp` a
 
 Regression coverage tests tag 3/5/7/12, byte order, generated continuation metadata/fields, tag-5 wraparound, tag-7 counter reload, unmapped pointers and unsupported tags. Windows run #1261 and post-merge main run #1262 passed all.
 
-**CP356 remains a 4-of-13 tag subset**, not a complete FinishJobFunc:
+**CP356 in public main remains a 4-of-13 tag subset**, not a complete FinishJobFunc. PR #13 proposes extending this to 6/13 (tags1/2) but has not passed/merged yet:
 - tag 1/2 in-place tag-4 rewrite is unsupported;
 - tag 4's inline tag-5 publication plus primary tag-6/tag-7 selection is unsupported;
 - tag 6's callback byte/state mapping is unsupported;
