@@ -36,6 +36,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
+        self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_game_data_test' --output-on-failure", workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
         # Offline conversion remains available, but its tools are never linked
@@ -82,6 +83,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         pc_only = cmake[start:end]
         self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
         self.assertIn("eor_native_pc_game_data_test", pc_only)
+        self.assertIn("eor_native_pc_aot_shader_bank_test", pc_only)
         self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)
         self.assertIn("return()", pc_only)
         for forbidden in (
@@ -106,6 +108,8 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             "src/eor_diligent_pc_dds_upload.cpp",
             "src/eor_diligent_pc_texture_residency.cpp",
             "src/eor_native_pc_game_data.cpp",
+            "src/eor_diligent_spirv_shaders.cpp",
+            "src/eor_native_pc_aot_shader_package.cpp",
         ):
             self.assertIn(source, target)
         for required in (
