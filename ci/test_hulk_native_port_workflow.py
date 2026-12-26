@@ -209,20 +209,13 @@ class NativePortWorkflowTests(unittest.TestCase):
         self.assertIn("retrying the same target with one compiler process", builder)
         self.assertIn("Serial Vulkan pixel-test compile retry succeeded.", builder)
 
-    def test_xex_guest_builder_requires_explicit_developer_opt_in(self):
+    def test_legacy_xex_guest_builder_is_permanently_disabled(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("[switch]$AllowTransitionalXexGuest", builder)
-        guard = builder.index("if (-not $AllowTransitionalXexGuest)")
-        first_external_action = builder.index("function Invoke-Checked")
-        self.assertLess(guard, first_external_action)
-        self.assertIn("Blocked: this builder embeds and executes the USA XEX guest", builder)
-        build_step = workflow.split(
-            "- name: Build direct XEXRecomp guest and existing EoR Vulkan host as one NativePC executable",
-            1
-        )[1].split("- name:", 1)[0]
-        self.assertIn("build_hulk_nativepc_direct.ps1", build_step)
-        self.assertNotIn("-AllowTransitionalXexGuest", build_step)
+        self.assertTrue(builder.startswith("[CmdletBinding()]\\nparam()\\n"))
+        self.assertNotIn("AllowTransitionalXexGuest", builder)
+        disabled = builder.index("throw 'Disabled: the legacy builder")
+        first_build_function = builder.index("function Invoke-Checked")
+        self.assertLess(disabled, first_build_function)
 
     def test_direct_guest_build_is_staged_before_final_host_link(self):
         builder = (ROOT / "ci/build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
