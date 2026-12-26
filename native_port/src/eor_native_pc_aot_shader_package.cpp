@@ -30,8 +30,24 @@ NativePcAotShaderPackage::NativePcAotShaderPackage(
     if(samplers_.ShaderCount()!=bank_.size())
         throw std::invalid_argument("NativePC HEORSMP1 does not cover all USA shader sources");
 
-    // The metadata readers independently validate every SHA and stage. The
-    // exact pair and reflection lookups below remain stage-aware and fail closed.
+    // Cross-validate every source pair against the SPIR-V, reflection and
+    // sampler indexes. Equal record counts alone are not proof that the four
+    // catalogs describe the same USA shader identities and stages.
+    std::size_t validated_pairs=0;
+    effects_.ForEachPair([&](uint32_t,const uint32_t,
+        const aot::Digest& vertex,const aot::Digest& pixel) {
+        if(!bank_.Find(vertex,aot::Stage::Vertex) ||
+           !bank_.Find(pixel,aot::Stage::Pixel) ||
+           !reflection_.Find(vertex,aot::Stage::Vertex) ||
+           !reflection_.Find(pixel,aot::Stage::Pixel) ||
+           !samplers_.Find(vertex,aot::Stage::Vertex) ||
+           !samplers_.Find(pixel,aot::Stage::Pixel))
+            throw std::invalid_argument(
+                "NativePC USA effect pair is missing a stage-matched AOT/reflection/sampler record");
+        ++validated_pairs;
+    });
+    if(validated_pairs!=2597u)
+        throw std::invalid_argument("NativePC HEORMAT2 source pair census changed");
 }
 
 NativePcAotShaderPackage::~NativePcAotShaderPackage() noexcept = default;
