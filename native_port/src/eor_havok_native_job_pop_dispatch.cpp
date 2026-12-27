@@ -70,39 +70,17 @@ native::RigidMotion ReadNativeRigidMotion(
     return motion;
 }
 
-native::VelocityAccumulator ReadNativeAccumulator(
-    std::span<const std::byte> bytes) noexcept {
-    native::VelocityAccumulator accumulator{};
-    accumulator.type=static_cast<native::AccumulatorType>(
-        std::to_integer<std::uint8_t>(bytes[0]));
-    accumulator.type_auxiliary=std::to_integer<std::uint8_t>(bytes[1]);
-    for(std::size_t i=0;i<accumulator.type_padding.size();++i)
-        accumulator.type_padding[i]=bytes[2u+i];
-    accumulator.deactivation_class=ReadBe32(bytes,4u);
-    accumulator.gravity_factor=ReadBeFloat(bytes,8u);
-    for(std::size_t i=0;i<accumulator.vector_alignment_padding.size();++i)
-        accumulator.vector_alignment_padding[i]=bytes[0x0Cu+i];
-    accumulator.linear_velocity=ReadBeVector4(bytes,0x10u);
-    accumulator.angular_velocity=ReadBeVector4(bytes,0x20u);
-    accumulator.inverse_masses=ReadBeVector4(bytes,0x30u);
-    accumulator.scratch0=ReadBeVector4(bytes,0x40u);
-    for(std::size_t column=0;column<3u;++column)
-        accumulator.scratch123.column[column]=
-            ReadBeVector4(bytes,0x50u+column*0x10u);
-    return accumulator;
-}
-
 void WriteNativeAccumulator(
     std::span<std::byte> bytes,
-    const native::VelocityAccumulator& accumulator) noexcept {
+    const native::VelocityAccumulator& accumulator,
+    bool write_deactivation_class) noexcept {
+    // These stores follow the USA PPC helper exactly. In particular, no
+    // write targets +0x02..+0x0F: type padding, caller-owned gravity at +0x08,
+    // and vector-alignment padding remain untouched in mapped guest memory.
     bytes[0]=std::byte(static_cast<std::uint8_t>(accumulator.type));
     bytes[1]=std::byte(accumulator.type_auxiliary);
-    for(std::size_t i=0;i<accumulator.type_padding.size();++i)
-        bytes[2u+i]=accumulator.type_padding[i];
-    WriteBe32(bytes,4u,accumulator.deactivation_class);
-    WriteBeFloat(bytes,8u,accumulator.gravity_factor);
-    for(std::size_t i=0;i<accumulator.vector_alignment_padding.size();++i)
-        bytes[0x0Cu+i]=accumulator.vector_alignment_padding[i];
+    if(write_deactivation_class)
+        WriteBe32(bytes,4u,accumulator.deactivation_class);
     WriteBeVector4(bytes,0x10u,accumulator.linear_velocity);
     WriteBeVector4(bytes,0x20u,accumulator.angular_velocity);
     WriteBeVector4(bytes,0x30u,accumulator.inverse_masses);
@@ -478,8 +456,6 @@ NativeHavokBuildAccumulatorsJob::Process(
                                       std::memory_order_relaxed);
                     return Status::Rejected;
                 }
-                accumulators[i]=ReadNativeAccumulator(
-                    std::span<const std::byte>(output_regions[i]));
             }
         }
 
@@ -524,7 +500,8 @@ NativeHavokBuildAccumulatorsJob::Process(
         }
         for(std::size_t i=0;i<count;++i) {
             if(!IsProcessedMotionType(motion_types[i]))continue;
-            WriteNativeAccumulator(output_regions[i],accumulators[i]);
+            WriteNativeAccumulator(output_regions[i],accumulators[i],
+                                   IsDampedMotionType(motion_types[i]));
         }
         return Status::Processed;
     } catch(...) {

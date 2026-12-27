@@ -1583,8 +1583,14 @@ void TestCp367BuildAccumulatorsJob() {
     Check(accumulator_bytes[4u*0x80u]==std::byte{1u});
     Check(accumulator_bytes[4u*0x80u+1u]==std::byte{1u});
 
-    for(std::size_t slot=2u;slot<=4u;++slot)
-        Check(ReadBe32(accumulator_bytes,slot*0x80u+8u)==0x41140000u);
+    for(std::size_t slot=2u;slot<=4u;++slot) {
+        const std::size_t base=slot*0x80u;
+        Check(ReadBe32(accumulator_bytes,base+8u)==0x41140000u);
+        Check(accumulator_bytes[base+2u]==original_accumulators[base+2u]);
+        Check(accumulator_bytes[base+3u]==original_accumulators[base+3u]);
+        for(std::size_t byte=0x0Cu;byte<0x10u;++byte)
+            Check(accumulator_bytes[base+byte]==original_accumulators[base+byte]);
+    }
     Check(ReadBe32(accumulator_bytes,2u*0x80u+4u)==7u);
     Check(ReadBe32(accumulator_bytes,3u*0x80u+4u)==8u);
     Check(ReadBe32(accumulator_bytes,4u*0x80u+4u)==0x1234567Cu);
