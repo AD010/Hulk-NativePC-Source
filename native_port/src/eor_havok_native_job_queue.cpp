@@ -127,6 +127,11 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FindNextLocked(
             // USA JobPop return 1 requeues its mutated r5/job_in remainder.
             // r6/job_out is the current executable chunk returned to the worker.
             queue.PushFront(candidate);
+        } else if(result==PopResult::RejectQueueEntry) {
+            // Host-only fail-closed extension: malformed/unmapped guest records
+            // are removed and surfaced as JobInvalid; they must not increment
+            // the active count or spin forever at the queue front.
+            return JobStatus::JobInvalid;
         } else if(result!=PopResult::PopQueueEntry) {
             throw std::logic_error("invalid Havok pop callback result");
         }

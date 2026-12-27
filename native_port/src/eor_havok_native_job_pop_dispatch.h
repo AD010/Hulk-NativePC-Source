@@ -246,6 +246,59 @@ private:
         NativeHavokJobPopSelector12FallbackError::None};
 };
 
+enum class NativeHavokJobPopDispatcherError : std::uint8_t {
+    None,
+    NullCallbackContext,
+    UnsupportedSubtype,
+    Selector0Rejected,
+    Selector1Rejected,
+    SimpleSelectorRejected,
+    Selector12Rejected
+};
+
+// Routes actual NativeHavokJobQueue JobPop callbacks to the recovered USA
+// pre-pop helpers. The host-only RejectQueueEntry result becomes JobInvalid;
+// all PPC return-1 decisions become DO_NOT_POP and preserve mutated job_in.
+class NativeHavokJobPopDispatcher final {
+public:
+    NativeHavokJobPopDispatcher(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t world_user_data_address) noexcept
+        : selector0_(address_space,world_user_data_address),
+          selector1_(address_space,world_user_data_address),
+          simple_(address_space,world_user_data_address),
+          selector12_(address_space,world_user_data_address) {}
+
+    [[nodiscard]] static NativeHavokJobQueue::PopResult Callback(
+        void* context,const NativeHavokJobQueue::DynamicDataView& view,
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobQueue::PopResult Process(
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobPopDispatcherError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint16_t LastRejectedSubtype() const noexcept {
+        return last_rejected_subtype_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint8_t LastSelectorErrorCode() const noexcept {
+        return last_selector_error_code_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokJobPopSelector0 selector0_;
+    NativeHavokJobPopSelector1 selector1_;
+    NativeHavokJobPopSimpleSelectors simple_;
+    NativeHavokJobPopSelector12Fallback selector12_;
+    std::atomic<NativeHavokJobPopDispatcherError> last_error_{
+        NativeHavokJobPopDispatcherError::None};
+    std::atomic<std::uint16_t> last_rejected_subtype_{0xFFFFu};
+    std::atomic<std::uint8_t> last_selector_error_code_{0u};
+};
+
 enum class NativeHavokBuildAccumulatorsJobError : std::uint8_t {
     None,
     InvalidJobRecord,

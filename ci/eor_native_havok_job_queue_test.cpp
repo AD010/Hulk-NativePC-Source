@@ -2130,6 +2130,84 @@ void TestCp375JobPopSelector12Fallback() {
     Check(busy_output.data==busy_output_before.data);
 }
 
+void TestCp376PopDispatcherQueueIntegration() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokJobPopDispatcher;
+    using Q=hulk::eor::havok::NativeHavokJobQueue;
+
+    constexpr std::uint32_t world_user_data=0x16000000u;
+    constexpr std::uint32_t pointer_table=0x16001000u;
+    constexpr std::array<std::uint32_t,8> targets{
+        0x84000000u,0x84010000u,0x84020000u,0x84030000u,
+        0x84040000u,0x84050000u,0x84060000u,0x84070000u
+    };
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,targets.size()*4u> table_bytes{};
+    for(std::size_t i=0;i<targets.size();++i)
+        PutBe32(table_bytes,i*4u,targets[i]);
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,table_bytes);
+    Dispatcher dispatcher(address_space,world_user_data);
+    Q queue(&Dispatcher::Callback,nullptr,&dispatcher);
+
+    auto item_job=Job(476u);
+    PutBe16(item_job.data,0u,0u);
+    PutBe16(item_job.data,2u,4u);
+    PutBe32(item_job.data,0x10u,3u);
+    Check(queue.AddJob(item_job,Q::JobPriority::Low,0u));
+
+    Q::JobQueueEntry output0{};
+    Check(queue.GetNextJob(0u,output0,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(ReadBe32(output0.data,4u)==targets[4]);
+    Check(ReadBe32(output0.data,0x10u)==1u);
+    Check(queue.GetStatistics().total_queued==1u);
+    Check(queue.GetStatistics().active_jobs==1u);
+
+    Q::JobQueueEntry output1{};
+    Check(queue.GetNextJob(0u,output1,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(ReadBe16(output1.data,2u)==5u);
+    Check(ReadBe32(output1.data,0x10u)==1u);
+    Check(queue.GetStatistics().total_queued==1u);
+
+    Q::JobQueueEntry output2{};
+    Check(queue.GetNextJob(0u,output2,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(ReadBe16(output2.data,2u)==6u);
+    Check(ReadBe32(output2.data,0x10u)==1u);
+    Check(queue.GetStatistics().total_queued==0u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokJobPopDispatcherError::None);
+
+    // A malformed subtype is rejected without becoming an active job and
+    // without an infinite front-of-queue requeue loop.
+    Dispatcher invalid_dispatcher(address_space,world_user_data);
+    Q invalid_queue(&Dispatcher::Callback,nullptr,&invalid_dispatcher);
+    auto invalid=Job(477u);
+    PutBe16(invalid.data,0u,0x7FFFu);
+    Check(invalid_queue.AddJob(invalid,Q::JobPriority::Low,0u));
+    Q::JobQueueEntry invalid_output{};
+    Check(invalid_queue.GetNextJob(0u,invalid_output,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::JobInvalid);
+    Check(invalid_queue.GetStatistics().total_queued==0u);
+    Check(invalid_queue.GetStatistics().active_jobs==0u);
+    Check(invalid_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokJobPopDispatcherError::UnsupportedSubtype);
+    Check(invalid_dispatcher.LastRejectedSubtype()==0x7FFFu);
+
+    // Callback without a context returns RejectQueueEntry; a valid queue
+    // turns that host validation failure into the source's JobInvalid status.
+    Q null_context_queue(&Dispatcher::Callback,nullptr,nullptr);
+    Check(null_context_queue.AddJob(item_job,Q::JobPriority::Low,0u));
+    Q::JobQueueEntry null_context_output{};
+    Check(null_context_queue.GetNextJob(0u,null_context_output,
+          Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::JobInvalid);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -2183,6 +2261,7 @@ int main() {
     TestCp373JobPopSelector0ItemDispatch();
     TestCp374JobPopSimpleSelectors();
     TestCp375JobPopSelector12Fallback();
+    TestCp376PopDispatcherQueueIntegration();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }

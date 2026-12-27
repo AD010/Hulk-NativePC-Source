@@ -781,6 +781,89 @@ NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
     }
 }
 
+NativeHavokJobQueue::PopResult NativeHavokJobPopDispatcher::Callback(
+    void* context,const NativeHavokJobQueue::DynamicDataView& view,
+    NativeHavokJobQueue::JobQueueEntry& job_in,
+    NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {
+    (void)view;
+    if(!context)return NativeHavokJobQueue::PopResult::RejectQueueEntry;
+    return static_cast<NativeHavokJobPopDispatcher*>(context)->Process(job_in,job_out);
+}
+
+NativeHavokJobQueue::PopResult NativeHavokJobPopDispatcher::Process(
+    NativeHavokJobQueue::JobQueueEntry& job_in,
+    NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {
+    using PopResult=NativeHavokJobQueue::PopResult;
+    last_error_.store(NativeHavokJobPopDispatcherError::None,
+                      std::memory_order_relaxed);
+    last_rejected_subtype_.store(0xFFFFu,std::memory_order_relaxed);
+    last_selector_error_code_.store(0u,std::memory_order_relaxed);
+    const std::span<const std::byte> record(job_in.data);
+    const std::uint16_t subtype=ReadBe16(record,0u);
+
+    if(subtype==0u) {
+        const auto status=selector0_.Process(job_in,job_out);
+        if(status==NativeHavokJobPopSelector0Status::PopCurrentEntry)
+            return PopResult::PopQueueEntry;
+        if(status==NativeHavokJobPopSelector0Status::KeepRemainder)
+            return PopResult::DoNotPopQueueEntry;
+        last_error_.store(NativeHavokJobPopDispatcherError::Selector0Rejected,
+                          std::memory_order_relaxed);
+        last_rejected_subtype_.store(subtype,std::memory_order_relaxed);
+        last_selector_error_code_.store(
+            static_cast<std::uint8_t>(selector0_.LastError()),
+            std::memory_order_relaxed);
+        return PopResult::RejectQueueEntry;
+    }
+    if(subtype==1u) {
+        const auto status=selector1_.Process(job_in,job_out);
+        if(status==NativeHavokJobPopSelector1Status::PopCurrentEntry)
+            return PopResult::PopQueueEntry;
+        if(status==NativeHavokJobPopSelector1Status::KeepRemainder)
+            return PopResult::DoNotPopQueueEntry;
+        last_error_.store(NativeHavokJobPopDispatcherError::Selector1Rejected,
+                          std::memory_order_relaxed);
+        last_rejected_subtype_.store(subtype,std::memory_order_relaxed);
+        last_selector_error_code_.store(
+            static_cast<std::uint8_t>(selector1_.LastError()),
+            std::memory_order_relaxed);
+        return PopResult::RejectQueueEntry;
+    }
+    if(subtype==12u) {
+        const auto status=selector12_.Process(job_in,job_out);
+        if(status==NativeHavokJobPopSelector12FallbackStatus::PopCurrentEntry)
+            return PopResult::PopQueueEntry;
+        if(status==NativeHavokJobPopSelector12FallbackStatus::KeepRemainder)
+            return PopResult::DoNotPopQueueEntry;
+        last_error_.store(NativeHavokJobPopDispatcherError::Selector12Rejected,
+                          std::memory_order_relaxed);
+        last_rejected_subtype_.store(subtype,std::memory_order_relaxed);
+        last_selector_error_code_.store(
+            static_cast<std::uint8_t>(selector12_.LastError()),
+            std::memory_order_relaxed);
+        return PopResult::RejectQueueEntry;
+    }
+    if((subtype>=2u && subtype<=11u) || subtype==13u || subtype==14u) {
+        const auto status=simple_.Process(job_in,job_out);
+        if(status==NativeHavokJobPopSimpleSelectorsStatus::PopCurrentEntry)
+            return PopResult::PopQueueEntry;
+        if(status==NativeHavokJobPopSimpleSelectorsStatus::KeepRemainder)
+            return PopResult::DoNotPopQueueEntry;
+        last_error_.store(NativeHavokJobPopDispatcherError::SimpleSelectorRejected,
+                          std::memory_order_relaxed);
+        last_rejected_subtype_.store(subtype,std::memory_order_relaxed);
+        last_selector_error_code_.store(
+            static_cast<std::uint8_t>(simple_.LastError()),
+            std::memory_order_relaxed);
+        return PopResult::RejectQueueEntry;
+    }
+
+    last_error_.store(NativeHavokJobPopDispatcherError::UnsupportedSubtype,
+                      std::memory_order_relaxed);
+    last_rejected_subtype_.store(subtype,std::memory_order_relaxed);
+    return PopResult::RejectQueueEntry;
+}
+
 NativeHavokBuildAccumulatorsJobStatus
 NativeHavokBuildAccumulatorsJob::Process(
     std::span<const std::byte> job_record) noexcept {
