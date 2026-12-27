@@ -1563,14 +1563,31 @@ void TestCp367BuildAccumulatorsJob() {
     address_space.Register(entities[2],entity2);
     address_space.Register(entities[3],entity3);
 
-    Adapter adapter(address_space,worker_context);
+    hulk::eor::havok::NativeHavokCpuTaskDispatcher task_dispatcher(address_space);
     auto job=Job(367u);
+    PutBe16(job.data,0u,1u); // USA CPU-worker switch subtype 1.
     PutBe32(job.data,0x08u,task_header);
     PutBe32(job.data,0x10u,entity_array);
     PutBe16(job.data,0x14u,1u);
     PutBe16(job.data,0x16u,3u);
-    Check(adapter.Process(std::span<const std::byte>(job.data))==Status::Processed);
-    Check(adapter.LastError()==Error::None);
+    Check(task_dispatcher.Process(worker_context,
+          std::span<const std::byte>(job.data))==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchStatus::Processed);
+    Check(task_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchError::None);
+    Check(task_dispatcher.LastTaskSubtype()==1u);
+
+    auto unsupported_task=job;
+    PutBe16(unsupported_task.data,0u,2u);
+    const auto unsupported_accumulators_before=accumulator_bytes;
+    const auto unsupported_entity_before=entity1;
+    Check(task_dispatcher.Process(worker_context,
+          std::span<const std::byte>(unsupported_task.data))==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchStatus::Rejected);
+    Check(task_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchError::UnsupportedTaskSubtype);
+    Check(accumulator_bytes==unsupported_accumulators_before);
+    Check(entity1==unsupported_entity_before);
 
     Check(std::equal(accumulator_bytes.begin(),accumulator_bytes.begin()+0x100u,
                      original_accumulators.begin()));
@@ -1679,14 +1696,18 @@ void TestCp367BuildAccumulatorsJob() {
     skip_space.Register(skip_array_address,skip_array);
     skip_space.Register(skip_task_address,skip_task);
     skip_space.Register(skip_entity_address+0xD8u,dynamic_type);
-    Adapter skip_adapter(skip_space,0u);
+    hulk::eor::havok::NativeHavokCpuTaskDispatcher skip_dispatcher(skip_space);
     auto skip_job=Job(369u);
+    PutBe16(skip_job.data,0u,1u);
     PutBe32(skip_job.data,0x08u,skip_task_address);
     PutBe32(skip_job.data,0x10u,skip_array_address);
     PutBe16(skip_job.data,0x14u,0u);
     PutBe16(skip_job.data,0x16u,1u);
-    Check(skip_adapter.Process(std::span<const std::byte>(skip_job.data))==Status::NoOperation);
-    Check(skip_adapter.LastError()==Error::None);
+    Check(skip_dispatcher.Process(worker_context,
+          std::span<const std::byte>(skip_job.data))==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchStatus::NoOperation);
+    Check(skip_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchError::None);
 }
 
 void TestCp372JobPopSelector1Chunking() {

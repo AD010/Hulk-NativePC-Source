@@ -1095,4 +1095,49 @@ NativeHavokBuildAccumulatorsJob::Process(
     }
 }
 
+
+NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Callback(
+    void* context,std::uint32_t task_context_address,
+    std::span<const std::byte> job_record) noexcept {
+    if(!context)return NativeHavokCpuTaskDispatchStatus::Rejected;
+    return static_cast<NativeHavokCpuTaskDispatcher*>(context)->Process(
+        task_context_address,job_record);
+}
+
+NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
+    std::uint32_t task_context_address,
+    std::span<const std::byte> job_record) noexcept {
+    using Status=NativeHavokCpuTaskDispatchStatus;
+    using Error=NativeHavokCpuTaskDispatchError;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+    last_task_subtype_.store(0xFFFFu,std::memory_order_relaxed);
+    last_build_error_.store(NativeHavokBuildAccumulatorsJobError::None,
+                            std::memory_order_relaxed);
+
+    if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes) {
+        last_error_.store(Error::InvalidJobRecord,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    const std::uint16_t subtype=ReadBe16(job_record,0u);
+    last_task_subtype_.store(subtype,std::memory_order_relaxed);
+    if(!task_context_address) {
+        last_error_.store(Error::NullTaskContext,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(subtype!=1u) {
+        last_error_.store(Error::UnsupportedTaskSubtype,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    NativeHavokBuildAccumulatorsJob build_job(address_space_,task_context_address);
+    const auto result=build_job.Process(job_record);
+    last_build_error_.store(build_job.LastError(),std::memory_order_relaxed);
+    if(result==NativeHavokBuildAccumulatorsJobStatus::Processed)
+        return Status::Processed;
+    if(result==NativeHavokBuildAccumulatorsJobStatus::NoOperation)
+        return Status::NoOperation;
+    last_error_.store(Error::BuildAccumulatorsRejected,std::memory_order_relaxed);
+    return Status::Rejected;
+}
+
 } // namespace hulk::eor::havok

@@ -368,4 +368,56 @@ private:
         NativeHavokBuildAccumulatorsJobError::None};
 };
 
+
+enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
+    None,
+    InvalidJobRecord,
+    NullTaskContext,
+    UnsupportedTaskSubtype,
+    BuildAccumulatorsRejected
+};
+
+enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
+    Processed,
+    NoOperation,
+    Rejected
+};
+
+// Host entry for the USA worker's 15-way task switch at 0x82530990.
+// Only subtype 1 is currently connected: BUILD_ACCUMULATORS at 0x8253B5B0.
+// The caller supplies the source worker/task context created by the worker
+// prologue (0x8253DD20); unknown task cases fail closed.
+class NativeHavokCpuTaskDispatcher final {
+public:
+    explicit NativeHavokCpuTaskDispatcher(
+        NativeHavokCompletionAddressSpace& address_space) noexcept
+        : address_space_(address_space) {}
+
+    [[nodiscard]] static NativeHavokCpuTaskDispatchStatus Callback(
+        void* context,std::uint32_t task_context_address,
+        std::span<const std::byte> job_record) noexcept;
+
+    [[nodiscard]] NativeHavokCpuTaskDispatchStatus Process(
+        std::uint32_t task_context_address,
+        std::span<const std::byte> job_record) noexcept;
+
+    [[nodiscard]] NativeHavokCpuTaskDispatchError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint16_t LastTaskSubtype() const noexcept {
+        return last_task_subtype_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] NativeHavokBuildAccumulatorsJobError LastBuildError() const noexcept {
+        return last_build_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::atomic<NativeHavokCpuTaskDispatchError> last_error_{
+        NativeHavokCpuTaskDispatchError::None};
+    std::atomic<std::uint16_t> last_task_subtype_{0xFFFFu};
+    std::atomic<NativeHavokBuildAccumulatorsJobError> last_build_error_{
+        NativeHavokBuildAccumulatorsJobError::None};
+};
+
 } // namespace hulk::eor::havok
