@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/hulk-free-windows.yml'
-JOB = 'native_port'
+JOB = 'native_host'
 STEP = 'Validate NativePC source and build entrypoint'
 STEPS = (STEP,)
 
