@@ -3,6 +3,8 @@
 #include "../native_port/src/eor_havok_native_job_pop_dispatch.h"
 #include <array>
 #include <chrono>
+#include <algorithm>
+#include <bit>
 #include <cfenv>
 #include <cstdlib>
 #include <cstring>
@@ -1471,6 +1473,216 @@ void TestCp360JobPopSelector7() {
     Check(mixed==mixed_after);
 }
 
+void TestCp367BuildAccumulatorsJob() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Adapter=hulk::eor::havok::NativeHavokBuildAccumulatorsJob;
+    using Status=hulk::eor::havok::NativeHavokBuildAccumulatorsJobStatus;
+    using Error=hulk::eor::havok::NativeHavokBuildAccumulatorsJobError;
+
+    constexpr std::uint32_t worker_context=0x11000000u;
+    constexpr std::uint32_t entity_array=0x11001000u;
+    constexpr std::uint32_t task_header=0x11002000u;
+    constexpr std::uint32_t accumulator_base=0x11003000u;
+    constexpr std::array<std::uint32_t,4> entities{
+        0x11004000u,0x11004200u,0x11004400u,0x11004600u
+    };
+    auto put_float=[](std::span<std::byte> bytes,std::size_t offset,float value) {
+        PutBe32(bytes,offset,std::bit_cast<std::uint32_t>(value));
+    };
+    auto read_float=[](std::span<const std::byte> bytes,std::size_t offset) {
+        return std::bit_cast<float>(ReadBe32(bytes,offset));
+    };
+    auto put_vector=[&](std::span<std::byte> bytes,std::size_t offset,
+                        const std::array<float,4>& values) {
+        for(std::size_t lane=0;lane<4u;++lane)
+            put_float(bytes,offset+lane*4u,values[lane]);
+    };
+    auto initialize_entity=[&](std::array<std::byte,0x1C0>& entity,
+                               std::uint8_t type,std::uint8_t deactivation,
+                               bool rotated) {
+        std::span<std::byte> motion(entity.data()+0xD0u,0xF0u);
+        motion[8u]=std::byte(type);
+        const std::array<std::array<float,3>,3> matrix=rotated
+            ?std::array<std::array<float,3>,3>{{
+                {{0.0f,1.0f,0.0f}},{{-1.0f,0.0f,0.0f}},{{0.0f,0.0f,1.0f}}
+              }}
+            :std::array<std::array<float,3>,3>{{
+                {{1.0f,0.0f,0.0f}},{{0.0f,1.0f,0.0f}},{{0.0f,0.0f,1.0f}}
+              }};
+        for(std::size_t column=0;column<3u;++column)
+            for(std::size_t row=0;row<3u;++row)
+                put_float(motion,0x10u+column*0x10u+row*4u,
+                          matrix[column][row]);
+        put_vector(motion,0x50u,{0.0f,2.0f,4.0f,10.0f});
+        put_vector(motion,0x60u,{10.0f,12.0f,14.0f,0.5f});
+        put_float(motion,0xB4u,0.5f);
+        put_float(motion,0xB8u,0.25f);
+        motion[0xBEu]=std::byte(deactivation);
+        put_vector(motion,0xC0u,{1.0f,2.0f,3.0f,4.0f});
+        put_vector(motion,0xD0u,{4.0f,8.0f,12.0f,16.0f});
+        put_vector(motion,0xE0u,{2.0f,4.0f,6.0f,8.0f});
+    };
+
+    std::array<std::byte,0x70> context_bytes{};
+    put_float(context_bytes,0x60u,11.0f);
+    put_float(context_bytes,0x64u,11.5f);
+    put_float(context_bytes,0x68u,0.5f);
+    put_float(context_bytes,0x6Cu,2.0f);
+
+    std::array<std::byte,0x34> task_header_bytes{};
+    PutBe32(task_header_bytes,0x30u,accumulator_base);
+    std::array<std::byte,16> entity_array_bytes{};
+    for(std::size_t i=0;i<entities.size();++i)
+        PutBe32(entity_array_bytes,i*4u,entities[i]);
+
+    std::array<std::byte,0x1C0> entity0{},entity1{},entity2{},entity3{};
+    initialize_entity(entity0,1u,1u,false);
+    initialize_entity(entity1,4u,7u,true);
+    initialize_entity(entity2,2u,8u,false);
+    initialize_entity(entity3,6u,9u,false);
+
+    std::array<std::byte,6u*0x80u> accumulator_bytes{};
+    for(std::size_t slot=0;slot<6u;++slot) {
+        auto view=std::span<std::byte>(accumulator_bytes).subspan(slot*0x80u,0x80u);
+        for(std::size_t i=0;i<view.size();++i)
+            view[i]=std::byte((slot*17u+i*3u)&0xFFu);
+        PutBe32(view,4u,0x12345678u+static_cast<std::uint32_t>(slot));
+        PutBe32(view,8u,0x41140000u);
+    }
+    const auto original_accumulators=accumulator_bytes;
+    const auto original_entity0=entity0;
+    const auto original_entity3=entity3;
+
+    AddressSpace address_space;
+    address_space.Register(worker_context,context_bytes);
+    address_space.Register(entity_array,entity_array_bytes);
+    address_space.Register(task_header,task_header_bytes);
+    address_space.Register(accumulator_base,accumulator_bytes);
+    address_space.Register(entities[0],entity0);
+    address_space.Register(entities[1],entity1);
+    address_space.Register(entities[2],entity2);
+    address_space.Register(entities[3],entity3);
+
+    Adapter adapter(address_space,worker_context);
+    auto job=Job(367u);
+    PutBe32(job.data,0x08u,task_header);
+    PutBe32(job.data,0x10u,entity_array);
+    PutBe16(job.data,0x14u,1u);
+    PutBe16(job.data,0x16u,3u);
+    Check(adapter.Process(std::span<const std::byte>(job.data))==Status::Processed);
+    Check(adapter.LastError()==Error::None);
+
+    Check(std::equal(accumulator_bytes.begin(),accumulator_bytes.begin()+0x100u,
+                     original_accumulators.begin()));
+    Check(std::equal(accumulator_bytes.begin()+0x280u,accumulator_bytes.end(),
+                     original_accumulators.begin()+0x280u));
+    Check(accumulator_bytes[2u*0x80u]==std::byte{0u});
+    Check(accumulator_bytes[2u*0x80u+1u]==std::byte{0u});
+    Check(accumulator_bytes[3u*0x80u]==std::byte{0u});
+    Check(accumulator_bytes[3u*0x80u+1u]==std::byte{1u});
+    Check(accumulator_bytes[4u*0x80u]==std::byte{1u});
+    Check(accumulator_bytes[4u*0x80u+1u]==std::byte{1u});
+
+    for(std::size_t slot=2u;slot<=4u;++slot)
+        Check(ReadBe32(accumulator_bytes,slot*0x80u+8u)==0x41140000u);
+    Check(ReadBe32(accumulator_bytes,2u*0x80u+4u)==7u);
+    Check(ReadBe32(accumulator_bytes,3u*0x80u+4u)==8u);
+    Check(ReadBe32(accumulator_bytes,4u*0x80u+4u)==0x1234567Cu);
+
+    const std::array<float,4> damped_linear{3.0f,6.0f,9.0f,12.0f};
+    const std::array<float,4> damped_angular{1.75f,3.5f,5.25f,7.0f};
+    auto check_vector=[&](std::span<const std::byte> bytes,std::size_t offset,
+                          const std::array<float,4>& expected) {
+        for(std::size_t lane=0;lane<4u;++lane)
+            Check(read_float(bytes,offset+lane*4u)==expected[lane]);
+    };
+    check_vector(entity1,0xD0u+0xD0u,damped_linear);
+    check_vector(entity1,0xD0u+0xE0u,damped_angular);
+    check_vector(entity2,0xD0u+0xD0u,damped_linear);
+    check_vector(entity2,0xD0u+0xE0u,damped_angular);
+    Check(entity0==original_entity0);
+    Check(entity3==original_entity3);
+
+    const std::array<std::array<float,4>,3> expected_box_matrix{{
+        {{0.0f,-1.0f,0.0f,1.0f}},
+        {{1.0f,0.0f,0.0f,1.0f}},
+        {{0.0f,0.0f,1.0f,1.0f}}
+    }};
+    for(std::size_t column=0;column<3u;++column)
+        for(std::size_t lane=0;lane<4u;++lane)
+            Check(read_float(accumulator_bytes,2u*0x80u+0x50u+
+                             column*0x10u+lane*4u)==expected_box_matrix[column][lane]);
+    Check(read_float(accumulator_bytes,2u*0x80u+0x40u)==5.0f);
+    Check(read_float(accumulator_bytes,2u*0x80u+0x44u)==7.0f);
+    Check(read_float(accumulator_bytes,2u*0x80u+0x48u)==9.0f);
+    Check(read_float(accumulator_bytes,2u*0x80u+0x4Cu)==5.25f);
+    Check(read_float(accumulator_bytes,4u*0x80u+0x40u)==10.0f);
+    Check(read_float(accumulator_bytes,4u*0x80u+0x44u)==12.0f);
+    Check(read_float(accumulator_bytes,4u*0x80u+0x48u)==14.0f);
+    Check(read_float(accumulator_bytes,4u*0x80u+0x4Cu)==0.5f);
+
+    // A later invalid source prevents any earlier source/output store.
+    constexpr std::uint32_t partial_array_address=0x11005000u;
+    constexpr std::uint32_t partial_task_address=0x11006000u;
+    constexpr std::uint32_t partial_output_address=0x11007000u;
+    constexpr std::uint32_t good_entity_address=0x11008000u;
+    constexpr std::uint32_t short_entity_address=0x11008200u;
+    std::array<std::byte,8> partial_array{};
+    PutBe32(partial_array,0u,good_entity_address);
+    PutBe32(partial_array,4u,short_entity_address);
+    std::array<std::byte,0x34> partial_task{};
+    PutBe32(partial_task,0x30u,partial_output_address);
+    std::array<std::byte,0x100> partial_output{};
+    partial_output.fill(std::byte{0xA7});
+    std::array<std::byte,0x1C0> good_entity{};
+    initialize_entity(good_entity,4u,3u,false);
+    std::array<std::byte,1> short_type{std::byte{4u}};
+    std::array<std::byte,0x70> partial_context{};
+    put_float(partial_context,0x60u,11.0f);
+    put_float(partial_context,0x68u,0.5f);
+    AddressSpace partial_space;
+    partial_space.Register(partial_array_address,partial_array);
+    partial_space.Register(partial_task_address,partial_task);
+    partial_space.Register(partial_output_address,partial_output);
+    partial_space.Register(good_entity_address,good_entity);
+    partial_space.Register(short_entity_address+0xD8u,short_type);
+    partial_space.Register(worker_context,partial_context);
+    Adapter partial_adapter(partial_space,worker_context);
+    auto partial_job=Job(368u);
+    PutBe32(partial_job.data,0x08u,partial_task_address);
+    PutBe32(partial_job.data,0x10u,partial_array_address);
+    PutBe16(partial_job.data,0x14u,0u);
+    PutBe16(partial_job.data,0x16u,2u);
+    const auto partial_output_before=partial_output;
+    const auto good_entity_before=good_entity;
+    Check(partial_adapter.Process(std::span<const std::byte>(partial_job.data))==Status::Rejected);
+    Check(partial_adapter.LastError()==Error::UnmappedMotionState);
+    Check(partial_output==partial_output_before && good_entity==good_entity_before);
+
+    // Dynamic/unknown types only require their type byte and do not read step
+    // info or output slots, matching the USA jump-table skip paths.
+    constexpr std::uint32_t skip_array_address=0x11009000u;
+    constexpr std::uint32_t skip_task_address=0x1100A000u;
+    constexpr std::uint32_t skip_entity_address=0x1100B000u;
+    std::array<std::byte,4> skip_array{};
+    PutBe32(skip_array,0u,skip_entity_address);
+    std::array<std::byte,0x34> skip_task{};
+    PutBe32(skip_task,0x30u,0u);
+    std::array<std::byte,1> dynamic_type{std::byte{1u}};
+    AddressSpace skip_space;
+    skip_space.Register(skip_array_address,skip_array);
+    skip_space.Register(skip_task_address,skip_task);
+    skip_space.Register(skip_entity_address+0xD8u,dynamic_type);
+    Adapter skip_adapter(skip_space,0u);
+    auto skip_job=Job(369u);
+    PutBe32(skip_job.data,0x08u,skip_task_address);
+    PutBe32(skip_job.data,0x10u,skip_array_address);
+    PutBe16(skip_job.data,0x14u,0u);
+    PutBe16(skip_job.data,0x16u,1u);
+    Check(skip_adapter.Process(std::span<const std::byte>(skip_job.data))==Status::NoOperation);
+    Check(skip_adapter.LastError()==Error::None);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -1519,6 +1731,7 @@ int main() {
     TestCp356Tag6AndTag11();
     TestCp356Tag11QueueOnePublication();
     TestCp360JobPopSelector7();
+    TestCp367BuildAccumulatorsJob();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }

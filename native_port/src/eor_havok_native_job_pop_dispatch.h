@@ -57,4 +57,59 @@ private:
         NativeHavokJobPopSelector7Error::None};
 };
 
+
+enum class NativeHavokBuildAccumulatorsJobError : std::uint8_t {
+    None,
+    InvalidJobRecord,
+    NullTaskHeader,
+    UnmappedTaskHeader,
+    NullEntityArray,
+    UnmappedEntityArray,
+    NullEntityPointer,
+    MotionAddressWrap,
+    UnmappedMotionType,
+    UnmappedMotionState,
+    NullWorkerContext,
+    WorkerContextAddressWrap,
+    UnmappedStepInfo,
+    NullAccumulatorBase,
+    AccumulatorAddressWrap,
+    UnmappedAccumulatorSlot,
+    BuildAccumulatorFailed
+};
+
+enum class NativeHavokBuildAccumulatorsJobStatus : std::uint8_t {
+    Processed,
+    NoOperation,
+    Rejected
+};
+
+// Source-bounded adapter for the compute body called by USA JobPop selector 1:
+// 0x8253B5B0 prepares the arguments for BUILD_ACCUMULATORS at 0x8252CD00.
+// This class maps BE USA entity/job memory to the native motion/accumulator
+// views and applies the helper's verified writes back to caller-owned BE spans.
+// It does NOT reproduce the callback's timing-counter bookkeeping or its final
+// queue publication through 0x828E77E0; those remain with the native scheduler.
+class NativeHavokBuildAccumulatorsJob final {
+public:
+    explicit NativeHavokBuildAccumulatorsJob(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t worker_context_address) noexcept
+        : address_space_(address_space),
+          worker_context_address_(worker_context_address) {}
+
+    [[nodiscard]] NativeHavokBuildAccumulatorsJobStatus Process(
+        std::span<const std::byte> job_record) noexcept;
+
+    [[nodiscard]] NativeHavokBuildAccumulatorsJobError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::uint32_t worker_context_address_=0u;
+    std::atomic<NativeHavokBuildAccumulatorsJobError> last_error_{
+        NativeHavokBuildAccumulatorsJobError::None};
+};
+
 } // namespace hulk::eor::havok

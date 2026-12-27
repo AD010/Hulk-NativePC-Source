@@ -1,13 +1,121 @@
 #include "eor_havok_native_job_pop_dispatch.h"
+#include "eor_havok_motion_accumulator.h"
 
 #include <array>
 #include <bit>
 #include <cfenv>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace hulk::eor::havok {
 namespace {
+
+std::uint16_t ReadBe16(std::span<const std::byte> bytes,
+                       std::size_t offset) noexcept {
+    return static_cast<std::uint16_t>(
+        (std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset]))<<8u) |
+        std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset+1u])));
+}
+
+float ReadBeFloat(std::span<const std::byte> bytes,std::size_t offset) noexcept {
+    return std::bit_cast<float>(ReadBe32(bytes,offset));
+}
+
+void WriteBeFloat(std::span<std::byte> bytes,std::size_t offset,float value) noexcept {
+    WriteBe32(bytes,offset,std::bit_cast<std::uint32_t>(value));
+}
+
+native::Vector4 ReadBeVector4(std::span<const std::byte> bytes,
+                              std::size_t offset) noexcept {
+    native::Vector4 value{};
+    for(std::size_t lane=0;lane<4u;++lane)
+        value[lane]=ReadBeFloat(bytes,offset+lane*4u);
+    return value;
+}
+
+void WriteBeVector4(std::span<std::byte> bytes,std::size_t offset,
+                    const native::Vector4& value) noexcept {
+    for(std::size_t lane=0;lane<4u;++lane)
+        WriteBeFloat(bytes,offset+lane*4u,value[lane]);
+}
+
+native::RigidMotion ReadNativeRigidMotion(
+    std::span<const std::byte> bytes,std::uint8_t type) noexcept {
+    native::RigidMotion motion{};
+    motion.type=static_cast<native::MotionType>(type);
+    // The USA matrix helper reads three 3-float columns at motion+0x10,
+    // +0x20 and +0x30. Transpose() then emits homogeneous output columns
+    // with w=1, matching the field-copy helper at 0x824CE160.
+    for(std::size_t column=0;column<3u;++column) {
+        for(std::size_t row=0;row<3u;++row)
+            motion.state.transform_rotation.column[column][row]=
+                ReadBeFloat(bytes,0x10u+column*0x10u+row*4u);
+        motion.state.transform_rotation.column[column][3]=0.0f;
+    }
+    motion.state.center_of_mass0=ReadBeVector4(bytes,0x50u);
+    motion.state.center_of_mass1=ReadBeVector4(bytes,0x60u);
+    motion.state.linear_damping=ReadBeFloat(bytes,0xB4u);
+    motion.state.angular_damping=ReadBeFloat(bytes,0xB8u);
+    motion.state.deactivation_class=
+        std::to_integer<std::uint8_t>(bytes[0xBEu]);
+    motion.inertia_and_mass_inverse=ReadBeVector4(bytes,0xC0u);
+    motion.linear_velocity=ReadBeVector4(bytes,0xD0u);
+    motion.angular_velocity=ReadBeVector4(bytes,0xE0u);
+    return motion;
+}
+
+native::VelocityAccumulator ReadNativeAccumulator(
+    std::span<const std::byte> bytes) noexcept {
+    native::VelocityAccumulator accumulator{};
+    accumulator.type=static_cast<native::AccumulatorType>(
+        std::to_integer<std::uint8_t>(bytes[0]));
+    accumulator.type_auxiliary=std::to_integer<std::uint8_t>(bytes[1]);
+    for(std::size_t i=0;i<accumulator.type_padding.size();++i)
+        accumulator.type_padding[i]=bytes[2u+i];
+    accumulator.deactivation_class=ReadBe32(bytes,4u);
+    accumulator.gravity_factor=ReadBeFloat(bytes,8u);
+    for(std::size_t i=0;i<accumulator.vector_alignment_padding.size();++i)
+        accumulator.vector_alignment_padding[i]=bytes[0x0Cu+i];
+    accumulator.linear_velocity=ReadBeVector4(bytes,0x10u);
+    accumulator.angular_velocity=ReadBeVector4(bytes,0x20u);
+    accumulator.inverse_masses=ReadBeVector4(bytes,0x30u);
+    accumulator.scratch0=ReadBeVector4(bytes,0x40u);
+    for(std::size_t column=0;column<3u;++column)
+        accumulator.scratch123.column[column]=
+            ReadBeVector4(bytes,0x50u+column*0x10u);
+    return accumulator;
+}
+
+void WriteNativeAccumulator(
+    std::span<std::byte> bytes,
+    const native::VelocityAccumulator& accumulator) noexcept {
+    bytes[0]=std::byte(static_cast<std::uint8_t>(accumulator.type));
+    bytes[1]=std::byte(accumulator.type_auxiliary);
+    for(std::size_t i=0;i<accumulator.type_padding.size();++i)
+        bytes[2u+i]=accumulator.type_padding[i];
+    WriteBe32(bytes,4u,accumulator.deactivation_class);
+    WriteBeFloat(bytes,8u,accumulator.gravity_factor);
+    for(std::size_t i=0;i<accumulator.vector_alignment_padding.size();++i)
+        bytes[0x0Cu+i]=accumulator.vector_alignment_padding[i];
+    WriteBeVector4(bytes,0x10u,accumulator.linear_velocity);
+    WriteBeVector4(bytes,0x20u,accumulator.angular_velocity);
+    WriteBeVector4(bytes,0x30u,accumulator.inverse_masses);
+    WriteBeVector4(bytes,0x40u,accumulator.scratch0);
+    for(std::size_t column=0;column<3u;++column)
+        WriteBeVector4(bytes,0x50u+column*0x10u,
+                       accumulator.scratch123.column[column]);
+}
+
+bool IsProcessedMotionType(std::uint8_t type) noexcept {
+    // USA MotionType values 0..9 are valid. Dynamic(1) and MAX_ID(10)
+    // bypass all accumulator stores; values above the enum bound do too.
+    return type<=9u && type!=1u;
+}
+
+bool IsDampedMotionType(std::uint8_t type) noexcept {
+    return type==0u || (type>=2u && type<=5u) || type==8u || type==9u;
+}
 
 std::uint32_t ReadBe32(std::span<const std::byte> bytes,
                        std::size_t offset) noexcept {
@@ -210,6 +318,212 @@ NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
         return changed?Status::Processed:Status::NoOperation;
     } catch(...) {
         last_error_.store(Error::UnmappedArrayAddress,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+}
+
+NativeHavokBuildAccumulatorsJobStatus
+NativeHavokBuildAccumulatorsJob::Process(
+    std::span<const std::byte> job_record) noexcept {
+    using Status=NativeHavokBuildAccumulatorsJobStatus;
+    using Error=NativeHavokBuildAccumulatorsJobError;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+
+    if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes) {
+        last_error_.store(Error::InvalidJobRecord,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    // CP337: the selector-1 callback reads these exact job-relative fields.
+    const std::uint16_t first_entity_index=ReadBe16(job_record,0x14u);
+    const std::uint16_t entity_count=ReadBe16(job_record,0x16u);
+    const std::uint32_t task_header_address=ReadBe32(job_record,0x08u);
+    const std::uint32_t entity_array_address=ReadBe32(job_record,0x10u);
+    if(!task_header_address) {
+        last_error_.store(Error::NullTaskHeader,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    try {
+        std::lock_guard lock(address_space_.mutex_);
+        constexpr std::uint64_t kAddressLimit=
+            std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
+
+        // The USA wrapper dereferences taskHeader+0x30 before calling the
+        // helper, even for a zero-count job.
+        const std::uint64_t accumulator_field_address=
+            std::uint64_t(task_header_address)+0x30u;
+        if(accumulator_field_address+4u>kAddressLimit) {
+            last_error_.store(Error::UnmappedTaskHeader,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto accumulator_field=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(accumulator_field_address),4u);
+        if(accumulator_field.size()!=4u) {
+            last_error_.store(Error::UnmappedTaskHeader,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t accumulator_base=ReadBe32(accumulator_field,0u);
+        if(entity_count==0u)return Status::NoOperation;
+
+        if(!entity_array_address) {
+            last_error_.store(Error::NullEntityArray,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint64_t entity_array_start=
+            std::uint64_t(entity_array_address)+
+            std::uint64_t(first_entity_index)*4u;
+        const std::uint64_t entity_array_bytes=
+            std::uint64_t(entity_count)*4u;
+        if(entity_array_start+entity_array_bytes>kAddressLimit) {
+            last_error_.store(Error::UnmappedEntityArray,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto entity_records=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(entity_array_start),
+            static_cast<std::size_t>(entity_array_bytes));
+        if(entity_records.size()!=entity_array_bytes) {
+            last_error_.store(Error::UnmappedEntityArray,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+
+        const std::size_t count=entity_count;
+        std::vector<native::RigidMotion> motion_storage(count);
+        std::vector<native::RigidMotion*> motion_pointers(count,nullptr);
+        std::vector<std::span<std::byte>> motion_regions(count);
+        std::vector<std::span<std::byte>> output_regions(count);
+        std::vector<native::VelocityAccumulator> accumulators(count);
+        std::vector<std::uint32_t> motion_addresses(count,0u);
+        std::vector<std::size_t> motion_owners(count,0u);
+        std::vector<std::uint8_t> motion_types(count,0u);
+        bool has_processed_motion=false;
+
+        for(std::size_t i=0;i<count;++i) {
+            const std::uint32_t entity_address=ReadBe32(entity_records,i*4u);
+            if(!entity_address) {
+                last_error_.store(Error::NullEntityPointer,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const std::uint64_t motion_address64=
+                std::uint64_t(entity_address)+0xD0u;
+            if(motion_address64+9u>kAddressLimit) {
+                last_error_.store(Error::MotionAddressWrap,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const auto type_field=address_space_.ResolveLocked(
+                static_cast<std::uint32_t>(motion_address64+8u),1u);
+            if(type_field.size()!=1u) {
+                last_error_.store(Error::UnmappedMotionType,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const std::uint8_t type=std::to_integer<std::uint8_t>(type_field[0]);
+            motion_types[i]=type;
+            motion_addresses[i]=static_cast<std::uint32_t>(motion_address64);
+
+            std::size_t owner=i;
+            for(std::size_t previous=0;previous<i;++previous) {
+                if(motion_addresses[previous]==motion_addresses[i]) {
+                    owner=motion_owners[previous];
+                    break;
+                }
+            }
+            motion_owners[i]=owner;
+            if(owner!=i) {
+                // Preserve PPC reverse-loop alias semantics if two entity
+                // entries resolve to the same shared motion object.
+                motion_pointers[i]=&motion_storage[owner];
+                motion_regions[i]=motion_regions[owner];
+            } else {
+                motion_storage[i].type=static_cast<native::MotionType>(type);
+                motion_pointers[i]=&motion_storage[i];
+                if(IsProcessedMotionType(type)) {
+                    if(motion_address64+0xF0u>kAddressLimit) {
+                        last_error_.store(Error::MotionAddressWrap,std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    motion_regions[i]=address_space_.ResolveLocked(
+                        motion_addresses[i],0xF0u);
+                    if(motion_regions[i].size()!=0xF0u) {
+                        last_error_.store(Error::UnmappedMotionState,std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    motion_storage[i]=ReadNativeRigidMotion(
+                        std::span<const std::byte>(motion_regions[i]),type);
+                    has_processed_motion=true;
+                }
+            }
+
+            if(IsProcessedMotionType(type)) {
+                if(!accumulator_base) {
+                    last_error_.store(Error::NullAccumulatorBase,std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                const std::uint64_t slot_index=
+                    std::uint64_t(first_entity_index)+1u+i;
+                const std::uint64_t output_address64=
+                    std::uint64_t(accumulator_base)+slot_index*0x80u;
+                if(output_address64+0x80u>kAddressLimit) {
+                    last_error_.store(Error::AccumulatorAddressWrap,std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                output_regions[i]=address_space_.ResolveLocked(
+                    static_cast<std::uint32_t>(output_address64),0x80u);
+                if(output_regions[i].size()!=0x80u) {
+                    last_error_.store(Error::UnmappedAccumulatorSlot,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                accumulators[i]=ReadNativeAccumulator(
+                    std::span<const std::byte>(output_regions[i]));
+            }
+        }
+
+        if(!has_processed_motion)return Status::NoOperation;
+        if(!worker_context_address_) {
+            last_error_.store(Error::NullWorkerContext,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint64_t step_info_address64=
+            std::uint64_t(worker_context_address_)+0x60u;
+        if(step_info_address64+12u>kAddressLimit) {
+            last_error_.store(Error::WorkerContextAddressWrap,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto step_info_bytes=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(step_info_address64),12u);
+        if(step_info_bytes.size()!=12u) {
+            last_error_.store(Error::UnmappedStepInfo,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        native::StepInfo step{};
+        step.start_time=ReadBeFloat(step_info_bytes,0u);
+        step.delta_time=ReadBeFloat(step_info_bytes,8u);
+
+        const auto build_status=native::BuildAccumulators(
+            motion_pointers,accumulators,step);
+        if(build_status!=native::BuildAccumulatorStatus::Completed) {
+            last_error_.store(Error::BuildAccumulatorFailed,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+
+        // Commit only the fields written by the USA helper. Motion velocity
+        // writes are limited to motion types whose PPC arms apply damping.
+        // Duplicate motion pointers share one host object and are committed once.
+        for(std::size_t i=0;i<count;++i) {
+            if(motion_owners[i]!=i || !IsDampedMotionType(motion_types[i]))
+                continue;
+            WriteBeVector4(motion_regions[i],0xD0u,motion_storage[i].linear_velocity);
+            WriteBeVector4(motion_regions[i],0xE0u,motion_storage[i].angular_velocity);
+        }
+        for(std::size_t i=0;i<count;++i) {
+            if(!IsProcessedMotionType(motion_types[i]))continue;
+            WriteNativeAccumulator(output_regions[i],accumulators[i]);
+        }
+        return Status::Processed;
+    } catch(...) {
+        last_error_.store(Error::BuildAccumulatorFailed,std::memory_order_relaxed);
         return Status::Rejected;
     }
 }
