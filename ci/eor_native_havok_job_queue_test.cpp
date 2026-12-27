@@ -3,6 +3,7 @@
 #include "../native_port/src/eor_havok_native_job_pop_dispatch.h"
 #include <array>
 #include <chrono>
+#include <cfenv>
 #include <cstdlib>
 #include <cstring>
 #include <future>
