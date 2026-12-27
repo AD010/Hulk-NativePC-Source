@@ -1,4 +1,29 @@
-# Verified NativePC continuation — 2026-12-27 (CP357–CP359)
+# Current NativePC repository state — 2026-12-27
+
+## Main consolidation checkpoint
+
+- Canonical branch: `main`; exact starting HEAD for this checkpoint: `93d2b9cbc04a7b80ba11fa3611c44983947170ea`.
+- Commit `93d2b9c` merged the isolated XMA2 packet-reader and GAMMA shader-identity research into `main`. It has the previous `main`, XMA2 research and GAMMA research commits as parents.
+- The merge adds 11 source-only research/test/documentation files. The XMA2 reader is not connected to the NativePC audio runtime or CMake tests. The GAMMA scripts/tests are not part of the production renderer or the regular Windows test stage. They are reusable research tools, not completed audio or shader fixes.
+- GitHub Actions [run #1338](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52177002411) completed successfully on this exact HEAD. It validates the configured Windows Vulkan host, normalized-package PC GPU/resource graph and the configured native CPU regression suites. The workflow explicitly creates no standalone game EXE, game ZIP or release candidate. It does not establish a real game frame, Vulkan Present or playable build. The PC2008 job was skipped.
+- `pc2008_mod/` and the private `AD010/hulk-cloud` PC2008 bridge were not changed by this NativePC consolidation.
+
+## Branch disposition
+
+- The XMA2 and GAMMA research refs are now ancestors of `main`; their useful commits were preserved by the merge.
+- Several older branches contain changes already superseded by newer implementations on `main` (including the older CP356/343 FinishJob variants, prior gamma-transfer revisions and stale host/UI/Resolve work). They were not merged wholesale because doing so would reintroduce older code.
+- `nativepc-preserve-original-ind-arc` still contains unique original IND/ARC game-data catalog code. It was deliberately not copied into the active PC-GPU graph: its texture binding depends on `DiligentOriginalTextureResidency`, explicitly marked transitional and excluded from the production NativePC target, and its branch CMake wiring enters the legacy EoR/XDK draw graph. The active zero-Xbox PC-GPU target remains normalized-HPK based. A clean host-only IND/ARC catalog and texture-residency adapter is still an uncompleted integration task.
+- Three open PRs still reference historical branches: [#4](https://github.com/AD010/Hulk-NativePC-Source/pull/4), [#5](https://github.com/AD010/Hulk-NativePC-Source/pull/5) and [#6](https://github.com/AD010/Hulk-NativePC-Source/pull/6). Their head refs must not be deleted while those PRs remain open.
+- No branch refs were deleted in this checkpoint. The available GitHub connection exposes ref reads and updates but no branch/ref DELETE operation. Do not interpret the single-branch policy document as proof that GitHub currently has only one branch.
+- The local `python ci/run_hulk_source_preflight.py` gate was not run: this session has no local repository checkout with the required PowerShell 7/clang++ toolchain, and no DevKit device is paired. Hosted Actions evidence above is reported separately and is not represented as a local preflight run.
+
+## Remaining product boundary
+
+There is still no standalone NativePC application target. `ci/build_hulk_nativepc_direct.ps1` is intentionally retired and throws; the current workflow tests libraries and packages, not a playable game executable. The current active PC-GPU asset graph consumes normalized HPK packages, not the original IND/ARC catalog as its production source path. The first real native game lifecycle, source-owned scene/Draw path and successful game Vulkan Present are still unverified. The port is not complete or gameplay-accepted.
+
+---
+
+## Earlier verified NativePC continuation — 2026-12-27 (CP357–CP359)
 
 This section supersedes older FinishJob/Havok dispatcher counts below, but does not supersede the product/release boundary.
 

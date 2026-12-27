@@ -1,3 +1,12 @@
+## Current repository checkpoint — 2026-12-27
+
+- Public `main` was verified at `93d2b9cbc04a7b80ba11fa3611c44983947170ea` after merging the XMA2 and GAMMA research branches. See [BUILD_STATUS.md](BUILD_STATUS.md#main-consolidation-checkpoint) for branch disposition and remaining blockers.
+- GitHub Actions run [#1338 / 52177002411](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52177002411) completed successfully on that exact HEAD. It builds/tests the currently configured Win64 Vulkan host, normalized-package PC GPU/resource graph and native CPU regression suite; it does **not** build a game EXE/ZIP or prove an original-game frame/Present.
+- Eleven branch-only research files are now in `main`: XMA2 packet parsing/tests and GAMMA source-shader identity/variant auditing. These are research artifacts and are not yet connected to production audio/render runtime.
+- The original IND/ARC preservation branch retains unique code, but its catalog/texture-residency coupling is transitional and its CMake path uses the legacy EoR/XDK target. Do not merge it mechanically. A clean host-only IND/ARC asset catalog remains an open integration requirement.
+- Three old branches still back open PRs #4, #5 and #6. No Git branch refs were deleted: the current GitHub connection has no ref-delete operation. The local source preflight was not run because no paired DevKit machine/local checkout is available.
+- `pc2008_mod/` and the private PC2008 bridge were not changed during this NativePC-only consolidation.
+
 ## Native FinishJobFunc completion dispatcher — CP357–CP359 (2026-12-27)
 
 - Public `main` revision validated by hosted Windows run #1311: `2d63b4359e01298c1518fbfa61fe1f8fcc9f5cc1`; run `52071034733` SUCCESS, 4/4 HPK/DDS regressions and 11/11 native CTests.
