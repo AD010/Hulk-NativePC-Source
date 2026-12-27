@@ -682,8 +682,10 @@ void TestCp356Tag4Transitions() {
     std::array<std::byte,0x60> tag7_state{};
     std::array<std::byte,0x60> tag6_no_inline_state{};
     std::array<std::byte,0x60> incomplete_state{};
-    for(auto* state:{&tag6_state,&tag7_state,&tag6_no_inline_state,&incomplete_state})
-        state->fill(std::byte{0xA5});
+    tag6_state.fill(std::byte{0xA5});
+    tag7_state.fill(std::byte{0xA5});
+    tag6_no_inline_state.fill(std::byte{0xA5});
+    incomplete_state.fill(std::byte{0xA5});
 
     auto initialize_tag6=[](std::array<std::byte,0x60>& state,
                             std::uint32_t count,std::uint8_t enqueue) {
