@@ -1717,7 +1717,7 @@ void TestCp372JobPopSelector1Chunking() {
     PutBe16(input.data,0x14u,5u);
     PutBe16(input.data,0x16u,300u);
     auto original=input;
-    NativeHavokJobQueue::JobQueueEntry output{};
+    Q::JobQueueEntry output{};
 
     // 300 entities are split into 128 + 128 + 44. The input entry retains
     // the unprocessed tail, while each output receives the next chunk.
@@ -1753,7 +1753,7 @@ void TestCp372JobPopSelector1Chunking() {
     PutBe16(boundary.data,2u,1u);
     PutBe16(boundary.data,0x14u,0xFF80u);
     PutBe16(boundary.data,0x16u,0x80u);
-    NativeHavokJobQueue::JobQueueEntry boundary_out{};
+    Q::JobQueueEntry boundary_out{};
     Check(selector.Process(boundary,boundary_out)==Status::PopCurrentEntry);
     Check(ReadBe16(boundary_out.data,0x16u)==0x80u);
     Check(ReadBe16(boundary.data,0x14u)==0xFF80u);
@@ -1805,7 +1805,7 @@ void TestCp373JobPopSelector0ItemDispatch() {
     PutBe16(input.data,0u,0u);
     PutBe16(input.data,2u,1u);
     PutBe32(input.data,0x10u,3u);
-    auto output=NativeHavokJobQueue::JobQueueEntry{};
+    auto output=Q::JobQueueEntry{};
 
     // Selector 0 emits one item each time and mutates only input remainder.
     Check(selector.Process(input,output)==Status::KeepRemainder);
@@ -1835,7 +1835,7 @@ void TestCp373JobPopSelector0ItemDispatch() {
     PutBe16(signed_boundary.data,0u,0u);
     PutBe16(signed_boundary.data,2u,0xFFFFu);
     PutBe32(signed_boundary.data,0x10u,0x80000000u);
-    NativeHavokJobQueue::JobQueueEntry signed_output{};
+    Q::JobQueueEntry signed_output{};
     Check(selector.Process(signed_boundary,signed_output)==Status::PopCurrentEntry);
     Check(ReadBe32(signed_output.data,0x10u)==0x80000000u);
     Check(ReadBe16(signed_boundary.data,2u)==0xFFFFu);
@@ -1844,7 +1844,7 @@ void TestCp373JobPopSelector0ItemDispatch() {
     PutBe16(one.data,0u,0u);
     PutBe16(one.data,2u,0u);
     PutBe32(one.data,0x10u,1u);
-    NativeHavokJobQueue::JobQueueEntry one_output{};
+    Q::JobQueueEntry one_output{};
     Check(selector.Process(one,one_output)==Status::PopCurrentEntry);
     Check(ReadBe32(one_output.data,0x10u)==1u);
     Check(ReadBe16(one.data,2u)==0u);
