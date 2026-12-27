@@ -1,3 +1,61 @@
+# Verified NativePC continuation — 2026-12-27 (CP357–CP359)
+
+This section supersedes older FinishJob/Havok dispatcher counts below, but does not supersede the product/release boundary.
+
+## Public source and hosted Windows evidence
+
+- Public `main`: `2d63b4359e01298c1518fbfa61fe1f8fcc9f5cc1`.
+- GitHub Actions run #1311 / [52071034733](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52071034733) completed successfully on this exact SHA.
+- The single hosted Windows 2022 job passed the NativePC source preflight, zero-Xbox CMake policy, Win32/Vulkan configure, NativePC package GPU build and native Havok CPU tests.
+- Offline HPK/DDS package regressions: **4/4 passed**.
+- Native package/AOT/Havok CTest suite: **11/11 passed**.
+- The CI job still explicitly creates **no game EXE, no game ZIP and no release candidate**. This is a Windows source/build/test result, not gameplay acceptance.
+
+## FinishJobFunc dispatcher — all 13 switch tags translated
+
+The public native C++ FinishJob dispatcher now handles the authenticated USA FinishJobFunc switch tags **1 through 13**:
+
+- Tags 1/2: shared counter path, tag-3 continuation or source-proven in-place tag-4 record.
+- Tag 3: tag-4 helper output and state-counter transfer.
+- Tag 4: primary tag 6 or 7; optionally publishes the inline tag-5 record first. The native queue preserves the original double push-front ordering.
+- Tag 5: one-step decrement of the mapped BE32 object counter.
+- Tag 6: state byte +0x1C = 1.
+- Tag 7: decrement/reload and tag-8 continuation.
+- Tag 8: segmented object continuation, tag-8 repeat or tag-9 terminal transition.
+- Tag 9: tag-8 normal or tag-11 alternate continuation.
+- Tag 10: linked-node update and terminal byte.
+- Tag 11: signed size-class test, exact 32-bit block arithmetic, queue-1 tag-12 continuation.
+- Tag 12: common no-output return.
+- Tag 13: separate +0x28 object handle, decrement and tag-14 continuation.
+
+All 32-bit USA addresses are resolved through explicit caller-owned host memory spans; none is directly cast to a Win64 pointer. C++ regressions exercise state transitions, queue publication, push-front ordering, boundary arithmetic, linked-list effects and out-of-range tag rejection.
+
+## Authenticated USA PPC evidence
+
+The CP357–CP359 replays reuse the same already recovered mapped image; no XEX extraction was repeated.
+
+- Mapped image SHA-256: `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`.
+- FinishJobFunc `0x8253DF88..0x8253E6B0` SHA-256: `da09c5f2933feac62b0047211aca3888b809ec00df65890b8ba2b89639d0811b`.
+- Switch table `0x8253DFDC..0x8253E010` SHA-256: `f0130998b99374afb7a9be1da3b5356de917c60078803f278eeeae1dfd1ccc7a`.
+- CP357 tag-6/tag-11 verifier SHA-256: `ca3bb8fe898ade9e4c7175bc90dca9dce87c65607b7a3a32352fa310d95e25bf`; replay JSON SHA-256: `986c550dffb8e8cf851148fd2e0c7e3d37c04a4e387b30695d51deca887b4601`.
+- CP358 tag-4 verifier SHA-256: `d8f6f5175380a2edd8ead2557b9a5ab3c4363a0e7bb1f7b8f5c9ef610b237554`; replay JSON SHA-256: `d0fe2e85f8a7ddf226483de3eb7e24cb4091ccfff8a8a977c1f7a588755e9a30`.
+- CP359 tag-8/9/10 verifier SHA-256: `a68e3afd8657634b0be30cf9ba654957fad391d9d12986cf5ff2f6543984257b`; replay JSON SHA-256: `24d2e764b6492190cd0105bd7e02a5a14155fc66dd3acb3a8a5b956456c1a388`.
+- CP358/CP359 static reviews and replay JSON are stored in private `AD010/hulk-cloud/main`, under `research/2026-12-27/usa_havok_finish_job_tag4_358/` and `research/2026-12-27/usa_havok_finish_job_tags8_9_10_359/`. The private update is commit `971605029c2eb78956ebd0d6cc713ceed297eae2`.
+
+CP359 tag-8 has eight adjacent Xenon `ld/std` pairs that Unicorn's PPC32 backend cannot execute. Those exact memory-copy instructions were intercepted at their instruction addresses and emulated as 8-byte big-endian transfers; all surrounding PPC32 branch/state instructions executed. The replay stops before the common Xenon PPC64 epilogue. This is bounded instruction evidence, not a complete function or live physics execution.
+
+## Remaining native physics/runtime boundary
+
+The 13-tag FinishJob completion state machine is now implemented and its Windows C++ regressions pass. This does **not** complete the rest of Havok:
+- the 15-selector JobPop map has 14 callback targets plus a shared fallback;
+- native JobPop callback bodies and their transitive helper side effects remain incomplete;
+- the 14 CPU task bodies, worker scheduling/ownership and full completion barrier remain incomplete;
+- the native `hkpWorld`, solver, collision/destruction task graph and live fixed-step integration are not complete.
+
+The full NativePC product still has no standalone Windows game EXE, no independent EoR world-to-Draw producer, no verified first native gameplay Present, and no complete runtime asset package install/launch test. Do not represent this CP357–CP359 milestone as a finished game or a release.
+
+---
+
 # Verified continuation — 2026-12-26 (CP356 tag13, AOT + USA source archives)
 
 This section supersedes earlier status snapshots below wherever they conflict. Public `main` at this update: `f789a60da4da81c99ae1d17d4853fe755c6f3445`.

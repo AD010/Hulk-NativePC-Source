@@ -1,3 +1,16 @@
+## Native FinishJobFunc completion dispatcher — CP357–CP359 (2026-12-27)
+
+- Public `main` revision validated by hosted Windows run #1311: `2d63b4359e01298c1518fbfa61fe1f8fcc9f5cc1`; run `52071034733` SUCCESS, 4/4 HPK/DDS regressions and 11/11 native CTests.
+- `NativeHavokFinishDispatcher` now implements all 13 USA FinishJobFunc switch tags 1–13. This is specifically the completion callback state machine, not the surrounding worker/task/world implementation.
+- CP357 validates tags 6 and 11; CP358 executes the tag-4 branch, including the optional inline tag-5 ring-0 publication and primary tag6/tag7 record; CP359 replays tags 8, 9 and 10. Mapped USA image SHA remains `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`; function and switch-table hashes are recorded in BUILD_STATUS.md and the private replay notes.
+- C++ tests verify tag4 dual-output ordering, tag8 continuation/range terminal paths, tag9 normal/alternate branches, tag10 linked-node writes, tag11 block arithmetic/boundaries and queue1 tag12 consumption. Unsupported tag14 remains fail-closed.
+- Private CP358/CP359 notes and exact replay JSON are at `AD010/hulk-cloud/main`:
+  - `research/2026-12-27/usa_havok_finish_job_tag4_358/`
+  - `research/2026-12-27/usa_havok_finish_job_tags8_9_10_359/`
+  - private evidence commit: `971605029c2eb78956ebd0d6cc713ceed297eae2`.
+- Important boundary: CP359 handles the Xenon `ld/std` 8-byte transfers with exact-address memory-transfer hooks because Unicorn PPC32 does not implement those instructions; surrounding control-flow instructions execute. No full PPC64 epilogue, native JobPop task bodies, complete worker pool, hkpWorld/solver or game runtime is claimed.
+- Next reverse-engineering work is the 14 direct JobPop callbacks and transitive task/helper behavior, using CP352/CP353 identities rather than re-extracting the original image. Next product-level blocker remains a real native game lifecycle/world→Draw→Vulkan Present producer; no standalone game EXE or runtime ZIP exists.
+
 # Hulk project continuity index
 
 ## Native Havok worker owner swap and source reference semantics — 2026-12-24
