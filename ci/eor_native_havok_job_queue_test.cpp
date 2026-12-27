@@ -676,6 +676,21 @@ void TestCp356Tag6AndTag11() {
     constexpr std::uint32_t tag6_state_address=0x1020B000u;
     constexpr std::uint32_t tag11_state_address=0x1020C000u;
     constexpr std::uint32_t tag11_incomplete_address=0x1020D000u;
+    constexpr std::uint32_t tag11_underflow_address=0x1020E000u;
+    constexpr std::uint32_t boundary_state_base=0x10210000u;
+    constexpr std::uint32_t marker_state_base=0x10211000u;
+
+    struct LengthCase {
+        std::uint16_t bytes;
+        std::uint32_t blocks;
+    };
+    constexpr std::array<LengthCase,7> length_cases{{
+        {0u,0x02000000u},{1u,1u},{127u,1u},{128u,1u},
+        {129u,2u},{255u,2u},{256u,2u}
+    }};
+    constexpr std::array<std::int32_t,5> signed_markers{{
+        -1,0,4,5,6
+    }};
 
     std::array<std::byte,0x20> tag6_state{};
     tag6_state.fill(std::byte{0xA5});
@@ -686,11 +701,32 @@ void TestCp356Tag6AndTag11() {
     std::array<std::byte,0x10> tag11_incomplete{};
     PutBe32(tag11_incomplete,4u,3u);
     PutBe32(tag11_incomplete,8u,0xCAFEBABEu);
+    std::array<std::byte,0x10> tag11_underflow{};
+    PutBe32(tag11_underflow,4u,0u);
+    PutBe32(tag11_underflow,8u,0x0BADF00Du);
+
+    std::array<std::array<std::byte,0x10>,length_cases.size()> boundary_states{};
+    std::array<std::array<std::byte,0x10>,signed_markers.size()> marker_states{};
 
     AddressSpace address_space;
     address_space.Register(tag6_state_address,tag6_state);
     address_space.Register(tag11_state_address,tag11_state);
     address_space.Register(tag11_incomplete_address,tag11_incomplete);
+    address_space.Register(tag11_underflow_address,tag11_underflow);
+    for(std::size_t i=0;i<boundary_states.size();++i) {
+        PutBe32(boundary_states[i],4u,length_cases[i].blocks);
+        PutBe32(boundary_states[i],8u,0xABCD0000u+static_cast<std::uint32_t>(i));
+        address_space.Register(
+            boundary_state_base+static_cast<std::uint32_t>(i)*0x100u,
+            boundary_states[i]);
+    }
+    for(std::size_t i=0;i<marker_states.size();++i) {
+        PutBe32(marker_states[i],4u,1u);
+        PutBe32(marker_states[i],8u,0xBCDE0000u+static_cast<std::uint32_t>(i));
+        address_space.Register(
+            marker_state_base+static_cast<std::uint32_t>(i)*0x100u,
+            marker_states[i]);
+    }
     Dispatcher dispatcher(address_space);
 
     auto tag6=Job(660u);
@@ -744,6 +780,61 @@ void TestCp356Tag6AndTag11() {
     Check(batch.count==0u);
     Check(ReadBe32(tag11_incomplete,4u)==2u);
     Check(ReadBe32(tag11_incomplete,8u)==0xCAFEBABEu);
+
+    auto underflow=Job(663u);
+    PutBe16(underflow.data,0u,11u);
+    PutBe32(underflow.data,8u,tag11_underflow_address);
+    PutBe16(underflow.data,0x24u,1u);
+    PutBe32(underflow.data,0x28u,6u);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(underflow.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(tag11_underflow,4u)==0xFFFFFFFFu);
+    Check(ReadBe32(tag11_underflow,8u)==0x0BADF00Du);
+
+    for(std::size_t i=0;i<length_cases.size();++i) {
+        auto boundary=Job(670u+static_cast<std::uint32_t>(i));
+        PutBe16(boundary.data,0u,11u);
+        PutBe16(boundary.data,2u,static_cast<std::uint16_t>(0x2000u+i));
+        PutBe32(boundary.data,4u,0x66770000u+static_cast<std::uint32_t>(i));
+        const std::uint32_t state_address=
+            boundary_state_base+static_cast<std::uint32_t>(i)*0x100u;
+        PutBe32(boundary.data,8u,state_address);
+        PutBe16(boundary.data,0x24u,length_cases[i].bytes);
+        PutBe32(boundary.data,0x28u,6u);
+        batch={};
+        Check(dispatcher.Process(std::span<const std::byte>(boundary.data),batch)==
+              Q::JobCreationStatus::JobCreated);
+        Check(batch.count==1u);
+        Check(batch.entries[0].queue_index==1u);
+        Check(batch.entries[0].job_priority==
+              static_cast<std::uint32_t>(Q::JobPriority::High));
+        Check(ReadBe16(batch.entries[0].job.data,0u)==12u);
+        Check(ReadBe16(batch.entries[0].job.data,0x10u)==1u);
+        Check(ReadBe32(boundary_states[i],4u)==0u);
+        Check(ReadBe32(boundary_states[i],8u)==
+              0xABCD0000u+static_cast<std::uint32_t>(i));
+    }
+
+    for(std::size_t i=0;i<signed_markers.size();++i) {
+        auto marker=Job(690u+static_cast<std::uint32_t>(i));
+        PutBe16(marker.data,0u,11u);
+        PutBe32(marker.data,8u,
+            marker_state_base+static_cast<std::uint32_t>(i)*0x100u);
+        PutBe16(marker.data,0x24u,1u);
+        PutBe32(marker.data,0x28u,
+            static_cast<std::uint32_t>(signed_markers[i]));
+        batch={};
+        Check(dispatcher.Process(std::span<const std::byte>(marker.data),batch)==
+              Q::JobCreationStatus::JobCreated);
+        Check(batch.count==1u);
+        const std::uint32_t expected =
+            signed_markers[i]<=5 ? 0u :
+            0xBCDE0000u+static_cast<std::uint32_t>(i);
+        Check(ReadBe32(marker_states[i],8u)==expected);
+        Check(ReadBe32(marker_states[i],4u)==0u);
+    }
 }
 
 void TestCp356Tag11QueueOnePublication() {
