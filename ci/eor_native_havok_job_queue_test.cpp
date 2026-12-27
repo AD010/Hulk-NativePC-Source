@@ -1891,6 +1891,27 @@ void TestCp374JobPopSimpleSelectors() {
     address_space.Register(zero_counter,zero_counter_bytes);
     address_space.Register(linked_node,linked_node_bytes);
     Selector selector(address_space,world_user_data);
+    Selector no_table_selector(address_space,0u);
+
+    // Selector 2 is the common no-op return. Selectors 3, 6 and 14 call the
+    // bounded 0x80-byte copy routine. None dereferences the pointer table.
+    for(const std::uint16_t subtype:{2u,3u,6u,14u}) {
+        auto input=Job(370u+subtype);
+        PutBe16(input.data,0u,subtype);
+        auto output=Job(450u+subtype);
+        Check(no_table_selector.Process(input,output)==Status::PopCurrentEntry);
+        Check(no_table_selector.LastError()==Error::None);
+        Check(output.data==input.data);
+    }
+
+    // Selector 5 only resolves its indexed target to job_out+4.
+    auto selector5=Job(455u);
+    PutBe16(selector5.data,0u,5u);
+    PutBe16(selector5.data,2u,5u);
+    Q::JobQueueEntry selector5_out{};
+    Check(selector.Process(selector5,selector5_out)==Status::PopCurrentEntry);
+    Check(ReadBe32(selector5_out.data,4u)==targets[5]);
+    Check(selector5_out.data[0x10u]==selector5.data[0x10u]);
 
     // Selector 4 and 10 share the exact linked-counter body at 0x8253D99C.
     for(const std::uint16_t subtype:{4u,10u}) {

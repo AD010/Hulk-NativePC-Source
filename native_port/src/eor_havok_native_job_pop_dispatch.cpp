@@ -334,13 +334,17 @@ NativeHavokJobPopSimpleSelectors::Process(
     const std::span<const std::byte> input(job_in.data);
     const std::uint16_t subtype=ReadBe16(input,0u);
     switch(subtype) {
-    case 4u: case 7u: case 8u: case 9u: case 10u: case 11u: case 13u:
+    case 2u: case 3u: case 4u: case 5u: case 6u:
+    case 7u: case 8u: case 9u: case 10u: case 11u:
+    case 13u: case 14u:
         break;
     default:
         last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
         return Status::Rejected;
     }
-    if(!world_user_data_address_) {
+    const bool has_table_target=!(
+        subtype==2u || subtype==3u || subtype==6u || subtype==14u);
+    if(has_table_target && !world_user_data_address_) {
         last_error_.store(Error::NullWorldUserData,std::memory_order_relaxed);
         return Status::Rejected;
     }
@@ -349,38 +353,43 @@ NativeHavokJobPopSimpleSelectors::Process(
         std::lock_guard lock(address_space_.mutex_);
         constexpr std::uint64_t kAddressLimit=
             std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
-        const std::uint64_t table_field_address=
-            std::uint64_t(world_user_data_address_)+0x28u;
-        if(table_field_address+4u>kAddressLimit) {
-            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
-            return Status::Rejected;
+        std::uint32_t selected_target=0u;
+        if(has_table_target) {
+            // The callback sets r4 = queue.userData + 0x28. This points
+            // directly at the pointer-table field dereferenced by each helper.
+            const std::uint64_t table_field_address=
+                std::uint64_t(world_user_data_address_)+0x28u;
+            if(table_field_address+4u>kAddressLimit) {
+                last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const auto table_field=address_space_.ResolveLocked(
+                static_cast<std::uint32_t>(table_field_address),4u);
+            if(table_field.size()!=4u) {
+                last_error_.store(Error::UnmappedWorldUserData,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const std::uint32_t table_base=ReadBe32(table_field,0u);
+            if(!table_base) {
+                last_error_.store(Error::NullPointerTable,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const std::uint16_t table_index=ReadBe16(input,2u);
+            const std::uint64_t entry_address=
+                std::uint64_t(table_base)+std::uint64_t(table_index)*4u;
+            if(entry_address+4u>kAddressLimit) {
+                last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const auto entry=address_space_.ResolveLocked(
+                static_cast<std::uint32_t>(entry_address),4u);
+            if(entry.size()!=4u) {
+                last_error_.store(Error::UnmappedPointerTableEntry,
+                                  std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            selected_target=ReadBe32(entry,0u);
         }
-        const auto table_field=address_space_.ResolveLocked(
-            static_cast<std::uint32_t>(table_field_address),4u);
-        if(table_field.size()!=4u) {
-            last_error_.store(Error::UnmappedWorldUserData,std::memory_order_relaxed);
-            return Status::Rejected;
-        }
-        const std::uint32_t table_base=ReadBe32(table_field,0u);
-        if(!table_base) {
-            last_error_.store(Error::NullPointerTable,std::memory_order_relaxed);
-            return Status::Rejected;
-        }
-        const std::uint16_t table_index=ReadBe16(input,2u);
-        const std::uint64_t entry_address=
-            std::uint64_t(table_base)+std::uint64_t(table_index)*4u;
-        if(entry_address+4u>kAddressLimit) {
-            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
-            return Status::Rejected;
-        }
-        const auto entry=address_space_.ResolveLocked(
-            static_cast<std::uint32_t>(entry_address),4u);
-        if(entry.size()!=4u) {
-            last_error_.store(Error::UnmappedPointerTableEntry,
-                              std::memory_order_relaxed);
-            return Status::Rejected;
-        }
-        const std::uint32_t selected_target=ReadBe32(entry,0u);
 
         // Resolve every potentially dereferenced guest pointer before changing
         // either record. This preserves atomic failure semantics for the host.
@@ -436,9 +445,22 @@ NativeHavokJobPopSimpleSelectors::Process(
         }
 
         job_out=job_in;
-        WriteBe32(job_out.data,4u,selected_target);
+        if(has_table_target)
+            WriteBe32(job_out.data,4u,selected_target);
 
         switch(subtype) {
+        case 2u:
+        case 3u:
+        case 6u:
+        case 14u:
+            // Selector 2 is the common no-op return; 3, 6 and 14 call the
+            // 0x8253DAEC 0x80-byte record-copy helper and do not use the table.
+            return Status::PopCurrentEntry;
+
+        case 5u:
+            // 0x8253DB10 only resolves the selected worker target to out+4.
+            return Status::PopCurrentEntry;
+
         case 4u:
         case 10u:
             if(linked_value==0u)return Status::PopCurrentEntry;
