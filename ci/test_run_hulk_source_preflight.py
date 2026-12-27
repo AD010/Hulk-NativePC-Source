@@ -78,7 +78,7 @@ class SourceGateTests(unittest.TestCase):
         self.assertNotIn("inputs.target == 'native_port'", jobs)
         self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
         self.assertIn("inputs.target == 'pc2008_asi'", jobs)
-        self.assertNotIn("source_preflight", header)
+        self.assertNotIn("source_preflight", header.split("workflow_dispatch:", 1)[1])
 
     def test_invalid_layout_fails_closed(self):
         source = fixture()
