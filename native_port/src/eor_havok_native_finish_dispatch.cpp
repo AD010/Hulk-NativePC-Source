@@ -122,7 +122,7 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
         // CP356 tag 12 is the common r3=1 return path and has no state writes.
         return Status::NoJobCreated;
     }
-    if(tag!=1u && tag!=2u && tag!=3u && tag!=5u && tag!=6u && tag!=7u && tag!=11u && tag!=13u) {
+    if(tag!=1u && tag!=2u && tag!=3u && tag!=4u && tag!=5u && tag!=6u && tag!=7u && tag!=11u && tag!=13u) {
         last_error_.store(NativeHavokFinishDispatchError::UnsupportedTag,
                           std::memory_order_relaxed);
         return Status::JobRejected;
@@ -183,6 +183,69 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
                 WriteBe32(state,ReadBe32(state,0x6cu));
             }
             created.count=1u;
+            return Status::JobCreated;
+        }
+
+        if(tag==4u) {
+            // CP356/CP343 plus CP358 PPC replay: decrement state+0 first.
+            // On completion, state byte +0x58 selects tag 6 (nonzero) or
+            // tag 7 (zero). A nonzero state byte +0x1D also pushes an inline
+            // tag-5 record to ring 0 before the primary tag-6/tag-7 record.
+            auto state=address_space_.ResolveLocked(state_address,0x59u);
+            if(state.size()!=0x59u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t remaining=ReadBe32(state,0u)-1u;
+            WriteBe32(state,remaining);
+            if(remaining!=0u)return Status::NoJobCreated;
+
+            const bool enqueue_tag5=
+                std::to_integer<std::uint8_t>(state[0x1du])!=0u;
+            const bool emit_tag6=
+                std::to_integer<std::uint8_t>(state[0x58u])!=0u;
+            std::uint32_t next_entry=0u;
+            if(enqueue_tag5) {
+                // USA 0x8253E1DC..0x8253E204 builds a 12-byte stack record
+                // and calls 0x8253EEE0 with dynamic-data+0x0C (ring 0).
+                // FinishJob tag 5 consumes only the source-proven +0x08
+                // state handle and its +0x04 counter; remaining bytes are
+                // opaque padding, zero-initialized by the native batch.
+                auto& inline_entry=created.entries[next_entry++];
+                inline_entry.queue_index=0u;
+                inline_entry.job_priority=static_cast<std::uint32_t>(
+                    NativeHavokJobQueue::JobPriority::High);
+                std::span<std::byte> inline_record(inline_entry.job.data);
+                CopyCompletionHeader(input,inline_record,5u);
+            }
+
+            auto& primary_entry=created.entries[next_entry++];
+            primary_entry.queue_index=0u;
+            primary_entry.job_priority=static_cast<std::uint32_t>(
+                NativeHavokJobQueue::JobPriority::High);
+            std::span<std::byte> primary(primary_entry.job.data);
+            if(emit_tag6) {
+                // Exact PPC arithmetic: +0x30/+0x3C/+0x40 each subtract
+                // the base at state+0x14 before they are copied to the
+                // primary tag-6 descriptor. The tag-6 path leaves state+0
+                // at zero; only tag 7 reloads it from +0x38.
+                const std::uint32_t base=ReadBe32(state,0x14u);
+                CopyCompletionHeader(input,primary,6u);
+                WriteBe32(primary.subspan(0x10u,4u),base);
+                WriteBe32(primary.subspan(0x14u,4u),ReadBe32(state,0x18u));
+                WriteBe32(primary.subspan(0x18u,4u),ReadBe32(state,0x30u)-base);
+                WriteBe32(primary.subspan(0x1cu,4u),ReadBe32(state,0x3cu)-base);
+                WriteBe32(primary.subspan(0x20u,4u),ReadBe32(state,0x40u)-base);
+                WriteBe32(primary.subspan(0x24u,4u),ReadBe32(state,0x44u));
+                WriteBe32(primary.subspan(0x28u,4u),ReadBe32(state,0x48u));
+            } else {
+                CopyCompletionHeader(input,primary,7u);
+                WriteBe32(primary.subspan(0x10u,4u),ReadBe32(state,0x30u));
+                WriteBe32(primary.subspan(0x14u,4u),ReadBe32(state,0x34u));
+                WriteBe32(state,ReadBe16(state,0x38u));
+            }
+            created.count=next_entry;
             return Status::JobCreated;
         }
 

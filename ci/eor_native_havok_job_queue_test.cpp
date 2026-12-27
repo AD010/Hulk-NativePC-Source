@@ -670,6 +670,174 @@ void TestCp356Tag3AndTag7Continuations() {
     Check(ReadBe32(tag7_state,0u)==3u);
 }
 
+void TestCp356Tag4Transitions() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t tag6_address=0x10208000u;
+    constexpr std::uint32_t tag7_address=0x10208100u;
+    constexpr std::uint32_t tag6_no_inline_address=0x10208200u;
+    constexpr std::uint32_t incomplete_address=0x10208300u;
+
+    std::array<std::byte,0x60> tag6_state{};
+    std::array<std::byte,0x60> tag7_state{};
+    std::array<std::byte,0x60> tag6_no_inline_state{};
+    std::array<std::byte,0x60> incomplete_state{};
+    for(auto* state:{&tag6_state,&tag7_state,&tag6_no_inline_state,&incomplete_state})
+        state->fill(std::byte{0xA5});
+
+    auto initialize_tag6=[](std::array<std::byte,0x60>& state,
+                            std::uint32_t count,std::uint8_t enqueue) {
+        PutBe32(state,0u,count);
+        PutBe32(state,0x14u,10u);
+        PutBe32(state,0x18u,20u);
+        PutBe32(state,0x30u,30u);
+        PutBe32(state,0x3cu,40u);
+        PutBe32(state,0x40u,50u);
+        PutBe32(state,0x44u,60u);
+        PutBe32(state,0x48u,70u);
+        PutBe16(state,0x38u,7u);
+        state[0x1du]=std::byte(enqueue);
+        state[0x58u]=std::byte{1};
+    };
+    initialize_tag6(tag6_state,1u,1u);
+    initialize_tag6(tag6_no_inline_state,1u,0u);
+    initialize_tag6(incomplete_state,2u,1u);
+
+    PutBe32(tag7_state,0u,1u);
+    PutBe32(tag7_state,0x30u,0x11223344u);
+    PutBe32(tag7_state,0x34u,0x55667788u);
+    PutBe16(tag7_state,0x38u,9u);
+    tag7_state[0x1du]=std::byte{1};
+    tag7_state[0x58u]=std::byte{0};
+
+    AddressSpace address_space;
+    address_space.Register(tag6_address,tag6_state);
+    address_space.Register(tag7_address,tag7_state);
+    address_space.Register(tag6_no_inline_address,tag6_no_inline_state);
+    address_space.Register(incomplete_address,incomplete_state);
+    Dispatcher dispatcher(address_space);
+
+    auto tag4=Job(640u);
+    PutBe16(tag4.data,0u,4u);
+    PutBe16(tag4.data,2u,0x1234u);
+    PutBe32(tag4.data,4u,0x55667788u);
+    PutBe32(tag4.data,8u,tag6_address);
+    Q::JobQueueEntryBatch batch{};
+    Check(dispatcher.Process(std::span<const std::byte>(tag4.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==2u);
+    Check(batch.entries[0].queue_index==0u && batch.entries[1].queue_index==0u);
+    Check(batch.entries[0].job_priority==
+          static_cast<std::uint32_t>(Q::JobPriority::High));
+    Check(batch.entries[1].job_priority==
+          static_cast<std::uint32_t>(Q::JobPriority::High));
+    Check(ReadBe16(batch.entries[0].job.data,0u)==5u);
+    Check(ReadBe16(batch.entries[0].job.data,2u)==0x1234u);
+    Check(ReadBe32(batch.entries[0].job.data,4u)==0x55667788u);
+    Check(ReadBe32(batch.entries[0].job.data,8u)==tag6_address);
+    const auto& primary6=batch.entries[1].job.data;
+    Check(ReadBe16(primary6,0u)==6u);
+    Check(ReadBe16(primary6,2u)==0x1234u);
+    Check(ReadBe32(primary6,4u)==0x55667788u);
+    Check(ReadBe32(primary6,8u)==tag6_address);
+    Check(ReadBe32(primary6,0x10u)==10u);
+    Check(ReadBe32(primary6,0x14u)==20u);
+    Check(ReadBe32(primary6,0x18u)==20u);
+    Check(ReadBe32(primary6,0x1cu)==30u);
+    Check(ReadBe32(primary6,0x20u)==40u);
+    Check(ReadBe32(primary6,0x24u)==60u);
+    Check(ReadBe32(primary6,0x28u)==70u);
+    Check(ReadBe32(tag6_state,0u)==0u);
+
+    auto tag7=Job(641u);
+    PutBe16(tag7.data,0u,4u);
+    PutBe16(tag7.data,2u,0x4321u);
+    PutBe32(tag7.data,4u,0x88776655u);
+    PutBe32(tag7.data,8u,tag7_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag7.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==2u);
+    Check(ReadBe16(batch.entries[0].job.data,0u)==5u);
+    const auto& primary7=batch.entries[1].job.data;
+    Check(ReadBe16(primary7,0u)==7u);
+    Check(ReadBe16(primary7,2u)==0x4321u);
+    Check(ReadBe32(primary7,4u)==0x88776655u);
+    Check(ReadBe32(primary7,8u)==tag7_address);
+    Check(ReadBe32(primary7,0x10u)==0x11223344u);
+    Check(ReadBe32(primary7,0x14u)==0x55667788u);
+    Check(ReadBe32(tag7_state,0u)==9u);
+
+    PutBe32(tag4.data,8u,tag6_no_inline_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag4.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(ReadBe16(batch.entries[0].job.data,0u)==6u);
+    Check(ReadBe32(tag6_no_inline_state,0u)==0u);
+
+    PutBe32(tag4.data,8u,incomplete_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag4.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(incomplete_state,0u)==1u);
+}
+
+void TestCp356Tag4QueuePublicationOrder() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t state_address=0x10208400u;
+    std::array<std::byte,0x60> state{};
+    PutBe32(state,0u,1u);
+    PutBe32(state,4u,1u);
+    PutBe32(state,0x14u,10u);
+    PutBe32(state,0x18u,20u);
+    PutBe32(state,0x30u,30u);
+    PutBe32(state,0x3cu,40u);
+    PutBe32(state,0x40u,50u);
+    PutBe32(state,0x44u,60u);
+    PutBe32(state,0x48u,70u);
+    PutBe16(state,0x38u,7u);
+    state[0x1du]=std::byte{1};
+    state[0x58u]=std::byte{1};
+
+    AddressSpace address_space;
+    address_space.Register(state_address,state);
+    Dispatcher dispatcher(address_space);
+    Q queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
+
+    auto source=Job(642u);
+    PutBe16(source.data,0u,4u);
+    PutBe16(source.data,2u,0x1234u);
+    PutBe32(source.data,4u,0x55667788u);
+    PutBe32(source.data,8u,state_address);
+    Check(queue.AddJob(source,Q::JobPriority::High,0u));
+
+    Q::JobQueueEntry active{};
+    Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(queue.FinishJobAndGetNextJob(
+        0u,std::span<const std::byte>(active.data),active,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(ReadBe16(active.data,0u)==6u);
+    Check(queue.GetDynamicData().queued_by_queue[0u]==1u);
+
+    Q::JobQueueEntry inline_tag5{};
+    Check(queue.FinishJobAndGetNextJob(
+        0u,std::span<const std::byte>(active.data),inline_tag5,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(ReadBe16(inline_tag5.data,0u)==5u);
+    Check(state[0x1cu]==std::byte{1});
+
+    Q::JobQueueEntry output{};
+    Check(queue.FinishJobAndGetNextJob(
+        0u,std::span<const std::byte>(inline_tag5.data),output,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(ReadBe32(state,4u)==0u);
+    Check(queue.GetDynamicData().active_jobs==0);
+}
+
 void TestCp356Tag6AndTag11() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -914,6 +1082,8 @@ int main() {
     TestCp356Tag13IsPublishedThroughNativeQueue();
     TestCp356Tag1AndTag2CounterPaths();
     TestCp356Tag3AndTag7Continuations();
+    TestCp356Tag4Transitions();
+    TestCp356Tag4QueuePublicationOrder();
     TestCp356Tag6AndTag11();
     TestCp356Tag11QueueOnePublication();
     TestWaitAndOpaqueWord();
