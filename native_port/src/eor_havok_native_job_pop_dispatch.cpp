@@ -443,8 +443,9 @@ NativeHavokJobPopSimpleSelectors::Process(
         last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
         return Status::Rejected;
     }
-    const bool has_table_target=!(
-        subtype==2u || subtype==3u || subtype==6u || subtype==14u);
+    // Subtypes 3, 6 and 14 enter the shared PPC copy+lookup helper
+    // at 0x8253DAEC; only subtype 2 is a true no-op.
+    const bool has_table_target=(subtype!=2u);
     if(has_table_target && !world_user_data_address_) {
         last_error_.store(Error::NullWorldUserData,std::memory_order_relaxed);
         return Status::Rejected;
@@ -551,11 +552,15 @@ NativeHavokJobPopSimpleSelectors::Process(
 
         switch(subtype) {
         case 2u:
+            // Selector 2 is the common no-op return.
+            return Status::PopCurrentEntry;
+
         case 3u:
         case 6u:
         case 14u:
-            // Selector 2 is the common no-op return; 3, 6 and 14 call the
-            // 0x8253DAEC 0x80-byte record-copy helper and do not use the table.
+            // The outer JobPop callback copies all 16 doublewords before the
+            // shared 0x8253DAEC helper's pointer-table lookup is committed.
+            // job_out already contains that exact 0x80-byte copy above.
             return Status::PopCurrentEntry;
 
         case 5u:

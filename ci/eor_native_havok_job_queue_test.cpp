@@ -1893,15 +1893,32 @@ void TestCp374JobPopSimpleSelectors() {
     Selector selector(address_space,world_user_data);
     Selector no_table_selector(address_space,0u);
 
-    // Selector 2 is the common no-op return. Selectors 3, 6 and 14 call the
-    // bounded 0x80-byte copy routine. None dereferences the pointer table.
-    for(const std::uint16_t subtype:{2u,3u,6u,14u}) {
+    // Selector 2 is the actual no-op and does not require a world table.
+    auto no_op=Job(372u);
+    PutBe16(no_op.data,0u,2u);
+    auto no_op_output=Job(452u);
+    Check(no_table_selector.Process(no_op,no_op_output)==Status::PopCurrentEntry);
+    Check(no_table_selector.LastError()==Error::None);
+    Check(no_op_output.data==no_op.data);
+
+    // Selectors 3, 6 and 14 enter the shared 0x8253DAEC helper:
+    // 16 doubleword copy from job_in to job_out, then table target at +4.
+    for(const std::uint16_t subtype:{3u,6u,14u}) {
         auto input=Job(370u+subtype);
         PutBe16(input.data,0u,subtype);
-        auto output=Job(450u+subtype);
-        Check(no_table_selector.Process(input,output)==Status::PopCurrentEntry);
-        Check(no_table_selector.LastError()==Error::None);
-        Check(output.data==input.data);
+        PutBe16(input.data,2u,subtype);
+        for(std::size_t i=0;i<input.data.size();++i)
+            input.data[i]=std::byte((i*11u+subtype)&0xFFu);
+        PutBe16(input.data,0u,subtype);
+        PutBe16(input.data,2u,subtype);
+        const auto before=input;
+        Q::JobQueueEntry output{};
+        Check(selector.Process(input,output)==Status::PopCurrentEntry);
+        Check(selector.LastError()==Error::None);
+        auto expected=before.data;
+        PutBe32(expected,4u,targets[subtype]);
+        Check(output.data==expected);
+        Check(input.data==before.data);
     }
 
     // Selector 5 only resolves its indexed target to job_out+4.
