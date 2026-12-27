@@ -23,6 +23,12 @@ std::uint16_t ReadBe16(std::span<const std::byte> bytes,
         std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset+1u])));
 }
 
+void WriteBe16(std::span<std::byte> bytes,std::size_t offset,
+               std::uint16_t value) noexcept {
+    bytes[offset]=std::byte((value>>8u)&0xFFu);
+    bytes[offset+1u]=std::byte(value&0xFFu);
+}
+
 float ReadBeFloat(std::span<const std::byte> bytes,std::size_t offset) noexcept {
     return std::bit_cast<float>(ReadBe32(bytes,offset));
 }
