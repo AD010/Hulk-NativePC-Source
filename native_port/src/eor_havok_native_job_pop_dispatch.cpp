@@ -145,6 +145,95 @@ private:
 
 } // namespace
 
+NativeHavokJobPopSelector1Status NativeHavokJobPopSelector1::Process(
+    NativeHavokJobQueue::JobQueueEntry& job_in,
+    NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {
+    using Status=NativeHavokJobPopSelector1Status;
+    using Error=NativeHavokJobPopSelector1Error;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+
+    if(&job_in==&job_out) {
+        last_error_.store(Error::AliasedInputOutput,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    const std::span<const std::byte> input(job_in.data);
+    if(ReadBe16(input,0u)!=1u) {
+        last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(!world_user_data_address_) {
+        last_error_.store(Error::NullWorldUserData,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    try {
+        std::lock_guard lock(address_space_.mutex_);
+        constexpr std::uint64_t kAddressLimit=
+            std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
+
+        // PPC: r4 = *(r3+0x4c) + 0x28; selector 1 loads *(r4) as its table.
+        const std::uint64_t table_field_address=
+            std::uint64_t(world_user_data_address_)+0x28u;
+        if(table_field_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto table_field=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(table_field_address),4u);
+        if(table_field.size()!=4u) {
+            last_error_.store(Error::UnmappedWorldUserData,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t table_base=ReadBe32(table_field,0u);
+        if(!table_base) {
+            last_error_.store(Error::NullPointerTable,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+
+        const std::uint16_t table_index=ReadBe16(input,2u);
+        const std::uint64_t table_entry_address=
+            std::uint64_t(table_base)+std::uint64_t(table_index)*4u;
+        if(table_entry_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto table_entry=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(table_entry_address),4u);
+        if(table_entry.size()!=4u) {
+            last_error_.store(Error::UnmappedPointerTableEntry,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t selected_target=ReadBe32(table_entry,0u);
+
+        const std::uint16_t first_entity_index=ReadBe16(input,0x14u);
+        const std::uint16_t entity_count=ReadBe16(input,0x16u);
+        const bool split=entity_count>0x80u;
+
+        // 0x8253D868 performs the 0x80-byte copy before calling this handler.
+        // Commit only after every required address has been resolved.
+        job_out=job_in;
+        WriteBe32(job_out.data,4u,selected_target);
+        if(!split)return Status::PopCurrentEntry;
+
+        // The PPC uses addi/addis then sth: the stored values are the low
+        // 16 bits, including wraparound, not a saturated count.
+        const std::uint16_t remainder_first=static_cast<std::uint16_t>(
+            std::uint32_t(first_entity_index)+0x80u);
+        const std::uint16_t remainder_count=static_cast<std::uint16_t>(
+            std::uint32_t(entity_count)-0x80u);
+        WriteBe16(job_in.data,0x14u,remainder_first);
+        WriteBe16(job_in.data,0x16u,remainder_count);
+        WriteBe16(job_out.data,0x16u,0x80u);
+        return Status::KeepRemainder;
+    } catch(...) {
+        last_error_.store(Error::UnmappedPointerTableEntry,
+                          std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+}
+
 NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
     std::span<const std::byte> job_record) noexcept {
     using Status=NativeHavokJobPopSelector7Status;

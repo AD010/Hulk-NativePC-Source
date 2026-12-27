@@ -1689,6 +1689,96 @@ void TestCp367BuildAccumulatorsJob() {
     Check(skip_adapter.LastError()==Error::None);
 }
 
+void TestCp372JobPopSelector1Chunking() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Selector=hulk::eor::havok::NativeHavokJobPopSelector1;
+    using Status=hulk::eor::havok::NativeHavokJobPopSelector1Status;
+    using Error=hulk::eor::havok::NativeHavokJobPopSelector1Error;
+
+    constexpr std::uint32_t world_user_data=0x12000000u;
+    constexpr std::uint32_t pointer_table=0x12001000u;
+    constexpr std::array<std::uint32_t,4> targets{
+        0x82010000u,0x82020000u,0x82030000u,0x82040000u
+    };
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,targets.size()*4u> pointer_table_bytes{};
+    for(std::size_t i=0;i<targets.size();++i)
+        PutBe32(pointer_table_bytes,i*4u,targets[i]);
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,pointer_table_bytes);
+    Selector selector(address_space,world_user_data);
+
+    auto input=Job(372u);
+    PutBe16(input.data,0u,1u); // JobPop subtype 1.
+    PutBe16(input.data,2u,2u); // Resolve pointer_table[2].
+    PutBe16(input.data,0x14u,5u);
+    PutBe16(input.data,0x16u,300u);
+    auto original=input;
+    NativeHavokJobQueue::JobQueueEntry output{};
+
+    // 300 entities are split into 128 + 128 + 44. The input entry retains
+    // the unprocessed tail, while each output receives the next chunk.
+    Check(selector.Process(input,output)==Status::KeepRemainder);
+    Check(selector.LastError()==Error::None);
+    Check(ReadBe32(output.data,4u)==targets[2]);
+    Check(ReadBe16(output.data,0x14u)==5u);
+    Check(ReadBe16(output.data,0x16u)==0x80u);
+    Check(ReadBe16(input.data,0x14u)==133u);
+    Check(ReadBe16(input.data,0x16u)==172u);
+    for(std::size_t i=0;i<input.data.size();++i) {
+        if((i>=0x14u && i<0x18u))continue;
+        Check(input.data[i]==original.data[i]);
+    }
+
+    Check(selector.Process(input,output)==Status::KeepRemainder);
+    Check(ReadBe16(output.data,0x14u)==133u);
+    Check(ReadBe16(output.data,0x16u)==0x80u);
+    Check(ReadBe16(input.data,0x14u)==261u);
+    Check(ReadBe16(input.data,0x16u)==44u);
+
+    Check(selector.Process(input,output)==Status::PopCurrentEntry);
+    Check(selector.LastError()==Error::None);
+    Check(ReadBe16(output.data,0x14u)==261u);
+    Check(ReadBe16(output.data,0x16u)==44u);
+    Check(ReadBe16(input.data,0x14u)==261u);
+    Check(ReadBe16(input.data,0x16u)==44u);
+    Check(ReadBe32(output.data,4u)==targets[2]);
+
+    // Exactly 0x80 is not split. The PPC uses a strict unsigned greater-than.
+    auto boundary=Job(373u);
+    PutBe16(boundary.data,0u,1u);
+    PutBe16(boundary.data,2u,1u);
+    PutBe16(boundary.data,0x14u,0xFF80u);
+    PutBe16(boundary.data,0x16u,0x80u);
+    NativeHavokJobQueue::JobQueueEntry boundary_out{};
+    Check(selector.Process(boundary,boundary_out)==Status::PopCurrentEntry);
+    Check(ReadBe16(boundary_out.data,0x16u)==0x80u);
+    Check(ReadBe16(boundary.data,0x14u)==0xFF80u);
+
+    // An unresolved table entry is rejected without mutating either record.
+    constexpr std::uint32_t missing_world_data=0x12002000u;
+    constexpr std::uint32_t missing_table=0x12003000u;
+    std::array<std::byte,0x2Cu> missing_world{};
+    PutBe32(missing_world,0x28u,missing_table);
+    AddressSpace missing_space;
+    missing_space.Register(missing_world_data,missing_world);
+    Selector missing_selector(missing_space,missing_world_data);
+    auto missing_in=Job(374u);
+    PutBe16(missing_in.data,0u,1u);
+    PutBe16(missing_in.data,2u,0u);
+    PutBe16(missing_in.data,0x16u,300u);
+    auto missing_out=Job(375u);
+    const auto missing_in_before=missing_in;
+    const auto missing_out_before=missing_out;
+    Check(missing_selector.Process(missing_in,missing_out)==Status::Rejected);
+    Check(missing_selector.LastError()==Error::UnmappedPointerTableEntry);
+    Check(missing_in.data==missing_in_before.data);
+    Check(missing_out.data==missing_out_before.data);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -1738,6 +1828,7 @@ int main() {
     TestCp356Tag11QueueOnePublication();
     TestCp360JobPopSelector7();
     TestCp367BuildAccumulatorsJob();
+    TestCp372JobPopSelector1Chunking();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }

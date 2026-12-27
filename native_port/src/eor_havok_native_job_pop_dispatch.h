@@ -58,6 +58,53 @@ private:
 };
 
 
+enum class NativeHavokJobPopSelector1Error : std::uint8_t {
+    None,
+    AliasedInputOutput,
+    UnsupportedSubtype,
+    NullWorldUserData,
+    AddressWrap,
+    UnmappedWorldUserData,
+    NullPointerTable,
+    UnmappedPointerTableEntry
+};
+
+enum class NativeHavokJobPopSelector1Status : std::uint8_t {
+    PopCurrentEntry,
+    KeepRemainder,
+    Rejected
+};
+
+// Exact translation of the selector-1 pre-pop handler at 0x8253D954,
+// called by the 15-way JobPop callback at 0x8253D868. The callback first
+// copies the 0x80-byte input entry to the output entry; this helper then
+// resolves table[BE16(job+2)] through *(worldUserData+0x28), writes that
+// 32-bit target to output+4, and splits entity batches larger than 0x80.
+// KeepRemainder corresponds to PPC return value 1: retain the modified
+// input entry and enqueue it again after dispatching this output chunk.
+class NativeHavokJobPopSelector1 final {
+public:
+    NativeHavokJobPopSelector1(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t world_user_data_address) noexcept
+        : address_space_(address_space),
+          world_user_data_address_(world_user_data_address) {}
+
+    [[nodiscard]] NativeHavokJobPopSelector1Status Process(
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobPopSelector1Error LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::uint32_t world_user_data_address_=0u;
+    std::atomic<NativeHavokJobPopSelector1Error> last_error_{
+        NativeHavokJobPopSelector1Error::None};
+};
+
 enum class NativeHavokBuildAccumulatorsJobError : std::uint8_t {
     None,
     InvalidJobRecord,
