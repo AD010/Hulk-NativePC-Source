@@ -30,7 +30,7 @@ enum class NativeHavokJobPopSelector7Status : std::uint8_t {
 
 // Exact host translation of USA JobPop selector 7's record-array helper
 // (0x829161F0). The helper reads the 4-lane FP32 constants at
-// prepared_context+0x1B0, then walks the [job+0x10, job+0x14) array in
+// *(prepared_context_object)+0x1B0, then walks the [job+0x10, job+0x14) array in
 // 0x80-byte records. All guest addresses are resolved through the shared
 // caller-owned address space; the class never casts a USA address to a
 // native pointer. The subsequent scheduler/queue helper call remains the
@@ -39,9 +39,9 @@ class NativeHavokJobPopSelector7 final {
 public:
     NativeHavokJobPopSelector7(
         NativeHavokCompletionAddressSpace& address_space,
-        std::uint32_t prepared_context_address) noexcept
+        std::uint32_t prepared_context_object_address) noexcept
         : address_space_(address_space),
-          prepared_context_address_(prepared_context_address) {}
+          prepared_context_address_(prepared_context_object_address) {}
 
     [[nodiscard]] NativeHavokJobPopSelector7Status Process(
         std::span<const std::byte> job_record) noexcept;

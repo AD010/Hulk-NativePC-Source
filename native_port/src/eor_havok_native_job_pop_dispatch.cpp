@@ -69,7 +69,7 @@ NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
         return Status::Rejected;
     }
     if(prepared_context_address_>
-       (std::numeric_limits<std::uint32_t>::max)()-0x1b0u) {
+       (std::numeric_limits<std::uint32_t>::max)()-4u) {
         last_error_.store(Error::UnmappedPreparedContext,std::memory_order_relaxed);
         return Status::Rejected;
     }
@@ -80,11 +80,32 @@ NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
     try {
         std::lock_guard lock(address_space_.mutex_);
 
-        // The original helper copies 16 bytes from (r3+0x10) before its
-        // range test. Its caller passes r3=prepared_context+0x1A0, hence the
-        // four FP32 constants begin at prepared_context+0x1B0.
+        // The selector-7 callback receives prepared-context object r28.
+        // It loads the data pointer from *(r28), adds 0x1A0, then calls
+        // 0x829161F0; that helper adds another 0x10 before its 16-byte
+        // context copy. Therefore the actual four FP32 addends live at
+        // *(prepared_context_object)+0x1B0, not r28+0x1B0.
+        auto context_handle=address_space_.ResolveLocked(
+            prepared_context_address_,4u);
+        if(context_handle.size()!=4u) {
+            last_error_.store(Error::UnmappedPreparedContext,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t context_data_address=ReadBe32(context_handle,0u);
+        if(!context_data_address) {
+            last_error_.store(Error::NullPreparedContext,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        if(context_data_address>
+           (std::numeric_limits<std::uint32_t>::max)()-0x1b0u) {
+            last_error_.store(Error::UnmappedPreparedContext,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
         auto constants=address_space_.ResolveLocked(
-            prepared_context_address_+0x1b0u,16u);
+            context_data_address+0x1b0u,16u);
         if(constants.size()!=16u) {
             last_error_.store(Error::UnmappedPreparedContext,
                               std::memory_order_relaxed);

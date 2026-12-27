@@ -1293,7 +1293,8 @@ void TestCp360JobPopSelector7() {
     using Status=hulk::eor::havok::NativeHavokJobPopSelector7Status;
     using Error=hulk::eor::havok::NativeHavokJobPopSelector7Error;
 
-    constexpr std::uint32_t context_address=0x10230000u;
+    constexpr std::uint32_t context_object_address=0x10230000u;
+    constexpr std::uint32_t context_data_address=0x10231000u;
     constexpr std::uint32_t mixed_array_address=0x10240000u;
     constexpr std::uint32_t mixed_array_end=mixed_array_address+0x180u;
     constexpr std::uint32_t type2_array_address=0x10241000u;
@@ -1303,11 +1304,13 @@ void TestCp360JobPopSelector7() {
     constexpr std::uint32_t short_array_address=0x10245000u;
     constexpr std::uint32_t empty_context_address=0x10246000u;
 
-    std::array<std::byte,0x1C0> context{};
-    PutBe32(context,0x1B0u,0x3F800000u); // 1.0f
-    PutBe32(context,0x1B4u,0x40000000u); // 2.0f
-    PutBe32(context,0x1B8u,0x40400000u); // 3.0f
-    PutBe32(context,0x1BCu,0x40800000u); // 4.0f
+    std::array<std::byte,4> context_object{};
+    PutBe32(context_object,0u,context_data_address);
+    std::array<std::byte,0x1C0> context_data{};
+    PutBe32(context_data,0x1B0u,0x3F800000u); // 1.0f
+    PutBe32(context_data,0x1B4u,0x40000000u); // 2.0f
+    PutBe32(context_data,0x1B8u,0x40400000u); // 3.0f
+    PutBe32(context_data,0x1BCu,0x40800000u); // 4.0f
 
     std::array<std::byte,0x180> mixed{};
     std::array<std::byte,0x100> type2_then_type0{};
@@ -1369,17 +1372,18 @@ void TestCp360JobPopSelector7() {
     initialize_record(short_array,0u,0u,input2);
 
     AddressSpace address_space;
-    address_space.Register(context_address,context);
+    address_space.Register(context_object_address,context_object);
+    address_space.Register(context_data_address,context_data);
     address_space.Register(mixed_array_address,mixed);
     address_space.Register(type2_array_address,type2_then_type0);
     address_space.Register(early_return_address,early_return);
     address_space.Register(late_return_address,late_return);
     address_space.Register(invalid_type_address,invalid_type);
     address_space.Register(short_array_address,short_array);
-    std::array<std::byte,0x1B0> empty_context{};
+    std::array<std::byte,4> empty_context{};
     address_space.Register(empty_context_address,empty_context);
 
-    Selector selector(address_space,context_address);
+    Selector selector(address_space,context_object_address);
     auto make_record=[](std::uint32_t begin,std::uint32_t end) {
         auto job=Job(360u);
         PutBe32(job.data,0x10u,begin);
@@ -1454,9 +1458,12 @@ void TestCp360JobPopSelector7() {
     job=make_record(mixed_array_address,mixed_array_end);
     Check(missing_context.Process(std::span<const std::byte>(job.data))==Status::Rejected);
     Check(missing_context.LastError()==Error::NullPreparedContext);
+    Selector zero_context_pointer(address_space,empty_context_address);
+    Check(zero_context_pointer.Process(std::span<const std::byte>(job.data))==Status::Rejected);
+    Check(zero_context_pointer.LastError()==Error::NullPreparedContext);
 
-    // Remove the full context region: the helper fails before touching data.
-    address_space.Unregister(context_address);
+    // The prepared-context object is still mapped, but its data target is not.
+    address_space.Unregister(context_data_address);
     const auto mixed_after= mixed;
     Check(selector.Process(std::span<const std::byte>(job.data))==Status::Rejected);
     Check(selector.LastError()==Error::UnmappedPreparedContext);
