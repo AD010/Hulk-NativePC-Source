@@ -404,9 +404,9 @@ void TestCp356FinishTag5AndTag12() {
           hulk::eor::havok::NativeHavokFinishDispatchError::UnmappedStateAddress);
 
     Q unsupported_queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
-    auto tag4=Job(530u);
-    PutBe16(tag4.data,0u,4u);
-    Check(unsupported_queue.AddJob(tag4,Q::JobPriority::High,0u));
+    auto tag14=Job(530u);
+    PutBe16(tag14.data,0u,14u);
+    Check(unsupported_queue.AddJob(tag14,Q::JobPriority::High,0u));
     Check(unsupported_queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
           Q::JobStatus::GotNextJob);
     rejected=false;
