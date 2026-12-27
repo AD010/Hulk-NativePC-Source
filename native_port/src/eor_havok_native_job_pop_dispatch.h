@@ -199,6 +199,53 @@ private:
         NativeHavokJobPopSimpleSelectorsError::None};
 };
 
+enum class NativeHavokJobPopSelector12FallbackError : std::uint8_t {
+    None,
+    AliasedInputOutput,
+    UnsupportedSubtype,
+    NullWorldUserData,
+    AddressWrap,
+    UnmappedWorldUserData,
+    NullPointerTable,
+    UnmappedPointerTableEntry,
+    UnmappedStateCounter,
+    NonEmptyDynamicBatchUnsupported
+};
+
+enum class NativeHavokJobPopSelector12FallbackStatus : std::uint8_t {
+    PopCurrentEntry,
+    KeepRemainder,
+    Rejected
+};
+
+// Closed fallback arm of USA JobPop subtype 12 (0x8253FD40). When job+8 is
+// null, or the pointed state counter at +0x60 is zero, the PPC decrements
+// the 16-bit item count at job+0x10 and advances the 16-bit table index.
+// A nonempty dynamic-list arm requires hkArray growth/free callbacks and is
+// explicitly rejected until those memory-manager contracts are ported.
+class NativeHavokJobPopSelector12Fallback final {
+public:
+    NativeHavokJobPopSelector12Fallback(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t world_user_data_address) noexcept
+        : address_space_(address_space),
+          world_user_data_address_(world_user_data_address) {}
+
+    [[nodiscard]] NativeHavokJobPopSelector12FallbackStatus Process(
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobPopSelector12FallbackError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::uint32_t world_user_data_address_=0u;
+    std::atomic<NativeHavokJobPopSelector12FallbackError> last_error_{
+        NativeHavokJobPopSelector12FallbackError::None};
+};
+
 enum class NativeHavokBuildAccumulatorsJobError : std::uint8_t {
     None,
     InvalidJobRecord,

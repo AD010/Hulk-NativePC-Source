@@ -2042,6 +2042,94 @@ void TestCp374JobPopSimpleSelectors() {
     Check(missing_output.data==missing_output_before.data);
 }
 
+void TestCp375JobPopSelector12Fallback() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Selector=hulk::eor::havok::NativeHavokJobPopSelector12Fallback;
+    using Status=hulk::eor::havok::NativeHavokJobPopSelector12FallbackStatus;
+    using Error=hulk::eor::havok::NativeHavokJobPopSelector12FallbackError;
+
+    constexpr std::uint32_t world_user_data=0x15000000u;
+    constexpr std::uint32_t pointer_table=0x15001000u;
+    constexpr std::array<std::uint32_t,16> targets{
+        0x83000000u,0x83010000u,0x83020000u,0x83030000u,
+        0x83040000u,0x83050000u,0x83060000u,0x83070000u,
+        0x83080000u,0x83090000u,0x830A0000u,0x830B0000u,
+        0x830C0000u,0x830D0000u,0x830E0000u,0x830F0000u
+    };
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,targets.size()*4u> table_bytes{};
+    for(std::size_t i=0;i<targets.size();++i)
+        PutBe32(table_bytes,i*4u,targets[i]);
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,table_bytes);
+    Selector selector(address_space,world_user_data);
+
+    // The null-state fallback produces one item per output record.
+    auto input=Job(475u);
+    PutBe16(input.data,0u,12u);
+    PutBe16(input.data,2u,3u);
+    PutBe32(input.data,8u,0u);
+    PutBe16(input.data,0x10u,3u);
+    Q::JobQueueEntry output{};
+    Check(selector.Process(input,output)==Status::KeepRemainder);
+    Check(selector.LastError()==Error::None);
+    Check(ReadBe32(output.data,4u)==targets[3]);
+    Check(ReadBe16(output.data,2u)==3u);
+    Check(ReadBe16(output.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==4u);
+    Check(ReadBe16(input.data,0x10u)==2u);
+
+    Q::JobQueueEntry output2{};
+    Check(selector.Process(input,output2)==Status::KeepRemainder);
+    Check(ReadBe16(output2.data,2u)==4u);
+    Check(ReadBe16(output2.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==5u);
+    Check(ReadBe16(input.data,0x10u)==1u);
+
+    Q::JobQueueEntry output3{};
+    Check(selector.Process(input,output3)==Status::PopCurrentEntry);
+    Check(ReadBe16(output3.data,2u)==5u);
+    Check(ReadBe16(output3.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==5u);
+    Check(ReadBe16(input.data,0x10u)==1u);
+
+    // A non-null state whose counter is zero reaches the same fallback.
+    constexpr std::uint32_t empty_state=0x15002000u;
+    std::array<std::byte,0x64> empty_state_bytes{};
+    address_space.Register(empty_state,empty_state_bytes);
+    auto state_fallback=Job(476u);
+    PutBe16(state_fallback.data,0u,12u);
+    PutBe16(state_fallback.data,2u,6u);
+    PutBe32(state_fallback.data,8u,empty_state);
+    PutBe16(state_fallback.data,0x10u,2u);
+    Q::JobQueueEntry state_output{};
+    Check(selector.Process(state_fallback,state_output)==Status::KeepRemainder);
+    Check(ReadBe16(state_fallback.data,2u)==7u);
+    Check(ReadBe16(state_fallback.data,0x10u)==1u);
+
+    // Nonempty state enters the separately mapped dynamic-list body. Reject
+    // it before either queue record changes; do not fake the allocator/vector.
+    constexpr std::uint32_t busy_state=0x15003000u;
+    std::array<std::byte,0x64> busy_state_bytes{};
+    PutBe32(busy_state_bytes,0x60u,2u);
+    address_space.Register(busy_state,busy_state_bytes);
+    auto busy=Job(477u);
+    PutBe16(busy.data,0u,12u);
+    PutBe16(busy.data,2u,7u);
+    PutBe32(busy.data,8u,busy_state);
+    PutBe16(busy.data,0x10u,4u);
+    auto busy_output=Job(478u);
+    const auto busy_before=busy;
+    const auto busy_output_before=busy_output;
+    Check(selector.Process(busy,busy_output)==Status::Rejected);
+    Check(selector.LastError()==Error::NonEmptyDynamicBatchUnsupported);
+    Check(busy.data==busy_before.data);
+    Check(busy_output.data==busy_output_before.data);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -2094,6 +2182,7 @@ int main() {
     TestCp372JobPopSelector1Chunking();
     TestCp373JobPopSelector0ItemDispatch();
     TestCp374JobPopSimpleSelectors();
+    TestCp375JobPopSelector12Fallback();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
