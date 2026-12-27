@@ -158,7 +158,6 @@ BuildAccumulatorStatus BuildAccumulators(
             accumulator.linear_velocity=motion.linear_velocity;
             accumulator.scratch123=IdentityMatrix();
             accumulator.deactivation_class=motion.state.deactivation_class;
-            accumulator.gravity_factor=motion.gravity_factor;
             break;
 
         case MotionType::Keyframed:
@@ -171,7 +170,6 @@ BuildAccumulatorStatus BuildAccumulators(
             accumulator.angular_velocity=motion.angular_velocity;
             accumulator.linear_velocity=motion.linear_velocity;
             accumulator.scratch123=IdentityMatrix();
-            accumulator.gravity_factor=motion.gravity_factor;
             // The USA body leaves deactivation_class untouched here.
             break;
 
