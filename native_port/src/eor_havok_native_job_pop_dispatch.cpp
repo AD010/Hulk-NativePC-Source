@@ -11,6 +11,11 @@
 namespace hulk::eor::havok {
 namespace {
 
+std::uint32_t ReadBe32(std::span<const std::byte> bytes,
+                       std::size_t offset) noexcept;
+void WriteBe32(std::span<std::byte> bytes,std::size_t offset,
+               std::uint32_t value) noexcept;
+
 std::uint16_t ReadBe16(std::span<const std::byte> bytes,
                        std::size_t offset) noexcept {
     return static_cast<std::uint16_t>(
