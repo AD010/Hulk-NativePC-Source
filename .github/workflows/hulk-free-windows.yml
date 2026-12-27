@@ -13,6 +13,9 @@ on:
       - 'ci/eor_native_pc_*_test.cpp'
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
+      - 'ci/eor_native_lod_test.cpp'
+      - 'ci/eor_native_scene_submission_test.cpp'
+      - 'ci/eor_native_world_stream_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
       - 'ci/test_run_hulk_source_preflight.py'
       - 'ci/run_hulk_source_preflight.py'
@@ -31,6 +34,9 @@ on:
       - 'ci/eor_native_pc_*_test.cpp'
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
+      - 'ci/eor_native_lod_test.cpp'
+      - 'ci/eor_native_scene_submission_test.cpp'
+      - 'ci/eor_native_world_stream_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
       - 'ci/test_run_hulk_source_preflight.py'
       - 'ci/run_hulk_source_preflight.py'
@@ -127,22 +133,22 @@ jobs:
           Write-Host '[HULK/NATIVEPC-ASSETS] offline model/texture exporters and HPK/DDS regressions passed; no Xbox runtime is linked.'
           cmake -S R:\native_port -B B:\hulk-nativepc-zero-xbox -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DHULK_NATIVE_EOR_PC_GPU_ONLY=ON -DBUILD_TESTING=ON -DDILIGENT_NO_GLSLANG=ON -DDILIGENT_NO_HLSL=ON -DSPIRV_CROSS_ENABLE_GLSL=OFF -DHULK_NATIVE_DILIGENT_SOURCE_DIR=R:\dcore
           if ($LASTEXITCODE -ne 0) { throw 'NativePC host-only Vulkan CMake configure failed.' }
-      - name: Compile native Vulkan host, converted-package GPU path and Havok CPU tests
+      - name: Compile native Vulkan host, converted-package GPU path, Havok, LOD, world-stream and scene tests
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_pc_game_data_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test --parallel 4
-          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, PC GPU package path, install validation or Havok CPU test build failed.' }
-      - name: Run native Havok CPU regression suite
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_pc_game_data_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, PC GPU package, Havok, LOD, world-stream or scene test build failed.' }
+      - name: Run native Havok, LOD, world-stream and scene CPU regression suite
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R 'eor_native_havok_.*_test|eor_native_pc_.*_test' --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'NativePC model/texture/AOT shader package or Havok CPU regression suite failed.' }
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R 'eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC package/AOT, Havok, LOD, world-stream or scene regression suite failed.' }
       - name: Report build boundary
         shell: pwsh
         run: |
-          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64 Vulkan host and PC GPU libraries compiled; NativePC model/texture/AOT shader package validation and native Havok CPU tests passed.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64 Vulkan host and PC GPU libraries compiled; NativePC package/AOT, Havok CPU, source LOD, original-model world streaming, and ordered scene submission tests passed.'
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] This job creates no game executable, no game ZIP and no release candidate.'
   pc2008_asi:
     name: Original PC 2008 - Win32 ASI Release candidate

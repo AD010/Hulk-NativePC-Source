@@ -709,6 +709,31 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_achievement_store_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_achievement_store_test COMMAND eor_native_pc_achievement_store_test)
+
+            # Exercise the actual NativePC-only streaming and scene contracts
+            # in this zero-Xbox graph. These tests intentionally consume only
+            # host-side data and fake GPU ownership; they do not require XDK,
+            # XEXRecomp, NativeX, guest memory, or a live game capture.
+            foreach(_nativepc_test IN ITEMS
+                eor_native_lod_test
+                eor_native_scene_submission_test
+                eor_native_world_stream_test)
+                add_executable(${_nativepc_test}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_nativepc_test}.cpp")
+                if(_nativepc_test STREQUAL "eor_native_world_stream_test")
+                    target_link_libraries(${_nativepc_test} PRIVATE
+                        hulk_eor_native_pc_resources)
+                else()
+                    target_link_libraries(${_nativepc_test} PRIVATE hulk_native_core)
+                endif()
+                hulk_enable_native_host_exceptions(${_nativepc_test})
+                if(MSVC)
+                    target_compile_options(${_nativepc_test} PRIVATE /UNDEBUG)
+                else()
+                    target_compile_options(${_nativepc_test} PRIVATE -UNDEBUG)
+                endif()
+                add_test(NAME ${_nativepc_test} COMMAND ${_nativepc_test})
+            endforeach()
         endif()
         return()
     endif()

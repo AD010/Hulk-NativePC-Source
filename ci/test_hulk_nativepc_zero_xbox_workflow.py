@@ -38,7 +38,16 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_game_data_test", workflow)
         self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_achievement_store_test", workflow)
-        self.assertIn("eor_native_havok_.*_test|eor_native_pc_.*_test' --output-on-failure", workflow)
+        self.assertIn(
+            "eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)' --output-on-failure",
+            workflow,
+        )
+        for target in (
+            "eor_native_lod_test",
+            "eor_native_scene_submission_test",
+            "eor_native_world_stream_test",
+        ):
+            self.assertIn(target, workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
         # Offline conversion remains available, but its tools are never linked
         # into the PC runtime or shipped executable.
