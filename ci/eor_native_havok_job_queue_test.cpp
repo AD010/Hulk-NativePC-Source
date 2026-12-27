@@ -746,6 +746,41 @@ void TestCp356Tag6AndTag11() {
     Check(ReadBe32(tag11_incomplete,8u)==0xCAFEBABEu);
 }
 
+void TestCp356Tag11QueueOnePublication() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t state_address=0x1020E000u;
+    std::array<std::byte,0x0Cu> state{};
+    PutBe32(state,4u,1u);
+    PutBe32(state,8u,0xCAFEBABEu);
+
+    AddressSpace address_space;
+    address_space.Register(state_address,state);
+    Dispatcher dispatcher(address_space);
+    Q queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
+
+    auto source=Job(663u);
+    PutBe16(source.data,0u,11u);
+    PutBe32(source.data,8u,state_address);
+    PutBe16(source.data,0x24u,1u);
+    PutBe32(source.data,0x28u,6u);
+    Check(queue.AddJob(source,Q::JobPriority::High,1u));
+
+    Q::JobQueueEntry active{};
+    Check(queue.GetNextJob(1u,active,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Q::JobQueueEntry continuation{};
+    Check(queue.FinishJobAndGetNextJob(
+        1u,std::span<const std::byte>(active.data),continuation,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(ReadBe16(continuation.data,0u)==12u);
+    Check(queue.GetDynamicData().queued_by_queue[1u]==0u);
+    Check(queue.FinishJobAndGetNextJob(
+        1u,std::span<const std::byte>(continuation.data),continuation,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.GetDynamicData().active_jobs==0);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -789,6 +824,7 @@ int main() {
     TestCp356Tag1AndTag2CounterPaths();
     TestCp356Tag3AndTag7Continuations();
     TestCp356Tag6AndTag11();
+    TestCp356Tag11QueueOnePublication();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
