@@ -1833,7 +1833,7 @@ void TestCp373JobPopSelector0ItemDispatch() {
     // enter the decrement/requeue path.
     auto signed_boundary=Job(377u);
     PutBe16(signed_boundary.data,0u,0u);
-    PutBe16(signed_boundary.data,2u,0xFFFFu);
+    PutBe16(signed_boundary.data,2u,1u);
     PutBe32(signed_boundary.data,0x10u,0x80000000u);
     Q::JobQueueEntry signed_output{};
     Check(selector.Process(signed_boundary,signed_output)==Status::PopCurrentEntry);
