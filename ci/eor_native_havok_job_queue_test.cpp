@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_havok_native_job_queue.h"
 #include "../native_port/src/eor_havok_native_finish_dispatch.h"
+#include "../native_port/src/eor_havok_native_job_pop_dispatch.h"
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -1286,6 +1287,182 @@ void TestCp356Tag11QueueOnePublication() {
     Check(queue.GetDynamicData().active_jobs==0);
 }
 
+void TestCp360JobPopSelector7() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Selector=hulk::eor::havok::NativeHavokJobPopSelector7;
+    using Status=hulk::eor::havok::NativeHavokJobPopSelector7Status;
+    using Error=hulk::eor::havok::NativeHavokJobPopSelector7Error;
+
+    constexpr std::uint32_t context_address=0x10230000u;
+    constexpr std::uint32_t mixed_array_address=0x10240000u;
+    constexpr std::uint32_t mixed_array_end=mixed_array_address+0x180u;
+    constexpr std::uint32_t type2_array_address=0x10241000u;
+    constexpr std::uint32_t early_return_address=0x10242000u;
+    constexpr std::uint32_t late_return_address=0x10243000u;
+    constexpr std::uint32_t invalid_type_address=0x10244000u;
+    constexpr std::uint32_t short_array_address=0x10245000u;
+    constexpr std::uint32_t empty_context_address=0x10246000u;
+
+    std::array<std::byte,0x1C0> context{};
+    PutBe32(context,0x1B0u,0x3F800000u); // 1.0f
+    PutBe32(context,0x1B4u,0x40000000u); // 2.0f
+    PutBe32(context,0x1B8u,0x40400000u); // 3.0f
+    PutBe32(context,0x1BCu,0x40800000u); // 4.0f
+
+    std::array<std::byte,0x180> mixed{};
+    std::array<std::byte,0x100> type2_then_type0{};
+    std::array<std::byte,0x180> early_return{};
+    std::array<std::byte,0x180> late_return{};
+    std::array<std::byte,0x100> invalid_type{};
+    std::array<std::byte,0x60> short_array{};
+
+    auto initialize_record=[](std::span<std::byte> bytes,std::size_t base,
+                              std::uint8_t type,
+                              const std::array<std::uint32_t,4>& lanes) {
+        bytes[base]=std::byte(type);
+        for(std::size_t lane=0;lane<lanes.size();++lane)
+            PutBe32(bytes,base+0x10u+lane*4u,lanes[lane]);
+        for(std::size_t i=0;i<0x10u;++i) {
+            bytes[base+0x40u+i]=std::byte{0xA5};
+            bytes[base+0x50u+i]=std::byte{0x5A};
+        }
+    };
+    auto is_zero=[](std::span<const std::byte> bytes,
+                    std::size_t offset,std::size_t count) {
+        for(std::size_t i=0;i<count;++i)
+            if(bytes[offset+i]!=std::byte{0})return false;
+        return true;
+    };
+    const std::array<std::uint32_t,4> input0{
+        0x41200000u,0x41A00000u,0x41F00000u,0x42200000u
+    }; // 10,20,30,40
+    const std::array<std::uint32_t,4> input1{
+        0x42480000u,0x42700000u,0x428C0000u,0x42A00000u
+    }; // 50,60,70,80
+    const std::array<std::uint32_t,4> input2{
+        0x40A00000u,0x40C00000u,0x40E00000u,0x41000000u
+    }; // 5,6,7,8
+    const std::array<std::uint32_t,4> expected0{
+        0x41300000u,0x41B00000u,0x42040000u,0x42300000u
+    }; // 11,22,33,44
+    const std::array<std::uint32_t,4> expected2{
+        0x40C00000u,0x41000000u,0x41200000u,0x41400000u
+    }; // 6,8,10,12
+
+    initialize_record(mixed,0u,0u,input0);
+    initialize_record(mixed,0x80u,1u,input1);
+    initialize_record(mixed,0x100u,0u,input2);
+
+    initialize_record(type2_then_type0,0u,2u,input1);
+    initialize_record(type2_then_type0,0x80u,0u,input2);
+
+    initialize_record(early_return,0u,3u,input0);
+    initialize_record(early_return,0x80u,0u,input2);
+
+    initialize_record(late_return,0u,0u,input0);
+    initialize_record(late_return,0x80u,3u,input1);
+    initialize_record(late_return,0x100u,0u,input2);
+
+    initialize_record(invalid_type,0u,0u,input0);
+    initialize_record(invalid_type,0x80u,4u,input1);
+
+    initialize_record(short_array,0u,0u,input2);
+
+    AddressSpace address_space;
+    address_space.Register(context_address,context);
+    address_space.Register(mixed_array_address,mixed);
+    address_space.Register(type2_array_address,type2_then_type0);
+    address_space.Register(early_return_address,early_return);
+    address_space.Register(late_return_address,late_return);
+    address_space.Register(invalid_type_address,invalid_type);
+    address_space.Register(short_array_address,short_array);
+    std::array<std::byte,0x1B0> empty_context{};
+    address_space.Register(empty_context_address,empty_context);
+
+    Selector selector(address_space,context_address);
+    auto make_record=[](std::uint32_t begin,std::uint32_t end) {
+        auto job=Job(360u);
+        PutBe32(job.data,0x10u,begin);
+        PutBe32(job.data,0x14u,end);
+        return job;
+    };
+
+    auto job=make_record(mixed_array_address,mixed_array_end);
+    const int previous_rounding=std::fegetround();
+    Check(previous_rounding!=-1);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Processed);
+    Check(selector.LastError()==Error::None);
+    Check(std::fegetround()==previous_rounding);
+    for(std::size_t lane=0;lane<4u;++lane) {
+        Check(ReadBe32(mixed,0x10u+lane*4u)==expected0[lane]);
+        Check(ReadBe32(mixed,0x100u+0x10u+lane*4u)==expected2[lane]);
+        Check(ReadBe32(mixed,0x80u+0x10u+lane*4u)==input1[lane]);
+    }
+    for(const std::size_t base:{0u,0x80u,0x100u}) {
+        Check(is_zero(mixed,base+0x40u,0x10u));
+        Check(is_zero(mixed,base+0x50u,0x10u));
+    }
+
+    job=make_record(type2_array_address,type2_array_address+0x100u);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Processed);
+    for(std::size_t lane=0;lane<4u;++lane) {
+        Check(ReadBe32(type2_then_type0,0x10u+lane*4u)==input1[lane]);
+        Check(ReadBe32(type2_then_type0,0x80u+0x10u+lane*4u)==expected2[lane]);
+    }
+    Check(is_zero(type2_then_type0,0x40u,0x10u));
+    Check(is_zero(type2_then_type0,0x50u,0x10u));
+    Check(is_zero(type2_then_type0,0x80u+0x40u,0x10u));
+    Check(is_zero(type2_then_type0,0x80u+0x50u,0x10u));
+
+    job=make_record(early_return_address,early_return_address+0x100u);
+    const auto early_before=early_return;
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::NoOperation);
+    Check(early_return==early_before);
+
+    job=make_record(late_return_address,late_return_address+0x180u);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Processed);
+    for(std::size_t lane=0;lane<4u;++lane) {
+        Check(ReadBe32(late_return,0x10u+lane*4u)==expected0[lane]);
+        Check(ReadBe32(late_return,0x100u+0x10u+lane*4u)==input2[lane]);
+    }
+    Check(is_zero(late_return,0x40u,0x10u));
+    Check(is_zero(late_return,0x50u,0x10u));
+    Check(late_return[0x100u]==std::byte{0u});
+
+    job=make_record(invalid_type_address,invalid_type_address+0x100u);
+    const auto invalid_before=invalid_type;
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Rejected);
+    Check(selector.LastError()==Error::UnsupportedRecordType);
+    Check(invalid_type==invalid_before); // validation pass prevents partial writes
+
+    job=make_record(short_array_address,short_array_address+1u);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Processed);
+    for(std::size_t lane=0;lane<4u;++lane)
+        Check(ReadBe32(short_array,0x10u+lane*4u)==expected2[lane]);
+
+    job=make_record(0u,0u);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Rejected);
+    Check(selector.LastError()==Error::UnboundedEndAddress);
+
+    job=make_record(0xFFFFFFFFu,0u);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::NoOperation);
+
+    job=make_record(mixed_array_address,mixed_array_address);
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::NoOperation);
+
+    Selector missing_context(address_space,0u);
+    job=make_record(mixed_array_address,mixed_array_end);
+    Check(missing_context.Process(std::span<const std::byte>(job.data))==Status::Rejected);
+    Check(missing_context.LastError()==Error::NullPreparedContext);
+
+    // Remove the full context region: the helper fails before touching data.
+    address_space.Unregister(context_address);
+    const auto mixed_after= mixed;
+    Check(selector.Process(std::span<const std::byte>(job.data))==Status::Rejected);
+    Check(selector.LastError()==Error::UnmappedPreparedContext);
+    Check(mixed==mixed_after);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -1333,6 +1510,7 @@ int main() {
     TestCp359Tags8_9_10();
     TestCp356Tag6AndTag11();
     TestCp356Tag11QueueOnePublication();
+    TestCp360JobPopSelector7();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
