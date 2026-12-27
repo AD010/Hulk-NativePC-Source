@@ -14,6 +14,10 @@ on:
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
+      - 'ci/test_run_hulk_source_preflight.py'
+      - 'ci/run_hulk_source_preflight.py'
+      - 'ci/test_main_branch_policy.py'
+      - 'ci/require_main_branch.py'
       - 'ci/hulk_verify_usa_original_shader_effects.py'
       - 'ci/test_hulk_verify_usa_original_shader_effects.py'
   pull_request:
@@ -28,6 +32,10 @@ on:
       - 'ci/eor_native_pc_game_data_test.cpp'
       - 'ci/eor_native_pc_aot_shader_bank_test.cpp'
       - 'ci/test_hulk_nativepc_zero_xbox_workflow.py'
+      - 'ci/test_run_hulk_source_preflight.py'
+      - 'ci/run_hulk_source_preflight.py'
+      - 'ci/test_main_branch_policy.py'
+      - 'ci/require_main_branch.py'
       - 'ci/hulk_verify_usa_original_shader_effects.py'
       - 'ci/test_hulk_verify_usa_original_shader_effects.py'
   workflow_dispatch:
@@ -88,6 +96,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
           python ci/test_hulk_verify_usa_original_shader_effects.py
           if ($LASTEXITCODE -ne 0) { throw 'Original USA shader source-verifier regression failed.' }
+          python ci/test_run_hulk_source_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC source-preflight regression failed.' }
+          python ci/test_main_branch_policy.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC main-branch policy regression failed.' }
       - name: Verify zero-Xbox build policy
         shell: pwsh
         run: |
