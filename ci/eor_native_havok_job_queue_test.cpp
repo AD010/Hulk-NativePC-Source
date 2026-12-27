@@ -840,6 +840,249 @@ void TestCp356Tag4QueuePublicationOrder() {
     Check(queue.GetDynamicData().active_jobs==0);
 }
 
+void TestCp359Tags8_9_10() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    constexpr std::uint32_t state8_segment_address=0x10212000u;
+    constexpr std::uint32_t state8_next_address=0x10212100u;
+    constexpr std::uint32_t state8_end_address=0x10212200u;
+    constexpr std::uint32_t state8_partial_address=0x10212300u;
+    constexpr std::uint32_t object8_segment_address=0x10213000u;
+    constexpr std::uint32_t object8_next_address=0x10213100u;
+    constexpr std::uint32_t object8_end_address=0x10213200u;
+
+    constexpr std::uint32_t state9_normal_address=0x10214000u;
+    constexpr std::uint32_t state9_alternate_address=0x10214100u;
+    constexpr std::uint32_t state9_partial_address=0x10214200u;
+
+    constexpr std::uint32_t state10_linked_address=0x10215000u;
+    constexpr std::uint32_t state10_empty_address=0x10215100u;
+    constexpr std::uint32_t state10_partial_address=0x10215200u;
+    constexpr std::uint32_t intermediate10_linked_address=0x10216000u;
+    constexpr std::uint32_t intermediate10_empty_address=0x10216100u;
+    constexpr std::uint32_t intermediate10_partial_address=0x10216200u;
+    constexpr std::uint32_t node10_linked_address=0x10217000u;
+    constexpr std::uint32_t node10_empty_address=0x10217100u;
+    constexpr std::uint32_t node10_partial_address=0x10217200u;
+
+    std::array<std::byte,0x80> state8_segment{},state8_next{},state8_end{},state8_partial{};
+    std::array<std::byte,0x24> object8_segment{},object8_next{},object8_end{};
+    std::array<std::byte,0x80> state9_normal{},state9_alternate{},state9_partial{};
+    std::array<std::byte,0x30> state10_linked{},state10_empty{},state10_partial{};
+    std::array<std::byte,0x10> intermediate10_linked{},intermediate10_empty{},intermediate10_partial{};
+    std::array<std::byte,8> node10_linked{},node10_empty{},node10_partial{};
+
+    PutBe32(state8_segment,0u,1u);
+    PutBe16(object8_segment,0x1eu,3u);
+    PutBe32(object8_segment,0x20u,0xAABBCCDDu);
+
+    PutBe32(state8_next,0u,1u);
+    PutBe32(state8_next,0x78u,0x77778888u);
+    PutBe16(state8_next,0x7cu,0x26u);
+    PutBe16(object8_next,0x1eu,0u);
+
+    PutBe32(state8_end,0u,1u);
+    PutBe32(state8_end,0x30u,0x11112222u);
+    PutBe32(state8_end,0x34u,0x33334444u);
+    PutBe16(state8_end,0x3au,0x39u);
+    PutBe16(object8_end,0x1eu,0u);
+
+    PutBe32(state8_partial,0u,2u);
+
+    PutBe32(state9_normal,0u,1u);
+    PutBe32(state9_normal,0x78u,0x78787878u);
+    PutBe16(state9_normal,0x7cu,0x7c7cu);
+    PutBe32(state9_alternate,0u,1u);
+    PutBe32(state9_alternate,0x14u,0x14141414u);
+    PutBe16(state9_alternate,0x54u,0x5454u);
+    PutBe32(state9_alternate,0x6cu,0x6c6c6c6cu);
+    PutBe32(state9_alternate,0x78u,0x78787878u);
+    PutBe32(state9_partial,0u,2u);
+
+    for(auto* state:{&state10_linked,&state10_empty,&state10_partial}) {
+        PutBe32(*state,0x20u,0xABCDEF01u);
+        (*state)[0x1cu]=std::byte{0x7A};
+    }
+    PutBe32(state10_linked,0u,1u);
+    PutBe32(state10_empty,0u,1u);
+    PutBe32(state10_partial,0u,2u);
+    PutBe32(intermediate10_linked,0x0cu,node10_linked_address);
+    PutBe32(intermediate10_empty,0x0cu,node10_empty_address);
+    PutBe32(intermediate10_partial,0x0cu,node10_partial_address);
+    PutBe32(node10_linked,0u,0x11111111u);
+    PutBe32(node10_linked,4u,0xEEEEEEEEu);
+    PutBe32(node10_empty,0u,0u);
+    PutBe32(node10_empty,4u,0xEEEEEEEEu);
+    PutBe32(node10_partial,0u,0x22222222u);
+    PutBe32(node10_partial,4u,0xEEEEEEEEu);
+
+    AddressSpace address_space;
+    address_space.Register(state8_segment_address,state8_segment);
+    address_space.Register(state8_next_address,state8_next);
+    address_space.Register(state8_end_address,state8_end);
+    address_space.Register(state8_partial_address,state8_partial);
+    address_space.Register(object8_segment_address,object8_segment);
+    address_space.Register(object8_next_address,object8_next);
+    address_space.Register(object8_end_address,object8_end);
+    address_space.Register(state9_normal_address,state9_normal);
+    address_space.Register(state9_alternate_address,state9_alternate);
+    address_space.Register(state9_partial_address,state9_partial);
+    address_space.Register(state10_linked_address,state10_linked);
+    address_space.Register(state10_empty_address,state10_empty);
+    address_space.Register(state10_partial_address,state10_partial);
+    address_space.Register(intermediate10_linked_address,intermediate10_linked);
+    address_space.Register(intermediate10_empty_address,intermediate10_empty);
+    address_space.Register(intermediate10_partial_address,intermediate10_partial);
+    address_space.Register(node10_linked_address,node10_linked);
+    address_space.Register(node10_empty_address,node10_empty);
+    address_space.Register(node10_partial_address,node10_partial);
+    Dispatcher dispatcher(address_space);
+    Q::JobQueueEntryBatch batch{};
+
+    auto tag8_segment=Job(801u);
+    PutBe16(tag8_segment.data,0u,8u);
+    PutBe16(tag8_segment.data,2u,0x1234u);
+    PutBe32(tag8_segment.data,4u,0x55667788u);
+    PutBe32(tag8_segment.data,8u,state8_segment_address);
+    PutBe32(tag8_segment.data,0x14u,5u);
+    PutBe32(tag8_segment.data,0x18u,2u);
+    PutBe32(tag8_segment.data,0x1cu,object8_segment_address);
+    Check(dispatcher.Process(std::span<const std::byte>(tag8_segment.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag8_active=batch.entries[0].job.data;
+    Check(ReadBe16(tag8_active,0u)==8u);
+    Check(ReadBe16(tag8_active,2u)==0x1234u);
+    Check(ReadBe32(tag8_active,4u)==0x55667788u);
+    Check(ReadBe32(tag8_active,8u)==state8_segment_address);
+    Check(ReadBe32(tag8_active,0x14u)==5u);
+    Check(ReadBe32(tag8_active,0x18u)==2u);
+    Check(ReadBe32(tag8_active,0x1cu)==0xAABBCCDDu);
+    Check(ReadBe32(state8_segment,0u)==3u);
+
+    auto tag8_next=Job(802u);
+    PutBe16(tag8_next.data,0u,8u);
+    PutBe32(tag8_next.data,8u,state8_next_address);
+    PutBe32(tag8_next.data,0x14u,5u);
+    PutBe32(tag8_next.data,0x18u,2u);
+    PutBe32(tag8_next.data,0x1cu,object8_next_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag8_next.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& tag8_continue=batch.entries[0].job.data;
+    Check(ReadBe16(tag8_continue,0u)==8u);
+    Check(ReadBe32(tag8_continue,0x18u)==3u);
+    Check(ReadBe32(tag8_continue,0x1cu)==0x77778888u);
+    Check(ReadBe32(state8_next,0u)==0x26u);
+
+    auto tag8_end=Job(803u);
+    PutBe16(tag8_end.data,0u,8u);
+    PutBe32(tag8_end.data,8u,state8_end_address);
+    PutBe32(tag8_end.data,0x14u,5u);
+    PutBe32(tag8_end.data,0x18u,4u);
+    PutBe32(tag8_end.data,0x1cu,object8_end_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag8_end.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& tag9_from_tag8=batch.entries[0].job.data;
+    Check(ReadBe16(tag9_from_tag8,0u)==9u);
+    Check(ReadBe32(tag9_from_tag8,0x10u)==0x11112222u);
+    Check(ReadBe32(tag9_from_tag8,0x14u)==0x33334444u);
+    Check(ReadBe32(tag9_from_tag8,0x18u)==tag8_end.data[0x10]); // overwritten below with exact dword check
+    Check(ReadBe32(state8_end,0u)==0x39u);
+
+    auto tag8_partial=Job(804u);
+    PutBe16(tag8_partial.data,0u,8u);
+    PutBe32(tag8_partial.data,8u,state8_partial_address);
+    PutBe32(tag8_partial.data,0x1cu,0xFEED0000u); // intentionally unmapped: not read before final counter
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag8_partial.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(state8_partial,0u)==1u);
+
+    auto tag9_normal=Job(901u);
+    PutBe16(tag9_normal.data,0u,9u);
+    PutBe32(tag9_normal.data,8u,state9_normal_address);
+    PutBe32(tag9_normal.data,0x18u,2u);
+    tag9_normal.data[0x1cu]=std::byte{0};
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag9_normal.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& tag9_continue=batch.entries[0].job.data;
+    Check(ReadBe16(tag9_continue,0u)==8u);
+    Check(ReadBe32(tag9_continue,0x10u)==3u);
+    Check(ReadBe32(tag9_continue,0x18u)==0u);
+    Check(ReadBe32(tag9_continue,0x1cu)==0x78787878u);
+    Check(ReadBe32(state9_normal,0u)==0x7c7cu);
+
+    auto tag9_alternate=Job(902u);
+    PutBe16(tag9_alternate.data,0u,9u);
+    PutBe32(tag9_alternate.data,8u,state9_alternate_address);
+    tag9_alternate.data[0x1cu]=std::byte{1};
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag9_alternate.data),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& tag11_from_tag9=batch.entries[0].job.data;
+    Check(ReadBe16(tag11_from_tag9,0u)==11u);
+    Check(ReadBe32(tag11_from_tag9,0x10u)==0x78787878u);
+    Check(ReadBe32(tag11_from_tag9,0x20u)==0x14141414u);
+    Check(ReadBe16(tag11_from_tag9,0x24u)==0x5454u);
+    Check(ReadBe16(tag11_from_tag9,0x26u)==0u);
+    Check(ReadBe32(state9_alternate,0u)==0x6c6c6c6cu);
+
+    auto tag9_partial=Job(903u);
+    PutBe16(tag9_partial.data,0u,9u);
+    PutBe32(tag9_partial.data,8u,state9_partial_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag9_partial.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(state9_partial,0u)==1u);
+
+    auto tag10_linked=Job(1001u);
+    PutBe16(tag10_linked.data,0u,10u);
+    PutBe32(tag10_linked.data,8u,state10_linked_address);
+    PutBe32(tag10_linked.data,0x10u,intermediate10_linked_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag10_linked.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(state10_linked,0u)==0u);
+    Check(ReadBe32(state10_linked,0x20u)==node10_linked_address);
+    Check(ReadBe32(node10_linked,4u)==0xABCDEF01u);
+    Check(state10_linked[0x1cu]==std::byte{1});
+
+    auto tag10_empty=Job(1002u);
+    PutBe16(tag10_empty.data,0u,10u);
+    PutBe32(tag10_empty.data,8u,state10_empty_address);
+    PutBe32(tag10_empty.data,0x10u,intermediate10_empty_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag10_empty.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(ReadBe32(state10_empty,0x20u)==0xABCDEF01u);
+    Check(ReadBe32(node10_empty,4u)==0xEEEEEEEEu);
+    Check(state10_empty[0x1cu]==std::byte{1});
+
+    auto tag10_partial=Job(1003u);
+    PutBe16(tag10_partial.data,0u,10u);
+    PutBe32(tag10_partial.data,8u,state10_partial_address);
+    PutBe32(tag10_partial.data,0x10u,intermediate10_partial_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(tag10_partial.data),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(ReadBe32(state10_partial,0u)==1u);
+    Check(ReadBe32(state10_partial,0x20u)==node10_partial_address);
+    Check(ReadBe32(node10_partial,4u)==0xABCDEF01u);
+    Check(state10_partial[0x1cu]==std::byte{0x7A});
+}
+
 void TestCp356Tag6AndTag11() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -1086,6 +1329,7 @@ int main() {
     TestCp356Tag3AndTag7Continuations();
     TestCp356Tag4Transitions();
     TestCp356Tag4QueuePublicationOrder();
+    TestCp359Tags8_9_10();
     TestCp356Tag6AndTag11();
     TestCp356Tag11QueueOnePublication();
     TestWaitAndOpaqueWord();
