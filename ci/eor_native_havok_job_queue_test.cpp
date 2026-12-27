@@ -1838,7 +1838,7 @@ void TestCp373JobPopSelector0ItemDispatch() {
     Q::JobQueueEntry signed_output{};
     Check(selector.Process(signed_boundary,signed_output)==Status::PopCurrentEntry);
     Check(ReadBe32(signed_output.data,0x10u)==0x80000000u);
-    Check(ReadBe16(signed_boundary.data,2u)==0xFFFFu);
+    Check(ReadBe16(signed_boundary.data,2u)==1u);
 
     auto one=Job(378u);
     PutBe16(one.data,0u,0u);
