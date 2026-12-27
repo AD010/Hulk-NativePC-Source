@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Read-only decoder for Xenon VMX128 and selected classic Altivec instructions.
+"""Read-only Xenon VMX128 disassembler for flat guest memory images.
 
-Opcode masks/register fields are transcribed from Xenia's PPC instruction
-metadata (BSD-3-Clause; https://github.com/xenia-project/xenia). Ordinary PPC
-instructions are handled by Capstone. The input image is never modified.
-Addresses passed to this tool are original guest virtual addresses.
+Xenon VMX128 opcode masks and operand layouts follow Xenia's public PPC
+instruction metadata (BSD-3-Clause): https://github.com/xenia-project/xenia.
+Ordinary PPC instructions are decoded by optional Capstone 5.x support.
 """
 from __future__ import annotations
+
 import argparse
 import struct
+import sys
 from pathlib import Path
+
 try:
     from capstone import Cs, CS_ARCH_PPC, CS_MODE_BIG_ENDIAN, CS_MODE_64
-except ImportError as error:  # Optional offline toolchain dependency.
+except ImportError as error:
     Cs = None
     CS_ARCH_PPC = CS_MODE_BIG_ENDIAN = CS_MODE_64 = None
     _CAPSTONE_IMPORT_ERROR = error
@@ -20,213 +22,133 @@ else:
     _CAPSTONE_IMPORT_ERROR = None
 
 BASE = 0x82000000
-# mnemonic, base opcode, format; exact instruction encodings as in Xenia's
-# tools/ppc-instructions.xml. Operand bits are removed with FORMAT_MASK.
-TABLE = r"""
-lvewx128 10000083 VX128_1
-lvsl128 10000003 VX128_1
-lvsr128 10000043 VX128_1
-lvx128 100000c3 VX128_1
-lvxl128 100002c3 VX128_1
-lvlx128 10000403 VX128_1
-lvlxl128 10000603 VX128_1
-lvrx128 10000443 VX128_1
-lvrxl128 10000643 VX128_1
-stvewx128 10000183 VX128_1
-stvx128 100001c3 VX128_1
-stvxl128 100003c3 VX128_1
-stvlx128 10000503 VX128_1
-stvlxl128 10000703 VX128_1
-stvrx128 10000543 VX128_1
-stvrxl128 10000743 VX128_1
-vaddfp128 14000010 VX128
-vand128 14000210 VX128
-vandc128 14000250 VX128
-vmaddfp128 140000d0 VX128
-vnmsubfp128 14000150 VX128
-vnor128 14000290 VX128
-vor128 140002d0 VX128
-vperm128 14000000 VX128_2
-vpkshss128 14000200 VX128
-vpkshus128 14000240 VX128
-vpkswss128 14000280 VX128
-vpkswus128 140002c0 VX128
-vpkuhum128 14000300 VX128
-vpkuhus128 14000340 VX128
-vpkuwum128 14000380 VX128
-vpkuwus128 140003c0 VX128
-vsel128 14000350 VX128
-vslo128 14000390 VX128
-vsro128 140003d0 VX128
-vsubfp128 14000050 VX128
-vxor128 14000310 VX128
-vmulfp128 14000090 VX128
-vmaddcfp128 14000110 VX128
-vmsum3fp128 14000190 VX128
-vmsum4fp128 140001d0 VX128
-vcmpbfp128 18000180 VX128_R
-vcmpeqfp128 18000000 VX128_R
-vcmpequw128 18000200 VX128_R
-vcmpgefp128 18000080 VX128_R
-vcmpgtfp128 18000100 VX128_R
-vexptefp128 180006b0 VX128_3
-vlogefp128 180006f0 VX128_3
-vmaxfp128 18000280 VX128
-vminfp128 180002c0 VX128
-vmrghw128 18000300 VX128
-vmrglw128 18000340 VX128
-vrefp128 18000630 VX128_3
-vrfim128 18000330 VX128_3
-vrfin128 18000370 VX128_3
-vrfip128 180003b0 VX128_3
-vrfiz128 180003f0 VX128_3
-vrlw128 18000050 VX128
-vrsqrtefp128 18000670 VX128_3
-vslw128 180000d0 VX128
-vspltisw128 18000770 VX128_3
-vspltw128 18000730 VX128_3
-vsraw128 18000150 VX128
-vsrw128 180001d0 VX128
-vupkhsb128 18000380 VX128
-vupklsb128 180003c0 VX128
-vpermwi128 18000210 VX128_P
-vcfpsxws128 18000230 VX128_3
-vcfpuxws128 18000270 VX128_3
-vcsxwfp128 180002b0 VX128_3
-vcuxwfp128 180002f0 VX128_3
-vpkd3d128 18000610 VX128_4
-vrlimi128 18000710 VX128_4
-vupkd3d128 180007f0 VX128_3
-vsldoi128 10000010 VX128_5
-"""
-FORMAT_MASK = {
-    "VX128":   0xFC000000 | 0x3D0,
+MASKS = {
+    "VX128": 0xFC000000 | 0x3D0,
     "VX128_1": 0xFC000000 | 0x7F3,
     "VX128_2": 0xFC000000 | 0x210,
-    "VX128_3": 0xFC000000 | 0x7F0,
-    "VX128_4": 0xFC0000000 | 0x730,
-    "VX128_5": 0xFC0000000 | 0x010,
-    "VX128_P": 0xFC0000000 | 0x630,
-    "VX128_R": 0xFC0000000 | 0x390,
+    "VX128_P": 0xFC000000 | 0x630,
 }
-LEGACY_XOPS = {0x7C00040E: "lvlx"}  # PowerPC X-form load-vector-left indexed
-OPS = []
-for line in TABLE.splitlines():
-    fields = line.split()
-    if len(fields) == 3:
-        name, encoded, fmt = fields
-        OPS.append((name, int(encoded, 16), fmt))
+# The four encodings below are the VMX128 instructions used by the recovered
+# 0x8252CD00 function. Additional common encodings are included for reuse.
+OPS = (
+    ("lvx128", 0x100000C3, "VX128_1"),
+    ("stvx128", 0x100001C3, "VX128_1"),
+    ("vaddfp128", 0x14000010, "VX128"),
+    ("vand128", 0x14000210, "VX128"),
+    ("vor128", 0x140002D0, "VX128"),
+    ("vsubfp128", 0x14000050, "VX128"),
+    ("vmulfp128", 0x14000090, "VX128"),
+    ("vxor128", 0x14000310, "VX128"),
+    ("vperm128", 0x14000000, "VX128_2"),
+    ("vpermwi128", 0x18000210, "VX128_P"),
+)
+LEGACY_XOPS = {0x7C00040E: "lvlx"}
 
 
-def field(word: "int", first: int, last: int) -> int:
-    """Extract PowerPC IBM-numbered instruction bits [first:last]."""
+def field(word: int, first: int, last: int) -> int:
+    """Extract IBM-numbered PowerPC instruction bits [first:last]."""
     return (word >> (31 - last)) & ((1 << (last - first + 1)) - 1)
 
 
-def vec_fields(word: "int") -> tuple[int, int, int]:
+def vector_registers(word: int) -> tuple[int, int, int]:
     vd = field(word, 6, 10) | (field(word, 28, 29) << 5)
     va = field(word, 11, 15) | (field(word, 26, 26) << 5) | (field(word, 21, 21) << 6)
     vb = field(word, 16, 20) | (field(word, 30, 31) << 5)
     return vd, va, vb
 
 
-def decode_vmx128(word: "int") -> str | None:
-    # Capstone 5.0.6 lacks this classic Altivec X-form in its PPC64 table.
+def decode_vmx128(word: int) -> str | None:
+    # Capstone 5.x currently misses this classic Altivec X-form encoding.
     xop = word & 0xFC0007FE
-    if xop in LEGACY_XOPSN‚ˆ˜[YHHQĞPÖWÖÔÖŞÜBˆ™]\›ˆ
-ˆÛ˜[YNMHÙšY[
-ÛÜ™‹L_K‚ˆˆœÙšY[
-ÛÜ™LKMJ_KÙšY[
-ÛÜ™M‹Œ
-_H‚ˆˆÈİÛÜ™ŒHÖHŠBˆ]ÈHÊ˜[YK›]
-H›Üˆ˜[YKÜÛÙK›][ˆÔÂˆYˆ
-ÛÜ™	ˆ“Ô“PUÓPTÒÖÙ›]JHOHÜÛÙWBˆYˆ›İ]Î‚ˆ™]\›ˆ›Û™BˆYˆ[Š]ÊHOHN‚ˆ˜Z\ÙH˜[YQ\œ›ÜŠˆ˜[XšYİ[İ\È“VLÜÛÙHİÛÜ™ŒNˆÚ]ßHŠBˆ˜[YK›]H]ÖÌBˆYˆ›]OH•–LÌH‚ˆ™HšY[
-ÛÜ™‹L
-H
-šY[
-ÛÜ™JHJBˆ\™ÜÈHˆœİ™KÙšY[
-ÛÜ™LKMJ_KÙšY[
-ÛÜ™M‹Œ
-_H‚ˆ[Yˆ›]OH•–L‚ˆ™˜K˜ˆH™X×ÙšY[ÊÛÜ™
-Bˆ\™ÜÈHˆœİ™Kœİ˜_Kœİ˜ŸH‚ˆ[Yˆ›]OH•–LÌˆ‚ˆ™˜K˜ˆH™X×ÙšY[ÊÛÜ™
-Bˆ\™ÜÈHˆœİ™Kœİ˜_Kœİ˜ŸKÙšY[
-ÛÜ™ŒËJ_H‚ˆ[Yˆ›]OH•–LÌÈ‚ˆ™HšY[
-ÛÜ™‹L
-H
-šY[
-ÛÜ™JHJBˆ˜ˆHšY[
-ÛÜ™M‹Œ
-H
-šY[
-ÛÜ™ÌÌJHJBˆ\™ÜÈHˆœİ™Kœİ˜ŸKÙšY[
-ÛÜ™LKMJ_H‚ˆ[Yˆ›]OH•–LÍ‚ˆ™HšY[
-ÛÜ™‹L
-H
-šY[
-ÛÜ™JHJBˆ˜ˆHšY[
-ÛÜ™M‹Œ
-H
-šY[
-ÛÜ™ÌÌJHJBˆ\™ÜÈHˆœİ™Kœİ˜ŸKÙšY[
-ÛÜ™LKMJ_K^ÙšY[
-ÛÜ™J_H‚ˆ[Yˆ›]OH•–LÍH‚ˆ™˜K˜ˆH™X×ÙšY[ÊÛÜ™
-Bˆ\™ÜÈHˆœİ™Kœİ˜_Kœİ˜ŸKÙšY[
-ÛÜ™Œ‹J_H‚ˆ[Yˆ›]OH•–LÔ‚ˆ™HšY[
-ÛÜ™‹L
-H
-šY[
-ÛÜ™JHJBˆ˜ˆHšY[
-ÛÜ™M‹Œ
-H
-šY[
-ÛÜ™ÌÌJHJBˆ\›HHšY[
-ÛÜ™LKMJH
-šY[
-ÛÜ™ŒËJHJBˆ\™ÜÈHˆœİ™Kœİ˜ŸK\›NŒŞH‚ˆ[Yˆ›]OH•–LÔˆ‚ˆ™˜K˜ˆH™X×ÙšY[ÊÛÜ™
-Bˆ\™ÜÈHˆœİ™Kœİ˜_Kœİ˜ŸHˆ
-È
-‹˜ÈˆYˆšY[
-ÛÜ™KJH[ÙHˆŠBˆ[ÙN‚ˆ˜Z\ÙH\ÜÙ\[Û‘\œ›ÜŠ›]
-Bˆ™]\›ˆˆÛ˜[YNMHØ\™ÜÎÍHÈİÛÜ™ŒHŞÙ›]WH‚‚‚™Yˆ\Ø\ÜÙ[X›J]Nˆ]\Ëİ\ˆ[[™ˆ[˜\ÙNˆ[HTÑJHOˆ\İÜİ—N‚ˆˆˆ‘\Ø\ÜÙ[X›HÜİ\[™
-Hœ›ÛHH›][XYÙHX\Y]˜\ÙXˆˆˆ‚ˆYˆ
-İ\[™˜\ÙJH	ˆÈÜˆ›İ
-˜\ÙHHİ\[™H˜\ÙH
-È[Š]JJN‚ˆ˜Z\ÙH˜[YQ\œ›ÜŠ[˜[YÛ™YÜˆİ][Ù‹Z[XYÙHİY\İY™\ÜÈ˜[™ÙHŠBˆYˆÜÈ\È›Û™N‚ˆ˜Z\ÙH[[YQ\œ›ÜŠØ\İÛ™H\È™\]Z\™YÈXÛÙHÜ™[˜\HÈ[œİXİ[ÛœÈŠHœ›ÛHĞĞTÕÓ‘WÒSTÔ•ÑT”“Ô‚ˆØ\HÜÊÔ×ĞTÒÔËÔ×ÓSÑWĞ’Q×ÑS‘PSˆÔ×ÓSÑWÍ
-Bˆİ]H×Bˆ›ÜˆYˆ[ˆ˜[™ÙJİ\[™
-N‚ˆÙ™œÙ]HYˆH˜\ÙBˆÛÜ™HİXİ[œXÚ×Ùœ›ÛJ’H‹]KÙ™œÙ]
-VÌBˆ›^HXÛÙWİ›^L
-ÛÜ™
-BˆYˆ›^‚ˆ^H›^ˆ[ÙN‚ˆ[œÈH™^
-Ø\™\Ø\ÛJ]VÛÙ™œÙ]›Ù™œÙ]
-ÈKY‹JK›Û™JBˆ^H
-ˆÚ[œË›[™[[ÛšXÎMHÚ[œË›ÜÜİÍHÈİÛÜ™ŒH‚ˆYˆ[œÈ[™[œËœÚ^™HOH[ÙHˆ‹›Û™ÈİÛÜ™ŒHÈ[™XÛÙYŠBˆİ]˜\[™
-ˆØYŒHİ^HŠBˆ™]\›ˆİ]‚‚™YˆXZ[Š
-HOˆ[‚ˆ\H\™Ü\œÙK\™İ[Y[\œÙ\Š
-Bˆ\˜YØ\™İ[Y[
-‹KZ[XYÙH‹™\]Z\™YUYK[H™›]šYËY[™X[ˆÈ[XYÙHŠBˆ\˜YØ\™İ[Y[
-‹KX˜\ÙH‹\O[[X™Hˆ[
-
-KY˜][PTÑKˆ[H™İY\İš\X[Y™\ÜÈX\Y]š[HÙ™œÙ]
-Y˜][ˆŒ
-HŠBˆ\˜YØ\™İ[Y[
-‹K\İ\‹™\]Z\™YUYK\O[[X™Hˆ[
-
-Kˆ[H™š\œİİY\İ[œİXİ[ÛˆY™\ÜÈ
-[˜Û\Ú]™JHŠBˆ\˜YØ\™İ[Y[
-‹KY[™‹™\]Z\™YUYK\O[[X™Hˆ[
-
-Kˆ[H™[™İY\İ[œİXİ[ÛˆY™\ÜÈ
-^Û\Ú]™JHŠBˆ\˜YØ\™İ[Y[
-‹K[İ]]‹[H›Ü[Û˜[U‹Nİ]]š[NÈY˜][ÈÈİİ]ŠBˆ\™ÜÈH\œ\œÙWØ\™ÜÊ
-Bˆ]HH]
-\™ÜËš[XYÙJKœ™XYØ]\Ê
-Bˆ›İÜÈH\Ø\ÜÙ[X›J]K\™ÜËœİ\\™ÜË™[™\™ÜË˜˜\ÙJBˆXÛÙYİ›^Hİ[J–Õ–Lˆ[ˆ›İÈ›Üˆ›İÈ[ˆ›İÜÊBˆXÛÙYØ[]™XÈHİ[J–ÖHˆ[ˆ›İÈ›Üˆ›İÈ[ˆ›İÜÊBˆ[œ™\ÛÛ™YHİ[J[™XÛÙYˆ[ˆ›İÈ›Üˆ›İÈ[ˆ›İÜÊBˆ™\İ[H—ˆ‹š›Ú[Š›İÜÊH
-È—ˆ‚ˆYˆ\™ÜË›İ]]‚ˆİ]H]
-\™ÜË›İ]]
-Bˆİ]œ\™[›ZÙ\Š\™[ÏUYK^\İÛÚÏUYJBˆİ]Üš]Wİ^
-™\İ[[˜ÛÙ[™ÏH]‹NŠBˆš[
-ˆ›İ]]^Ûİ]HŠBˆ[ÙN‚ˆš[
-™\İ[[™HˆŠBˆš[
-ˆš[œİXİ[ÛœÏ^Û[Š›İÜÊ_H›^L^ÙXÛÙYİ›^H[]™X×Ş^ÙXÛÙYØ[]™XßH[œ™\ÛÛ™Y^İ[œ™\ÛÛ™YH‹š[OW×Ú[\Ü×ÊœŞ\ÈŠKœİ\œŠBˆ™]\›ˆYˆ[œ™\ÛÛ™YOH[ÙH‚‚šYˆ×Û˜[YW×ÈOH—×ÛXZ[—×È‚ˆ˜Z\ÙHŞ\İ[Q^]
-XZ[Š
-JB
+    if xop in LEGACY_XOPS:
+        return (
+            f"{LEGACY_XOPS[xop]:<14} v{field(word, 6, 10)}, "
+            f"r{field(word, 11, 15)}, r{field(word, 16, 20)} ; {word:08x} [X]"
+        )
+
+    hits = [(name, fmt) for name, opcode, fmt in OPS
+            if (word & MASKS[fmt]) == opcode]
+    if not hits:
+        return None
+    if len(hits) != 1:
+        raise ValueError(f"ambiguous VMX128 opcode {word:08x}: {hits}")
+
+    name, fmt = hits[0]
+    if fmt == "VX128_1":
+        vd = field(word, 6, 10) | (field(word, 28, 29) << 5)
+        operands = f"vr{vd}, r{field(word, 11, 15)}, r{field(word, 16, 20)}"
+    elif fmt == "VX128":
+        vd, va, vb = vector_registers(word)
+        operands = f"vr{vd}, vr{va}, vr{vb}"
+    elif fmt == "VX128_2":
+        vd, va, vb = vector_registers(word)
+        operands = f"vr{vd}, vr{va}, vr{vb}, {field(word, 23, 25)}"
+    elif fmt == "VX128_P":
+        vd = field(word, 6, 10) | (field(word, 28, 29) << 5)
+        vb = field(word, 16, 20) | (field(word, 30, 31) << 5)
+        # The 8-bit/11-bit permutation selector is split across the word.
+        perm = field(word, 11, 15) | (field(word, 23, 25) << 5)
+        operands = f"vr{vd}, vr{vb}, 0x{perm:03x}"
+    else:
+        raise AssertionError(fmt)
+    return f"{name:<14} {operands:<34} ; {word:08x} [{fmt}]"
+
+
+def disassemble(data: bytes, start: int, end: int, base: int = BASE) -> list[str]:
+    """Disassemble [start, end) from a flat image mapped at guest address base."""
+    if (start | end | base) & 3 or not (base <= start < end <= base + len(data)):
+        raise ValueError("unaligned or out-of-image guest address range")
+    if Cs is None:
+        raise RuntimeError("Capstone is required for ordinary PPC instructions") from _CAPSTONE_IMPORT_ERROR
+
+    capstone = Cs(CS_ARCH_PPC, CS_MODE_BIG_ENDIAN | CS_MODE_64)
+    rows = []
+    for address in range(start, end, 4):
+        offset = address - base
+        word = struct.unpack_from(">I", data, offset)[0]
+        decoded = decode_vmx128(word)
+        if decoded is None:
+            insn = next(capstone.disasm(data[offset:offset + 4], address, 1), None)
+            if insn and insn.size == 4:
+                decoded = f"{insn.mnemonic:<14} {insn.op_str:<34} ; {word:08x}"
+            else:
+                decoded = f".long          0x{word:08x} ; undecoded"
+        rows.append(f"{address:08x}  {decoded}")
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", required=True, help="flat big-endian PPC image")
+    parser.add_argument("--base", type=lambda x: int(x, 0), default=BASE,
+                        help="guest address mapped at file offset zero (default 0x82000000)")
+    parser.add_argument("--start", required=True, type=lambda x: int(x, 0),
+                        help="first guest instruction address, inclusive")
+    parser.add_argument("--end", required=True, type=lambda x: int(x, 0),
+                        help="end guest instruction address, exclusive")
+    parser.add_argument("--output", help="optional UTF-8 output file; defaults to stdout")
+    args = parser.parse_args()
+
+    rows = disassemble(Path(args.image).read_bytes(), args.start, args.end, args.base)
+    text = "\n".join(rows) + "\n"
+    if args.output:
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text, encoding="utf-8")
+        print(f"output={output}")
+    else:
+        print(text, end="")
+
+    vmx_count = sum("[VX128" in row for row in rows)
+    altivec_count = sum("[X]" in row for row in rows)
+    unresolved = sum("undecoded" in row for row in rows)
+    print(
+        f"instructions={len(rows)} vmx128={vmx_count} "
+        f"altivec_x={altivec_count} unresolved={unresolved}",
+        file=sys.stderr,
+    )
+    return 0 if unresolved == 0 else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
