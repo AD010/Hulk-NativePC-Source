@@ -866,7 +866,8 @@ void TestCp359Tags8_9_10() {
     constexpr std::uint32_t node10_partial_address=0x10217200u;
 
     std::array<std::byte,0x80> state8_segment{},state8_next{},state8_end{},state8_partial{};
-    std::array<std::byte,0x24> object8_segment{},object8_next{},object8_end{};
+    std::array<std::byte,0x24> object8_segment{},object8_next{};
+    std::array<std::byte,0x20> object8_end{};
     std::array<std::byte,0x80> state9_normal{},state9_alternate{},state9_partial{};
     std::array<std::byte,0x30> state10_linked{},state10_empty{},state10_partial{};
     std::array<std::byte,0x10> intermediate10_linked{},intermediate10_empty{},intermediate10_partial{};

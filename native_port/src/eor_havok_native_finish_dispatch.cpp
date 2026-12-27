@@ -366,19 +366,38 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
                                   std::memory_order_relaxed);
                 return Status::JobRejected;
             }
-            if(object_address>(std::numeric_limits<std::uint32_t>::max)()-0x24u) {
+            if(object_address>(std::numeric_limits<std::uint32_t>::max)()-0x20u) {
                 last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
                                   std::memory_order_relaxed);
                 return Status::JobRejected;
             }
-            auto object=address_space_.ResolveLocked(object_address,0x24u);
-            if(object.size()!=0x24u) {
+            // The dispatch key is only object+0x1E (two bytes). The +0x20
+            // dword is touched only by the two non-terminal segment paths.
+            auto object=address_space_.ResolveLocked(object_address,0x20u);
+            if(object.size()!=0x20u) {
                 last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
                                   std::memory_order_relaxed);
                 return Status::JobRejected;
             }
 
             const std::uint16_t object_segment=ReadBe16(object,0x1eu);
+            const std::uint32_t next_index=ReadBe32(input,0x18u)+1u;
+            const std::uint32_t end_index=ReadBe32(input,0x14u);
+            const bool reads_object_tail=
+                object_segment!=0u || next_index<end_index;
+            if(reads_object_tail) {
+                if(object_address>(std::numeric_limits<std::uint32_t>::max)()-0x24u) {
+                    last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                      std::memory_order_relaxed);
+                    return Status::JobRejected;
+                }
+                object=address_space_.ResolveLocked(object_address,0x24u);
+                if(object.size()!=0x24u) {
+                    last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                      std::memory_order_relaxed);
+                    return Status::JobRejected;
+                }
+            }
             auto& entry=created.entries[0];
             entry.queue_index=0u;
             entry.job_priority=static_cast<std::uint32_t>(
@@ -390,8 +409,6 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
                 WriteBe32(output.subspan(0x1cu,4u),ReadBe32(object,0x20u));
                 WriteBe32(state,object_segment);
             } else {
-                const std::uint32_t next_index=ReadBe32(input,0x18u)+1u;
-                const std::uint32_t end_index=ReadBe32(input,0x14u);
                 if(next_index>=end_index) {
                     CopyCompletionHeader(input,output,9u);
                     WriteBe32(output.subspan(0x10u,4u),ReadBe32(state,0x30u));
