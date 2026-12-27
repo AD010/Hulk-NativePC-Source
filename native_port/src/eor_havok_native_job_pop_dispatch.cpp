@@ -151,6 +151,85 @@ private:
 
 } // namespace
 
+NativeHavokJobPopSelector0Status NativeHavokJobPopSelector0::Process(
+    NativeHavokJobQueue::JobQueueEntry& job_in,
+    NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {
+    using Status=NativeHavokJobPopSelector0Status;
+    using Error=NativeHavokJobPopSelector0Error;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+
+    if(&job_in==&job_out) {
+        last_error_.store(Error::AliasedInputOutput,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    const std::span<const std::byte> input(job_in.data);
+    if(ReadBe16(input,0u)!=0u) {
+        last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(!world_user_data_address_) {
+        last_error_.store(Error::NullWorldUserData,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    try {
+        std::lock_guard lock(address_space_.mutex_);
+        constexpr std::uint64_t kAddressLimit=
+            std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
+        const std::uint64_t table_field_address=
+            std::uint64_t(world_user_data_address_)+0x28u;
+        if(table_field_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto table_field=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(table_field_address),4u);
+        if(table_field.size()!=4u) {
+            last_error_.store(Error::UnmappedWorldUserData,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t table_base=ReadBe32(table_field,0u);
+        if(!table_base) {
+            last_error_.store(Error::NullPointerTable,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+
+        const std::uint16_t table_index=ReadBe16(input,2u);
+        const std::uint64_t table_entry_address=
+            std::uint64_t(table_base)+std::uint64_t(table_index)*4u;
+        if(table_entry_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto table_entry=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(table_entry_address),4u);
+        if(table_entry.size()!=4u) {
+            last_error_.store(Error::UnmappedPointerTableEntry,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t selected_target=ReadBe32(table_entry,0u);
+        const std::uint32_t item_count=ReadBe32(input,0x10u);
+        const bool split=std::bit_cast<std::int32_t>(item_count)>1;
+
+        // The outer 0x8253D868 callback copies the entry before this helper.
+        job_out=job_in;
+        WriteBe32(job_out.data,4u,selected_target);
+        if(!split)return Status::PopCurrentEntry;
+
+        const std::uint16_t next_index=static_cast<std::uint16_t>(
+            std::uint32_t(table_index)+1u);
+        WriteBe16(job_in.data,2u,next_index);
+        WriteBe32(job_in.data,0x10u,item_count-1u);
+        WriteBe32(job_out.data,0x10u,1u);
+        return Status::KeepRemainder;
+    } catch(...) {
+        last_error_.store(Error::UnmappedPointerTableEntry,
+                          std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+}
+
 NativeHavokJobPopSelector1Status NativeHavokJobPopSelector1::Process(
     NativeHavokJobQueue::JobQueueEntry& job_in,
     NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {

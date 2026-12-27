@@ -58,6 +58,49 @@ private:
 };
 
 
+enum class NativeHavokJobPopSelector0Error : std::uint8_t {
+    None,
+    AliasedInputOutput,
+    UnsupportedSubtype,
+    NullWorldUserData,
+    AddressWrap,
+    UnmappedWorldUserData,
+    NullPointerTable,
+    UnmappedPointerTableEntry
+};
+
+enum class NativeHavokJobPopSelector0Status : std::uint8_t {
+    PopCurrentEntry,
+    KeepRemainder,
+    Rejected
+};
+
+// Exact translation of USA JobPop selector 0 at 0x8253D914. It resolves the
+// target through *(worldUserData+0x28)[BE16(job+2)], then emits one integration
+// item per pop while decrementing job+0x10 and advancing the BE16 item index.
+class NativeHavokJobPopSelector0 final {
+public:
+    NativeHavokJobPopSelector0(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t world_user_data_address) noexcept
+        : address_space_(address_space),
+          world_user_data_address_(world_user_data_address) {}
+
+    [[nodiscard]] NativeHavokJobPopSelector0Status Process(
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobPopSelector0Error LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::uint32_t world_user_data_address_=0u;
+    std::atomic<NativeHavokJobPopSelector0Error> last_error_{
+        NativeHavokJobPopSelector0Error::None};
+};
+
 enum class NativeHavokJobPopSelector1Error : std::uint8_t {
     None,
     AliasedInputOutput,

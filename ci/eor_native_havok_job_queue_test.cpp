@@ -1779,6 +1779,77 @@ void TestCp372JobPopSelector1Chunking() {
     Check(missing_out.data==missing_out_before.data);
 }
 
+void TestCp373JobPopSelector0ItemDispatch() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Selector=hulk::eor::havok::NativeHavokJobPopSelector0;
+    using Status=hulk::eor::havok::NativeHavokJobPopSelector0Status;
+    using Error=hulk::eor::havok::NativeHavokJobPopSelector0Error;
+
+    constexpr std::uint32_t world_user_data=0x13000000u;
+    constexpr std::uint32_t pointer_table=0x13001000u;
+    constexpr std::array<std::uint32_t,4> targets{
+        0x82110000u,0x82120000u,0x82130000u,0x82140000u
+    };
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,targets.size()*4u> table_bytes{};
+    for(std::size_t i=0;i<targets.size();++i)
+        PutBe32(table_bytes,i*4u,targets[i]);
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,table_bytes);
+    Selector selector(address_space,world_user_data);
+
+    auto input=Job(376u);
+    PutBe16(input.data,0u,0u);
+    PutBe16(input.data,2u,1u);
+    PutBe32(input.data,0x10u,3u);
+    auto output=NativeHavokJobQueue::JobQueueEntry{};
+
+    // Selector 0 emits one item each time and mutates only input remainder.
+    Check(selector.Process(input,output)==Status::KeepRemainder);
+    Check(selector.LastError()==Error::None);
+    Check(ReadBe32(output.data,4u)==targets[1]);
+    Check(ReadBe16(output.data,2u)==1u);
+    Check(ReadBe32(output.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==2u);
+    Check(ReadBe32(input.data,0x10u)==2u);
+
+    Check(selector.Process(input,output)==Status::KeepRemainder);
+    Check(ReadBe16(output.data,2u)==2u);
+    Check(ReadBe32(output.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==3u);
+    Check(ReadBe32(input.data,0x10u)==1u);
+
+    Check(selector.Process(input,output)==Status::PopCurrentEntry);
+    Check(ReadBe16(output.data,2u)==3u);
+    Check(ReadBe32(output.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==3u);
+    Check(ReadBe32(input.data,0x10u)==1u);
+    Check(ReadBe32(output.data,4u)==targets[3]);
+
+    // PPC uses signed cmpwi against one; values with the high bit set do not
+    // enter the decrement/requeue path.
+    auto signed_boundary=Job(377u);
+    PutBe16(signed_boundary.data,0u,0u);
+    PutBe16(signed_boundary.data,2u,0xFFFFu);
+    PutBe32(signed_boundary.data,0x10u,0x80000000u);
+    NativeHavokJobQueue::JobQueueEntry signed_output{};
+    Check(selector.Process(signed_boundary,signed_output)==Status::PopCurrentEntry);
+    Check(ReadBe32(signed_output.data,0x10u)==0x80000000u);
+    Check(ReadBe16(signed_boundary.data,2u)==0xFFFFu);
+
+    auto one=Job(378u);
+    PutBe16(one.data,0u,0u);
+    PutBe16(one.data,2u,0u);
+    PutBe32(one.data,0x10u,1u);
+    NativeHavokJobQueue::JobQueueEntry one_output{};
+    Check(selector.Process(one,one_output)==Status::PopCurrentEntry);
+    Check(ReadBe32(one_output.data,0x10u)==1u);
+    Check(ReadBe16(one.data,2u)==0u);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -1829,6 +1900,7 @@ int main() {
     TestCp360JobPopSelector7();
     TestCp367BuildAccumulatorsJob();
     TestCp372JobPopSelector1Chunking();
+    TestCp373JobPopSelector0ItemDispatch();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }
