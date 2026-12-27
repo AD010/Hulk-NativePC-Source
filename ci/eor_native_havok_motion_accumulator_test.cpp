@@ -97,7 +97,7 @@ void TestBoxFamily() {
         Check(a.type==AccumulatorType::RigidBody,"box-family accumulator type");
         Check(a.type_auxiliary==0u,"box-family auxiliary byte is cleared");
         Check(a.deactivation_class==7u,"box-family deactivation class");
-        Check(Near(a.gravity_factor,0.75f),"box-family gravity factor");
+        Check(a.gravity_factor==SentinelAccumulator().gravity_factor,"box-family preserves caller-owned slot +0x08");
         Check(SameVector(motion.linear_velocity,V(3,6,9,12)),"linear damping");
         Check(SameVector(motion.angular_velocity,V(1.75f,3.5f,5.25f,7.0f)),"angular damping");
         Check(SameVector(a.inverse_masses,motion.inertia_and_mass_inverse),"box-family inverse masses");
@@ -128,7 +128,7 @@ void TestSphereAndCharacter() {
               "sphere/character accumulator type");
         Check(a.type_auxiliary==1u,"sphere/character auxiliary byte is set");
         Check(a.deactivation_class==7u,"sphere deactivation class");
-        Check(Near(a.gravity_factor,0.75f),"sphere gravity factor");
+        Check(a.gravity_factor==SentinelAccumulator().gravity_factor,"sphere family preserves caller-owned slot +0x08");
         Check(SameVector(a.angular_velocity,motion.angular_velocity),
               "sphere angular velocity is not rotated");
         Check(SameVector(a.linear_velocity,motion.linear_velocity),
@@ -160,7 +160,7 @@ void TestKeyframedAndFixed() {
         Check(SameMatrix(a.scratch123,Identity()),"keyframed identity frame");
         Check(a.deactivation_class==sentinel.deactivation_class,
               "keyframed deactivation class untouched");
-        Check(Near(a.gravity_factor,motion.gravity_factor),"keyframed gravity");
+        Check(a.gravity_factor==SentinelAccumulator().gravity_factor,"keyframed preserves caller-owned slot +0x08");
         Check(SameVector(motion.linear_velocity,linear_before)&&
               SameVector(motion.angular_velocity,angular_before),
               "keyframed motion is not damped");
@@ -176,7 +176,7 @@ void TestKeyframedAndFixed() {
         const auto& a=output[0];
         Check(a.type==AccumulatorType::KeyframedRigidBody,"fixed type");
         Check(a.type_auxiliary==1u,"fixed auxiliary byte is set");
-        Check(a.gravity_factor==0.0f,"fixed gravity zero");
+        Check(a.gravity_factor==SentinelAccumulator().gravity_factor,"fixed preserves caller-owned slot +0x08");
         Check(a.deactivation_class==sentinel.deactivation_class,
               "fixed deactivation class untouched");
         Check(SameVector(a.inverse_masses,V(0,0,0,0)),"fixed inverse masses zero");

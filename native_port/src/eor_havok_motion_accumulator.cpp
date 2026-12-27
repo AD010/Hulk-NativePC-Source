@@ -110,6 +110,11 @@ BuildAccumulatorStatus BuildAccumulators(
     for(RigidMotion* motion:motions)
         if(!motion)return BuildAccumulatorStatus::InvalidArgument;
 
+    // The USA helper 0x8252CD00 writes the accumulator type/auxiliary bytes,
+    // deactivation class and vector/matrix fields, but no store targets the
+    // slot word at +0x08 for any of its ten motion branches. That word is
+    // caller-owned/preinitialized state; do not synthesize it from the
+    // source motion's gravity factor or clear it for Fixed motions.
     for(std::size_t index=motions.size();index>0u;--index) {
         RigidMotion& motion=*motions[index-1u];
         VelocityAccumulator& accumulator=output[index-1u];
@@ -134,7 +139,6 @@ BuildAccumulatorStatus BuildAccumulators(
             accumulator.scratch123=inertia_frame;
             accumulator.angular_velocity=Rotate(inertia_frame,motion.angular_velocity);
             accumulator.deactivation_class=motion.state.deactivation_class;
-            accumulator.gravity_factor=motion.gravity_factor;
             break;
         }
 
@@ -172,7 +176,6 @@ BuildAccumulatorStatus BuildAccumulators(
             break;
 
         case MotionType::Fixed:
-            accumulator.gravity_factor=0.0f;
             accumulator.type=AccumulatorType::KeyframedRigidBody;
             accumulator.type_auxiliary=1u;
             accumulator.inverse_masses=ZeroVector();
