@@ -71,7 +71,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
       - name: Checkout pinned standalone DiligentCore
         uses: actions/checkout@v4
         with:
@@ -80,6 +80,14 @@ jobs:
           path: dcore
           submodules: recursive
           persist-credentials: false
+      - name: Validate NativePC source and build entrypoint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python ci/test_hulk_nativepc_zero_xbox_workflow.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
+          python ci/test_hulk_verify_usa_original_shader_effects.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA shader source-verifier regression failed.' }
       - name: Verify zero-Xbox build policy
         shell: pwsh
         run: |
@@ -87,10 +95,6 @@ jobs:
           foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','python','subst')) {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing required native host tool: $tool" }
           }
-          python ci/test_hulk_nativepc_zero_xbox_workflow.py
-          if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
-          python ci/test_hulk_verify_usa_original_shader_effects.py
-          if ($LASTEXITCODE -ne 0) { throw 'Original USA shader source-verifier regression failed.' }
       - name: Configure isolated Win32 Vulkan and PC package graph
         shell: pwsh
         run: |
@@ -142,7 +146,7 @@ jobs:
       - name: Set up Python for PC resource tests
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
       - name: Install pinned PC resource test dependency
         shell: pwsh
         run: |

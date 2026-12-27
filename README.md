@@ -17,7 +17,7 @@ This repository contains two separate Windows game workstreams plus their revers
 
 ## Product workstreams
 
-- **NativePC — Windows x64, translated USA PPC guest + Edge of Reality Vulkan host:** the direct guest project is `native_port/recompiler/`; the host/renderer is under `native_port/src/`. This remains a runtime candidate with unfinished XDK/Havok/audio/menu/import integration.
+- **NativePC — standalone Windows x64:** the final target is one native Windows game runtime using verified USA game logic, native Win32 services and the independent EoR/Vulkan renderer. XEX/PPC guest execution, XDK/XAM/XboxKrnl, Xenos PM4/EDRAM, ReXGlue and NativeX are not permitted in the final runtime. Historical guest/recompiler and compatibility sources remain research inputs, not alternate final builds.
 - **Classic PC2008 Bridge — Windows x86, original D3D9 game:** `pc2008_mod/` contains the ASI/input-proxy and resource bridge. This is not the XEX recomp and must not share guest layouts or raw Xenos shader paths.
 - **Reverse engineering and asset matching:** source evidence, callsite inventories, decompilation ledgers, binary/ABI reproducers and asset-cooking tools support the two products. They are evidence/tooling, not additional game executables.
 

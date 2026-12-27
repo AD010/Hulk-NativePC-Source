@@ -122,7 +122,7 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
         // CP356 tag 12 is the common r3=1 return path and has no state writes.
         return Status::NoJobCreated;
     }
-    if(tag!=1u && tag!=2u && tag!=3u && tag!=5u && tag!=7u && tag!=13u) {
+    if(tag!=1u && tag!=2u && tag!=3u && tag!=5u && tag!=6u && tag!=7u && tag!=11u && tag!=13u) {
         last_error_.store(NativeHavokFinishDispatchError::UnsupportedTag,
                           std::memory_order_relaxed);
         return Status::JobRejected;
@@ -204,6 +204,20 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
             return Status::NoJobCreated;
         }
 
+        if(tag==6u) {
+            // CP356: the shared callback prologue sets r6=1. The tag-6 arm
+            // stores that byte at state+0x1C and returns without a new job.
+            // Resolve the complete touched range before mutating anything.
+            auto state=address_space_.ResolveLocked(state_address,0x20u);
+            if(state.size()!=0x20u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            state[0x1Cu]=std::byte{1};
+            return Status::NoJobCreated;
+        }
+
         if(tag==13u) {
             // CP356 tag 13: the continuation counter lives at +0x04 of
             // the explicitly mapped object referenced by record +0x28.
@@ -260,6 +274,45 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
             WriteBe32(output.subspan(0x14u,4u),copied_4c);
             output[0x18u]=std::byte(copied_58);
             WriteBe32(state,next_counter);
+            created.count=1u;
+            return Status::JobCreated;
+        }
+
+        if(tag==11u) {
+            // CP356: input+0x28 is compared as a signed dword against 5.
+            // The source clears state+0x08 when the value is <=5 (not merely
+            // when it differs from 5). Resolve all state fields first.
+            auto state=address_space_.ResolveLocked(state_address,0x0Cu);
+            if(state.size()!=0x0Cu) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::int32_t size_class=std::bit_cast<std::int32_t>(
+                ReadBe32(input,0x28u));
+            if(size_class<=5)
+                WriteBe32(state.subspan(8u,4u),0u);
+
+            // PPC computes ((u16(input+0x24)-1) >> 7) + 1 in a 32-bit
+            // register. For positive lengths this is ceil(length/128).
+            // Preserve the source's 32-bit unsigned wrap for length zero.
+            const std::uint32_t byte_count=ReadBe16(input,0x24u);
+            const std::uint32_t blocks=((byte_count-1u)>>7u)+1u;
+            const std::uint32_t remaining=ReadBe32(state,4u)-blocks;
+            WriteBe32(state.subspan(4u,4u),remaining);
+            if(remaining!=0u)return Status::NoJobCreated;
+
+            // This arm is the queue-1 exception in FinishJobFunc: r6 is
+            // still the prologue constant 1, output+0 receives queue 1,
+            // output+4 receives high/front priority 0, and job+0x10 stores
+            // the same constant as a halfword. The emitted record is tag 12.
+            auto& entry=created.entries[0];
+            entry.queue_index=1u;
+            entry.job_priority=static_cast<std::uint32_t>(
+                NativeHavokJobQueue::JobPriority::High);
+            std::span<std::byte> output(entry.job.data);
+            CopyCompletionHeader(input,output,12u);
+            WriteBe16(output.subspan(0x10u,2u),1u);
             created.count=1u;
             return Status::JobCreated;
         }

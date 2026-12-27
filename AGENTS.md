@@ -25,9 +25,9 @@ Use the existing source tests and one manual Release workflow. Do not dispatch
 a build without owner approval. Keep original game data and captures private.
 Before publishing NativePC changes that affect code, tests, build configuration
 or the workflow, run `python ci/run_hulk_source_preflight.py` from the latest `main`
-checkout. It requires Python 3.12, Git, PowerShell 7 (`pwsh`) and `clang++` on
+checkout. It requires Python 3.13, Git, PowerShell 7 (`pwsh`) and `clang++` on
 `PATH`. The runner extracts and executes exactly the existing `Validate NativePC
-source and build entrypoint` PowerShell step from the `native_port` job; it also
+source and build entrypoint` PowerShell step from the `native_host` job; it also
 runs the main-branch policy and source-gate regression tests. It does not download
 private game assets or build/package the game application, although it compiles
 and runs the focused C++ regression executables in that source step.
