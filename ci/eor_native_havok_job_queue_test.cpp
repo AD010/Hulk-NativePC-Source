@@ -992,7 +992,7 @@ void TestCp359Tags8_9_10() {
     Check(ReadBe16(tag9_from_tag8,0u)==9u);
     Check(ReadBe32(tag9_from_tag8,0x10u)==0x11112222u);
     Check(ReadBe32(tag9_from_tag8,0x14u)==0x33334444u);
-    Check(ReadBe32(tag9_from_tag8,0x18u)==tag8_end.data[0x10]); // overwritten below with exact dword check
+    Check(ReadBe32(tag9_from_tag8,0x18u)==ReadBe32(tag8_end.data,0x10u));
     Check(ReadBe32(state8_end,0u)==0x39u);
 
     auto tag8_partial=Job(804u);
