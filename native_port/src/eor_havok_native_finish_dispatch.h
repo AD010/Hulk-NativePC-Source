@@ -38,12 +38,11 @@ enum class NativeHavokFinishDispatchError : std::uint8_t {
     UnmappedStateAddress
 };
 
-// Source-proven USA FinishJobFunc subset, reconstructed from the authenticated
-// USA image. Implemented tags: 1/2/3/4/5/6/7/11/12/13. Tag 4 may publish
-// both an inline tag-5 continuation and its primary tag-6/tag-7 descriptor;
-// tag 11 publishes tag 12 on queue 1. Tags 8/9/10 remain fail-closed until
-// their object traversal and linked-list ownership are fully mapped.
-// USA pointers are resolved only through caller-owned host mappings.
+// USA FinishJobFunc tags 1..13 are translated into a source-verified native
+// state machine. All guest pointers are resolved through explicit caller-owned
+// host mappings. This dispatcher handles completion records only; it does not
+// claim that the surrounding Havok worker pool, task bodies, hkpWorld or solver
+// have been ported.
 class NativeHavokFinishDispatcher final {
 public:
     explicit NativeHavokFinishDispatcher(

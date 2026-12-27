@@ -122,7 +122,7 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
         // CP356 tag 12 is the common r3=1 return path and has no state writes.
         return Status::NoJobCreated;
     }
-    if(tag!=1u && tag!=2u && tag!=3u && tag!=4u && tag!=5u && tag!=6u && tag!=7u && tag!=11u && tag!=13u) {
+    if(tag<1u || tag>13u) {
         last_error_.store(NativeHavokFinishDispatchError::UnsupportedTag,
                           std::memory_order_relaxed);
         return Status::JobRejected;
@@ -339,6 +339,177 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
             WriteBe32(state,next_counter);
             created.count=1u;
             return Status::JobCreated;
+        }
+
+        if(tag==8u) {
+            // CP359 bounded USA PPC replay: tag 8 advances one segment of a
+            // source object. For nonzero object+0x1E, preserve the first 32
+            // bytes of the input and attach object+0x20. Otherwise compare
+            // input+0x18+1 with input+0x14 and either continue tag 8 or emit
+            // the terminal tag-9 record.
+            auto state=address_space_.ResolveLocked(state_address,0x7eu);
+            if(state.size()!=0x7eu) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t prior=ReadBe32(state,0u);
+            const std::uint32_t remaining=prior-1u;
+            if(remaining!=0u) {
+                WriteBe32(state,remaining);
+                return Status::NoJobCreated;
+            }
+
+            const std::uint32_t object_address=ReadBe32(input,0x1cu);
+            if(!object_address) {
+                last_error_.store(NativeHavokFinishDispatchError::NullStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            if(object_address>(std::numeric_limits<std::uint32_t>::max)()-0x24u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            auto object=address_space_.ResolveLocked(object_address,0x24u);
+            if(object.size()!=0x24u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+
+            const std::uint16_t object_segment=ReadBe16(object,0x1eu);
+            auto& entry=created.entries[0];
+            entry.queue_index=0u;
+            entry.job_priority=static_cast<std::uint32_t>(
+                NativeHavokJobQueue::JobPriority::High);
+            std::span<std::byte> output(entry.job.data);
+            if(object_segment!=0u) {
+                // Four source ld/std pairs copy exactly input[0..0x1f].
+                std::copy_n(input.begin(),0x20u,output.begin());
+                WriteBe32(output.subspan(0x1cu,4u),ReadBe32(object,0x20u));
+                WriteBe32(state,object_segment);
+            } else {
+                const std::uint32_t next_index=ReadBe32(input,0x18u)+1u;
+                const std::uint32_t end_index=ReadBe32(input,0x14u);
+                if(next_index>=end_index) {
+                    CopyCompletionHeader(input,output,9u);
+                    WriteBe32(output.subspan(0x10u,4u),ReadBe32(state,0x30u));
+                    WriteBe32(output.subspan(0x14u,4u),ReadBe32(state,0x34u));
+                    WriteBe32(output.subspan(0x18u,4u),ReadBe32(input,0x10u));
+                    WriteBe32(output.subspan(0x1cu,4u),0u);
+                    WriteBe32(state,ReadBe16(state,0x3au));
+                } else {
+                    // Preserve the copied 32-byte input record; then advance
+                    // the copied index and publish the next state segment.
+                    std::copy_n(input.begin(),0x20u,output.begin());
+                    WriteBe32(output.subspan(0x18u,4u),next_index);
+                    WriteBe32(output.subspan(0x1cu,4u),ReadBe32(state,0x78u));
+                    WriteBe32(state,ReadBe16(state,0x7cu));
+                }
+            }
+            created.count=1u;
+            return Status::JobCreated;
+        }
+
+        if(tag==9u) {
+            // CP359 PPC replay: the input byte+0x1C selects the tag-8 normal
+            // continuation or tag-11 alternate continuation. No pointer
+            // traversal is performed in this callback arm.
+            auto state=address_space_.ResolveLocked(state_address,0x7eu);
+            if(state.size()!=0x7eu) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t prior=ReadBe32(state,0u);
+            const std::uint32_t remaining=prior-1u;
+            if(remaining!=0u) {
+                WriteBe32(state,remaining);
+                return Status::NoJobCreated;
+            }
+
+            auto& entry=created.entries[0];
+            entry.queue_index=0u;
+            entry.job_priority=static_cast<std::uint32_t>(
+                NativeHavokJobQueue::JobPriority::High);
+            std::span<std::byte> output(entry.job.data);
+            if(std::to_integer<std::uint8_t>(input[0x1cu])==0u) {
+                CopyCompletionHeader(input,output,8u);
+                WriteBe32(output.subspan(0x10u,4u),
+                          ReadBe32(input,0x18u)+1u);
+                WriteBe32(output.subspan(0x18u,4u),0u);
+                WriteBe32(output.subspan(0x1cu,4u),ReadBe32(state,0x78u));
+                WriteBe32(state,ReadBe16(state,0x7cu));
+            } else {
+                CopyCompletionHeader(input,output,11u);
+                WriteBe32(output.subspan(0x10u,4u),ReadBe32(state,0x78u));
+                WriteBe32(output.subspan(0x20u,4u),ReadBe32(state,0x14u));
+                WriteBe16(output.subspan(0x24u,2u),ReadBe16(state,0x54u));
+                WriteBe16(output.subspan(0x26u,2u),0u);
+                WriteBe32(state,ReadBe32(state,0x6cu));
+            }
+            created.count=1u;
+            return Status::JobCreated;
+        }
+
+        if(tag==10u) {
+            // CP359 PPC replay: always traverse input+0x10 -> intermediate
+            // +0x0C -> node. Link nonempty nodes at state+0x20; when the
+            // work counter reaches zero, set state byte +0x1C to one.
+            auto state=address_space_.ResolveLocked(state_address,0x24u);
+            if(state.size()!=0x24u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t intermediate_address=ReadBe32(input,0x10u);
+            if(!intermediate_address) {
+                last_error_.store(NativeHavokFinishDispatchError::NullStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            if(intermediate_address>(std::numeric_limits<std::uint32_t>::max)()-0x10u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            auto intermediate=address_space_.ResolveLocked(
+                intermediate_address+0x0cu,4u);
+            if(intermediate.size()!=4u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            const std::uint32_t node_address=ReadBe32(intermediate,0u);
+            if(!node_address) {
+                last_error_.store(NativeHavokFinishDispatchError::NullStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            if(node_address>(std::numeric_limits<std::uint32_t>::max)()-8u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+            auto node=address_space_.ResolveLocked(node_address,8u);
+            if(node.size()!=8u) {
+                last_error_.store(NativeHavokFinishDispatchError::UnmappedStateAddress,
+                                  std::memory_order_relaxed);
+                return Status::JobRejected;
+            }
+
+            const std::uint32_t node_first=ReadBe32(node,0u);
+            const std::uint32_t prior_head=ReadBe32(state,0x20u);
+            const std::uint32_t remaining=ReadBe32(state,0u)-1u;
+            WriteBe32(state,remaining);
+            if(node_first!=0u) {
+                WriteBe32(node.subspan(4u,4u),prior_head);
+                WriteBe32(state.subspan(0x20u,4u),node_address);
+            }
+            if(remaining==0u)
+                state[0x1cu]=std::byte{1};
+            return Status::NoJobCreated;
         }
 
         if(tag==11u) {
