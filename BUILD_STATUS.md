@@ -1,3 +1,31 @@
+# Verified NativePC continuation — 2026-12-27 (CP360: zero-Xbox streaming/scene validation)
+
+This section records the merged NativePC-only validation integration. It supersedes the public-main/Actions identity in CP357–CP359 below, but does not supersede or relax the gameplay/release boundary.
+
+## Main and Windows evidence
+
+- Public `main`: `ac810bf763f0761b84c0d535febfc15c5c9dd04c` (PR #14 squash-merged from `bd0ea9f7dddf65446fc3c0c2e76036bd1e859a91`).
+- PR: https://github.com/AD010/Hulk-NativePC-Source/pull/14
+- Windows Actions run #1336 / [52175356034](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52175356034) passed on the PR head. NativePC source gate, zero-Xbox CMake policy, Win32/Vulkan configure and build all passed.
+- NativePC CTest: **14/14 passed**. This includes the three existing tests newly wired into the `HULK_NATIVE_EOR_PC_GPU_ONLY` graph:
+  - `eor_native_lod_test`
+  - `eor_native_scene_submission_test`
+  - `eor_native_world_stream_test`
+- No game EXE, game ZIP, or release candidate was produced. These are host-side regression results, not gameplay or GPU Present acceptance.
+- The post-merge push validation for the exact main SHA is tracked separately in Actions run #1337.
+
+## Integration change
+
+- `native_port/CMakeLists.txt` now creates/builds/runs the LOD, native scene submission and source-verified original-model world-stream regression targets in the zero-Xbox PC-GPU-only branch.
+- `.github/workflows/hulk-free-windows.yml` includes those test sources in path filters, builds the three targets on Windows and executes them through CTest.
+- `ci/test_hulk_nativepc_zero_xbox_workflow.py` now enforces the expanded target list and CTest filter. The source gate was updated rather than bypassed.
+
+## Product boundary unchanged
+
+The integration proves that the existing host-side LOD residency, asynchronous original-model streaming, and ordered scene-submission components build and pass their regression tests in the zero-Xbox validation graph. It does **not** create a standalone game executable or integrate those components into an actual gameplay loop. The original USA world-to-Draw producer, first native gameplay Vulkan Present, complete worker/task/solver physics, full runtime model/texture package staging, and playable acceptance remain incomplete. Do not represent CP360 as a finished NativePC port.
+
+---
+
 # Verified NativePC continuation — 2026-12-27 (CP357–CP359)
 
 This section supersedes older FinishJob/Havok dispatcher counts below, but does not supersede the product/release boundary.
