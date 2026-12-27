@@ -148,6 +148,57 @@ private:
         NativeHavokJobPopSelector1Error::None};
 };
 
+enum class NativeHavokJobPopSimpleSelectorsError : std::uint8_t {
+    None,
+    AliasedInputOutput,
+    UnsupportedSubtype,
+    NullWorldUserData,
+    AddressWrap,
+    UnmappedWorldUserData,
+    NullPointerTable,
+    UnmappedPointerTableEntry,
+    NullLinkedCounter,
+    UnmappedLinkedCounter,
+    NullLinkedNode,
+    UnmappedLinkedNodeFlag,
+    UnmappedLinkedNodeNext
+};
+
+enum class NativeHavokJobPopSimpleSelectorsStatus : std::uint8_t {
+    PopCurrentEntry,
+    KeepRemainder,
+    Rejected
+};
+
+// Source-mapped, independent translations of USA JobPop subtype handlers
+// 4, 7, 8, 9, 10, 11 and 13. Every supported helper first resolves its
+// function table entry and writes that target to job_out+4. The per-subtype
+// mutations below mirror the PPC loads/stores and return-1 remainder contract.
+// Subtype 12 is intentionally not included: it branches to the linked-list
+// allocation helper at 0x8253FD40 and has a separate, not-yet-closed ABI.
+class NativeHavokJobPopSimpleSelectors final {
+public:
+    NativeHavokJobPopSimpleSelectors(
+        NativeHavokCompletionAddressSpace& address_space,
+        std::uint32_t world_user_data_address) noexcept
+        : address_space_(address_space),
+          world_user_data_address_(world_user_data_address) {}
+
+    [[nodiscard]] NativeHavokJobPopSimpleSelectorsStatus Process(
+        NativeHavokJobQueue::JobQueueEntry& job_in,
+        NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] NativeHavokJobPopSimpleSelectorsError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::uint32_t world_user_data_address_=0u;
+    std::atomic<NativeHavokJobPopSimpleSelectorsError> last_error_{
+        NativeHavokJobPopSimpleSelectorsError::None};
+};
+
 enum class NativeHavokBuildAccumulatorsJobError : std::uint8_t {
     None,
     InvalidJobRecord,

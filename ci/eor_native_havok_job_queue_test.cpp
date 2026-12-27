@@ -1850,6 +1850,177 @@ void TestCp373JobPopSelector0ItemDispatch() {
     Check(ReadBe16(one.data,2u)==0u);
 }
 
+void TestCp374JobPopSimpleSelectors() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Selector=hulk::eor::havok::NativeHavokJobPopSimpleSelectors;
+    using Status=hulk::eor::havok::NativeHavokJobPopSimpleSelectorsStatus;
+    using Error=hulk::eor::havok::NativeHavokJobPopSimpleSelectorsError;
+
+    constexpr std::uint32_t world_user_data=0x14000000u;
+    constexpr std::uint32_t pointer_table=0x14001000u;
+    constexpr std::array<std::uint32_t,16> targets{
+        0x82000000u,0x82010000u,0x82020000u,0x82030000u,
+        0x82040000u,0x82050000u,0x82060000u,0x82070000u,
+        0x82080000u,0x82090000u,0x820A0000u,0x820B0000u,
+        0x820C0000u,0x820D0000u,0x820E0000u,0x820F0000u
+    };
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,targets.size()*4u> table_bytes{};
+    for(std::size_t i=0;i<targets.size();++i)
+        PutBe32(table_bytes,i*4u,targets[i]);
+
+    constexpr std::uint32_t linked_counter=0x14002000u;
+    constexpr std::uint32_t zero_counter=0x14002010u;
+    std::array<std::byte,4> linked_counter_bytes{};
+    std::array<std::byte,4> zero_counter_bytes{};
+    PutBe32(linked_counter_bytes,0u,0xAABBCCDDu);
+
+    constexpr std::uint32_t linked_node=0x14003000u;
+    constexpr std::uint32_t linked_node_next=0x14003100u;
+    std::array<std::byte,0x20> linked_node_bytes{};
+    PutBe32(linked_node_bytes,0u,linked_node_next);
+    linked_node_bytes[0x1Cu]=std::byte{0u};
+    std::array<std::byte,0x20> linked_node_done_bytes{};
+    linked_node_done_bytes[0x1Cu]=std::byte{1u};
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,table_bytes);
+    address_space.Register(linked_counter,linked_counter_bytes);
+    address_space.Register(zero_counter,zero_counter_bytes);
+    address_space.Register(linked_node,linked_node_bytes);
+    Selector selector(address_space,world_user_data);
+
+    // Selector 4 and 10 share the exact linked-counter body at 0x8253D99C.
+    for(const std::uint16_t subtype:{4u,10u}) {
+        auto input=Job(374u+subtype);
+        PutBe16(input.data,0u,subtype);
+        PutBe16(input.data,2u,3u);
+        PutBe32(input.data,0x10u,linked_counter);
+        Q::JobQueueEntry output{};
+        Check(selector.Process(input,output)==Status::KeepRemainder);
+        Check(selector.LastError()==Error::None);
+        Check(ReadBe32(output.data,4u)==targets[3]);
+        Check(ReadBe32(output.data,0x10u)==linked_counter);
+        Check(ReadBe32(input.data,0x10u)==0xAABBCCDDu);
+
+        auto done=Job(380u+subtype);
+        PutBe16(done.data,0u,subtype);
+        PutBe16(done.data,2u,3u);
+        PutBe32(done.data,0x10u,zero_counter);
+        Q::JobQueueEntry done_output{};
+        Check(selector.Process(done,done_output)==Status::PopCurrentEntry);
+        Check(ReadBe32(done_output.data,4u)==targets[3]);
+        Check(ReadBe32(done.data,0x10u)==zero_counter);
+    }
+
+    // Selectors 7 and 9 advance a cursor by 0x4000 only while next < end.
+    for(const std::uint16_t subtype:{7u,9u}) {
+        auto input=Job(390u+subtype);
+        PutBe16(input.data,0u,subtype);
+        PutBe16(input.data,2u,subtype);
+        PutBe32(input.data,0x10u,0x1000u);
+        PutBe32(input.data,0x14u,0x9000u);
+        Q::JobQueueEntry output{};
+        Check(selector.Process(input,output)==Status::KeepRemainder);
+        Check(ReadBe32(output.data,4u)==targets[subtype]);
+        Check(ReadBe32(input.data,0x10u)==0x5000u);
+        Check(ReadBe32(output.data,0x14u)==0x5000u);
+
+        auto edge=Job(400u+subtype);
+        PutBe16(edge.data,0u,subtype);
+        PutBe16(edge.data,2u,subtype);
+        PutBe32(edge.data,0x10u,0x5000u);
+        PutBe32(edge.data,0x14u,0x9000u);
+        Q::JobQueueEntry edge_output{};
+        Check(selector.Process(edge,edge_output)==Status::PopCurrentEntry);
+        Check(ReadBe32(edge.data,0x10u)==0x5000u);
+        Check(ReadBe32(edge_output.data,0x14u)==0x9000u);
+    }
+
+    // Selector 8 consumes a linked node only when its flag at +0x1c is zero.
+    auto node_job=Job(410u);
+    PutBe16(node_job.data,0u,8u);
+    PutBe16(node_job.data,2u,8u);
+    PutBe32(node_job.data,0x1Cu,linked_node);
+    Q::JobQueueEntry node_output{};
+    Check(selector.Process(node_job,node_output)==Status::KeepRemainder);
+    Check(ReadBe32(node_job.data,0x1Cu)==linked_node_next);
+    Check(ReadBe32(node_output.data,0x1Cu)==linked_node);
+    Check(ReadBe32(node_output.data,4u)==targets[8]);
+
+    constexpr std::uint32_t done_node_address=0x14003200u;
+    address_space.Register(done_node_address,linked_node_done_bytes);
+    auto done_node_job=Job(411u);
+    PutBe16(done_node_job.data,0u,8u);
+    PutBe16(done_node_job.data,2u,8u);
+    PutBe32(done_node_job.data,0x1Cu,done_node_address);
+    Q::JobQueueEntry done_node_output{};
+    Check(selector.Process(done_node_job,done_node_output)==Status::PopCurrentEntry);
+    Check(ReadBe32(done_node_job.data,0x1Cu)==done_node_address);
+
+    // Selector 11 splits an unsigned 16-bit count in 128-item batches.
+    auto batch11=Job(412u);
+    PutBe16(batch11.data,0u,11u);
+    PutBe16(batch11.data,2u,11u);
+    PutBe16(batch11.data,0x24u,260u);
+    PutBe16(batch11.data,0x26u,10u);
+    Q::JobQueueEntry batch11_out{};
+    Check(selector.Process(batch11,batch11_out)==Status::KeepRemainder);
+    Check(ReadBe16(batch11_out.data,0x24u)==0x80u);
+    Check(ReadBe16(batch11.data,0x24u)==132u);
+    Check(ReadBe16(batch11.data,0x26u)==138u);
+    Q::JobQueueEntry batch11_out2{};
+    Check(selector.Process(batch11,batch11_out2)==Status::KeepRemainder);
+    Check(ReadBe16(batch11_out2.data,0x24u)==0x80u);
+    Check(ReadBe16(batch11.data,0x24u)==4u);
+    Check(ReadBe16(batch11.data,0x26u)==266u);
+    Q::JobQueueEntry batch11_out3{};
+    Check(selector.Process(batch11,batch11_out3)==Status::PopCurrentEntry);
+    Check(ReadBe16(batch11_out3.data,0x24u)==4u);
+
+    // Selector 13 uses signed cmpwi and emits four records / 0x200 bytes.
+    auto batch13=Job(413u);
+    PutBe16(batch13.data,0u,13u);
+    PutBe16(batch13.data,2u,13u);
+    PutBe32(batch13.data,0x10u,20u);
+    PutBe32(batch13.data,0x14u,100u);
+    PutBe32(batch13.data,0x18u,11u);
+    Q::JobQueueEntry batch13_out{};
+    Check(selector.Process(batch13,batch13_out)==Status::KeepRemainder);
+    Check(ReadBe32(batch13_out.data,0x18u)==4u);
+    Check(ReadBe32(batch13_out.data,0x20u)==0x200u);
+    Check(ReadBe32(batch13.data,0x10u)==21u);
+    Check(ReadBe32(batch13.data,0x14u)==104u);
+    Check(ReadBe32(batch13.data,0x18u)==7u);
+    Q::JobQueueEntry batch13_out2{};
+    Check(selector.Process(batch13,batch13_out2)==Status::KeepRemainder);
+    Check(ReadBe32(batch13_out2.data,0x18u)==4u);
+    Check(ReadBe32(batch13.data,0x18u)==3u);
+
+    auto signed_negative=Job(414u);
+    PutBe16(signed_negative.data,0u,13u);
+    PutBe16(signed_negative.data,2u,13u);
+    PutBe32(signed_negative.data,0x18u,0x80000000u);
+    Q::JobQueueEntry signed_negative_out{};
+    Check(selector.Process(signed_negative,signed_negative_out)==Status::PopCurrentEntry);
+    Check(ReadBe32(signed_negative.data,0x18u)==0x80000000u);
+
+    // A missing linked node is rejected without mutating either queue record.
+    auto missing=Job(415u);
+    PutBe16(missing.data,0u,8u);
+    PutBe16(missing.data,2u,8u);
+    PutBe32(missing.data,0x1Cu,0x14009900u);
+    auto missing_output=Job(416u);
+    const auto missing_before=missing;
+    const auto missing_output_before=missing_output;
+    Check(selector.Process(missing,missing_output)==Status::Rejected);
+    Check(selector.LastError()==Error::UnmappedLinkedNodeFlag);
+    Check(missing.data==missing_before.data);
+    Check(missing_output.data==missing_output_before.data);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -1901,6 +2072,7 @@ int main() {
     TestCp367BuildAccumulatorsJob();
     TestCp372JobPopSelector1Chunking();
     TestCp373JobPopSelector0ItemDispatch();
+    TestCp374JobPopSimpleSelectors();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }

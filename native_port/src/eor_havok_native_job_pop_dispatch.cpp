@@ -319,6 +319,185 @@ NativeHavokJobPopSelector1Status NativeHavokJobPopSelector1::Process(
     }
 }
 
+NativeHavokJobPopSimpleSelectorsStatus
+NativeHavokJobPopSimpleSelectors::Process(
+    NativeHavokJobQueue::JobQueueEntry& job_in,
+    NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {
+    using Status=NativeHavokJobPopSimpleSelectorsStatus;
+    using Error=NativeHavokJobPopSimpleSelectorsError;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+
+    if(&job_in==&job_out) {
+        last_error_.store(Error::AliasedInputOutput,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    const std::span<const std::byte> input(job_in.data);
+    const std::uint16_t subtype=ReadBe16(input,0u);
+    switch(subtype) {
+    case 4u: case 7u: case 8u: case 9u: case 10u: case 11u: case 13u:
+        break;
+    default:
+        last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(!world_user_data_address_) {
+        last_error_.store(Error::NullWorldUserData,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+
+    try {
+        std::lock_guard lock(address_space_.mutex_);
+        constexpr std::uint64_t kAddressLimit=
+            std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
+        const std::uint64_t table_field_address=
+            std::uint64_t(world_user_data_address_)+0x28u;
+        if(table_field_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto table_field=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(table_field_address),4u);
+        if(table_field.size()!=4u) {
+            last_error_.store(Error::UnmappedWorldUserData,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t table_base=ReadBe32(table_field,0u);
+        if(!table_base) {
+            last_error_.store(Error::NullPointerTable,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint16_t table_index=ReadBe16(input,2u);
+        const std::uint64_t entry_address=
+            std::uint64_t(table_base)+std::uint64_t(table_index)*4u;
+        if(entry_address+4u>kAddressLimit) {
+            last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const auto entry=address_space_.ResolveLocked(
+            static_cast<std::uint32_t>(entry_address),4u);
+        if(entry.size()!=4u) {
+            last_error_.store(Error::UnmappedPointerTableEntry,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+        const std::uint32_t selected_target=ReadBe32(entry,0u);
+
+        // Resolve every potentially dereferenced guest pointer before changing
+        // either record. This preserves atomic failure semantics for the host.
+        std::span<std::byte> linked_word{};
+        std::span<std::byte> linked_flag{};
+        std::span<std::byte> linked_next{};
+        std::uint32_t linked_pointer=0u;
+        std::uint32_t linked_value=0u;
+        std::uint32_t linked_next_value=0u;
+        std::uint8_t linked_flag_value=0u;
+
+        if(subtype==4u || subtype==10u) {
+            linked_pointer=ReadBe32(input,0x10u);
+            if(!linked_pointer) {
+                last_error_.store(Error::NullLinkedCounter,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            linked_word=address_space_.ResolveLocked(linked_pointer,4u);
+            if(linked_word.size()!=4u) {
+                last_error_.store(Error::UnmappedLinkedCounter,
+                                  std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            linked_value=ReadBe32(linked_word,0u);
+        } else if(subtype==8u) {
+            linked_pointer=ReadBe32(input,0x1Cu);
+            if(!linked_pointer) {
+                last_error_.store(Error::NullLinkedNode,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            const std::uint64_t flag_address=std::uint64_t(linked_pointer)+0x1Cu;
+            if(flag_address+1u>kAddressLimit) {
+                last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            linked_flag=address_space_.ResolveLocked(
+                static_cast<std::uint32_t>(flag_address),1u);
+            if(linked_flag.size()!=1u) {
+                last_error_.store(Error::UnmappedLinkedNodeFlag,
+                                  std::memory_order_relaxed);
+                return Status::Rejected;
+            }
+            linked_flag_value=std::to_integer<std::uint8_t>(linked_flag[0]);
+            if(linked_flag_value==0u) {
+                linked_next=address_space_.ResolveLocked(linked_pointer,4u);
+                if(linked_next.size()!=4u) {
+                    last_error_.store(Error::UnmappedLinkedNodeNext,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                linked_next_value=ReadBe32(linked_next,0u);
+            }
+        }
+
+        job_out=job_in;
+        WriteBe32(job_out.data,4u,selected_target);
+
+        switch(subtype) {
+        case 4u:
+        case 10u:
+            if(linked_value==0u)return Status::PopCurrentEntry;
+            WriteBe32(job_in.data,0x10u,linked_value);
+            return Status::KeepRemainder;
+
+        case 7u:
+        case 9u: {
+            const std::uint32_t cursor=ReadBe32(input,0x10u);
+            const std::uint32_t end=ReadBe32(input,0x14u);
+            const std::uint32_t next_cursor=cursor+0x4000u;
+            if(next_cursor>=end)return Status::PopCurrentEntry;
+            WriteBe32(job_in.data,0x10u,next_cursor);
+            WriteBe32(job_out.data,0x14u,next_cursor);
+            return Status::KeepRemainder;
+        }
+
+        case 8u:
+            if(linked_flag_value!=0u)return Status::PopCurrentEntry;
+            WriteBe32(job_in.data,0x1Cu,linked_next_value);
+            return Status::KeepRemainder;
+
+        case 11u: {
+            const std::uint16_t count=ReadBe16(input,0x24u);
+            if(count<=0x80u)return Status::PopCurrentEntry;
+            const std::uint16_t first=ReadBe16(input,0x26u);
+            WriteBe16(job_in.data,0x26u,static_cast<std::uint16_t>(
+                std::uint32_t(first)+0x80u));
+            WriteBe16(job_in.data,0x24u,static_cast<std::uint16_t>(
+                std::uint32_t(count)-0x80u));
+            WriteBe16(job_out.data,0x24u,0x80u);
+            return Status::KeepRemainder;
+        }
+
+        case 13u: {
+            const std::uint32_t count_bits=ReadBe32(input,0x18u);
+            if(std::bit_cast<std::int32_t>(count_bits)<=4)
+                return Status::PopCurrentEntry;
+            const std::uint32_t cursor=ReadBe32(input,0x10u);
+            const std::uint32_t end=ReadBe32(input,0x14u);
+            WriteBe32(job_in.data,0x18u,count_bits-4u);
+            WriteBe32(job_in.data,0x10u,cursor+1u);
+            WriteBe32(job_in.data,0x14u,end+4u);
+            WriteBe32(job_out.data,0x18u,4u);
+            WriteBe32(job_out.data,0x20u,0x200u);
+            return Status::KeepRemainder;
+        }
+
+        default:
+            last_error_.store(Error::UnsupportedSubtype,std::memory_order_relaxed);
+            return Status::Rejected;
+        }
+    } catch(...) {
+        last_error_.store(Error::UnmappedPointerTableEntry,
+                          std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+}
+
 NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
     std::span<const std::byte> job_record) noexcept {
     using Status=NativeHavokJobPopSelector7Status;
