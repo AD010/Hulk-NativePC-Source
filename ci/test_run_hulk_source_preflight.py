@@ -54,7 +54,19 @@ class SourceGateTests(unittest.TestCase):
         workflow = gate.WORKFLOW.read_text(encoding='utf-8')
         header, jobs = workflow.split('\njobs:\n', 1)
         self.assertEqual(
-            re.findall(r'(?m)^          - ([a-z_0-9]+)
+            re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
+            ['pc2008_asi'],
+        )
+        self.assertEqual(
+            re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
+            ['native_host', 'pc2008_asi'],
+        )
+        self.assertIn('default: pc2008_asi', header)
+        self.assertNotIn("inputs.target == 'native_port'", jobs)
+        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
+        self.assertIn("inputs.target == 'pc2008_asi'", jobs)
+        self.assertNotIn('source_preflight', header)
+
     def test_invalid_layout_fails_closed(self):
         source = fixture()
         invalid = (
