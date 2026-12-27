@@ -267,12 +267,26 @@ public:
         : selector0_(address_space,world_user_data_address),
           selector1_(address_space,world_user_data_address),
           simple_(address_space,world_user_data_address),
-          selector12_(address_space,world_user_data_address) {}
+          selector12_(address_space,world_user_data_address),
+          finish_dispatcher_(address_space) {}
 
     [[nodiscard]] static NativeHavokJobQueue::PopResult Callback(
         void* context,const NativeHavokJobQueue::DynamicDataView& view,
         NativeHavokJobQueue::JobQueueEntry& job_in,
         NativeHavokJobQueue::JobQueueEntry& job_out) noexcept;
+
+    [[nodiscard]] static NativeHavokJobQueue::JobCreationStatus FinishCallback(
+        void* context,const NativeHavokJobQueue::DynamicDataView& view,
+        std::span<const std::byte> completion_input,
+        NativeHavokJobQueue::JobQueueEntryBatch& created_jobs) noexcept;
+
+    [[nodiscard]] NativeHavokJobQueue::JobCreationStatus ProcessFinish(
+        std::span<const std::byte> completion_input,
+        NativeHavokJobQueue::JobQueueEntryBatch& created_jobs) noexcept;
+
+    [[nodiscard]] NativeHavokFinishDispatchError LastFinishError() const noexcept {
+        return finish_dispatcher_.LastError();
+    }
 
     [[nodiscard]] NativeHavokJobQueue::PopResult Process(
         NativeHavokJobQueue::JobQueueEntry& job_in,
@@ -293,6 +307,7 @@ private:
     NativeHavokJobPopSelector1 selector1_;
     NativeHavokJobPopSimpleSelectors simple_;
     NativeHavokJobPopSelector12Fallback selector12_;
+    NativeHavokFinishDispatcher finish_dispatcher_;
     std::atomic<NativeHavokJobPopDispatcherError> last_error_{
         NativeHavokJobPopDispatcherError::None};
     std::atomic<std::uint16_t> last_rejected_subtype_{0xFFFFu};

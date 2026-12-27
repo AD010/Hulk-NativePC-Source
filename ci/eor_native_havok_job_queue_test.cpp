@@ -2225,6 +2225,54 @@ void TestCp376PopDispatcherQueueIntegration() {
           Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::JobInvalid);
 }
 
+void TestCp377SharedQueuePopAndFinishCallbacks() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokJobPopDispatcher;
+    using Q=hulk::eor::havok::NativeHavokJobQueue;
+
+    constexpr std::uint32_t world_user_data=0x17000000u;
+    constexpr std::uint32_t pointer_table=0x17001000u;
+    constexpr std::uint32_t completion_state=0x17002000u;
+    std::array<std::byte,0x2Cu> world_data{};
+    PutBe32(world_data,0x28u,pointer_table);
+    std::array<std::byte,4u*4u> table_bytes{};
+    for(std::size_t i=0;i<4u;++i)
+        PutBe32(table_bytes,i*4u,0x85000000u+static_cast<std::uint32_t>(i)*0x10000u);
+    std::array<std::byte,0x20> state_bytes{};
+
+    AddressSpace address_space;
+    address_space.Register(world_user_data,world_data);
+    address_space.Register(pointer_table,table_bytes);
+    address_space.Register(completion_state,state_bytes);
+
+    Dispatcher callbacks(address_space,world_user_data);
+    // Both function pointers share one callback context. Pop uses the
+    // selector router; completion uses the FinishJobFunc tag state machine.
+    Q queue(&Dispatcher::Callback,&Dispatcher::FinishCallback,&callbacks);
+
+    auto queued=Job(477u);
+    PutBe16(queued.data,0u,2u); // no-op JobPop selector
+    Check(queue.AddJob(queued,Q::JobPriority::High,0u));
+
+    Q::JobQueueEntry acquired{};
+    Check(queue.GetNextJob(0u,acquired,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(queue.GetStatistics().active_jobs==1u);
+
+    auto finished=Job(478u);
+    PutBe16(finished.data,0u,6u);
+    PutBe32(finished.data,8u,completion_state);
+    Q::JobQueueEntry next{};
+    Check(queue.FinishJobAndGetNextJob(
+        0u,std::span<const std::byte>(finished.data),next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(state_bytes[0x1Cu]==std::byte{1u});
+    Check(queue.GetStatistics().active_jobs==0u);
+    Check(queue.GetStatistics().total_queued==0u);
+    Check(callbacks.LastFinishError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+}
+
 void TestWaitAndOpaqueWord() {
     Q queue;
     Check(queue.GetDynamicData().opaque_word==0u);
@@ -2279,6 +2327,7 @@ int main() {
     TestCp374JobPopSimpleSelectors();
     TestCp375JobPopSelector12Fallback();
     TestCp376PopDispatcherQueueIntegration();
+    TestCp377SharedQueuePopAndFinishCallbacks();
     TestWaitAndOpaqueWord();
     std::cout<<"Native USA Havok 4-queue core PASS\n";
 }

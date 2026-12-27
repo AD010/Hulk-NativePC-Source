@@ -558,9 +558,9 @@ NativeHavokJobPopSimpleSelectors::Process(
         case 3u:
         case 6u:
         case 14u:
-            // The outer JobPop callback copies all 16 doublewords before the
-            // shared 0x8253DAEC helper's pointer-table lookup is committed.
-            // job_out already contains that exact 0x80-byte copy above.
+            // The shared 0x8253DAEC helper copies 16 doublewords from
+            // job_in to job_out, then resolves the selected pointer-table
+            // target and stores it at output+4. The copy above is byte-exact.
             return Status::PopCurrentEntry;
 
         case 5u:
@@ -784,6 +784,27 @@ NativeHavokJobPopSelector7Status NativeHavokJobPopSelector7::Process(
         last_error_.store(Error::UnmappedArrayAddress,std::memory_order_relaxed);
         return Status::Rejected;
     }
+}
+
+NativeHavokJobQueue::JobCreationStatus
+NativeHavokJobPopDispatcher::FinishCallback(
+    void* context,const NativeHavokJobQueue::DynamicDataView& view,
+    std::span<const std::byte> completion_input,
+    NativeHavokJobQueue::JobQueueEntryBatch& created_jobs) noexcept {
+    (void)view;
+    if(!context) {
+        created_jobs={};
+        return NativeHavokJobQueue::JobCreationStatus::JobRejected;
+    }
+    return static_cast<NativeHavokJobPopDispatcher*>(context)->ProcessFinish(
+        completion_input,created_jobs);
+}
+
+NativeHavokJobQueue::JobCreationStatus
+NativeHavokJobPopDispatcher::ProcessFinish(
+    std::span<const std::byte> completion_input,
+    NativeHavokJobQueue::JobQueueEntryBatch& created_jobs) noexcept {
+    return finish_dispatcher_.Process(completion_input,created_jobs);
 }
 
 NativeHavokJobQueue::PopResult NativeHavokJobPopDispatcher::Callback(
