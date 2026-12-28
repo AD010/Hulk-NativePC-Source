@@ -9,8 +9,7 @@ from unittest.mock import patch
 
 import package_runtime
 from package_runtime import package, verify_archive
-from zero_xbox_gate import (audit_archive_members, audit_executable_bytes,
-                            audit_native_asset_package_bytes)
+from zero_xbox_gate import audit_archive_members, audit_executable_bytes
 
 
 def synthetic_amd64_pe(payload=b""):
@@ -46,20 +45,22 @@ class PackageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     audit_executable_bytes(synthetic_amd64_pe(payload))
 
-    def test_package_gate_requires_native_asset_packages(self):
-        with self.assertRaisesRegex(ValueError, "models.hpk"):
-            audit_archive_members(["incredible_hulk.exe", "textures.hpk"])
+    def test_package_gate_does_not_require_converted_hpk_mirrors(self):
+        audit_archive_members([
+            "incredible_hulk.exe", "incredible_hulk.toml",
+            "NATIVEPC-MANIFEST.json", "eor_offline/HEORMAT2.bin",
+        ])
 
     def test_package_gate_rejects_xbox_containers_and_duplicates(self):
         for name in ("default.xex", "DATA/MODELS.ARC", "INDEX.IND", "disc.iso"):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):
                     audit_archive_members([
-                        "incredible_hulk.exe", "models.hpk", "textures.hpk", name,
+                        "incredible_hulk.exe", "incredible_hulk.toml", name,
                     ])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             audit_archive_members([
-                "incredible_hulk.exe", "models.hpk", "MODELS.HPK", "textures.hpk",
+                "incredible_hulk.exe", "INcredible_hulk.exe",
             ])
 
     def test_static_win64_package_contains_only_host_assets_and_passes_manifest(self):
@@ -92,8 +93,6 @@ class PackageTests(unittest.TestCase):
                 "dxcompiler.dll dxil.dll FFmpeg-LICENSE.txt "
                 "avcodec-62.dll avutil-60.dll swresample-6.dll"
             ))
-            (build / "models.hpk").write_bytes(synthetic_asset_package(b"HULKMPK1"))
-            (build / "textures.hpk").write_bytes(synthetic_asset_package(b"HULKTPK1"))
             (build / "incredible_hulk.exe").write_bytes(synthetic_amd64_pe())
             put(crt, "msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll")
             put(project, "LICENSE.upstream.txt NATIVEPC-RUNTIME-README.txt")
@@ -106,8 +105,8 @@ class PackageTests(unittest.TestCase):
             package(build, crt, project, output, "a" * 40, "b" * 40, eor_offline)
             with zipfile.ZipFile(output) as archive:
                 names = set(archive.namelist())
-                self.assertIn("models.hpk", names)
-                self.assertIn("textures.hpk", names)
+                self.assertNotIn("models.hpk", names)
+                self.assertNotIn("textures.hpk", names)
                 self.assertIn("incredible_hulk.exe", names)
                 self.assertFalse(any(
                     Path(name).suffix.casefold() in {".xex", ".xbe", ".iso", ".xiso", ".arc", ".ind"}
