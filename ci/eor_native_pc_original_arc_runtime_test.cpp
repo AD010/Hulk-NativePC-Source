@@ -1,5 +1,6 @@
 #include "../native_port/src/eor_native_pc_original_arc_game_runtime.h"
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -45,6 +46,17 @@ int main() {
   const auto regular_file=temp.path/"not-a-game-root.bin";
   { std::ofstream out(regular_file,std::ios::binary); out<<"not a game directory"; }
   ExpectException([&] { NativeOriginalArcGameRuntime runtime(regular_file,nullptr); });
+
+  // The hash-domain predicate accepts only an indexed, non-zero record.
+  const std::array<hulk::eor::Resource,3> indexed{{
+      {0x10203040u,0u,16u,0u},
+      {0x50607080u,16u,32u,0u},
+      {0x90abcdefu,48u,64u,0u}}};
+  Check(hulk::eor::world::IsIndexedOriginalModelHash(indexed,0x10203040u));
+  Check(hulk::eor::world::IsIndexedOriginalModelHash(indexed,0x90abcdefu));
+  Check(!hulk::eor::world::IsIndexedOriginalModelHash(indexed,0u));
+  Check(!hulk::eor::world::IsIndexedOriginalModelHash(indexed,0xdeadbeefu));
+  Check(!hulk::eor::world::IsIndexedOriginalModelHash({},0x10203040u));
 
   // A directory without one coherent, pinned-USA four-file family is not
   // treated as partial assets, HPK fallback or a guessed retail PC install.

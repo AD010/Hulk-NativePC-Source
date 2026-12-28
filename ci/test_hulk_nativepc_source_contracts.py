@@ -472,6 +472,9 @@ class NativePcSourceContractTests(unittest.TestCase):
             "OriginalXboxTextureAssets::OpenPinnedUsa",
             "std::make_unique<ArchiveModelSource>",
             "std::make_unique<NativeWorldStream>",
+            "indexed_model_hashes",
+            "World-model request hash is not present in the authenticated USA Models index",
+            "IsIndexedOriginalModelHash",
         ):
             self.assertIn(required, runtime_cpp)
         self.assertIn("UploadVerifiedOriginalTexture", residency_cpp)

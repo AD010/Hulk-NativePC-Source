@@ -6,9 +6,18 @@
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 namespace hulk::eor::world {
+
+bool IsIndexedOriginalModelHash(
+    std::span<const Resource> indexed_models,std::uint32_t hash) noexcept {
+  if(!hash)return false;
+  for(const auto& resource:indexed_models)
+    if(resource.hash==hash)return true;
+  return false;
+}
 
 struct NativeOriginalArcGameRuntime::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
@@ -21,6 +30,7 @@ struct NativeOriginalArcGameRuntime::State {
   std::size_t model_count=0;
   std::size_t texture_count=0;
   std::size_t stream_texture_count=0;
+  std::unordered_set<std::uint32_t> indexed_model_hashes;
   bool stopped=false;
 
   State(const std::filesystem::path& selected_root,
@@ -54,6 +64,12 @@ struct NativeOriginalArcGameRuntime::State {
        !ArchiveCoversIndexedGroup(streams->second,found->streams))
       throw std::runtime_error(
           "Original USA IND/ARC family failed complete model/texture/stream coverage");
+
+    // Retain the immutable, authenticated model-hash domain. Runtime scene
+    // producers must not enqueue unindexed candidates into the I/O worker.
+    indexed_model_hashes.reserve(models->second.size());
+    for(const auto& resource:models->second)
+      if(resource.hash)indexed_model_hashes.insert(resource.hash);
 
     if(!vulkan_device ||
        vulkan_device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN)
@@ -134,6 +150,14 @@ void NativeOriginalArcGameRuntime::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!state_ || state_->stopped || !state_->world_stream)
     throw std::logic_error("Original USA game runtime is shut down");
+  constexpr std::size_t kMaximumWorldRequests=16384u;
+  if(hashes.size()>kMaximumWorldRequests)
+    throw std::invalid_argument("Too many original USA world-model requests");
+  // Validate the complete batch before NativeWorldStream mutates its queue.
+  for(const auto hash:hashes)
+    if(!hash || !state_->indexed_model_hashes.contains(hash))
+      throw std::invalid_argument(
+          "World-model request hash is not present in the authenticated USA Models index");
   state_->world_stream->RequestSourceVerifiedModels(hashes,current_frame);
 }
 

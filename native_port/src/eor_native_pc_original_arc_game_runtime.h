@@ -20,6 +20,11 @@ namespace Diligent { struct IRenderDevice; }
 
 namespace hulk::eor::world {
 
+// Pure source-index predicate. Only resource hashes already present in the
+// authenticated Models group are accepted as runtime world-model requests.
+bool IsIndexedOriginalModelHash(
+    std::span<const Resource> indexed_models,std::uint32_t hash) noexcept;
+
 class NativeOriginalArcGameRuntime final {
  public:
   NativeOriginalArcGameRuntime(const std::filesystem::path& selected_game_root,
