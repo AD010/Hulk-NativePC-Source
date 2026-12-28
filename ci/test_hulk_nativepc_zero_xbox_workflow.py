@@ -195,7 +195,8 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("xexrecomp_port/**", workflow)
         self.assertLess(workflow.index("  pc2008_asi:"), workflow.index("  xexrecomp_qa:"))
         qa = workflow.split("  xexrecomp_qa:", 1)[1]
-        self.assertIn("contains(github.event.head_commit.message, '[xexrecomp-qa]')", qa)
+        self.assertIn("github.event_name == 'push'", qa)
+        self.assertIn("github.ref == 'refs/heads/main'", qa)
         self.assertIn("TGP482/Xbox360XEXRecomp", (
             ROOT / "xexrecomp_port" / "CMakeLists.txt"
         ).read_text(encoding="utf-8"))
