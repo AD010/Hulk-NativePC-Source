@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the exact NativePC source-validation step from the existing Release workflow.
+"""Run the exact source-only preflight step from the historical Windows Release workflow.
 
 This gate deliberately extracts only the source/build-entrypoint validation step.
 It does not download private game inputs or build/package the game application.
@@ -15,8 +15,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/hulk-free-windows.yml'
-JOB = 'native_host'
-STEP = 'Validate NativePC source and build entrypoint'
+JOB = 'build'
+STEP = 'Preflight actual Release config and source-only package tests'
 STEPS = (STEP,)
 
 
@@ -26,7 +26,7 @@ def source_steps(workflow):
         workflow,
     )
     if not job:
-        raise ValueError('NativePC workflow job not found: ' + JOB)
+        raise ValueError('Windows Release workflow job not found: ' + JOB)
 
     pattern = (
         r'(?ms)^      - name: ' + re.escape(STEP)
@@ -34,24 +34,24 @@ def source_steps(workflow):
     )
     matches = re.findall(pattern, job.group(1))
     if len(matches) != 1:
-        raise ValueError('Expected exactly one NativePC source step: ' + STEP)
+        raise ValueError('Expected exactly one Windows Release source step: ' + STEP)
 
     lines = matches[0].splitlines()
     if lines[:2] != ['        shell: pwsh', '        run: |']:
-        raise ValueError('Unsupported NativePC source-step metadata: ' + STEP)
+        raise ValueError('Unsupported Windows Release source-step metadata: ' + STEP)
 
     body = lines[2:]
     if not body or any(line.strip() and not line.startswith('          ') for line in body):
-        raise ValueError('Invalid NativePC source-step script indentation: ' + STEP)
+        raise ValueError('Invalid Windows Release source-step script indentation: ' + STEP)
 
     script = '\n'.join(line[10:] if line.strip() else '' for line in body).rstrip() + '\n'
     if not script.strip() or ('$' + '{{') in script:
-        raise ValueError('Empty or expression-dependent NativePC source step: ' + STEP)
+        raise ValueError('Empty or expression-dependent Windows Release source step: ' + STEP)
 
     lowered = script.casefold()
     forbidden = ('gh release download', 'gh release upload', 'hulk_private_repo_token')
     if any(token in lowered for token in forbidden):
-        raise ValueError('NativePC source step unexpectedly contains private release operations')
+        raise ValueError('Windows Release source step unexpectedly contains private release operations')
     return [(STEP, script)]
 
 
@@ -80,7 +80,7 @@ def main():
 
         pwsh = shutil.which('pwsh')
         if not pwsh:
-            raise ValueError('PowerShell 7 (pwsh) is required for the identical Windows Release source gate')
+            raise ValueError('PowerShell 7 (pwsh) is required for the historical Windows Release source gate')
 
         env = dict(os.environ)
         env['GITHUB_WORKSPACE'] = str(ROOT)
@@ -104,7 +104,7 @@ def main():
                 if result.returncode:
                     return result.returncode
 
-        print('[HULK/SOURCE-GATE] canonical NativePC source checks passed', flush=True)
+        print('[HULK/SOURCE-GATE] canonical Windows Release source checks passed', flush=True)
         return 0
     except (OSError, ValueError) as error:
         print('[HULK/SOURCE-GATE] ' + str(error), file=sys.stderr)
