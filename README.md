@@ -41,15 +41,14 @@ Those entry counts are a historical snapshot, not current tree counts. Much of `
 
 ## Latest NativePC evidence — 2026-12-28
 
-- Public `main` source HEAD before the cleanup is `73e402e31b6c767d206f738d19baaa6eb9b07bfa`. The Windows workflow is manual-dispatch-only; do not re-enable push-triggered builds.
-- The duplicate root-level `xexrecomp_port/` tree was removed after comparing all 70 blobs against the fuller `native_port/recompiler/` tree: 42 byte-identical, 16 divergent copies and 12 root-only files. The nested research tree is preserved unchanged and remains explicitly non-product PPC/XEX/XDK research.
-- Offline asset export is recorded in [NATIVEPC_RESOURCE_EXPORT_2026-12-28.md](native_port/docs/NATIVEPC_RESOURCE_EXPORT_2026-12-28.md): 3,806 geometry-bearing models, 6,669 indexed textures and 5,194 valid AOT SPIR-V modules. Package verification found zero missing texture candidates; all 5,194 modules passed `spirv-val --target-env vulkan1.1`. The model, texture and shader payload hashes and install layout are in that checkpoint. Binary payloads are private; they are not committed to Git, and Library upload was rejected because its storage quota was full.
-- The current `HULK_NATIVE_EOR_VULKAN_ONLY=ON` + `HULK_NATIVE_EOR_PC_GPU_ONLY=ON` path builds Win32/Vulkan host libraries, normalized HPK/AOT resource code and CPU regressions. It still has no standalone game application target and does not produce a playable `incredible_hulk.exe` or game ZIP.
-- `NativePcGameRuntime` currently owns the package catalog, Vulkan residency and asynchronous model stream; the native WinMain/game lifecycle, recovered gameplay simulation, independent scene/material Draw producer and authentic game Vulkan Present remain unimplemented.
-- Havok CP360/CP367 and CP372–CP377 add bounded CPU-task, JobPop and queue translations/tests. They do not complete the worker task graph, hkpWorld/solver, collision/destruction or gameplay acceptance.
-- Windows Actions run [#1376](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52345593106) failed overall in the experimental XEXRecomp QA job on an earlier revision. The NativePC resource/host job passed on its preceding source snapshot. The later workflow edit restored manual-only triggering; no fresh build or gameplay launch is claimed for `73e402e31b6c767d206f738d19baaa6eb9b07bfa`.
-- `pc2008_mod/` and the private PC2008 bridge were not modified.
-
+- Current public `main` HEAD: `4569cf80038a709a27babd440ef9e9626e95e09c`. The history consolidation commit `023e409f4279628404cb3445826dcab9141718ed` makes all 33 existing non-main branch heads reachable from `main`; their commits are preserved, not discarded.
+- The original IND/ARC migration is now integrated into the production EoR/Vulkan source path: startup authenticates the USA archive family; the live resource bridge reads the original indexed model and texture archives; CMake builds the direct archive/texture-residency provider.
+- HPK/DDS packages remain optional offline caches. The active archive-backed renderer and runtime ZIP verifier no longer require `models.hpk` or `textures.hpk`. The proprietary original archives remain user-supplied and are not committed or embedded in the public repository.
+- The current source still does not provide a complete standalone native game: the active EoR bridge retains XDK-captured Draw provenance; native WinMain/game lifecycle, full gameplay simulation, independent scene/Draw production and authentic gameplay Present remain open. This source integration is not a playable build.
+- No new Windows build, local preflight, EXE/ZIP creation or game launch was run on this revision. Earlier Actions results apply only to their own older source SHAs.
+- GitHub currently lists 34 refs total (main plus 33 historical refs) and no open PRs. Every historical tip is already in main's ancestry. The available GitHub connection cannot issue ref deletions; physical removal remains outstanding through the repository Branches page. No local Git installation is required.
+- The Windows workflow remains manual-dispatch-only; do not restore push-triggered builds or add another workflow.
+- `pc2008_mod/` and the private PC2008 bridge were not changed.
 
 ### Earlier direct-runtime evidence — 2026-12-21
 
