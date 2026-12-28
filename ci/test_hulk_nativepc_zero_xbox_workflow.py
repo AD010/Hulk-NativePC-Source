@@ -200,20 +200,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
     def test_workflow_has_only_three_manual_product_targets(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
-        if "\n  push:" in workflow:
-            push = workflow.split("\n  push:\n", 1)[1].split("\n  workflow_dispatch:\n", 1)[0]
-            self.assertIn("branches: [main]", push)
-            self.assertEqual(
-                re.findall(r"^      - (.+)$", push, re.M),
-                [".github/workflows/hulk-free-windows.yml"],
-            )
-            candidate_guard = workflow.split("  native_recomp_candidate:", 1)[1]
-            self.assertIn(
-                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with line-preserving CMake output'",
-                candidate_guard,
-            )
-        else:
-            self.assertNotIn("head_commit.message", workflow)
+        self.assertNotIn("\n  push:", workflow)
         self.assertNotIn("\n  pull_request:", workflow)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
