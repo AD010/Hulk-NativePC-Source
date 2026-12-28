@@ -278,7 +278,6 @@ jobs:
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
-      HULK_NATIVE_DILIGENT_SOURCE_DIR: ${{ github.workspace }}/hulk-diligent-core
     steps:
       - name: Checkout exact public source revision
         uses: actions/checkout@v4
@@ -294,6 +293,20 @@ jobs:
           path: hulk-diligent-core
           submodules: recursive
           persist-credentials: false
+
+      - name: Map DiligentCore to a short workspace drive for MSVC include paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Get-PSDrive -Name R -ErrorAction SilentlyContinue) { throw 'Drive R: is already assigned; refusing to overwrite it.' }
+          & subst.exe R: $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to map short R: workspace drive.' }
+          $diligent = 'R:\hulk-diligent-core'
+          if (-not (Test-Path -LiteralPath (Join-Path $diligent 'CMakeLists.txt'))) { throw 'Short-path DiligentCore checkout is missing.' }
+          $actual = (& git -C $diligent rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne '074060cfd1db73064d7a18cf40df86af6531520c') { throw 'Short-path DiligentCore commit mismatch.' }
+          "HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host '[HULK/DIRECT-STAGE] diligent-short-drive-mapped'
 
       - name: Configure Visual Studio x64 environment
         uses: ilammy/msvc-dev-cmd@v1

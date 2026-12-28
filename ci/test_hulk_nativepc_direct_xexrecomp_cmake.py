@@ -57,7 +57,11 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("repository: DiligentGraphics/DiligentCore",candidate)
         self.assertIn("074060cfd1db73064d7a18cf40df86af6531520c",candidate)
         self.assertIn("submodules: recursive",candidate)
-        self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR",candidate)
+        self.assertIn("subst.exe R: $env:GITHUB_WORKSPACE",candidate)
+        self.assertIn("R:\\hulk-diligent-core",candidate)
+        self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent",candidate)
+        self.assertIn("diligent-short-drive-mapped",candidate)
+        self.assertLess(candidate.index("Map DiligentCore to a short workspace drive"),candidate.index("Configure Visual Studio x64 environment"))
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
