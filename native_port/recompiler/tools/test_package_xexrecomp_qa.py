@@ -86,7 +86,7 @@ class XexRecompQaPackageTests(unittest.TestCase):
                 rows["unlisted.dll"]=b"unexpected"
                 manifest=json.loads(rows[qa.MANIFEST])
                 manifest["sha256"]["unlisted.dll"]=hashlib.sha256(rows["unlisted.dll"]).hexdigest()
-                rows[qa.MANIFEST]=json.dumps(manifest,indent=2,sort_keys=True).encode()+b"\\n"
+                rows[qa.MANIFEST]=json.dumps(manifest,indent=2,sort_keys=True).encode()+b"\n"
                 for name,payload in rows.items(): target.writestr(name,payload)
             with self.assertRaisesRegex(ValueError,"unallowlisted"):
                 qa.verify_archive(rewritten,"a"*40,"b"*40)
