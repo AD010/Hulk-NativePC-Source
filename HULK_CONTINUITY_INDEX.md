@@ -20,6 +20,14 @@
 - Important boundary: CP359 handles the Xenon `ld/std` 8-byte transfers with exact-address memory-transfer hooks because Unicorn PPC32 does not implement those instructions; surrounding control-flow instructions execute. No full PPC64 epilogue, native JobPop task bodies, complete worker pool, hkpWorld/solver or game runtime is claimed.
 - Next reverse-engineering work is the 14 direct JobPop callbacks and transitive task/helper behavior, using CP352/CP353 identities rather than re-extracting the original image. Next product-level blocker remains a real native game lifecycle/world→Draw→Vulkan Present producer; no standalone game EXE or runtime ZIP exists.
 
+## Restored Windows XEXRecomp build stage — 2026-12-28
+
+- The saved Hulk XEXRecomp integration is restored under `xexrecomp_port/` and remains separate from the pure `native_port/` no-Xbox host-validation path and from the original x86 PC2008 ASI bridge.
+- It uses TGP482's pinned `Xbox360XEXRecomp` SDK directly (not ReXGlue), with the Hulk USA XDK 6534 layout/signature profile and the authenticated USA retail XEX SHA-256 `346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0`.
+- The compile-QA target emits `incredible_hulk.exe` and `incredible_hulk.dll`. The private Actions QA job is opt-in via commit message marker `[xexrecomp-qa]`, downloads the XEX only from private `AD010/hulk-cloud`, and publishes an allowlisted QA ZIP that excludes the XEX, generated PPC/game code, and title assets.
+- Static profile preflight on the exact USA XEX: 59 layout fields, 20 named XDK bindings, no missing entries. Local Windows compile/link has not yet passed in this checkpoint. `HULK_XEX_BUILD_GAME` remains gated; successful compile-QA is not proof of a playable title, complete rendering, or the independent NativePC port.
+- The 6534 XEXRecomp stage executes translated PPC and provides Xbox kernel/XAM/XDK compatibility. It is an explicit interim XEXRecomp product path, not the final no-Xbox NativePC engine.
+
 # Hulk project continuity index
 
 ## Native Havok worker owner swap and source reference semantics — 2026-12-24

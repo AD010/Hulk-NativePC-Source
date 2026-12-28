@@ -186,5 +186,30 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
                 self.assertNotIn(forbidden, target)
 
 
+
+    def test_xexrecomp_qa_is_separate_from_zero_xbox_nativepc_job(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        native = native_port_job(workflow)
+        self.assertNotIn("default.xex", native)
+        self.assertNotIn("XEXRecomp", native)
+        self.assertIn("xexrecomp_port/**", workflow)
+        self.assertLess(workflow.index("  pc2008_asi:"), workflow.index("  xexrecomp_qa:"))
+        qa = workflow.split("  xexrecomp_qa:", 1)[1]
+        self.assertIn("contains(github.event.head_commit.message, '[xexrecomp-qa]')", qa)
+        self.assertIn("TGP482/Xbox360XEXRecomp", (
+            ROOT / "xexrecomp_port" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8"))
+        for required in (
+            "HULK_PRIVATE_REPO_TOKEN",
+            "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0",
+            "cmake --build --preset release --target incredible_hulk incredible_hulk_code",
+            "actions/upload-artifact@v4",
+            "incredible_hulk.exe",
+        ):
+            self.assertIn(required, qa)
+        self.assertNotIn("gh release upload", qa)
+        self.assertNotIn("default.xex", qa.split("Upload compile-QA package", 1)[1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -23,6 +23,7 @@ on:
       - 'ci/require_main_branch.py'
       - 'ci/hulk_verify_usa_original_shader_effects.py'
       - 'ci/test_hulk_verify_usa_original_shader_effects.py'
+      - 'xexrecomp_port/**'
   pull_request:
     paths:
       - '.github/workflows/hulk-free-windows.yml'
@@ -44,6 +45,7 @@ on:
       - 'ci/require_main_branch.py'
       - 'ci/hulk_verify_usa_original_shader_effects.py'
       - 'ci/test_hulk_verify_usa_original_shader_effects.py'
+      - 'xexrecomp_port/**'
   workflow_dispatch:
     inputs:
       target:
@@ -243,3 +245,104 @@ jobs:
           python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work --gamma $gamma
           if ($LASTEXITCODE -ne 0) { throw 'Existing private SM3/ABI bank validation failed' }
           Write-Host 'Private program bytes verified; no private bank uploaded and no live game acceptance.'
+
+  xexrecomp_qa:
+    name: Win64 XEXRecomp compile QA (USA Hulk / XDK 6534)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[xexrecomp-qa]')
+    runs-on: windows-2022
+    timeout-minutes: 330
+    concurrency:
+      group: hulk-xexrecomp-qa-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure Visual Studio x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify XEXRecomp build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('cmake','ninja','clang','clang++','git','gh','python')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing XEXRecomp build tool: $tool" }
+          }
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
+      - name: Download and authenticate private USA retail XEX
+        shell: pwsh
+        working-directory: xexrecomp_port
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private USA XEX token is unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'The authenticated Hulk input repository was not verified as private' }
+          $assetDir = Join-Path $PWD 'assets'
+          New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir $assetDir
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned USA XEX download failed' }
+          $xex = Join-Path $assetDir 'default.xex'
+          $sha = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0') { throw "USA XEX SHA-256 mismatch: $sha" }
+          Write-Host 'Authenticated USA retail XEX SHA-256 and title input.'
+      - name: Validate USA XDK 6534 profile and package tests
+        shell: pwsh
+        working-directory: xexrecomp_port
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/profile_check.py --xex assets/default.xex --require-layout
+          if ($LASTEXITCODE -ne 0) { throw 'USA XDK 6534 static profile gate failed' }
+          python -m unittest discover -s tools -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp package/diagnostic regression failed' }
+      - name: Configure pinned XEXRecomp QA graph
+        shell: pwsh
+        working-directory: xexrecomp_port
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private-build.log'
+          python tools/qa_phase.py --phase configure --log $log -- cmake --preset release -DHULK_XEX_BUILD_QA=ON
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp Windows QA configure failed; private log retained only on the runner' }
+      - name: Build actual Win64 executable and XEX-derived game-code DLL
+        shell: pwsh
+        working-directory: xexrecomp_port
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private-build.log'
+          python tools/qa_phase.py --phase game-dll --log $log -- cmake --build --preset release --target incredible_hulk incredible_hulk_code --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp executable/game-code compile or link failed; private log retained only on the runner' }
+          $build = Join-Path $PWD 'out/build/release'
+          foreach ($file in @('incredible_hulk.exe','incredible_hulk.dll','compiler/xex_recomp.exe','compiler/clang.exe','compiler/lld-link.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $build $file) -PathType Leaf)) { throw "Required linked output is missing: $file" }
+          }
+          Write-Host 'Linked Win64 host EXE and XEX-derived code DLL verified. Gameplay acceptance is not implied.'
+      - name: Assemble allowlisted compile-QA package
+        shell: pwsh
+        working-directory: xexrecomp_port
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:VCToolsRedistDir) { throw 'Visual C++ redist root was not initialized' }
+          $crtRoot = Join-Path $env:VCToolsRedistDir 'x64'
+          $crtDirs = @(Get-ChildItem -LiteralPath $crtRoot -Directory -Filter 'Microsoft.VC*.CRT')
+          if ($crtDirs.Count -ne 1) { throw 'Expected one matching x64 Visual C++ app-local CRT folder' }
+          $output = Join-Path $env:RUNNER_TEMP ("incredible_hulk-XEXRecomp-QA-" + $env:GITHUB_SHA + ".zip")
+          python tools/package_qa.py --build out/build/release --crt $crtDirs[0].FullName --project . --output $output --revision $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Allowlisted QA package assembly/integrity validation failed' }
+          if (-not (Test-Path -LiteralPath $output -PathType Leaf)) { throw 'Compile-QA package was not created' }
+          "HULK_XEXRECOMP_QA_PACKAGE=$output" >> $env:GITHUB_ENV
+          Write-Host ("Compile-QA ZIP SHA-256: " + (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant())
+      - name: Upload compile-QA package (no XEX or generated game DLL)
+        uses: actions/upload-artifact@v4
+        with:
+          name: incredible-hulk-XEXRecomp-QA-${{ github.sha }}
+          path: ${{ env.HULK_XEXRECOMP_QA_PACKAGE }}
+          if-no-files-found: error
+          retention-days: 7
