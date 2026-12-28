@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IShader; }
+namespace hulk::eor::gpu { class DiligentMeshUploadBackend; }
 
 namespace hulk::eor::world {
 
