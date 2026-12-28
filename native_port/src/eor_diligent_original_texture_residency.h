@@ -1,8 +1,9 @@
 #pragma once
 
-// Transitional USA archive-backed texture residency. This class is deliberately
-// not part of the NativePC production GPU target; it exists only for explicit
-// source comparison and compatibility builds.
+// NativePC production texture residency backed by the original USA IND/ARC
+// files. It reads TEXTURES.ARC and TEXSTREAMS.ARC through the authenticated
+// source decoder, then uploads host images to Vulkan. It does not execute
+// XDK GPU commands or require a converted textures.hpk installation package.
 #include "eor_diligent_texture_residency.h"
 #include "eor_original_texture_assets.h"
 
