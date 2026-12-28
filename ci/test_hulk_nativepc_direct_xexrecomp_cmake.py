@@ -63,8 +63,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
     def test_cmake_capture_splits_all_crlf_and_lf_output_lines(self):
         builder=BUILDER.read_text(encoding="utf-8")
-        self.assertIn("[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
-        self.assertIn("[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
+        self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
+        self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
         self.assertIn("[System.Collections.Generic.List[string]]::new()",builder)
         self.assertIn("$cmakeOutput.Add('[stdout] ' + $line)",builder)
         self.assertIn("$cmakeOutput.Add('[stderr] ' + $line)",builder)
