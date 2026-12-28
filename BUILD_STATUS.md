@@ -1,5 +1,15 @@
 # Current NativePC repository state — 2026-12-28
 
+## Verified Windows host checkpoint — 2026-12-28
+
+- Run #1402 / GitHub Actions run `52398599053` completed successfully for source revision `48409e741ebf9f8190cd9b48ef7d999012549276`.
+- Windows 2022 source-gate CTest: **11/11 passed**; resource-export CTest: **4/4 passed**; NativePC host/Havok/asset runtime CTest: **18/18 passed**.
+- The build compiled `hulk_eor_win32_vulkan_host`, `hulk_eor_native_pc_archive_runtime`, the shared native mesh-upload backend, and the CPU Havok job-queue test. The `tag 13 → tag 14` completion path and no-op finish tags were included in the tested queue source.
+- Private host-only ZIP: `Hulk-NativePC-Host-Validation-48409e741ebf-52398599053.zip`, 11,088,684 bytes, SHA-256 `a755dd633dbe2397b3765102ce30deb65f4a7c8d71139d9a40d35cb1ec17df7a`. It was uploaded to private `AD010/hulk-cloud`, downloaded again, and passed SHA/manifest/inventory verification.
+- This is **not** a game build: the host target does not create `incredible_hulk.exe`, has no independent gameplay scene/Draw producer and makes no launch/gameplay claim. The exact tested revision is recorded above; subsequent commits in `main` are build diagnostics and workflow restoration, not changes to the tested production host sources.
+- The transitional XEXRecomp candidate remains a distinct PPC/Xbox-runtime QA path. Its later run is tracked separately and must not be promoted to a NativePC or retail release.
+
+
 ## Interim direct XEXRecomp gameplay-test candidate — 2026-12-28
 
 - The single manual Windows workflow has a separate `native_recomp_candidate` target alongside `native_host` and `pc2008_asi`.
