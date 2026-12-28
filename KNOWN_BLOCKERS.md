@@ -2,7 +2,7 @@
 
 This section supersedes older status text below where it conflicts. The exact resource export, output SHA-256 values, AOT validation and remaining product blockers are recorded in [NATIVEPC_RESOURCE_EXPORT_2026-12-28.md](native_port/docs/NATIVEPC_RESOURCE_EXPORT_2026-12-28.md).
 
-- Current public `main`: `0a2647091bc77d1892cd4ab423387c4e8dee8daf`. This head includes selector-7 CPU dispatcher integration from `3a80a9f00dbe88ebd386c91ced6b95096d19df73`.
+- Source implementation baseline for this snapshot: `0a2647091bc77d1892cd4ab423387c4e8dee8daf`; the selector-7 CPU dispatcher integration from `3a80a9f00dbe88ebd386c91ced6b95096d19df73`.
 - Full NativePC model and texture package export has now been executed using the already supplied and SHA-pinned USA inputs. 3,806 geometry-bearing models and all 6,669 indexed textures were converted; package cross-validation reports zero missing texture candidates.
 - The complete 5,194-module AOT Vulkan bank and HEORMAT2/HEORREF1/HEORSMP1 catalogs were structurally cross-validated; all 5,194 modules pass `spirv-val --target-env vulkan1.1`.
 - These payloads are local staged assets, not committed binaries. Upload to Library was rejected because its storage quota is full; no stored files were deleted.

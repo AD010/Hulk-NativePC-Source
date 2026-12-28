@@ -52,7 +52,7 @@ The binary payloads are not committed to this public repository. A local data ma
 
 ## Current source/build state and remaining blockers
 
-- Public `main` at this checkpoint is `0a2647091bc77d1892cd4ab423387c4e8dee8daf`. Its parent `3a80a9f00dbe88ebd386c91ced6b95096d19df73` adds the source-verified Havok CPU task subtype-7 route through the existing `0x829161F0` translation. That route has a regression test through the actual CPU dispatcher.
+- Source implementation baseline at export verification was `0a2647091bc77d1892cd4ab423387c4e8dee8daf`, which contains the selector-7 CPU dispatcher integration from the source-verified Havok CPU task subtype-7 route through the existing `0x829161F0` translation. That route has a regression test through the actual CPU dispatcher.
 - Existing Win32/Vulkan host, native resource/GPU libraries and their CI tests build successfully on the preceding source revision. The combined Actions workflow #1376 reports failure because its separate XEXRecomp QA job fails; the NativePC job itself passed. The current workflow commit restores manual-only triggering, so that result must not be attributed to a new build of `0a264709`.
 - There is still no standalone NativePC `incredible_hulk.exe` target, native `WinMain`, gameplay lifecycle/message loop, independent native scene/world-to-Draw producer, or first authentic gameplay Present.
 - `NativePcGameRuntime` is a package/resource and Vulkan residency composition root. Its own source comment explicitly excludes game simulation, scene/material selection and the final frame loop.
