@@ -1,12 +1,9 @@
-# Current blocker snapshot — 2026-12-28 (native data export + selector7)
+# Current blocker snapshot — 2026-12-28 (main branch consolidation + original IND/ARC integration)
 
-This section supersedes older status text below where it conflicts. The exact resource export, output SHA-256 values, AOT validation and remaining product blockers are recorded in [NATIVEPC_RESOURCE_EXPORT_2026-12-28.md](native_port/docs/NATIVEPC_RESOURCE_EXPORT_2026-12-28.md).
-
-- Source implementation baseline for this snapshot: `0a2647091bc77d1892cd4ab423387c4e8dee8daf`; the selector-7 CPU dispatcher integration from `3a80a9f00dbe88ebd386c91ced6b95096d19df73`.
-- Full NativePC model and texture package export has now been executed using the already supplied and SHA-pinned USA inputs. 3,806 geometry-bearing models and all 6,669 indexed textures were converted; package cross-validation reports zero missing texture candidates.
-- The complete 5,194-module AOT Vulkan bank and HEORMAT2/HEORREF1/HEORSMP1 catalogs were structurally cross-validated; all 5,194 modules pass `spirv-val --target-env vulkan1.1`.
-- These payloads are local staged assets, not committed binaries. Upload to Library was rejected because its storage quota is full; no stored files were deleted.
-- The previous combined Actions run #1376 failed as a whole due to the separate XEXRecomp QA job; its NativePC library/CPU test job passed on parent commit `3a80a9f`. The later workflow-only commit `0a264709` restored manual-only triggers and has not itself been built by a new Actions run.
+- Current public `main` HEAD: `4569cf80038a709a27babd440ef9e9626e95e09c`.
+- Commit `023e409f4279628404cb3445826dcab9141718ed` places the previous `main` and all 33 historical non-main branch tips in one ancestry graph. All branch histories remain recoverable from `main`; no branch-specific commit history was dropped.
+- The original USA `INDEX.IND`/ARC runtime path from `nativepc-preserve-original-ind-arc` is now wired into the production EoR/Vulkan source graph. The live bridge verifies a coherent pinned-USA archive family and loads original model/texture resources directly. HPK/DDS is optional cache/export tooling, not the active runtime's required asset format.
+- This integration is not yet validated by a new Windows build or game launch. It also does not remove the remaining XDK-captured Draw provenance from the active bridge, so it is not proof of a completed zero-Xbox game.
 
 ## Still open — release blockers
 
