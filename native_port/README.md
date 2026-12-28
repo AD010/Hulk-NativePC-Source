@@ -16,7 +16,8 @@ NativePC build graph. It authenticates the USA index/census, owns the model I/O
 worker, uploads source-decoded mesh buffers and exposes archive texture
 residency without guest runtime-image APIs. Its immutable Diligent mesh-buffer backend is compiled once as
 `hulk_eor_native_mesh_upload_backend` and shared with the optional HPK cache
-target; both NativePC resource paths use one logical-handle implementation. Standalone cube textures require
+and legacy renderer library targets; the NativePC resource paths do not carry
+duplicate backend implementations. Standalone cube textures require
 the independently verified inline-USA cube proof; other image views require
 their authenticated mip layout. The runtime retains the Vulkan immediate
 context and uses context-level flush/wait before teardown. Its public API
