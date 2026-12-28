@@ -19,7 +19,7 @@ EOR_SOURCE_FILES = {
 }
 MANIFEST="HULK-XEXRECOMP-QA-MANIFEST.json"
 FORBIDDEN_SUFFIXES={".xex",".xbe",".iso",".xiso",".arc",".ind"}
-FORBIDDEN_NAMES={"HulkXexNative.exe","HulkXexNative.dll","HulkXexNative_code.dll",
+FORBIDDEN_NAMES={"incredible_hulk.dll","HulkXexNative.exe","HulkXexNative.dll","HulkXexNative_code.dll",
                  "rexruntime.dll","rexgpu-xenos.dll"}
 REX_MARKERS=(b"rexruntime.dll",b"rexgpu-xenos.dll",b"rexglue",b"rex_define_app",b"make_rex_context")
 CRT_NAMES=("msvcp140.dll","msvcp140_atomic_wait.dll","vcruntime140.dll","vcruntime140_1.dll")
@@ -89,7 +89,7 @@ def verify_archive(path,revision,source_tree):
         hashes=manifest.get("sha256")
         if not isinstance(hashes,dict) or set(hashes)!=set(names)-{MANIFEST}:
             raise ValueError("QA manifest SHA inventory mismatch")
-        required={"incredible_hulk.exe","incredible_hulk.dll","incredible_hulk.toml","dxcompiler.dll","dxil.dll",
+        required={"incredible_hulk.exe","incredible_hulk.toml","dxcompiler.dll","dxil.dll",
                   "FFmpeg-LICENSE.txt","LICENSE.upstream.txt","XEXRECOMP-QA-README.txt",*CRT_NAMES}
         if not required.issubset(names): raise ValueError("QA package lacks required runtime members")
         expected_names=set(required)
@@ -101,7 +101,6 @@ def verify_archive(path,revision,source_tree):
         if set(names)!=(expected_names|{MANIFEST}):
             raise ValueError("QA package contains unallowlisted or missing runtime members")
         audit_amd64_pe(archive.read("incredible_hulk.exe"))
-        audit_amd64_pe(archive.read("incredible_hulk.dll"))
         if FORBIDDEN_NAMES.intersection(names): raise ValueError("QA package contains a ReX/duplicate runtime sidecar")
         eor={n.removeprefix("eor_offline/") for n in names if n.startswith("eor_offline/")}
         if eor!=set(EOR_SOURCE_FILES): raise ValueError("QA EoR bank inventory mismatch")
@@ -124,7 +123,7 @@ def package(build,crt,project,output,revision,source_tree,eor_source):
     if not exe.is_file() or exe.is_symlink(): raise ValueError("incredible_hulk.exe was not built")
     audit_amd64_pe(exe.read_bytes())
     forbidden=sorted(n for n in FORBIDDEN_NAMES if (build/n).exists())
-    if forbidden: raise ValueError("Forbidden ReX/duplicate runtime sidecars: "+", ".join(forbidden))
+    if forbidden: raise ValueError("Forbidden split-code/ReX/duplicate runtime sidecars: "+", ".join(forbidden))
     for path in build.rglob("*"):
         if path.is_file() and path.suffix.casefold() in FORBIDDEN_SUFFIXES:
             raise ValueError("Build output contains a loose Xbox container: "+path.relative_to(build).as_posix())
@@ -134,11 +133,6 @@ def package(build,crt,project,output,revision,source_tree,eor_source):
             raise ValueError("Missing, duplicate or invalid QA package member: "+name)
         files[name]=path
     add("incredible_hulk.exe",exe)
-    code_dll=build/"incredible_hulk.dll"
-    if not code_dll.is_file() or code_dll.is_symlink():
-        raise ValueError("The delay-loaded USA PPC code library incredible_hulk.dll was not built")
-    audit_amd64_pe(code_dll.read_bytes())
-    add("incredible_hulk.dll",code_dll)
     for name in ("dxcompiler.dll","dxil.dll","FFmpeg-LICENSE.txt"): add(name,build/name)
     for pattern in FFMPEG_PATTERNS:
         matches=sorted(build.glob(pattern))
