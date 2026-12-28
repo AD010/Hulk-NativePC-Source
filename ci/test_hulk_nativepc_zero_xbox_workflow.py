@@ -132,6 +132,20 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, pc_only)
 
+    def test_nativepc_runtime_resolves_aot_banks_from_root_or_offline_folder(self):
+        game_data = (
+            ROOT / "native_port" / "src" / "eor_native_pc_game_data.cpp"
+        ).read_text(encoding="utf-8")
+        for required in (
+            'root/"eor_offline"/filename',
+            'ResolveNativePcAotFile(root_,"hulk_shader_bank.bin")',
+            'ResolveNativePcAotFile(root_,"HEORMAT2.bin")',
+            'ResolveNativePcAotFile(root_,"HEORREF1.bin")',
+            'ResolveNativePcAotFile(root_,"HEORSMP1.bin")',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, game_data)
+
     def test_pc_gpu_target_uses_only_native_host_package_sources(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
         start = cmake.index("function(hulk_add_eor_native_pc_gpu_target)")
