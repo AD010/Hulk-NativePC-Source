@@ -21,7 +21,7 @@ option(HULK_BUILD_XEX_COMPAT_CORE "Build the isolated transitional XEX guest ABI
 option(HULK_BUILD_XEX_COMPAT_TESTS "Build guest/XEX compatibility regressions separately from native host tests" OFF)
 option(HULK_ENABLE_XMA_COMPAT_DECODER "Enable Xbox FSB3/XMA decoding only in transitional compatibility builds" OFF)
 option(HULK_BUILD_XBOX_AUDIO_COMPAT "Build the original FEV/FSB3 audio adapter for transitional runtimes" OFF)
-option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT "Build the transitional IND/ARC source adapter" OFF)
+option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT "Build original IND/ARC source readers for asset tools/tests" OFF)
 option(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS "Build IND/ARC adapter regressions separately from native host tests" OFF)
 function(hulk_prepare_diligent_clangcl_release_flags)
     # DiligentCore evaluates both its MSVC and Clang option branches under
@@ -448,9 +448,10 @@ function(hulk_add_eor_native_resources_target)
     endif()
 endfunction()
 
-# IND/ARC parsing and original Xbox asset resolution are an opt-in
-# compatibility/source adapter. The renderer and native resource decoders
-# consume converted host data and do not link this target.
+# Original IND/ARC is the canonical NativePC game-data source. This
+# target contains native index/archive parsers and verified Xenos asset
+# decoders only; it does not contain an Xbox OS, GPU command processor,
+# guest memory, PPC execution, or emulation runtime.
 function(hulk_add_original_archive_compat)
     if(TARGET hulk_original_archive_compat)
         return()
@@ -484,9 +485,12 @@ endfunction()
 # only the game-side adapter links NativeX. Keep all rendering code here
 # in both production and standalone host modes.
 function(hulk_add_eor_native_gpu_target)
-    if(NOT TARGET hulk_eor_native_pc_gpu)
-        hulk_add_eor_native_pc_gpu_target()
+    # Production resource path is the original INDEX.IND + ARC family.
+    # Converted HPK/DDS caches are kept out of this target entirely.
+    if(NOT TARGET hulk_eor_native_resources)
+        hulk_add_eor_native_resources_target()
     endif()
+    hulk_add_original_archive_compat()
     add_library(hulk_eor_native_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
@@ -499,21 +503,20 @@ function(hulk_add_eor_native_gpu_target)
         src/eor_diligent_backend_materials.cpp
         src/eor_diligent_backend_timeline.cpp
         src/eor_diligent_runtime_texture_upload.cpp
-        src/eor_diligent_pc_eor_residency.cpp)
+        src/eor_diligent_xenos_textures.cpp
+        src/eor_diligent_original_texture_residency.cpp
+        src/eor_native_archive_game_data.cpp)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
-        hulk_eor_native_resources hulk_native_core hulk_eor_native_pc_gpu
+        hulk_eor_native_resources hulk_native_core
+        hulk_original_archive_compat
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_gpu)
-    # The former USA ARC texture reader/uploader is transitional only. The
-    # normal NativePC production graph resolves immutable images from HPK.
-    if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT)
-        target_sources(hulk_eor_native_gpu PRIVATE
-            src/eor_diligent_xenos_textures.cpp
-            src/eor_diligent_original_texture_residency.cpp)
-    endif()
+    # The package-backed residency remains available for optional
+    # preconverted caches. The default source catalog above reads the
+    # original INDEX.IND, MODELS.ARC, TEXTURES.ARC and TEXSTREAMS.ARC.
     if(WIN32)
         target_sources(hulk_eor_native_gpu PRIVATE src/eor_native_frame_executor.cpp)
         target_link_libraries(hulk_eor_native_gpu PUBLIC hulk_eor_win32_vulkan_host)
@@ -521,9 +524,10 @@ function(hulk_add_eor_native_gpu_target)
     endif()
 endfunction()
 
-# NativePC-only upload and residency target. It deliberately does not
-# compile the Xenos upload path, original texture resolver, or legacy
-# Diligent material binder; standalone releases link this target instead.
+# Optional preconverted HPK/DDS cache target. This is used only by explicit
+# cache/export workflows; the standard NativePC renderer never links it.
+# Original indexed ARC resources are loaded through hulk_original_archive_compat
+# and DiligentOriginalTextureResidency in hulk_eor_native_gpu.
 function(hulk_add_eor_native_pc_gpu_target)
     if(TARGET hulk_eor_native_pc_gpu)
         return()
@@ -822,7 +826,6 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
     # Compile the actual production EoR DrawIndexed, SPIR-V/PSO, textures,
     # model buffers and intermediate Resolve pipeline without any guest runtime.
     hulk_add_eor_native_gpu_target()
-    hulk_add_eor_native_pc_gpu_target()
     # The GPU readback executable links the SAME production renderer library.
     # It is a validation harness, not an alternate renderer or game executable.
     # The authenticated private shader banks are supplied only at test time.
@@ -1273,13 +1276,8 @@ if(HULK_WITH_NATIVE_X)
     endif()
     hulk_add_eor_native_gpu_target()
     if(WIN32 AND HULK_EOR_ONLY)
-        # Compile and link the NativePC host-package loader/residency layer
-        # into the shipping executable. Its catalog is not instantiated by
-        # the current EoR worker yet; this makes the package ABI a production
-        # build dependency rather than an isolated alternate CMake mode.
-        hulk_add_eor_native_pc_gpu_target()
-        target_link_libraries(incredible_hulk PRIVATE hulk_eor_native_pc_gpu)
         # Optional cloud QA, never part of the default build or game ZIP.
+        # It links the same direct-ARC native renderer as the game.
         add_executable(hulk_cloud_vulkan_probe EXCLUDE_FROM_ALL ../ci/hulk_cloud_vulkan_probe.cpp)
         target_link_libraries(hulk_cloud_vulkan_probe PRIVATE hulk_eor_native_gpu user32)
         target_compile_definitions(hulk_cloud_vulkan_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
