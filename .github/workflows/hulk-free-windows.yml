@@ -1,11 +1,6 @@
 name: Hulk NativePC and original PC2008 - Manual Windows Validation
 on:
   # One owner-triggered workflow; no automatic push/PR build loop.
-  # Exact one-commit build trigger; removed once the job is registered.
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/hulk-free-windows.yml
   workflow_dispatch:
     inputs:
       target:
@@ -267,13 +262,7 @@ jobs:
 
   native_recomp_candidate:
     name: Win64 direct XEXRecomp + EoR Vulkan gameplay-test candidate (not zero-Xbox)
-    if: >-
-      github.repository == 'AD010/Hulk-NativePC-Source' &&
-      github.ref == 'refs/heads/main' &&
-      (
-        (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate') ||
-        (github.event_name == 'push' && github.event.head_commit.message == 'build: run Hulk XEXRecomp QA with pinned Diligent checkout')
-      )
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
