@@ -127,8 +127,17 @@ int main() {
   TempDirectory valid;
   WriteFile(valid.path/"models.hpk",ModelPackage(texture_hash));
   WriteFile(valid.path/"textures.hpk",TexturePackage(texture_hash));
+  // Presence of legacy-named Xbox files must never switch the production
+  // catalog away from the verified NativePC package providers.
+  const std::vector<std::byte> invalid_legacy_source{
+      std::byte{0x58},std::byte{0x42},std::byte{0x4F},std::byte{0x58}};
+  WriteFile(valid.path/"INDEX.IND",invalid_legacy_source);
+  WriteFile(valid.path/"MODELS.ARC",invalid_legacy_source);
+  WriteFile(valid.path/"TEXTURES.ARC",invalid_legacy_source);
+  WriteFile(valid.path/"TEXSTREA.ARC",invalid_legacy_source);
   {
     NativePcGameDataCatalog catalog(valid.path);
+    assert(!catalog.UsesOriginalArchiveModelSource());
     assert(catalog.ModelCount()==1u);
     assert(catalog.TextureCount()==1u);
     assert(catalog.SurfaceCount()==2u);
