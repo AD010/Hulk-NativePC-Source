@@ -4,6 +4,7 @@
 #include "eor_native_archive_source.h"
 #include "eor_original_texture_assets.h"
 #include "eor_original_texture_gpu_layout.h"
+#include "eor_original_texture_mip_ranges.h"
 
 #include <array>
 #include <filesystem>
