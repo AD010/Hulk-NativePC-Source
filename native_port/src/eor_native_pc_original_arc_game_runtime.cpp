@@ -23,12 +23,22 @@ bool IsIndexedOriginalModelHash(
 }
 
 struct NativeOriginalArcGameRuntime::State {
+  // A frame/fence owner may outlive the game-data runtime. Uploaded mesh
+  // batches call a raw backend pointer from their destructor, so the aliasing
+  // resident lease keeps that backend alive until the model has released all
+  // of its logical buffer handles. Field order is deliberate: resident is
+  // destroyed before backend (members destruct in reverse declaration order).
+  struct ResidentModelLease {
+    std::shared_ptr<gpu::DiligentMeshUploadBackend> backend;
+    std::shared_ptr<const model::UploadedOriginalModel> resident;
+  };
+
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
   Diligent::RefCntAutoPtr<Diligent::IDeviceContext> immediate_context;
   std::filesystem::path root;
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
-  std::unique_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
+  std::shared_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
   std::unique_ptr<gpu::DiligentOriginalArchiveTextureResidency> texture_residency;
   std::unique_ptr<NativeWorldStream> world_stream;
   std::size_t model_count=0;
@@ -94,7 +104,7 @@ struct NativeOriginalArcGameRuntime::State {
     device=vulkan_device;
     immediate_context=render_context;
     archives=*found;
-    mesh_upload=std::make_unique<gpu::DiligentMeshUploadBackend>(device.RawPtr());
+    mesh_upload=std::make_shared<gpu::DiligentMeshUploadBackend>(device.RawPtr());
     texture_residency=
         std::make_unique<gpu::DiligentOriginalArchiveTextureResidency>(
             device.RawPtr(),*texture_assets);
@@ -178,15 +188,29 @@ bool NativeOriginalArcGameRuntime::TickSourceVerifiedModels() {
 }
 
 std::shared_ptr<const model::UploadedOriginalModel>
-NativeOriginalArcGameRuntime::ResidentModel(std::uint32_t hash) const noexcept {
+NativeOriginalArcGameRuntime::ResidentModel(std::uint32_t hash) const {
   if(!state_ || state_->stopped || !state_->world_stream)return {};
-  return state_->world_stream->ResidentShared(hash);
+  auto resident=state_->world_stream->ResidentShared(hash);
+  if(!resident)return {};
+  auto lease=std::make_shared<State::ResidentModelLease>();
+  lease->backend=state_->mesh_upload;
+  lease->resident=std::move(resident);
+  const auto* value=lease->resident.get();
+  // The alias owns the lease, not just the model. Releasing its last reference
+  // destroys UploadedNativeMeshBatch first, then its backend owner.
+  return std::shared_ptr<const model::UploadedOriginalModel>(lease,value);
 }
 
 std::shared_ptr<const model::UploadedOriginalModel>
-NativeOriginalArcGameRuntime::LastUploadedModel() const noexcept {
+NativeOriginalArcGameRuntime::LastUploadedModel() const {
   if(!state_ || state_->stopped || !state_->world_stream)return {};
-  return state_->world_stream->LastUploadedOriginalSourceModel();
+  auto resident=state_->world_stream->LastUploadedOriginalSourceModel();
+  if(!resident)return {};
+  auto lease=std::make_shared<State::ResidentModelLease>();
+  lease->backend=state_->mesh_upload;
+  lease->resident=std::move(resident);
+  const auto* value=lease->resident.get();
+  return std::shared_ptr<const model::UploadedOriginalModel>(lease,value);
 }
 
 bool NativeOriginalArcGameRuntime::Failed(std::uint32_t hash) const {
