@@ -16,7 +16,7 @@
 #include <memory>
 #include <span>
 
-namespace Diligent { struct IRenderDevice; }
+namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
 
 namespace hulk::eor::world {
 
@@ -28,7 +28,8 @@ bool IsIndexedOriginalModelHash(
 class NativeOriginalArcGameRuntime final {
  public:
   NativeOriginalArcGameRuntime(const std::filesystem::path& selected_game_root,
-                               Diligent::IRenderDevice* vulkan_device);
+                               Diligent::IRenderDevice* vulkan_device,
+                               Diligent::IDeviceContext* immediate_context);
   NativeOriginalArcGameRuntime(const NativeOriginalArcGameRuntime&)=delete;
   NativeOriginalArcGameRuntime& operator=(const NativeOriginalArcGameRuntime&)=delete;
   NativeOriginalArcGameRuntime(NativeOriginalArcGameRuntime&&)=delete;
@@ -54,9 +55,11 @@ class NativeOriginalArcGameRuntime final {
       gpu::OriginalTextureViewKind source_proven_view=
           gpu::OriginalTextureViewKind::Native2D);
   [[nodiscard]] Diligent::IRenderDevice* Device() const noexcept;
+  [[nodiscard]] Diligent::IDeviceContext* ImmediateContext() const noexcept;
 
-  // Drain Vulkan before model buffers or archive-backed texture SRVs are
-  // released. Idempotent and also called by the destructor.
+  // Flush and wait for the owned immediate Vulkan context before model
+  // buffers or archive-backed texture SRVs are released. Idempotent and
+  // also called by the destructor.
   void ShutdownAfterGpuCompletion() noexcept;
 
  private:

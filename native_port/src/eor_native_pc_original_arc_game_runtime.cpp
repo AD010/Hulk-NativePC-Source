@@ -1,6 +1,7 @@
 #include "eor_native_pc_original_arc_game_runtime.h"
 
 #include "RenderDevice.h"
+#include "DeviceContext.h"
 #include "RefCntAutoPtr.hpp"
 
 #include <stdexcept>
@@ -21,6 +22,7 @@ bool IsIndexedOriginalModelHash(
 
 struct NativeOriginalArcGameRuntime::State {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
+  Diligent::RefCntAutoPtr<Diligent::IDeviceContext> immediate_context;
   std::filesystem::path root;
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
@@ -34,7 +36,8 @@ struct NativeOriginalArcGameRuntime::State {
   bool stopped=false;
 
   State(const std::filesystem::path& selected_root,
-        Diligent::IRenderDevice* vulkan_device) {
+        Diligent::IRenderDevice* vulkan_device,
+        Diligent::IDeviceContext* render_context) {
     if(selected_root.empty())
       throw std::invalid_argument("Original USA game-data root is empty");
 
@@ -72,9 +75,10 @@ struct NativeOriginalArcGameRuntime::State {
       if(resource.hash)indexed_model_hashes.insert(resource.hash);
 
     if(!vulkan_device ||
-       vulkan_device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN)
+       vulkan_device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN ||
+       !render_context)
       throw std::invalid_argument(
-          "Original USA game runtime requires an initialized native Vulkan device");
+          "Original USA game runtime requires a native Vulkan device and immediate context");
 
     // The texture source is opened from the same authenticated archive family
     // as the model worker. It is not discovered from a second arbitrary root.
@@ -86,6 +90,7 @@ struct NativeOriginalArcGameRuntime::State {
     texture_assets=std::make_unique<textures::OriginalXboxTextureAssets>(
         std::move(assets));
     device=vulkan_device;
+    immediate_context=render_context;
     archives=*found;
     mesh_upload=std::make_unique<gpu::DiligentMeshUploadBackend>(device.RawPtr());
     texture_residency=
@@ -104,7 +109,9 @@ struct NativeOriginalArcGameRuntime::State {
   void Shutdown() noexcept {
     if(stopped)return;
     stopped=true;
-    try {if(device)device->IdleGPU();} catch(...) {}
+    // IRenderDevice::IdleGPU() does not flush an immediate context. The
+    // context-level wait submits outstanding work and waits for its completion.
+    try {if(immediate_context)immediate_context->WaitForIdle();} catch(...) {}
     world_stream.reset();
     if(texture_residency)texture_residency->Clear();
     texture_residency.reset();
@@ -115,8 +122,9 @@ struct NativeOriginalArcGameRuntime::State {
 
 NativeOriginalArcGameRuntime::NativeOriginalArcGameRuntime(
     const std::filesystem::path& selected_root,
-    Diligent::IRenderDevice* vulkan_device)
-    :state_(std::make_unique<State>(selected_root,vulkan_device)) {}
+    Diligent::IRenderDevice* vulkan_device,
+    Diligent::IDeviceContext* immediate_context)
+    :state_(std::make_unique<State>(selected_root,vulkan_device,immediate_context)) {}
 
 NativeOriginalArcGameRuntime::~NativeOriginalArcGameRuntime() noexcept {
   ShutdownAfterGpuCompletion();
@@ -191,6 +199,11 @@ NativeOriginalArcGameRuntime::AcquireTexture(
 
 Diligent::IRenderDevice* NativeOriginalArcGameRuntime::Device() const noexcept {
   return state_ && !state_->stopped?state_->device.RawPtr():nullptr;
+}
+
+Diligent::IDeviceContext*
+NativeOriginalArcGameRuntime::ImmediateContext() const noexcept {
+  return state_ && !state_->stopped?state_->immediate_context.RawPtr():nullptr;
 }
 
 void NativeOriginalArcGameRuntime::ShutdownAfterGpuCompletion() noexcept {

@@ -39,13 +39,13 @@ int main() {
   using hulk::eor::world::NativeOriginalArcGameRuntime;
 
   // A missing root cannot select a default path or proceed to Vulkan startup.
-  ExpectException([] { NativeOriginalArcGameRuntime runtime({},nullptr); });
+  ExpectException([] { NativeOriginalArcGameRuntime runtime({},nullptr,nullptr); });
 
   TemporaryDirectory temp;
   // Reject a non-directory before touching Diligent or creating a worker.
   const auto regular_file=temp.path/"not-a-game-root.bin";
   { std::ofstream out(regular_file,std::ios::binary); out<<"not a game directory"; }
-  ExpectException([&] { NativeOriginalArcGameRuntime runtime(regular_file,nullptr); });
+  ExpectException([&] { NativeOriginalArcGameRuntime runtime(regular_file,nullptr,nullptr); });
 
   // Texture-view admission has two different source-proof forms:
   // mip-layout proofs for 2D/array/1D and one standalone inline proof for cube.
@@ -96,7 +96,7 @@ int main() {
   const auto empty_root=temp.path/"empty-game";
   std::filesystem::create_directories(empty_root);
   bool precise_failure=false;
-  try { NativeOriginalArcGameRuntime runtime(empty_root,nullptr); }
+  try { NativeOriginalArcGameRuntime runtime(empty_root,nullptr,nullptr); }
   catch(const std::runtime_error& error) {
     precise_failure=std::string(error.what()).find(
         "No complete original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family")!=std::string::npos;

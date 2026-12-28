@@ -478,6 +478,9 @@ class NativePcSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(required, runtime_cpp)
         self.assertIn("UploadVerifiedOriginalTexture", residency_cpp)
+        self.assertIn("IDeviceContext", runtime_h)
+        self.assertIn("immediate_context->WaitForIdle()", runtime_cpp)
+        self.assertNotIn("device->IdleGPU()", runtime_cpp)
         self.assertIn("NativeCube", residency_cpp)
         self.assertIn("IsVerifiedOriginalArchiveTextureRequest", residency_cpp)
         self.assertIn("ArchiveTextureRetention", residency_cpp)
