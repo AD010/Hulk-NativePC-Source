@@ -38,7 +38,12 @@ class Source final : public ModelSource {
     model::SurfaceMaterials surf;
     surf.ordinal=0;
     surf.original_material_name="ground";
+    surf.material_flags=0x12u;
     surf.material_data_offset=18;
+    // Candidate remains tied to this exact original surface record. It is not
+    // promoted to a material sampler binding or a mesh->surface assignment.
+    surf.indexed_texture_references.push_back({
+        0xA1B2C3D4u,0x24u,{0xA1B2C3D4u,0x1000u,0x200u,0u}});
     src.original_surfaces.push_back(surf);
     model::NativeIndexedMesh mesh;
     mesh.source_header_offset=10;
@@ -129,8 +134,27 @@ void CheckSourceVerifiedWorldModels() {
       return stream.Resident(77u)!=nullptr &&
              stream.Resident(88u)!=nullptr;
     });
-    assert(stream.ResidentShared(77u)->original_resource_hash==77u);
-    assert(stream.ResidentShared(88u)->original_resource_hash==88u);
+    const auto world_model=stream.ResidentShared(77u);
+    const auto second_model=stream.ResidentShared(88u);
+    assert(world_model && second_model);
+    assert(world_model->original_resource_hash==77u);
+    assert(second_model->original_resource_hash==88u);
+    // The archive-to-GPU model upload must retain all original per-surface
+    // texture candidates without inventing mesh/material/sampler ownership.
+    assert(world_model->original_surface_candidates.size()==1u);
+    const auto& surface=world_model->original_surface_candidates.front();
+    assert(surface.ordinal==0u);
+    assert(surface.original_material_name=="ground");
+    assert(surface.material_flags==0x12u);
+    assert(surface.material_data_offset==18u);
+    assert(surface.indexed_texture_references.size()==1u);
+    const auto& candidate=surface.indexed_texture_references.front();
+    assert(candidate.original_texture_hash==0xA1B2C3D4u);
+    assert(candidate.offset_from_surface_data==0x24u);
+    assert(candidate.original_resource.hash==candidate.original_texture_hash);
+    assert(candidate.original_resource.offset==0x1000u);
+    assert(candidate.original_resource.size==0x200u);
+
     // Upload success for source-proven scene models cannot be reported as
     // failure by the player-only LOD map.
     assert(!stream.Failed(77u) && !stream.Failed(88u));
