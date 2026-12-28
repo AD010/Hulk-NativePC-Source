@@ -5829,7 +5829,7 @@ struct AutomaticEorOwner {
   gpu::PresentedOriginalTargetContentStore presented_target_content;
   gpu::DiligentMeshUploadBackend& meshes;
   gpu::DiligentAotShaderModules& shaders;
-  gpu::DiligentEorTextureResidency& textures;
+  gpu::DiligentOriginalTextureResidency& textures;
 #ifdef _WIN32
   std::unique_ptr<gpu::NativeWin32EorBackbuffer> worker_output;
 #else
