@@ -726,6 +726,13 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_game_data_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_game_data_test COMMAND eor_native_pc_game_data_test)
+            add_executable(eor_native_pc_game_runtime_link_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_game_runtime_link_test.cpp")
+            target_link_libraries(eor_native_pc_game_runtime_link_test PRIVATE
+                hulk_eor_native_pc_gpu)
+            hulk_enable_native_host_exceptions(eor_native_pc_game_runtime_link_test)
+            add_test(NAME eor_native_pc_game_runtime_link_test
+                COMMAND eor_native_pc_game_runtime_link_test)
             # Archive parsing remains a separately linked research/test
             # dependency. It is never linked through the NativePC runtime GPU
             # library or the eventual standalone application.
