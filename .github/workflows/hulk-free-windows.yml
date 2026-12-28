@@ -224,22 +224,6 @@ jobs:
           path: ${{ env.HULKPC_ARTIFACT }}
           if-no-files-found: error
           retention-days: 7
-      - name: Preserve failed QA diagnostics in the private Hulk research release
-        if: failure()
-        shell: pwsh
-        working-directory: xexrecomp_port
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private-build.log'
-          if (Test-Path -LiteralPath $log -PathType Leaf) {
-            $privateLog = Join-Path $env:RUNNER_TEMP ("Hulk-XEXRecomp-QA-" + $env:GITHUB_SHA + ".log")
-            Copy-Item -LiteralPath $log -Destination $privateLog -Force
-            gh release upload hulk-ci-input-on-publish $privateLog --repo AD010/hulk-cloud --clobber
-            if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not preserve failed QA diagnostics in the private research release.' }
-            else { Write-Host 'Raw configure/build log stored only in private AD010/hulk-cloud.' }
-          }
       - name: Authenticate existing private SM3 runtime bank
         if: inputs.pc2008_sm3_bank_check
         shell: pwsh
@@ -362,3 +346,19 @@ jobs:
           path: ${{ env.HULK_XEXRECOMP_QA_PACKAGE }}
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve failed QA diagnostics in the private Hulk research release
+        if: failure()
+        shell: pwsh
+        working-directory: xexrecomp_port
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-private-build.log'
+          if (Test-Path -LiteralPath $log -PathType Leaf) {
+            $privateLog = Join-Path $env:RUNNER_TEMP ("Hulk-XEXRecomp-QA-" + $env:GITHUB_SHA + ".log")
+            Copy-Item -LiteralPath $log -Destination $privateLog -Force
+            gh release upload hulk-ci-input-on-publish $privateLog --repo AD010/hulk-cloud --clobber
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not preserve failed QA diagnostics in the private research release.' }
+            else { Write-Host 'Raw configure/build log stored only in private AD010/hulk-cloud.' }
+          }
