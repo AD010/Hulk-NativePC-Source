@@ -18,13 +18,13 @@ residency without guest runtime-image APIs. Standalone cube textures require
 the independently verified inline-USA cube proof; other image views require
 their authenticated mip layout. The runtime retains the Vulkan immediate
 context and uses context-level flush/wait before teardown. Its public API
-validates every model request against the indexed USA Models group, exposes
-strong resident-model references with original surface/material texture
-candidate records, and keeps the raw worker and uploader private. These
-candidate records are not shader/sampler bindings. The runtime still does not
-invent model placement, material-pass ownership or Draw commands: the separate
-production EoR renderer remains an intermediate path whose Draw provenance
-consumes XDK-captured records.
+validates every model request and retry against the indexed USA Models group,
+exposes strong resident-model references with original surface/material
+texture candidate records, and keeps the raw worker and uploader private.
+These candidate records are not shader/sampler bindings. The runtime still
+does not invent model placement, material-pass ownership or Draw commands:
+the separate production EoR renderer remains an intermediate path whose Draw
+provenance consumes XDK-captured records.
 
 The single manual Windows workflow exposes two independent targets:
 
