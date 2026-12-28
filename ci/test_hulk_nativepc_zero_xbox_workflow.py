@@ -149,12 +149,15 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             self.assertIn(source, target)
         for required in (
             "hulk_eor_native_pc_resources",
-            "hulk_eor_native_pc_archive_source",
             "hulk_native_core",
             "Diligent-GraphicsEngineVkInterface",
             "Diligent-Common",
         ):
             self.assertIn(required, target)
+        # The application/runtime target must not link the source archive
+        # adapter. It remains available only to offline conversion and the
+        # separately linked source-research regression executables.
+        self.assertNotIn("hulk_eor_native_pc_archive_source", target)
         for forbidden in (
             "eor_xdk_draw_capture.cpp",
             "eor_aot_draw_bridge.cpp",
