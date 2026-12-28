@@ -40,37 +40,43 @@ class ZeroXboxGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "xexrecomp"):
             audit_executable_bytes(minimal_pe(b"Xbox360XEXRecomp"))
 
-    def test_rejects_original_xbox_archive_provider_and_guest_bridge(self):
+    def test_rejects_guest_bridge_and_xex_host_service(self):
         for marker in (
-            b"InstallOriginalEorGameAssetRoot",
-            b"FindGraphicsArchives",
-            b"eor_native_archive_source",
             b"xex_guest_runtime_api",
             b"hulk_eor_guest_bridge",
             b"HulkXexRuntimeInstallHostServicesV1",
-            b"INDEX.IND",
-            b"MODELS.ARC",
-            b"TEXTURES.ARC",
-            b"TEXSTREAMS.ARC",
-            b"SHADERREF.ARC",
             b"default.xex",
         ):
             with self.subTest(marker=marker):
                 with self.assertRaises(ValueError):
                     audit_executable_bytes(minimal_pe(marker))
 
-    def test_rejects_xdk_kernel_and_xenos(self):
-        for marker in (b"xboxkrnl.exe", b"xam.xex", b"Xenos", b"EDRAM",
+    def test_rejects_xdk_kernel_and_xenos_runtime(self):
+        for marker in (b"xboxkrnl.exe", b"xam.xex", b"EDRAM", b"PM4",
                        b"rexruntime.dll", b"rexgpu-xenos.dll"):
             with self.subTest(marker=marker):
                 with self.assertRaises(ValueError):
                     audit_executable_bytes(minimal_pe(marker))
 
-    def test_accepts_native_asset_package(self):
+    def test_accepts_application_zip_without_converted_hpk_assets(self):
         audit_archive_members([
-            "incredible_hulk.exe", "models.hpk", "textures.hpk",
-            "NATIVEPC-MANIFEST.json",
+            "incredible_hulk.exe", "incredible_hulk.toml",
+            "NATIVEPC-MANIFEST.json", "eor_offline/HEORMAT2.bin",
         ])
+
+    def test_allows_original_archive_reader_and_xenos_data_decoder_markers(self):
+        for marker in (
+            b"InstallOriginalEorGameAssetRoot",
+            b"FindGraphicsArchives",
+            b"eor_native_archive_source",
+            b"INDEX.IND",
+            b"MODELS.ARC",
+            b"TEXTURES.ARC",
+            b"TEXSTREAMS.ARC",
+            b"Xenos texture storage decoder",
+        ):
+            with self.subTest(marker=marker):
+                audit_executable_bytes(minimal_pe(marker))
 
     def test_validates_native_asset_package_directory_and_payload_crcs(self):
         import zlib
@@ -104,22 +110,18 @@ class ZeroXboxGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trailing/unindexed"):
             audit_native_asset_package_bytes(make(b"HULKMPK1") + b"x", b"HULKMPK1")
 
-    def test_requires_both_native_asset_packages(self):
-        with self.assertRaisesRegex(ValueError, "models.hpk"):
-            audit_archive_members(["incredible_hulk.exe", "textures.hpk"])
-
     def test_rejects_original_xbox_containers(self):
         for name in ("default.xex", "DATA/MODELS.ARC", "INDEX.IND", "disc.iso"):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):
                     audit_archive_members([
-                        "incredible_hulk.exe", "models.hpk", "textures.hpk", name,
+                        "incredible_hulk.exe", "incredible_hulk.toml", name,
                     ])
 
     def test_rejects_case_insensitive_duplicates(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             audit_archive_members([
-                "incredible_hulk.exe", "models.hpk", "MODELS.HPK", "textures.hpk",
+                "incredible_hulk.exe", "INcredible_hulk.exe",
             ])
 
 
