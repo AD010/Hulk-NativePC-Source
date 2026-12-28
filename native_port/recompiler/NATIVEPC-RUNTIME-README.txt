@@ -1,62 +1,87 @@
 HULK NATIVEPC — TRANSITIONAL RESEARCH HARNESS (NOT A GAME RELEASE)
 ======================================================================
 
-STATUS
-------
-This build tree is a transitional reverse-engineering and renderer/ABI
-validation harness. It is NOT the requested standalone NativePC game.
-Do not install it as the finished port and do not label its executable or
-ZIP as a native Windows release.
+CURRENT STATUS
+--------------
+This branch is still a reverse-engineering and renderer/ABI validation
+harness. It is NOT the requested complete standalone NativePC game. Do not
+install it as the finished port and do not label its executable or ZIP as a
+native Windows release.
 
-The current harness still contains and executes translated USA PPC guest code,
-uses the XEXRecomp runtime and implements guest Xbox kernel/XAM/XDK contracts.
-It also still resolves the original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC
-resource root for the active guest/EoR capture path. The presence of a Win32
-window, Vulkan host, Windows PE, or ZIP without loose XEX files does not remove
-those dependencies.
+The production executable still contains and executes translated USA PPC
+guest code through XEXRecomp and still relies on XDK/XAM/guest services and
+captured original-game command flow. The independent Win64 Vulkan/asset
+subsystems do not yet replace the entire original game loop. Physics, world
+simulation, collision, animation, audio, input/menu ownership, saves and
+source-proven gameplay rendering are not yet integrated as a complete native
+engine. A Win32 window, AMD64 PE, Vulkan host or ZIP without loose XEX files
+does not establish a standalone port.
 
-PRODUCT REQUIREMENT
--------------------
-The final product is a genuinely native Windows x64 game. It must contain no:
+CANONICAL GAME ASSET FORMAT
+---------------------------
+The user's installed game-data tree MUST retain the original indexed format.
+The canonical USA asset family is:
 
-* embedded USA guest image, PPC translation units or PPC dispatcher;
+* INDEX.IND
+* MODELS.ARC
+* TEXTURES.ARC
+* TEXSTREAMS.ARC
+
+The index and all archives must belong to one coherent data family. Startup
+authenticates the USA index, verifies indexed resource extents and the exact
+Models (4,174), Textures (6,669) and TexStreams (5,836) source census, and
+rejects incomplete or mixed archive roots.
+
+Native Win64 code reads original resources through the index/archive readers.
+Original model payloads are decoded into host mesh buffers; original Xenos
+texture/stream payloads are decoded on the CPU and uploaded as native Vulkan
+images. This is data-format decoding, not an Xbox GPU, XDK, PM4 or EDRAM
+runtime.
+
+The application ZIP must NOT contain or rewrite the user's copyrighted game
+archives. The user selects the original game-data directory separately.
+Converted models.hpk/textures.hpk packages are NOT required, are NOT the
+canonical install format and must NOT replace the original IND/ARC family.
+They may exist only as optional offline caches or diagnostic artifacts; the
+normal asset path must work directly from the original indexed archives.
+
+ZERO-XBOX PRODUCT REQUIREMENT
+-----------------------------
+The final product must be a genuinely native Windows x64 game and must not
+contain or execute:
+
+* an embedded USA guest image, PPC translation units or PPC dispatcher;
 * XEXRecomp SDK/runtime, guest address space, guest thread/runtime bridge;
-* Xbox kernel, XAM, XDK or Xenos/EDRAM/PM4 compatibility layer;
-* launch-time lookup or dependency on INDEX.IND, DATA/ARC, MODELS.ARC,
-  TEXTURES.ARC, TEXSTREA.ARC or any original Xbox-format resource container.
+* Xbox kernel, XAM, XDK or Xenos/EDRAM/PM4 command-processing compatibility;
+* an Xbox service/runtime dependency in startup, rendering, physics, input,
+  audio, save or content loading.
 
-The Xbox 360 executable is a reverse-engineering reference only. Recovered
-behavior, schemas and content may be used to produce native Windows code and
-converted host asset packages, but the final game must not execute or depend
-on Xbox binaries, services, memory layouts, APIs, containers or runtime
-components.
+The original USA executable may be used only as a reverse-engineering
+reference. Its recovered logic must be implemented as native Windows code.
+The original IND/ARC files remain the user-owned content format; their
+presence as external data does not authorize running any Xbox executable,
+service or GPU runtime.
 
-NATIVE ASSET REQUIREMENTS
--------------------------
-The product installer must contain validated host packages:
-* models.hpk (HULKMPK1 v1)
-* textures.hpk (HULKTPK1 v1)
+APPLICATION PACKAGE GATE
+------------------------
+The app ZIP builder must fail closed unless:
 
-Their directory counts, payload extents, hashes, and decoded resources must
-be validated. The live production game must load them without fallback to the
-original archive provider. Any required collision, animation, effects, UI,
-audio, skeleton, world, destruction or other resource classes must likewise
-have native host representations and be consumed by production code.
+* incredible_hulk.exe is a valid AMD64 PE;
+* known PPC guest, XEXRecomp, Xbox kernel/XAM/XDK and Xbox GPU runtime
+  markers are absent from the executable;
+* no .xex/.xbe/.iso/.xiso/.arc/.ind files or copied game-data directories
+  are bundled in the app ZIP;
+* the manifest matches every shipped file and the authenticated EoR bank
+  inventory.
 
-PACKAGE GATE
-------------
-The release package builder now fails closed unless:
-* incredible_hulk.exe is a valid AMD64 PE with no known guest/Xbox/XDK/Xenos
-  runtime markers;
-* models.hpk and textures.hpk are present and their HULKMPK1/HULKTPK1 v1
-  headers and exact directory/payload extents are valid;
-* no .xex/.xbe/.iso/.xiso/.arc/.ind files or original game-data trees occur
-  in the package.
+No HPK package is mandatory or bundled. Original IND/ARC files are resolved
+from the separately selected game installation.
 
-These static checks are necessary, not sufficient. They do not prove complete
-gameplay, renderer parity, physics, audio, UI/input, saves or stability. The
-release must additionally pass full target-system gameplay acceptance.
+These static checks are necessary, not sufficient. They do not prove a
+complete native game loop, renderer parity, live Havok simulation, collision,
+animation, audio, PC UI/input, saves, stable frame pacing or gameplay parity.
+Full acceptance requires a clean standalone Win64 executable and actual
+gameplay verification with the original indexed data.
 
-Until those conditions are met, only source analysis and internal research
-harness testing are permitted. A successful transitional harness build is
-not a NativePC release.
+Until those conditions are met, this remains research/build infrastructure,
+not a completed NativePC release.
