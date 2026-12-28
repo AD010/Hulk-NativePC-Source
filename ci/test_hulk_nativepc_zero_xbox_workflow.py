@@ -36,6 +36,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
+        self.assertIn("eor_native_pc_archive_source_test", workflow)
         self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_achievement_store_test", workflow)
         self.assertIn(
@@ -115,6 +116,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         pc_only = cmake[start:end]
         self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
         self.assertIn("eor_native_pc_game_data_test", pc_only)
+        self.assertIn("eor_native_pc_archive_source_test", pc_only)
         self.assertIn("eor_native_pc_aot_shader_bank_test", pc_only)
         self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)
         self.assertIn("return()", pc_only)
@@ -146,6 +148,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             self.assertIn(source, target)
         for required in (
             "hulk_eor_native_pc_resources",
+            "hulk_eor_native_pc_archive_source",
             "hulk_native_core",
             "Diligent-GraphicsEngineVkInterface",
             "Diligent-Common",

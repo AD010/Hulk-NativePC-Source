@@ -16,7 +16,12 @@ class ArchiveModelSource final : public ModelSource {
  public:
   ArchiveModelSource(const std::filesystem::path& original_index,
                      const std::filesystem::path& original_archive);
+  // Index injection is only for byte-exact parser tests; production takes
+  // the path overload above and therefore requires a pinned USA model index.
+  ArchiveModelSource(Index original_index,
+                     const std::filesystem::path& original_archive);
   std::optional<::hulk::eor::model::LoadedNativeGeometry> Load(uint32_t original_hash) override;
+  size_t IndexedModelCount() const noexcept;
  private:
   ::hulk::eor::model::OriginalModelAssets assets_;
 };

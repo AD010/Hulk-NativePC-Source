@@ -1,7 +1,9 @@
 #pragma once
-// Installed NativePC asset catalog. The runtime opens only the converted
-// models.hpk/textures.hpk host packages; no IND/ARC/XEX asset provider exists.
+// NativePC asset catalog. Models may be streamed directly from a SHA-pinned
+// USA INDEX.IND + range-validated MODELS.ARC, with models.hpk as a compatible
+// fallback. DDS residency and original shader metadata remain host packages.
 #include "eor_native_pc_package.h"
+#include "eor_native_archive_source.h"
 #include "eor_native_pc_texture_package.h"
 #include "eor_diligent_pc_texture_residency.h"
 #include "eor_native_pc_aot_shader_package.h"
@@ -21,6 +23,9 @@ class NativePcGameDataCatalog final {
   size_t TextureReferenceCount() const noexcept{return texture_reference_count_;}
   size_t MissingTextureReferenceCount() const noexcept{return missing_texture_reference_count_;}
   bool ContainsTexture(uint32_t hash) const noexcept{return texture_package_.Contains(hash);}
+  // True when the original INDEX.IND/MODELS.ARC is the active source provider.
+  // TEXTURES.ARC is not treated as a decoded host-GPU texture package here.
+  bool UsesOriginalArchiveModelSource() const noexcept{return uses_original_archive_model_source_;}
   const std::filesystem::path& Root() const noexcept{return root_;}
   // Create a world stream backed by the converted PC model directory.
   // The source is transferred once; the backend must outlive the returned stream.
@@ -51,7 +56,9 @@ class NativePcGameDataCatalog final {
   void ClearTextureResidency() noexcept;
  private:
   std::filesystem::path root_;
-  std::unique_ptr<NativePcPackageModelSource> model_source_;
+  std::unique_ptr<ModelSource> model_source_;
+  size_t model_count_=0;
+  bool uses_original_archive_model_source_=false;
   textures::NativePcTexturePackage texture_package_;
   std::unique_ptr<gpu::DiligentNativePcTextureResidency> texture_residency_;
   std::unique_ptr<NativePcAotShaderPackage> aot_shader_package_;

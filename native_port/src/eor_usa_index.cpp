@@ -1,5 +1,5 @@
 #include "eor_archive.h"
-#include "eor_original_virtual_shader_identity.h"
+#include "native_sha256.h"
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
@@ -23,7 +23,7 @@ Index ReadPinnedUsaIndex(const std::filesystem::path& path,
   if (!file.read(reinterpret_cast<char*>(bytes.data()),expected_size) ||
       file.peek()!=std::char_traits<char>::eof())
     throw std::runtime_error("Incomplete or changing original USA INDEX.IND");
-  const auto digest=aot::SourceSha256(bytes);
+  const auto digest=crypto::Sha256(bytes);
   constexpr char hex[]="0123456789abcdef";
   const auto equals_digest=[&](std::string_view expected) {
     if(expected.size()!=2*digest.size())return false;

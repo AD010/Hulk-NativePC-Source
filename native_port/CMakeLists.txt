@@ -346,6 +346,33 @@ endfunction()
 # Private, offline-only original USA archive conversion. This is the only
 # target that compiles the Xenos tiled-source decoder: it runs while producing
 # models.hpk/textures.hpk and is never linked into the NativePC game.
+# Direct original USA IND/ARC model streaming for the NativePC host.
+# This adapter uses only the authenticated host file reader and existing
+# native geometry decoder. It does not link XDK/Xenos command capture or
+# the transitional original texture uploader.
+function(hulk_add_eor_native_pc_archive_source_target)
+    if(TARGET hulk_eor_native_pc_archive_source)
+        return()
+    endif()
+    hulk_add_eor_native_pc_resources_target()
+    add_library(hulk_eor_native_pc_archive_source STATIC
+        src/eor_archive.cpp
+        src/eor_usa_index.cpp
+        src/eor_model_material_refs.cpp
+        src/eor_model_surface_materials.cpp
+        src/eor_original_model_assets.cpp
+        src/eor_native_archive_source.cpp)
+    target_include_directories(hulk_eor_native_pc_archive_source PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_pc_archive_source PUBLIC
+        hulk_eor_native_pc_resources hulk_native_core)
+    hulk_enable_native_host_exceptions(hulk_eor_native_pc_archive_source)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_pc_archive_source PRIVATE
+            NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
 function(hulk_add_eor_native_asset_conversion_target)
     if(TARGET hulk_eor_native_asset_conversion)
         return()
@@ -496,6 +523,9 @@ function(hulk_add_eor_native_pc_gpu_target)
     if(NOT TARGET hulk_eor_native_pc_resources)
         hulk_add_eor_native_pc_resources_target()
     endif()
+    if(NOT TARGET hulk_eor_native_pc_archive_source)
+        hulk_add_eor_native_pc_archive_source_target()
+    endif()
     add_library(hulk_eor_native_pc_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_pc_texture.cpp
@@ -507,7 +537,7 @@ function(hulk_add_eor_native_pc_gpu_target)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
-        hulk_eor_native_pc_resources hulk_native_core
+        hulk_eor_native_pc_resources hulk_eor_native_pc_archive_source hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_pc_gpu)
@@ -688,6 +718,17 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_game_data_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_game_data_test COMMAND eor_native_pc_game_data_test)
+            add_executable(eor_native_pc_archive_source_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_archive_source_test.cpp")
+            target_link_libraries(eor_native_pc_archive_source_test PRIVATE
+                hulk_eor_native_pc_archive_source)
+            hulk_enable_native_host_exceptions(eor_native_pc_archive_source_test)
+            if(MSVC)
+                target_compile_options(eor_native_pc_archive_source_test PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(eor_native_pc_archive_source_test PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME eor_native_pc_archive_source_test COMMAND eor_native_pc_archive_source_test)
             add_executable(eor_native_pc_aot_shader_bank_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_aot_shader_bank_test.cpp")
             target_link_libraries(eor_native_pc_aot_shader_bank_test PRIVATE
