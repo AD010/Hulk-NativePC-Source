@@ -15,6 +15,7 @@ The active main-branch workflow now runs a host-only validation path:
 - Native Win32/Vulkan device and swapchain library: 'hulk_eor_win32_vulkan_host'.
 - Native CPU/Havok regression targets: the 'eor_native_havok_*_test' targets.
 - Converted package contract: 'models.hpk' and 'textures.hpk'.
+- Complete USA AOT source package: 'hulk_shader_bank.bin', 'HEORMAT2.bin', 'HEORREF1.bin' and 'HEORSMP1.bin'. The runtime accepts these beside the HPK files or under 'eor_offline/'. 'HEORVRT1.bin' and 'HEORCND1.bin' are retained in the private offline pack for later source-identity/material-candidate integration.
 
 The PC-GPU-only CMake graph returns before constructing the original EoR source-call graph. It does not add the XDK Draw/Present capture, Xenos source texture decoder, XEX guest bridge, ReXGlue application, or an executable target. It builds native libraries and CPU regression executables only.
 
