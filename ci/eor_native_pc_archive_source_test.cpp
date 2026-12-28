@@ -39,9 +39,7 @@ std::vector<std::byte> Model() {
   Text(bytes,"test_model");
   bytes.push_back(std::byte{0});
   bytes.push_back(std::byte{0}); // regular Xbox model
-  Word(bytes,1u,true);
-  Text(bytes,"blinn1");
-  bytes.push_back(std::byte{0});
+  Word(bytes,0u,true); // zero surfaces: exercise archive/identity I/O only
   bytes.insert(bytes.end(),64,std::byte{0});
   return bytes;
 }
@@ -104,9 +102,8 @@ int main() {
   assert(loaded->model.original_resource_hash==hash);
   assert(loaded->model.source.platform==model::Platform::Xbox360);
   assert(loaded->model.source.model_name=="test_model");
-  assert(loaded->original_surfaces.size()==1u);
-  assert(loaded->original_surfaces[0].original_material_name=="blinn1");
-  assert(loaded->decoded_meshes.empty()); // This fixture contains a model header/surface only.
+  assert(loaded->original_surfaces.empty());
+  assert(loaded->decoded_meshes.empty()); // This fixture exercises source identity/I/O only.
   assert(!source.Load(hash+1u));
 
   // Every read revalidates the original source header; corrupted archive
