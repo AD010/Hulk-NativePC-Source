@@ -67,7 +67,7 @@ def configure_diagnostics(log):
     private = re.compile(
         r"(?i)default\.xex|assets[\\/]|generated[\\/]|"
         r"ppc_recomp\.\d+|__imp__sub_[0-9a-f]+|\bsub_[0-9a-f]{8}\b|"
-        r"https?://|\btoken\b|\bpassword\b|[0-9a-f]{16,}"
+        r"https?://|\b(?:token|password)\b[=:]?\s*\S+|[0-9a-f]{16,}"
     )
     emitted, seen = [], set()
     for i, line in enumerate(lines):
