@@ -22,7 +22,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("-march=x86-64-v2",block)
         self.assertIn("-mno-avx",block)
         self.assertIn("-mno-avx2",block)
-        self.assertIn("add_library(" + "$" + "{target}_code SHARED",block)
+        self.assertNotIn("add_library(" + "$" + "{target}_code SHARED",block)
         self.assertNotIn("target_compile_options(incredible_hulk_code",block)
 
     def test_builder_builds_only_the_static_guest_executable(self):
