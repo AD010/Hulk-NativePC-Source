@@ -58,6 +58,13 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
         self.assertNotIn("$cmakeCommand.Source",builder)
 
+    def test_cmake_capture_splits_all_crlf_and_lf_output_lines(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        self.assertIn("$cmakeStdout -split '\\r?\\n'",builder)
+        self.assertIn("$cmakeStderr -split '\\r?\\n'",builder)
+        self.assertNotIn("$cmakeStdout -split '\\\\r?\\\\n'",builder)
+        self.assertNotIn("$cmakeStderr -split '\\\\r?\\\\n'",builder)
+
     def test_cmake_child_process_uses_verified_runner_temp_working_directory(self):
         builder=BUILDER.read_text(encoding="utf-8")
         self.assertIn("Test-Path -LiteralPath $cmakeWorkingDirectory -PathType Container",builder)
