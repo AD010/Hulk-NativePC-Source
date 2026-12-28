@@ -139,8 +139,8 @@ uint32_t a[1]{};
 void CreateShader(uint32_t,uint32_t,bool) {}
 #define CAT_(a,b) a##b
 #define CAT(a,b) CAT_(a,b)
-#define HLE_AFTER(name) void CAT(IMP_,name)(); void CAT(SUB_,name)(); \\
-    void CAT(body_,name)(); void CAT(SUB_,name)(){CAT(IMP_,name)();CAT(body_,name)();} \\
+#define HLE_AFTER(name) void CAT(IMP_,name)(); void CAT(SUB_,name)(); \
+    void CAT(body_,name)(); void CAT(SUB_,name)(){CAT(IMP_,name)();CAT(body_,name)();} \
     void CAT(body_,name)()
 """
             cpp = td / "constructors.cpp"
