@@ -159,6 +159,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             "src/eor_native_pc_game_data.cpp",
             "src/eor_diligent_spirv_shaders.cpp",
             "src/eor_native_pc_aot_shader_package.cpp",
+            "src/eor_native_pc_game_runtime.cpp",
         ):
             self.assertIn(source, target)
         for required in (
