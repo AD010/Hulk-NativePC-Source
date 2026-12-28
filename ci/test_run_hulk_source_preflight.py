@@ -70,11 +70,11 @@ class SourceGateTests(unittest.TestCase):
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["native_host", "pc2008_asi"],
+            ["native_host", "pc2008_asi", "native_recomp_candidate"],
         )
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi"],
+            ["native_host", "pc2008_asi", "native_recomp_candidate"],
         )
         self.assertIn("default: native_host", header)
         self.assertIn("inputs.target == 'native_host'", jobs)

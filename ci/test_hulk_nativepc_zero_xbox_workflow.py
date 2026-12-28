@@ -76,12 +76,22 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
-    def test_retired_direct_builder_and_stale_workflow_test_are_absent(self):
-        self.assertFalse((ROOT / "ci" / "build_hulk_nativepc_direct.ps1").exists())
-        self.assertFalse((ROOT / "ci" / "test_hulk_native_port_workflow.py").exists())
+    def test_direct_xexrecomp_builder_is_explicitly_qa_only(self):
+        builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        self.assertIn("[switch]$AllowTransitionalXexGuest", builder)
+        self.assertIn("if (-not $AllowTransitionalXexGuest)", builder)
+        self.assertIn("package_xexrecomp_qa.py", builder)
+        self.assertNotIn("test_hulk_nativepc_direct_paths.py", builder)
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("build_hulk_nativepc_direct.ps1", workflow)
+        host = native_host_job(workflow)
+        self.assertNotIn("build_hulk_nativepc_direct.ps1", host)
+        self.assertNotIn("default.xex", host)
         self.assertNotIn("xexrecomp_port", workflow)
+        qa = workflow.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("-AllowTransitionalXexGuest", qa)
+        self.assertIn("HULK_PRIVATE_REPO_TOKEN", qa)
+        self.assertIn("hulk-cloud", qa)
+        self.assertNotIn("actions/upload-artifact", qa)
 
     def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
@@ -174,15 +184,23 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertNotIn("\n  pull_request:", workflow)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["native_host", "pc2008_asi"],
+            ["native_host", "pc2008_asi", "native_recomp_candidate"],
         )
         self.assertIn("default: native_host", header)
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi"],
+            ["native_host", "pc2008_asi", "native_recomp_candidate"],
         )
-        for retired in ("xbox_nativepc", "xexrecomp_qa", "xexrecomp_port"):
+        for retired in ("xbox_nativepc", "xexrecomp_port"):
             self.assertNotIn(retired, workflow)
+        candidate = workflow.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
+        self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
+        self.assertIn("package_xexrecomp_qa.py", candidate)
+        package_tool = (ROOT / "native_port" / "recompiler" / "tools" / "package_xexrecomp_qa.py").read_text(encoding="utf-8")
+        self.assertIn("xexrecomp_usa_qa_candidate", package_tool)
+        self.assertNotIn("HULK_PINNED_XEX_SHA256", native_host_job(workflow))
         host = native_host_job(workflow)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertIn("cmake -S native_port -B $sourceBuild", host)

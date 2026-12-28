@@ -1,5 +1,14 @@
 # Current NativePC repository state — 2026-12-28
 
+## Interim direct XEXRecomp gameplay-test candidate — 2026-12-28
+
+- The single manual Windows workflow has a separate `native_recomp_candidate` target alongside `native_host` and `pc2008_asi`.
+- It uses the direct pinned `TGP482/Xbox360XEXRecomp` integration with the existing NativePort EoR Vulkan host; it does not use ReXGlue.
+- It embeds/executes authenticated USA PPC code and Xbox XAM/XDK/kernel compatibility. Its private QA ZIP is marked `xexrecomp_usa_qa_candidate`, with `zero_xbox_compatible=false` and `gameplay_certified=false`. The final NativePC gate remains fail-closed.
+- It ships no loose XEX or original ARC/IND files. The original USA game-data installation remains external; EoR banks are fingerprint-checked and bundled.
+- Source configuration is restored; no current-HEAD Windows build, EXE launch, or gameplay Present is claimed until the manual job completes.
+
+
 ## Main history and source consolidation
 
 - Canonical branch: `main`; current NativePC source tip: `fca60395644711c00c5cb9109ae09e24a4a18323`; original IND/ARC source integration checkpoint: `4569cf80038a709a27babd440ef9e9626e95e09c`. Later commits retain that source integration, add the zero-guest archive-backed runtime and complete the FinishJob tag translation.

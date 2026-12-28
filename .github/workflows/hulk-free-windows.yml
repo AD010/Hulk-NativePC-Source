@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'NativePC zero-Xbox host validation or separate original PC2008 ASI candidate'
+        description: 'Zero-Xbox host validation, XEXRecomp gameplay QA candidate, or original PC2008 ASI candidate'
         required: true
         default: native_host
         type: choice
         options:
           - native_host
           - pc2008_asi
+          - native_recomp_candidate
       pc2008_toolchain:
         description: 'PC2008 only: build pinned resource tools and verify FXC profiles'
         type: boolean
@@ -22,7 +23,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || 'hulk-nativepc-zero-xbox-host' }}
+  group: ${{ inputs.target == 'pc2008_asi' && 'hulk-pc2008-asi-windows' || inputs.target == 'native_recomp_candidate' && 'hulk-xexrecomp-qa-windows' || 'hulk-nativepc-zero-xbox-host' }}
   cancel-in-progress: false
 jobs:
   native_host:
@@ -209,3 +210,177 @@ jobs:
           python pc2008_mod/bridge/tools/stage_sm3_runtime_bank.py --download $work --gamma $gamma
           if ($LASTEXITCODE -ne 0) { throw 'Existing private SM3/ABI bank validation failed' }
           Write-Host 'Private program bytes verified; no private bank uploaded and no live game acceptance.'
+
+  native_recomp_candidate:
+    name: Win64 direct XEXRecomp + EoR Vulkan gameplay-test candidate (not zero-Xbox)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
+    runs-on: windows-2022
+    timeout-minutes: 330
+    env:
+      HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
+    steps:
+      - name: Checkout exact public source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Configure Visual Studio x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Verify direct XEXRecomp Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','git','python','dumpbin','gh')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing direct XEXRecomp build tool: $tool" }
+          }
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
+          python native_port/recompiler/tools/test_package_xexrecomp_qa.py
+          if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
+          python native_port/recompiler/tools/test_zero_xbox_gate.py
+          if ($LASTEXITCODE -ne 0) { throw 'Independent final zero-Xbox package-gate regression failed' }
+
+      - name: Download and authenticate original USA XEX
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private USA XEX access token is unavailable' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Game-input repository was not verified as private' }
+          $gameRoot = Join-Path $env:GITHUB_WORKSPACE 'native_port/game'
+          New-Item -ItemType Directory -Force -Path $gameRoot | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir $gameRoot --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA default.xex download failed' }
+          $xex = Join-Path $gameRoot 'default.xex'
+          $actual = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($actual -cne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
+          Write-Host '[HULK/XEXRECOMP-QA] Exact USA XEX input authenticated.'
+
+      - name: Authenticate private EoR banks and PC UI bank
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private EoR bank access token is unavailable' }
+          $packDir = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
+          New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+          $packName = 'Hulk-EoR-Offline-USA.zip'
+          $pack = Join-Path $packDir $packName
+          $assetJson = gh release view hulk-ci-input-on-publish --repo AD010/hulk-cloud --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Private release asset listing failed' }
+          $assets = ($assetJson | ConvertFrom-Json).assets
+          if ($assets | Where-Object { $_.name -eq $packName }) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $packName --dir $packDir --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'Existing private EoR pack download failed' }
+          } else {
+            $releaseIds = @(gh api --paginate 'repos/AD010/hulk-cloud/releases?per_page=100' --jq '.[].id')
+            if ($LASTEXITCODE -ne 0) { throw 'Private release enumeration failed' }
+            $allAssets = @(
+              foreach ($releaseId in $releaseIds) {
+                $rows = gh api --paginate "repos/AD010/hulk-cloud/releases/$releaseId/assets?per_page=100" --jq '.[] | {id,name,created_at,size}'
+                if ($LASTEXITCODE -ne 0) { throw 'Private asset enumeration failed' }
+                foreach ($row in $rows) { $row | ConvertFrom-Json }
+              }
+            )
+            $packs = @($allAssets | Where-Object { $_.name -match '^Hulk-EoR-Offline-USA.*\.zip$' } | Sort-Object created_at -Descending)
+            $builds = @($allAssets | Where-Object { $_.name -match '^Hulk-NativePC-Vulkan(?:-PresentFix-[0-9a-f]{12})?\.zip$' } | Sort-Object created_at -Descending)
+            foreach ($candidate in @($packs + $builds)) {
+              $oldZip = Join-Path $packDir ("candidate-" + $candidate.id + ".zip")
+              try {
+                try {
+                  Invoke-WebRequest -Uri "https://api.github.com/repos/AD010/hulk-cloud/releases/assets/$($candidate.id)" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' } -OutFile $oldZip -ErrorAction Stop
+                } catch { Write-Host '[HULK/XEXRECOMP-QA] Private EoR candidate download rejected'; continue }
+                python ci/stage_hulk_private_eor_pack.py --recover-from-release $oldZip --output-pack $pack
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $pack)) { break }
+              } finally {
+                Remove-Item -LiteralPath $oldZip -Force -ErrorAction SilentlyContinue
+              }
+            }
+            if (-not (Test-Path -LiteralPath $pack)) { throw 'No authenticated EoR bank pack found in private Hulk release.' }
+          }
+          python ci/stage_hulk_private_eor_pack.py --check-pack $pack
+          if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack failed its exact bank fingerprint check' }
+          $encodedUi = Join-Path $packDir 'HEORPCU1.xz.b64'
+          $rawUi = Join-Path $packDir 'HEORPCU1.bin'
+          $uiResponse = gh api 'repos/AD010/hulk-cloud/contents/private_ui/HEORPCU1.xz.b64?ref=e757e92c5751917fdfec5d18417a454aabfc4c85' --jq '.content'
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank download failed' }
+          [IO.File]::WriteAllBytes($encodedUi, [Convert]::FromBase64String(($uiResponse -join '')))
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $encodedUi --output-pc-ui $rawUi
+          if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank failed its exact fingerprint check' }
+          Write-Host '[HULK/XEXRECOMP-QA] Authenticated EoR and PC UI banks ready.'
+
+      - name: Build direct XEXRecomp executable and existing NativePort EoR Vulkan host
+        id: build_candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $sourceSha = $env:GITHUB_SHA
+          $sourceTree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $sourceTree -notmatch '^[0-9a-f]{40}$') { throw 'Unable to record source tree provenance' }
+          $output = Join-Path $env:RUNNER_TEMP ("Hulk-XEXRecomp-USA-QA-" + $env:GITHUB_RUN_ID + ".zip")
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-qa-private-build.log'
+          $gameXex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
+          $eorPack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
+          $pcUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowTransitionalXexGuest *> $log
+          $exitCode = $LASTEXITCODE
+          if (Test-Path -LiteralPath $log -PathType Leaf) {
+            $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|TEST|DIRECT-STAGE|XEXRECOMP-QA)\]' | Select-Object -First 100)
+            foreach ($marker in $safeMarkers) { Write-Host ("[HULK/XEXRECOMP-QA-DIAGNOSTIC] " + $marker.Line) }
+          }
+          if ($exitCode -ne 0) { throw "Direct XEXRecomp QA build failed with exit code $exitCode; private runner log retained." }
+          if (-not (Test-Path -LiteralPath $output -PathType Leaf)) { throw 'QA builder returned without a verified candidate ZIP' }
+          "HULK_XEXRECOMP_QA_ZIP=$output" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          Write-Host '[HULK/XEXRECOMP-QA] Win64 executable and EoR Vulkan QA candidate built; this is not the zero-Xbox product.'
+
+      - name: Publish QA candidate only to the private Hulk research release and verify download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to publish candidate outside private AD010/hulk-cloud' }
+          $name = "Hulk-XEXRecomp-USA-QA-$($env:GITHUB_SHA.Substring(0,12))-$env:GITHUB_RUN_ID.zip"
+          $publish = Join-Path $env:RUNNER_TEMP $name
+          Copy-Item -LiteralPath $env:HULK_XEXRECOMP_QA_ZIP -Destination $publish
+          $expected = (Get-FileHash -LiteralPath $publish -Algorithm SHA256).Hash.ToLowerInvariant()
+          gh release upload hulk-ci-input-on-publish $publish --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private QA candidate upload failed' }
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-qa-download'
+          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $verifyDir --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private QA candidate re-download failed' }
+          $actual = (Get-FileHash -LiteralPath (Join-Path $verifyDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw 'Private QA candidate bytes differ from the locally verified ZIP' }
+          Write-Host "[HULK/XEXRECOMP-QA] Private candidate downloaded and SHA-256 verified: $name"
+
+      - name: Preserve failed candidate build diagnostics in private research release
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-qa-private-build.log'
+          if (-not (Test-Path -LiteralPath $log -PathType Leaf)) { exit 0 }
+          $name = "Hulk-XEXRecomp-USA-QA-$($env:GITHUB_SHA.Substring(0,12))-$env:GITHUB_RUN_ID.log"
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to upload QA diagnostics outside private repository' }
+          $logCopy = Join-Path $env:RUNNER_TEMP $name
+          Copy-Item -LiteralPath $log -Destination $logCopy -Force
+          gh release upload hulk-ci-input-on-publish $logCopy --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Private QA diagnostic upload failed' }
+          else { Write-Host '[HULK/XEXRECOMP-QA] Raw diagnostic log saved only in private hulk-cloud.' }
