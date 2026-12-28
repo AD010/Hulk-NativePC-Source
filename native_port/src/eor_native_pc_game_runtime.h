@@ -42,6 +42,10 @@ class NativePcGameRuntime final {
   [[nodiscard]] LodDecision Tick(double camera_distance_world_units);
   [[nodiscard]] bool TickSourceVerifiedModels();
   [[nodiscard]] NativeWorldStream& WorldStream();
+  // The scene/material renderer resolves these owned handles on the same
+  // Vulkan device generation; no raw guest/Xenos buffer is exposed.
+  [[nodiscard]] gpu::DiligentMeshUploadBackend& MeshUploadBackend();
+  [[nodiscard]] Diligent::IRenderDevice* Device() const noexcept;
 
   [[nodiscard]] std::shared_ptr<const gpu::NativePcUploadedTexture> AcquireTexture(
       std::uint32_t original_hash,
