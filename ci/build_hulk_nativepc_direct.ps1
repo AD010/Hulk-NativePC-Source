@@ -424,8 +424,8 @@ try {
         $cmakeStdout = $stdoutTask.GetAwaiter().GetResult()
         $cmakeStderr = $stderrTask.GetAwaiter().GetResult()
         $cmakeOutput = @(
-            @($cmakeStdout -split '\\r?\\n')
-            @($cmakeStderr -split '\\r?\\n')
+            @($cmakeStdout -split '\r?\n')
+            @($cmakeStderr -split '\r?\n')
         ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
         Write-Host '[HULK/DIRECT-STAGE] cmake-process-streams-captured'
     } catch {
