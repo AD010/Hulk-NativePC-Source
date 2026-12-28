@@ -207,10 +207,15 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
                 re.findall(r"^      - (.+)$", push, re.M),
                 [".github/workflows/hulk-free-windows.yml"],
             )
+            native_host = workflow.split("  native_host:", 1)[1].split(
+                "  pc2008_asi:", 1
+            )[0]
             self.assertIn(
-                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with static single-EXE alignment'",
-                workflow.split("  native_recomp_candidate:", 1)[1],
+                "github.event.head_commit.message == 'ci: validate native Havok completion chain on Windows'",
+                native_host,
             )
+            self.assertNotIn("head_commit.message", workflow.split("  native_recomp_candidate:", 1)[1])
+            self.assertNotIn("head_commit.message", workflow.split("  pc2008_asi:", 1)[1].split("  native_recomp_candidate:", 1)[0])
         else:
             self.assertNotIn("head_commit.message", workflow)
         self.assertNotIn("\n  pull_request:", workflow)
