@@ -11,13 +11,16 @@ The canonical game-data family is the authenticated original USA
 packages remain optional offline caches; they are not a prerequisite for the
 original archive-backed source path.
 
-The original archive-backed resource runtime is now also compiled in the
-zero-guest NativePC graph. It authenticates the USA index/census, owns the model
-I/O worker, uploads source-decoded mesh buffers and exposes archive texture
-residency without guest runtime-image APIs. It still does not invent model
-placement, material-pass ownership or Draw commands: the separate production
-EoR renderer remains an intermediate path whose Draw provenance consumes
-XDK-captured records.
+The original archive-backed resource runtime is part of the zero-guest
+NativePC build graph. It authenticates the USA index/census, owns the model I/O
+worker, uploads source-decoded mesh buffers and exposes archive texture
+residency without guest runtime-image APIs. Standalone cube textures require
+the independently verified inline-USA cube proof; other image views require
+their authenticated mip layout. The runtime retains the Vulkan immediate
+context and uses context-level flush/wait before teardown. It still does not
+invent model placement, material-pass ownership or Draw commands: the separate
+production EoR renderer remains an intermediate path whose Draw provenance
+consumes XDK-captured records.
 
 The single manual Windows workflow exposes two independent targets:
 
