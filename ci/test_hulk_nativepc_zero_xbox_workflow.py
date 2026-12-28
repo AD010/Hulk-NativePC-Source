@@ -177,15 +177,11 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
 
 
 
-    def test_workflow_has_three_targets_and_only_one_exact_push_trigger(self):
+    def test_workflow_has_only_three_manual_product_targets(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
-        self.assertIn("\n  push:\n", workflow)
+        self.assertNotIn("\n  push:", workflow)
         self.assertNotIn("\n  pull_request:", workflow)
-        push = workflow.split("\n  push:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
-        self.assertIn("branches: [main]", push)
-        self.assertIn(".github/workflows/hulk-free-windows.yml", push)
-        self.assertEqual(push.count("\n      - "), 1)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
             ["native_host", "pc2008_asi", "native_recomp_candidate"],
@@ -199,7 +195,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             self.assertNotIn(retired, workflow)
         candidate = workflow.split("  native_recomp_candidate:", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertIn("github.event.head_commit.message == 'build: trigger one-time Hulk XEXRecomp QA candidate'", candidate)
         self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
         self.assertIn("package_xexrecomp_qa.py", candidate)
