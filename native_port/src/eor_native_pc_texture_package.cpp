@@ -174,4 +174,11 @@ std::optional<NativePcDdsImage> NativePcTexturePackage::Load(uint32_t hash) cons
   throw std::invalid_argument("Native PC texture payload CRC mismatch");
  return DecodeNativePcDds(hash,std::move(payload));
 }
+std::unique_ptr<NativePcTextureSource> OpenNativePcTextureSource(
+    const std::filesystem::path& install_root) {
+ if(install_root.empty() || !std::filesystem::is_directory(install_root))
+  throw std::invalid_argument("NativePC texture install root is unavailable");
+ return std::make_unique<NativePcTexturePackage>(install_root/"textures.hpk");
+}
+
 } // namespace hulk::eor::textures
