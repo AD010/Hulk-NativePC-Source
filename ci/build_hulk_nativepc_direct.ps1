@@ -585,16 +585,15 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_import_thunk_codegen.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_indirect_dispatch_codegen.py')
 
-    # The canonical NativePC target and sole product executable are both
-    # incredible_hulk / incredible_hulk.exe. The final host build consumes the
-    # completed ABI, scanner, recompiler and codegen stages.
+    # patch_sdk_static_dispatch.py compiles every generated USA PPC source
+    # into the one incredible_hulk.exe PE. No separate code DLL is produced.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk','--parallel','2')
-    # The executable delay-loads the translated PPC function library.
-    # Build it explicitly; an EXE-only target is not a runnable package.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk_code','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Unified direct runtime did not link incredible_hulk.exe.'
+    }
+    if (Test-Path -LiteralPath (Join-Path $BuildDir 'incredible_hulk.dll')) {
+        throw 'Static USA guest build unexpectedly emitted an incredible_hulk.dll sidecar.'
     }
     if (Test-Path -LiteralPath (Join-Path $BuildDir 'HulkXexNative.exe')) {
         throw 'A second HulkXexNative.exe product was generated.'
