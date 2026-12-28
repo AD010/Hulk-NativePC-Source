@@ -7,6 +7,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 #include <map>
 #include <memory>
 #include <mutex>

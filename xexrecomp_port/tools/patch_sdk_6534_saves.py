@@ -50,6 +50,10 @@ KERNEL_STAGE_PATCHES = [
     "6a1459da0ead66cfd6228d99c8dd5191afed615a",
     [
       [
+        "#include <fstream>",
+        "#include <fstream>\\n#include <limits>\\n#ifdef _WIN32\\n#include <io.h>\\n#else\\n#include <sys/types.h>\\n#include <unistd.h>\\n#endif"
+      ],
+      [
         "std::map<std::string, fs::path> g_devices;   // upper case device -> host directory",
         "std::map<std::string, fs::path> g_devices;   // upper case device -> host directory\n// The one Hulk stage has a unique device identity. Admission serializes\n// opening/mutating files against its close; actual transfers use File::io.\nstruct NativeSaveStage {\n    fs::path host;\n    std::string device, link;\n    std::atomic<bool> closed{false}, failed{false};\n};\nstd::mutex g_stage_admission;\nstd::shared_ptr<NativeSaveStage> g_native_stage; // protected by g_links_lock\nconstexpr char kNativeSaveDevicePrefix[] = \"\\\\DEVICE\\\\HULKNATIVESAVE\\\\\";"
       ],
@@ -131,7 +135,7 @@ KERNEL_STAGE_PATCHES = [
       ],
       [
         "void Resize(File& f, uint64_t size, bool end_of_file) {\n    if (!f.fp) return;\n    std::lock_guard<std::mutex> lock(f.io);\n    std::fflush(f.fp);\n    std::error_code ec;\n    if (end_of_file || size < fs::file_size(f.host, ec)) fs::resize_file(f.host, size, ec);\n}",
-        "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    if (ok) {\n        if (end_of_file) fs::resize_file(f.host, size, ec);\n        else {\n            const auto old = fs::file_size(f.host, ec);\n            if (!ec && size < old) fs::resize_file(f.host, size, ec);\n        }\n    }\n    ok = ok && !ec;\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}"
+        "bool Resize(File& f, uint64_t size, bool end_of_file) {\n    std::lock_guard<std::mutex> lock(f.io);\n    if (!f.fp || (f.stage && f.stage->closed)) return false;\n    std::error_code ec;\n    bool ok = std::fflush(f.fp) == 0;\n    const auto old = fs::file_size(f.host, ec);\n    ok = ok && !ec;\n    if (ok && (end_of_file || size < old)) {\n        if (size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {\n            ok = false;\n        } else {\n#ifdef _WIN32\n            const int fd = _fileno(f.fp);\n            ok = fd >= 0 && _chsize_s(fd, static_cast<__int64>(size)) == 0;\n#else\n            const int fd = ::fileno(f.fp);\n            ok = fd >= 0 && ::ftruncate(fd, static_cast<off_t>(size)) == 0;\n#endif\n        }\n    }\n    if (!ok && f.stage) f.stage->failed = true;\n    return ok;\n}"
       ],
       [
         "KERNEL_EXPORT(0xF7, NtSetInformationFile) {\n    uint32_t in",
