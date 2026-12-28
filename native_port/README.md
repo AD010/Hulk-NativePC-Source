@@ -29,7 +29,7 @@ does not invent model placement, material-pass ownership or Draw commands:
 the separate production EoR renderer remains an intermediate path whose Draw
 provenance consumes XDK-captured records.
 
-The single manual Windows workflow exposes two independent targets:
+The single manual Windows workflow exposes three independent targets:
 
 - `native_host`: configures `HULK_NATIVE_EOR_VULKAN_ONLY=ON` with
   `HULK_NATIVE_EOR_PC_GPU_ONLY=ON`. This isolated zero-guest graph builds the
@@ -40,11 +40,16 @@ The single manual Windows workflow exposes two independent targets:
   EXE or ZIP.
 - `pc2008_asi`: builds the separate original Windows x86/D3D9 ASI candidate.
   It does not share the NativePC renderer or its assets.
+- `native_recomp_candidate`: a separate, explicitly transitional Windows QA
+  target. It authenticates the original USA XEX and private EoR banks, then
+  builds a direct XEXRecomp/PPC guest with the existing EoR Vulkan host. Its
+  output is not zero-Xbox, not gameplay-certified and not a NativePC release.
 
 The workflow also compiles the offline HPK/DDS converter and its synthetic
 format tests. That step does not re-extract or export the already verified
-private game archives. The NativePC workflow does not download, stage, embed
-or execute `default.xex`, and it does not produce a game release candidate.
+private game archives. The zero-guest `native_host` target does not download,
+stage, embed or execute `default.xex`, and does not produce a playable game
+candidate. Keep the guest QA target outside the NativePC retail release path.
 
 
 ## Architecture boundary
@@ -75,7 +80,7 @@ No empty HLE stubs, synthetic gameplay placeholders or fake release ZIPs are acc
 
 'BUILD_WINDOWS.cmd', 'BUILD_WINDOWS.ps1', 'generated/rexglue.cmake', 'recompiler/', 'indirect_funcs.toml', 'missing_funcs.toml', 'incredible_hulk_manifest.toml' and 'native_hook_addresses.txt' are retained for historical analysis and migration research. They are not instructions for building the final NativePC game.
 
-The same single manual workflow exposes two independent choices: 'native_host' for zero-Xbox Win64/Vulkan host validation (no game executable), and 'pc2008_asi' for the original Windows x86/D3D9 ASI bridge. Do not mix the PC2008 deliverables or 'pc2008_mod/' sources into the x64 NativePC game.
+The same single manual workflow also exposes 'native_recomp_candidate' for explicitly transitional XEXRecomp gameplay QA; it embeds/executes USA PPC and must never be packaged or described as the zero-Xbox NativePC product. The 'native_host' target is the only zero-guest Win64/Vulkan host-validation path and does not produce a game executable. 'pc2008_asi' remains the separate original Windows x86/D3D9 bridge. Do not mix the PC2008 deliverables or 'pc2008_mod/' sources into the x64 NativePC game.
 
 ## Acceptance rule
 
