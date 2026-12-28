@@ -49,9 +49,13 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "StandardOutput.ReadToEndAsync()",
             "StandardError.ReadToEndAsync()",
             "cmake-process-streams-captured",
+            "$cmakeExecutable = [string]$cmakeCommand.Path",
+            "Test-Path -LiteralPath $cmakeExecutable -PathType Leaf",
+            "cmake-executable-resolved",
         ):
             self.assertIn(marker,builder)
         self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
+        self.assertNotIn("$cmakeCommand.Source",builder)
 
     def test_direct_builder_reports_diligent_and_cmake_failure_stages(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
