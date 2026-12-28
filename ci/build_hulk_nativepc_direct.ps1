@@ -80,8 +80,20 @@ function Invoke-Checked {
         } | Select-Object -First 4)
         Write-Host ("[HULK/DIRECT-STAGE] command-start executable=" + $Executable +
             " args=" + ($stageArgs -join ' '))
-        $output = @(& $Executable @Arguments 2>&1)
-        $code = $LASTEXITCODE
+        # Python unittest and several compilers write normal progress/result
+        # text to stderr. With the script-wide Stop preference, PowerShell can
+        # otherwise terminate while materializing that native stderr stream,
+        # before we inspect the process exit code. Temporarily continue only
+        # inside this native-process capture; restore the caller policy before
+        # handling the captured result.
+        $savedErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $output = @(& $Executable @Arguments 2>&1)
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $savedErrorActionPreference
+        }
         if ($code -ne 0) {
             Write-Host ("[HULK/DIRECT-STAGE] command-failed executable=" +
                 $Executable + " exit=" + $code + " output-lines=" + $output.Count)
