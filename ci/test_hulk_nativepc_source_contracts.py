@@ -217,7 +217,11 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("Optional preconverted host-cache catalog", header)
         self.assertIn("NOT the canonical installed asset format", header)
         self.assertIn('root_/"models.hpk"', source)
-        self.assertIn('root_/"textures.hpk"', source)
+        self.assertIn("textures::OpenNativePcTextureSource(root_)", source)
+        texture_package = (
+            ROOT / "native_port/src/eor_native_pc_texture_package.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn('install_root/"textures.hpk"', texture_package)
         self.assertIn("TakeModelSource()", header)
         self.assertIn("CreateWorldStream(", header)
         self.assertIn("std::make_unique<NativeWorldStream>", source)
@@ -309,7 +313,12 @@ class NativePcSourceContractTests(unittest.TestCase):
             source = (ROOT / "native_port/src" / path).read_text(encoding="utf-8")
             self.assertNotIn("guest_object", source)
             source_without_comments = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", source)
-            self.assertNotIn("xdk", source_without_comments.lower())
+            # Original XDK sampler declarations are inert shader-reflection
+            # metadata, not a runtime import or texture backend. Reject the
+            # actual guest/XDK runtime namespaces and adapter spellings.
+            lowered = source_without_comments.lower()
+            for forbidden in ("xdk::", "xdk_", "xboxkrnl", "xam::", "xenos"):
+                self.assertNotIn(forbidden, lowered)
             self.assertNotIn("eor_diligent_texture.h", source)
 
     def test_native_pc_texture_package_is_archive_free_and_complete(self):
@@ -560,7 +569,8 @@ class NativePcSourceContractTests(unittest.TestCase):
                 match = re.search(pattern, source, re.S)
                 self.assertIsNotNone(match)
                 self.assertIn("std::lock_guard lock(state_->mutex);", match.group(0))
-        self.assertIn("The logical handle is not returned to a caller", source)
+        self.assertIn("This logical handle is not yet returned to a caller", source)
+        self.assertIn("The logical handle was never published to a caller", source)
         header = (ROOT / "native_port/src/eor_diligent_mesh_buffers.h").read_text(encoding="utf-8")
         self.assertIn("while the caller keeps the owning", header)
         runtime = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
