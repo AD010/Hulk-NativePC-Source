@@ -391,8 +391,16 @@ try {
         }
         Write-Host '[HULK/DIRECT-STAGE] cmake-executable-resolved'
         $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+        $cmakeWorkingDirectory = [string]$env:RUNNER_TEMP
+        if ([string]::IsNullOrWhiteSpace($cmakeWorkingDirectory) -or
+            -not (Test-Path -LiteralPath $cmakeWorkingDirectory -PathType Container)) {
+            throw 'CMake child-process working directory is missing or invalid.'
+        }
         $startInfo.FileName = $cmakeExecutable
-        $startInfo.WorkingDirectory = $RepoRoot
+        # CMake receives absolute -S/-B paths. Launch from the verified short
+        # runner temp directory so a mapped/long checkout path is never required
+        # as the child process current directory.
+        $startInfo.WorkingDirectory = $cmakeWorkingDirectory
         $startInfo.UseShellExecute = $false
         $startInfo.CreateNoWindow = $true
         $startInfo.RedirectStandardOutput = $true
@@ -402,6 +410,7 @@ try {
         }
         $startInfo.Arguments = $encodedArguments -join ' '
 
+        Write-Host '[HULK/DIRECT-STAGE] cmake-launch-preflight executable-present=true working-directory-present=true'
         $cmakeProcess = [System.Diagnostics.Process]::new()
         $cmakeProcess.StartInfo = $startInfo
         if (-not $cmakeProcess.Start()) {
@@ -420,8 +429,16 @@ try {
         ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
         Write-Host '[HULK/DIRECT-STAGE] cmake-process-streams-captured'
     } catch {
-        $cmakeException = ([string]$_.Exception.Message) -replace '(?i)[A-Z]:\\[^\\\s]+', '<absolute-path>'
+        $exception = $_.Exception
+        $rootException = $exception
+        while ($rootException.InnerException) { $rootException = $rootException.InnerException }
+        $cmakeException = ([string]$rootException.Message) -replace '(?i)[A-Z]:\\[^\\\s]+', '<absolute-path>'
         Write-Host ('[HULK/CMAKE-POWERSHELL] ' + $cmakeException)
+        Write-Host ('[HULK/CMAKE-POWERSHELL] exception-type=' + $rootException.GetType().FullName)
+        Write-Host ('[HULK/CMAKE-POWERSHELL] hresult=' + $rootException.HResult)
+        if ($rootException -is [System.ComponentModel.Win32Exception]) {
+            Write-Host ('[HULK/CMAKE-POWERSHELL] win32-error=' + $rootException.NativeErrorCode)
+        }
         throw 'Direct XEXRecomp CMake configure process could not be started or collected.'
     } finally {
         if ($cmakeProcess) { $cmakeProcess.Dispose() }
