@@ -1,4 +1,5 @@
 #include "eor_original_texture_assets.h"
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -41,6 +42,18 @@ OriginalXboxTextureAssets OriginalXboxTextureAssets::OpenIndexed(
   }
   result.archive_ = archive_path;
   return result;
+}
+bool OriginalXboxTextureAssets::ContainsHash(uint32_t hash) const noexcept {
+  const auto it=index_.groups().find("Textures");
+  if(!hash || it==index_.groups().end())return false;
+  const auto& records=it->second;
+  const auto item=std::lower_bound(records.begin(),records.end(),hash,
+      [](const Resource& row,uint32_t value){return row.hash<value;});
+  return item!=records.end() && item->hash==hash;
+}
+size_t OriginalXboxTextureAssets::IndexedTextureCount() const noexcept {
+  const auto it=index_.groups().find("Textures");
+  return it==index_.groups().end()?0u:it->second.size();
 }
 std::optional<OriginalTexture> OriginalXboxTextureAssets::LoadHash(uint32_t hash) const {
   const auto indexed = index_.FindHash("Textures",hash);

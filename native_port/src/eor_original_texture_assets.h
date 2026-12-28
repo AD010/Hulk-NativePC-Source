@@ -60,6 +60,8 @@ class OriginalXboxTextureAssets {
       const std::filesystem::path& xbox_usa_textures_arc,
       const std::filesystem::path& xbox_usa_texstreams_arc = {});
   std::optional<OriginalTexture> LoadHash(uint32_t original_hash) const;
+  bool ContainsHash(uint32_t original_hash) const noexcept;
+  size_t IndexedTextureCount() const noexcept;
   // Preflights every candidate against the original Xbox index BEFORE doing
   // disk I/O. Duplicate hash references retain their original slot positions
   // but the corresponding opaque texture bytes are read only once.

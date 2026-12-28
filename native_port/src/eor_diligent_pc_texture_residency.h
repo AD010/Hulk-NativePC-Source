@@ -12,7 +12,7 @@ class DiligentNativePcTextureResidency final {
  public:
   DiligentNativePcTextureResidency(
       Diligent::IRenderDevice* device,
-      const textures::NativePcTexturePackage& package);
+      const textures::NativePcTextureSource& package);
   DiligentNativePcTextureResidency(const DiligentNativePcTextureResidency&)=delete;
   DiligentNativePcTextureResidency& operator=(const DiligentNativePcTextureResidency&)=delete;
   ~DiligentNativePcTextureResidency() noexcept;

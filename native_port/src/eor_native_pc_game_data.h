@@ -22,7 +22,9 @@ class NativePcGameDataCatalog final {
   size_t SurfaceCount() const noexcept{return surface_count_;}
   size_t TextureReferenceCount() const noexcept{return texture_reference_count_;}
   size_t MissingTextureReferenceCount() const noexcept{return missing_texture_reference_count_;}
-  bool ContainsTexture(uint32_t hash) const noexcept{return texture_package_.Contains(hash);}
+  bool ContainsTexture(uint32_t hash) const noexcept {
+    return texture_source_ && texture_source_->Contains(hash);
+  }
   // True when the original INDEX.IND/MODELS.ARC is the active source provider.
   // TEXTURES.ARC is not treated as a decoded host-GPU texture package here.
   bool UsesOriginalArchiveModelSource() const noexcept{return uses_original_archive_model_source_;}
@@ -59,7 +61,7 @@ class NativePcGameDataCatalog final {
   std::unique_ptr<ModelSource> model_source_;
   size_t model_count_=0;
   bool uses_original_archive_model_source_=false;
-  textures::NativePcTexturePackage texture_package_;
+  std::unique_ptr<textures::NativePcTextureSource> texture_source_;
   std::unique_ptr<gpu::DiligentNativePcTextureResidency> texture_residency_;
   std::unique_ptr<NativePcAotShaderPackage> aot_shader_package_;
   size_t surface_count_=0;

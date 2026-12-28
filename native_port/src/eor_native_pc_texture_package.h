@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <vector>
 namespace hulk::eor::textures {
@@ -17,15 +18,32 @@ struct NativePcDdsImage {
   std::vector<NativePcDdsSubresource> subresources; // face-major, then mip
 };
 NativePcDdsImage DecodeNativePcDds(uint32_t hash,std::vector<std::byte> bytes);
+
+// Source boundary consumed by Vulkan residency. Implementations return only
+// fully decoded, host-native DDS subresources; archive/Xenos source layouts
+// never cross this interface.
+class NativePcTextureSource {
+ public:
+  virtual ~NativePcTextureSource() noexcept=default;
+  virtual std::optional<NativePcDdsImage> Load(uint32_t original_texture_hash) const=0;
+  virtual bool Contains(uint32_t original_texture_hash) const noexcept=0;
+  virtual size_t IndexedTextureCount() const noexcept=0;
+};
+struct OriginalTexture;
+std::unique_ptr<NativePcTextureSource> OpenNativePcTextureSource(
+    const std::filesystem::path& install_root);
+std::vector<std::byte> EncodeOriginalTextureAsNativeDds(const OriginalTexture& original);
+
 inline constexpr uint32_t kNativePcTexturePackageVersion=1;
 inline constexpr uint32_t kNativePcTexturePackageHeaderBytes=32;
 inline constexpr uint32_t kNativePcTexturePackageDirectoryEntryBytes=24;
-class NativePcTexturePackage final {
+class NativePcTexturePackage final : public NativePcTextureSource {
  public:
   explicit NativePcTexturePackage(const std::filesystem::path& package);
-  std::optional<NativePcDdsImage> Load(uint32_t original_texture_hash) const;
-  bool Contains(uint32_t original_texture_hash) const noexcept;
-  size_t IndexedTextureCount() const noexcept{return entries_.size();}
+  ~NativePcTexturePackage() noexcept override=default;
+  std::optional<NativePcDdsImage> Load(uint32_t original_texture_hash) const override;
+  bool Contains(uint32_t original_texture_hash) const noexcept override;
+  size_t IndexedTextureCount() const noexcept override{return entries_.size();}
  private:
   struct Entry {uint32_t hash=0,crc32=0;uint64_t offset=0,size=0;};
   std::filesystem::path package_;

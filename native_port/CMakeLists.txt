@@ -361,7 +361,15 @@ function(hulk_add_eor_native_pc_archive_source_target)
         src/eor_model_material_refs.cpp
         src/eor_model_surface_materials.cpp
         src/eor_original_model_assets.cpp
-        src/eor_native_archive_source.cpp)
+        src/eor_native_archive_source.cpp
+        src/eor_original_texture_assets.cpp
+        src/eor_original_texture_usa.cpp
+        src/eor_original_texture_archive_streams.cpp
+        src/eor_original_texture_streams.cpp
+        src/eor_original_texture_mip_ranges.cpp
+        src/eor_original_texture_gpu_layout.cpp
+        src/eor_xenos_texture_mips.cpp
+        src/eor_native_pc_original_texture_source.cpp)
     target_include_directories(hulk_eor_native_pc_archive_source PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_archive_source PUBLIC
@@ -729,6 +737,17 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_archive_source_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_archive_source_test COMMAND eor_native_pc_archive_source_test)
+            add_executable(eor_native_pc_texture_source_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_texture_source_test.cpp")
+            target_link_libraries(eor_native_pc_texture_source_test PRIVATE
+                hulk_eor_native_pc_archive_source)
+            hulk_enable_native_host_exceptions(eor_native_pc_texture_source_test)
+            if(MSVC)
+                target_compile_options(eor_native_pc_texture_source_test PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(eor_native_pc_texture_source_test PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME eor_native_pc_texture_source_test COMMAND eor_native_pc_texture_source_test)
             add_executable(eor_native_pc_aot_shader_bank_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_aot_shader_bank_test.cpp")
             target_link_libraries(eor_native_pc_aot_shader_bank_test PRIVATE

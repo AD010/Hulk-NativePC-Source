@@ -117,6 +117,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
         self.assertIn("eor_native_pc_game_data_test", pc_only)
         self.assertIn("eor_native_pc_archive_source_test", pc_only)
+        self.assertIn("eor_native_pc_texture_source_test", pc_only)
         self.assertIn("eor_native_pc_aot_shader_bank_test", pc_only)
         self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)
         self.assertIn("return()", pc_only)

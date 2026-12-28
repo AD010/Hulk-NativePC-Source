@@ -35,7 +35,7 @@ namespace hulk::eor::world {
 NativePcGameDataCatalog::NativePcGameDataCatalog(
     const std::filesystem::path& install_root)
     :root_(std::filesystem::weakly_canonical(install_root)),
-     texture_package_(root_/"textures.hpk") {
+     texture_source_(textures::OpenNativePcTextureSource(root_)) {
   if(root_.empty() || !std::filesystem::is_directory(root_))
     throw std::invalid_argument("NativePC installation root is unavailable");
 
@@ -57,7 +57,7 @@ NativePcGameDataCatalog::NativePcGameDataCatalog(
       for(const auto& reference:references) {
         if(!reference.texture_hash)continue;
         ++texture_reference_count_;
-        if(!texture_package_.Contains(reference.texture_hash))
+        if(!texture_source_->Contains(reference.texture_hash))
           ++missing_texture_reference_count_;
       }
     }
@@ -76,13 +76,13 @@ NativePcGameDataCatalog::NativePcGameDataCatalog(
     for(const auto& reference:references) {
       if(!reference.texture_hash)continue;
       ++texture_reference_count_;
-      if(!texture_package_.Contains(reference.texture_hash))
+      if(!texture_source_->Contains(reference.texture_hash))
         ++missing_texture_reference_count_;
     }
     model_source_=std::move(package);
   }
 
-  if(!model_source_ || !model_count_ || !texture_package_.IndexedTextureCount())
+  if(!model_source_ || !model_count_ || !texture_source_->IndexedTextureCount())
     throw std::invalid_argument(
         "NativePC requires a validated original model source and textures.hpk");
 }
@@ -91,7 +91,7 @@ size_t NativePcGameDataCatalog::ModelCount() const noexcept {
   return model_count_;
 }
 size_t NativePcGameDataCatalog::TextureCount() const noexcept {
-  return texture_package_.IndexedTextureCount();
+  return texture_source_->IndexedTextureCount();
 }
 std::unique_ptr<NativeWorldStream> NativePcGameDataCatalog::CreateWorldStream(
     model::NativeMeshUploadBackend& backend,std::vector<LodTier> tiers,LodPolicy policy) {
@@ -142,7 +142,7 @@ void NativePcGameDataCatalog::InitializeTextureResidency(Diligent::IRenderDevice
   if(texture_residency_)
     throw std::logic_error("NativePC texture residency is already initialized");
   texture_residency_=std::make_unique<gpu::DiligentNativePcTextureResidency>(
-      device,texture_package_);
+      device,*texture_source_);
 }
 std::shared_ptr<const gpu::NativePcUploadedTexture> NativePcGameDataCatalog::AcquireTexture(
     uint32_t hash,gpu::NativePcTextureColorSpace color_space,

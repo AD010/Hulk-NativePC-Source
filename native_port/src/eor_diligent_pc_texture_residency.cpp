@@ -6,10 +6,10 @@
 #include <utility>
 namespace hulk::eor::gpu {
 struct DiligentNativePcTextureResidency::State {
- State(Diligent::IRenderDevice* d,const textures::NativePcTexturePackage& p)
+ State(Diligent::IRenderDevice* d,const textures::NativePcTextureSource& p)
   :device(d),package(p){}
  Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
- const textures::NativePcTexturePackage& package;
+ const textures::NativePcTextureSource& package;
  mutable std::mutex mutex;
  using Key=std::tuple<uint32_t,NativePcTextureColorSpace,NativePcTextureViewKind>;
  NativeTextureRetention<Key,NativePcUploadedTexture> images{512u<<20,2048u};
