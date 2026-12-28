@@ -65,7 +65,7 @@ function Invoke-CheckedWithSafeDiagnostics {
             $reported = 0
             foreach ($item in $output) {
                 $line = [string]$item
-                if ($line -match '(?i)(fatal error:|error:|warning:|note:|undefined reference|unresolved external|linker command failed|Native Havok CPU job queue regression failed at line)') {
+                if ($line -match '(?i)(CMake Error|CMake Warning|Could NOT|Could not|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|RPC failed|SSL certificate|unable to access|Failed to connect|Native Havok CPU job queue regression failed at line)') {
                     # Preserve source file/line and diagnostic text, but remove
                     # runner-specific absolute paths and environment locations.
                     $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
@@ -296,11 +296,16 @@ try {
             Remove-Item -LiteralPath $DiligentRoot -Force
         }
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DiligentRoot) | Out-Null
-        Invoke-Checked 'git' @('clone','--no-checkout','https://github.com/DiligentGraphics/DiligentCore.git',$DiligentRoot)
+        Write-Host '[HULK/DIRECT-STAGE] diligent-clone-start'
+        Invoke-CheckedWithSafeDiagnostics 'git' @('clone','--no-checkout','https://github.com/DiligentGraphics/DiligentCore.git',$DiligentRoot) -FailureLabel 'DiligentCore git clone'
     }
-    Invoke-Checked 'git' @('-C',$DiligentRoot,'fetch','--depth','1','origin',$DiligentCommit)
-    Invoke-Checked 'git' @('-C',$DiligentRoot,'checkout','--detach',$DiligentCommit)
-    Invoke-Checked 'git' @('-C',$DiligentRoot,'submodule','update','--init','--recursive')
+    Write-Host '[HULK/DIRECT-STAGE] diligent-fetch-start'
+    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'fetch','--depth','1','origin',$DiligentCommit) -FailureLabel 'DiligentCore pinned revision fetch'
+    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-start'
+    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'checkout','--detach',$DiligentCommit) -FailureLabel 'DiligentCore detached checkout'
+    Write-Host '[HULK/DIRECT-STAGE] diligent-submodules-start'
+    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'submodule','update','--init','--recursive') -FailureLabel 'DiligentCore recursive submodule initialization'
+    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-complete'
     $actualDiligent = (& git -C $DiligentRoot rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $actualDiligent -cne $DiligentCommit) {
         throw 'Standalone DiligentCore checkout does not match the reviewed Vulkan revision.'
@@ -332,7 +337,9 @@ try {
     if (Test-Path -LiteralPath $BuildDir) {
         Remove-Item -LiteralPath $BuildDir -Recurse -Force
     }
-    Invoke-Checked 'cmake' $cmakeArgs
+    Write-Host '[HULK/DIRECT-STAGE] cmake-configure-start'
+    Invoke-CheckedWithSafeDiagnostics 'cmake' $cmakeArgs -FailureLabel 'Direct XEXRecomp CMake configure (pinned SDK/DiligentCore)'
+    Write-Host '[HULK/DIRECT-STAGE] cmake-configure-complete'
 
     $compileDb = Join-Path $BuildDir 'compile_commands.json'
     if (-not (Test-Path -LiteralPath $compileDb -PathType Leaf)) {

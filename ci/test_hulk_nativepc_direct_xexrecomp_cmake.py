@@ -38,6 +38,22 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn('add("incredible_hulk.dll",code_dll)',package)
         self.assertIn('"incredible_hulk.dll"',package.split("required={",1)[1].split("}",1)[0])
 
+
+    def test_direct_builder_reports_diligent_and_cmake_failure_stages(self):
+        builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        for marker in (
+            "[HULK/DIRECT-STAGE] diligent-clone-start",
+            "[HULK/DIRECT-STAGE] diligent-fetch-start",
+            "[HULK/DIRECT-STAGE] diligent-checkout-start",
+            "[HULK/DIRECT-STAGE] diligent-submodules-start",
+            "[HULK/DIRECT-STAGE] cmake-configure-start",
+            "[HULK/DIRECT-STAGE] cmake-configure-complete",
+            "DiligentCore recursive submodule initialization",
+            "Direct XEXRecomp CMake configure (pinned SDK/DiligentCore)",
+            "CMake Error|CMake Warning|Could NOT",
+        ):
+            self.assertIn(marker,builder)
+
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
