@@ -2,7 +2,7 @@
 
 ## Main history and source consolidation
 
-- Canonical branch: `main`; current HEAD: `4569cf80038a709a27babd440ef9e9626e95e09c`.
+- Canonical branch: `main`; source integration snapshot: `4569cf80038a709a27babd440ef9e9626e95e09c` (subsequent commits update status documentation only).
 - History commit `023e409f4279628404cb3445826dcab9141718ed` preserves the previous `main` and all 33 non-main branch heads as parents. Every old branch tip is therefore part of `main`'s reachable history; no unique research commit was discarded.
 - The December 25 original IND/ARC migration is now integrated into the active EoR/Vulkan source path. Production CMake links the native archive/texture reader; the live EoR resource bridge opens a coherent USA `INDEX.IND` + `MODELS.ARC` + `TEXTURES.ARC` + `TEXSTREAMS.ARC` family and verifies the indexed coverage/census (4,174 models, 6,669 textures, 5,836 streams).
 - HPK/DDS remains an optional offline conversion/cache path. The shipping EoR renderer no longer selects `models.hpk`/`textures.hpk` as its live model and texture provider; the runtime package verifier no longer requires those files.
