@@ -36,6 +36,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
         self.assertIn("hulk_eor_native_pc_gpu", workflow)
         self.assertIn("eor_native_pc_game_data_test", workflow)
+        self.assertIn("eor_native_pc_game_runtime_link_test", workflow)
         self.assertIn("eor_native_pc_archive_source_test", workflow)
         self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_achievement_store_test", workflow)
