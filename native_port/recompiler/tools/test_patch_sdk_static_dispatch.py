@@ -416,6 +416,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("HULK_XEX_STATIC_BUILTIN", source)
         self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64-v2", source)
+        self.assertIn("-mno-avx", source)
+        self.assertIn("-mno-avx2", source)
         self.assertIn("list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX", source)
         self.assertIn('/runtime/gpu/.*\\.cpp$', source)
         self.assertIn('runtime/gpu/shader_object.cpp', source)
