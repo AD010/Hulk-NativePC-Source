@@ -118,15 +118,13 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
     }
 
     const std::uint16_t tag=ReadBe16(input,0u);
-    if(tag==12u) {
-        // CP356 tag 12 is the common r3=1 return path and has no state writes.
+    // USA dispatch subtracts one from the 16-bit tag and indexes a
+    // 13-entry table. Tags 1..13 are the only switch arms; tag 0, tag 12
+    // and tags >=14 take the shared r3=1 no-output return. Tag 13 emits
+    // tag 14 as its terminal continuation, so rejecting tag 14 here would
+    // break a source-valid worker completion chain.
+    if(tag==0u || tag==12u || tag>=14u)
         return Status::NoJobCreated;
-    }
-    if(tag<1u || tag>13u) {
-        last_error_.store(NativeHavokFinishDispatchError::UnsupportedTag,
-                          std::memory_order_relaxed);
-        return Status::JobRejected;
-    }
     // CP341's subtype-0 INTEGRATE worker passes a 12-byte tag-2 descriptor
     // through r5. All other translated completion tags use the full 0x80-byte
     // record. Accept only this exact tag/length pair; do not admit truncations.
