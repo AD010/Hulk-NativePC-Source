@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for the canonical NativePC source-gate launcher."""
+"""Regression tests for the historical Windows Release source-gate launcher."""
 import contextlib
 import io
 import os
@@ -24,19 +24,19 @@ def step(name, body="          python ci/test_example.py\n", shell="pwsh"):
 
 def fixture():
     return (
-        "name: fixture\njobs:\n  native_host:\n    steps:\n"
+        "name: fixture\njobs:\n  build:\n    steps:\n"
         + step(
             gate.STEP,
             "          $ErrorActionPreference = 'Stop'\n"
             "          python ci/test_example.py\n",
         )
         + step("Private download", "          gh release download private.zip\n")
-        + "  build:\n    steps: []\n"
+        + "  pc2008_asi:\n    steps: []\n"
     )
 
 
 class SourceGateTests(unittest.TestCase):
-    def test_extracts_only_the_native_host_source_step(self):
+    def test_extracts_only_the_release_source_step(self):
         scripts = gate.source_steps(fixture())
         self.assertEqual([name for name, _ in scripts], [gate.STEP])
         self.assertEqual(
@@ -45,17 +45,18 @@ class SourceGateTests(unittest.TestCase):
         )
         self.assertNotIn("gh release download", scripts[0][1])
 
-    def test_current_workflow_step_is_exact_and_has_no_private_operations(self):
+    def test_current_release_source_step_is_exact_and_has_no_private_operations(self):
         actual = gate.source_steps(gate.WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(len(actual), 1)
         body = actual[0][1]
         for required in (
-            "python ci/test_hulk_nativepc_zero_xbox_workflow.py",
-            "python ci/test_hulk_nativepc_source_contracts.py",
-            "python native_port/recompiler/tools/test_zero_xbox_gate.py",
-            "python ci/test_hulk_verify_usa_original_shader_effects.py",
             "python ci/test_run_hulk_source_preflight.py",
-            "python ci/test_main_branch_policy.py",
+            "python ci/private_compiler_cache.py self-test",
+            "python ci/private_codegen_cache.py self-test",
+            "python ci/verify_hulk_release.py --config-only native_port/incredible_hulk.toml",
+            "python ci/test_verify_hulk_release.py",
+            "python ci/test_hulk_release_inventory.py",
+            "python ci/test_configure_hulk_cloud_case.py",
         ):
             self.assertIn(required, body)
         for forbidden in (
@@ -65,21 +66,21 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_manual_targets_match_the_native_host_job(self):
+    def test_current_manual_targets_match_the_historical_release_jobs(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
+            ["xbox_nativepc", "pc2008_asi"],
         )
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
+            ["build", "pc2008_asi"],
         )
-        self.assertIn("default: native_host", header)
-        self.assertIn("inputs.target == 'native_host'", jobs)
+        self.assertIn("default: xbox_nativepc", header)
+        self.assertIn("inputs.target == 'xbox_nativepc'", jobs)
         self.assertIn("inputs.target == 'pc2008_asi'", jobs)
-        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
+        self.assertNotIn("inputs.target == 'native_host'", jobs)
         self.assertNotIn("source_preflight", header.split("workflow_dispatch:", 1)[1])
 
     def test_invalid_layout_fails_closed(self):
@@ -118,7 +119,7 @@ class SourceGateTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn(gate.STEP + "\n", output.getvalue())
         self.assertIn(
-            "python ci/test_hulk_nativepc_zero_xbox_workflow.py",
+            "python ci/private_compiler_cache.py self-test",
             output.getvalue(),
         )
 
