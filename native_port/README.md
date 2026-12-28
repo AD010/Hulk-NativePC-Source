@@ -36,8 +36,8 @@ The single manual Windows workflow exposes three independent targets:
   Win32/Vulkan host, the optional HPK package-GPU cache path, and the canonical
   original IND/ARC runtime (pinned-USA model/texture/stream readers, async model
   I/O, native Vulkan mesh upload and archive texture residency), plus CPU/Havok
-  regressions. It returns before the XDK Draw/Present graph and creates no game
-  EXE or ZIP.
+  regressions. It returns before the XDK Draw/Present graph. It may create a
+  private host-validation ZIP, but no game EXE or playable game ZIP.
 - `pc2008_asi`: builds the separate original Windows x86/D3D9 ASI candidate.
   It does not share the NativePC renderer or its assets.
 - `native_recomp_candidate`: a separate, explicitly transitional Windows QA
