@@ -23,7 +23,6 @@ bool InstallVerifiedSourceShaderPackFromDirectory(
 bool HasVerifiedSourceShaderPack() noexcept;
 bool HasVerifiedOriginalShaderCaptureIndex() noexcept;
 void InstallOriginalEorGameAssetRoot(const std::filesystem::path& user_original_game_root);
-bool InstallNativePcPackageRoot(const std::filesystem::path& native_install_root) noexcept;
 void InstallOriginalEorMaterialCandidateIndexPath(
     const std::filesystem::path& private_source_index);
 // The post callback must enqueue work on the actual window thread.
