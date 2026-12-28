@@ -45,7 +45,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[System.Diagnostics.ProcessStartInfo]::new()",
             "RedirectStandardOutput = $true",
             "RedirectStandardError = $true",
-            "ArgumentList.Add([string]$argument)",
+            "ConvertTo-WindowsProcessArgument -Value ([string]$argument)",
             "StandardOutput.ReadToEndAsync()",
             "StandardError.ReadToEndAsync()",
             "cmake-process-streams-captured",
