@@ -1,6 +1,11 @@
 name: Hulk NativePC and original PC2008 - Manual Windows Validation
 on:
   # One owner-triggered workflow; no automatic push/PR build loop.
+  # Exact one-commit build trigger; remove after Actions registers this run.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/hulk-free-windows.yml
   workflow_dispatch:
     inputs:
       target:
@@ -262,7 +267,13 @@ jobs:
 
   native_recomp_candidate:
     name: Win64 direct XEXRecomp + EoR Vulkan gameplay-test candidate (not zero-Xbox)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
+    if: >-
+      github.repository == 'AD010/Hulk-NativePC-Source' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate') ||
+        (github.event_name == 'push' && github.event.head_commit.message == 'build: run Hulk XEXRecomp QA with visible CMake diagnostics')
+      )
     runs-on: windows-2022
     timeout-minutes: 330
     env:
@@ -411,7 +422,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowTransitionalXexGuest *> $log
           $exitCode = $LASTEXITCODE
           if (Test-Path -LiteralPath $log -PathType Leaf) {
-            $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|TEST|DIRECT-STAGE|XEXRECOMP-QA)\]' | Select-Object -First 100)
+            $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|CMAKE-OUTPUT|CMAKE-POWERSHELL|TEST|DIRECT-STAGE|XEXRECOMP-QA)\]' | Select-Object -First 100)
             foreach ($marker in $safeMarkers) { Write-Host ("[HULK/XEXRECOMP-QA-DIAGNOSTIC] " + $marker.Line) }
           }
           if ($exitCode -ne 0) { throw "Direct XEXRecomp QA build failed with exit code $exitCode; private runner log retained." }

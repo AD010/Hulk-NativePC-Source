@@ -57,6 +57,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("diligent-clone-start",builder)
         workflow = WORKFLOW.read_text(encoding="utf-8")
         candidate = workflow.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("CMAKE-OUTPUT|CMAKE-POWERSHELL",workflow)
         self.assertIn("repository: DiligentGraphics/DiligentCore",candidate)
         self.assertIn("074060cfd1db73064d7a18cf40df86af6531520c",candidate)
         self.assertIn("submodules: recursive",candidate)
