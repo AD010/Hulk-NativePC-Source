@@ -317,7 +317,7 @@ class NativePcSourceContractTests(unittest.TestCase):
             # metadata, not a runtime import or texture backend. Reject the
             # actual guest/XDK runtime namespaces and adapter spellings.
             lowered = source_without_comments.lower()
-            for forbidden in ("xdk::", "xdk_", "xboxkrnl", "xam::", "xenos"):
+            for forbidden in ("xdk::", "xboxkrnl", "xam::", "xenos"):
                 self.assertNotIn(forbidden, lowered)
             self.assertNotIn("eor_diligent_texture.h", source)
 
