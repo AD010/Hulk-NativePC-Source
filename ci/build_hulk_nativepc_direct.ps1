@@ -132,8 +132,18 @@ function Invoke-CheckedWithSafeDiagnostics {
     Push-Location -LiteralPath $WorkingDirectory
     try {
         Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
-        $output = @(& $Executable @Arguments 2>&1)
-        $code = $LASTEXITCODE
+        # stderr is part of a successful native tool's output as well
+        # (MSVC/Clang warnings and CTest diagnostics). Keep PowerShell's
+        # Stop preference from converting that stream into a terminating
+        # error before the native exit code has been captured.
+        $savedErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $output = @(& $Executable @Arguments 2>&1)
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $savedErrorActionPreference
+        }
         if ($code -ne 0) {
             $reported = 0
             foreach ($item in $output) {
