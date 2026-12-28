@@ -75,11 +75,36 @@ function Invoke-Checked {
     Push-Location -LiteralPath $WorkingDirectory
     try {
         Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
-        & $Executable @Arguments
+        $stageArgs = @($Arguments | Where-Object {
+            $_ -notmatch '^[A-Z]:\\'
+        } | Select-Object -First 4)
+        Write-Host ("[HULK/DIRECT-STAGE] command-start executable=" + $Executable +
+            " args=" + ($stageArgs -join ' '))
+        $output = @(& $Executable @Arguments 2>&1)
         $code = $LASTEXITCODE
         if ($code -ne 0) {
+            Write-Host ("[HULK/DIRECT-STAGE] command-failed executable=" +
+                $Executable + " exit=" + $code + " output-lines=" + $output.Count)
+            $reported = 0
+            foreach ($item in $output) {
+                $line = [string]$item
+                if ($line -match '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)') {
+                    $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                    Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
+                    $reported++
+                    if ($reported -ge 50) { break }
+                }
+            }
+            if ($reported -eq 0) {
+                foreach ($item in ($output | Select-Object -Last 12)) {
+                    $line = [string]$item
+                    $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                    Write-Host ("[HULK/DIRECT-STAGE] failure-context " + $safe)
+                }
+            }
             throw ("Command failed with exit code " + $code + ": " + $Executable)
         }
+        Write-Host ("[HULK/DIRECT-STAGE] command-complete executable=" + $Executable)
     } finally {
         Pop-Location
     }
