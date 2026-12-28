@@ -407,22 +407,23 @@ void TestCp356FinishTag5AndTag12() {
     Check(dispatcher.LastError()==
           hulk::eor::havok::NativeHavokFinishDispatchError::UnmappedStateAddress);
 
-    Q unsupported_queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
-    auto tag14=Job(530u);
-    PutBe16(tag14.data,0u,14u);
-    Check(unsupported_queue.AddJob(tag14,Q::JobPriority::High,0u));
-    Check(unsupported_queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
-          Q::JobStatus::GotNextJob);
-    rejected=false;
-    try {
-        (void)unsupported_queue.FinishJobAndGetNextJob(0u,
+    // The original 13-entry switch only handles tags 1..13. Tag 14 is
+    // the terminal continuation produced by tag 13 and takes the common
+    // no-output return; tag 0 and tags above 13 use that same return.
+    for(const std::uint16_t no_op_tag:{0u,14u,15u,0xffffu}) {
+        Q no_op_queue(nullptr,&Dispatcher::QueueCallback,&dispatcher);
+        auto no_op=Job(530u+no_op_tag);
+        PutBe16(no_op.data,0u,no_op_tag);
+        Check(no_op_queue.AddJob(no_op,Q::JobPriority::High,0u));
+        Check(no_op_queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
+              Q::JobStatus::GotNextJob);
+        Check(no_op_queue.FinishJobAndGetNextJob(0u,
             std::span<const std::byte>(active.data),next,
-            Q::WaitStatus::DoNotWaitForNextJob);
-    } catch(const std::runtime_error&) {rejected=true;}
-    Check(rejected);
-    Check(unsupported_queue.GetDynamicData().active_jobs==1);
-    Check(dispatcher.LastError()==
-          hulk::eor::havok::NativeHavokFinishDispatchError::UnsupportedTag);
+            Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+        Check(no_op_queue.GetDynamicData().active_jobs==0);
+        Check(dispatcher.LastError()==
+              hulk::eor::havok::NativeHavokFinishDispatchError::None);
+    }
 }
 void TestCp356Tag13Tag14Continuation() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
