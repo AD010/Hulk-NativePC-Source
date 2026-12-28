@@ -15,7 +15,7 @@ struct DiligentNativePcTextureResidency::State {
  NativeTextureRetention<Key,NativePcUploadedTexture> images{512u<<20,2048u};
 };
 DiligentNativePcTextureResidency::DiligentNativePcTextureResidency(
-    Diligent::IRenderDevice* device,const textures::NativePcTexturePackage& package)
+    Diligent::IRenderDevice* device,const textures::NativePcTextureSource& package)
  :state_(device?std::make_unique<State>(device,package):nullptr) {
  if(!state_ || device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN)
   throw std::invalid_argument("Native PC texture residency requires Vulkan device");
