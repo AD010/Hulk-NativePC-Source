@@ -49,6 +49,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "StandardOutput.ReadToEndAsync()",
             "StandardError.ReadToEndAsync()",
             "cmake-process-streams-captured",
+            "Select-Object -First 1",
             "$cmakeExecutable = [string]$cmakeCommand.Path",
             "Test-Path -LiteralPath $cmakeExecutable -PathType Leaf",
             "cmake-executable-resolved",
