@@ -523,6 +523,16 @@ void TestCp356Tag13IsPublishedThroughNativeQueue() {
     Check(queue.GetDynamicData().queued_by_queue[0]==0u);
     Check(dispatcher.LastError()==
           hulk::eor::havok::NativeHavokFinishDispatchError::None);
+
+    // Complete the generated tag-14 record. The retail switch routes it to
+    // the common no-output return, so the active count must retire normally.
+    Q::JobQueueEntry completed{};
+    Check(queue.FinishJobAndGetNextJob(0u,
+        std::span<const std::byte>(next.data),completed,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::WorkerSetFinished);
+    Check(queue.GetDynamicData().active_jobs==0);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
 }
 
 
