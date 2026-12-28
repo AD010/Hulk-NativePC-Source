@@ -344,13 +344,47 @@ try {
     Write-Host '[HULK/DIRECT-STAGE] cmake-configure-start'
     $cmakeOutput = @()
     $cmakeCode = 1
+    $cmakeProcess = $null
     try {
-        $cmakeOutput = @(& cmake @cmakeArgs 2>&1)
-        $cmakeCode = $LASTEXITCODE
+        # Invoke CMake through ProcessStartInfo instead of PowerShell's native
+        # stderr stream. CMake configure runs Python unittest fixtures whose
+        # normal progress output is written to stderr; the native-command
+        # pipeline can surface that text as an ErrorRecord before CMake exits.
+        $cmakeCommand = Get-Command 'cmake' -CommandType Application -ErrorAction Stop
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+        $startInfo.FileName = $cmakeCommand.Source
+        $startInfo.WorkingDirectory = $RepoRoot
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        foreach ($argument in $cmakeArgs) {
+            [void]$startInfo.ArgumentList.Add([string]$argument)
+        }
+
+        $cmakeProcess = [System.Diagnostics.Process]::new()
+        $cmakeProcess.StartInfo = $startInfo
+        if (-not $cmakeProcess.Start()) {
+            throw 'Unable to start the CMake configure process.'
+        }
+        # Drain both pipes asynchronously before waiting to avoid pipe deadlocks.
+        $stdoutTask = $cmakeProcess.StandardOutput.ReadToEndAsync()
+        $stderrTask = $cmakeProcess.StandardError.ReadToEndAsync()
+        $cmakeProcess.WaitForExit()
+        $cmakeCode = $cmakeProcess.ExitCode
+        $cmakeStdout = $stdoutTask.GetAwaiter().GetResult()
+        $cmakeStderr = $stderrTask.GetAwaiter().GetResult()
+        $cmakeOutput = @(
+            @($cmakeStdout -split '\\r?\\n')
+            @($cmakeStderr -split '\\r?\\n')
+        ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
+        Write-Host '[HULK/DIRECT-STAGE] cmake-process-streams-captured'
     } catch {
         $cmakeException = ([string]$_.Exception.Message) -replace '(?i)[A-Z]:\\[^\\\s]+', '<absolute-path>'
         Write-Host ('[HULK/CMAKE-POWERSHELL] ' + $cmakeException)
-        throw 'Direct XEXRecomp CMake configure could not be invoked by PowerShell.'
+        throw 'Direct XEXRecomp CMake configure process could not be started or collected.'
+    } finally {
+        if ($cmakeProcess) { $cmakeProcess.Dispose() }
     }
     if ($cmakeCode -ne 0) {
         Write-Host ('[HULK/DIRECT-STAGE] cmake-configure-failed exit=' + $cmakeCode)
