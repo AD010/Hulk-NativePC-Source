@@ -184,7 +184,8 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
             else LOGR("[HULK/ASSETS] %.*s",size,message.data());
         },
         [](const std::filesystem::path& candidate) {
-            return hulk::eor::source::FindPinnedUsaIndex(candidate).has_value();
+            const auto archives=hulk::eor::source::FindGraphicsArchives(candidate);
+            return archives.has_value() && !archives->streams.empty();
         }};
     const auto located=hulk::assets::LocateOrSelectGameData(
         configured,exe/L"assets",exe/L"incredible_hulk.toml",discovery);
@@ -199,16 +200,17 @@ std::optional<std::filesystem::path> ResolveOriginalEorAssetRoot(HWND hwnd) {
     }
     root=root.lexically_normal();
 
-    if(!hulk::eor::source::FindPinnedUsaIndex(root)) {
+    const auto archives=hulk::eor::source::FindGraphicsArchives(root);
+    if(!archives || archives->streams.empty()) {
         const auto path=Utf8Path(root);
-        LOGE("[HULK/EOR-ASSETS] no SHA-pinned USA resource index was found: %s",path.c_str());
+        LOGE("[HULK/EOR-ASSETS] original USA INDEX/ARC family is incomplete or its indexed extents do not match: %s",path.c_str());
         MessageBoxW(hwnd,
-            L"The selected game-data folder does not contain a recognized USA resource index.",
+            L"The selected folder must contain one complete USA INDEX.IND, MODELS.ARC, TEXTURES.ARC and TEXSTREAMS.ARC family.",
             L"The Incredible Hulk — Original USA Game Data",MB_OK|MB_ICONERROR);
         return {};
     }
     const auto path=Utf8Path(root);
-    LOGR("[HULK/EOR-ASSETS] authenticated USA index accepted; native renderer resources are read from the installed HPK packages: %s",
+    LOGR("[HULK/EOR-ASSETS] authenticated original USA INDEX.IND and indexed MODELS/TEXTURES/TEXSTREAMS ARC files: %s",
          path.c_str());
     return root;
 }
@@ -264,10 +266,6 @@ void OnNativeWindow(void* native_window) {
         if(!assets)
             FailStartup(hwnd,L"The original USA resource index was not found or could not be verified. Select the folder containing the USA INDEX.IND.");
         hulk::eor::xdk::InstallOriginalEorGameAssetRoot(*assets);
-        if(!hulk::eor::xdk::InstallNativePcPackageRoot(app::ExeDir())) {
-            FailStartup(hwnd,L"The native models.hpk package is missing or invalid. Reinstall the complete NativePC game package.");
-            return;
-        }
         if(hulk::eor::xdk::StartNativeFmodUpdateService()) {
             g_native_fmod_service_started.store(true,std::memory_order_release);
             hulk::eor::xdk::ConfigureNativeFmodSource(*assets);
