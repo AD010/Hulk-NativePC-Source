@@ -25,7 +25,11 @@ $XexAssets = Join-Path $XexProject 'assets'
 $BuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-build'
 $EorSource = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-eor-source'
 $DiligentCommit = '074060cfd1db73064d7a18cf40df86af6531520c'
-$DiligentRoot = Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
+$DiligentRoot = if ($env:HULK_NATIVE_DILIGENT_SOURCE_DIR) {
+    (Resolve-Path -LiteralPath $env:HULK_NATIVE_DILIGENT_SOURCE_DIR).Path
+} else {
+    Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
+}
 $ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
 $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
 $StagedProjectAssets = $false
@@ -286,30 +290,30 @@ try {
     $StagedProjectAssets = $true
     Copy-Item -LiteralPath $GameXex -Destination (Join-Path $XexAssets 'default.xex') -Force
 
-    # The direct runtime and the existing NativePort EoR renderer use this
-    # same pinned standalone DiligentCore source tree, not NativeX submodules.
-    if (-not (Test-Path -LiteralPath (Join-Path $DiligentRoot '.git'))) {
-        if (Test-Path -LiteralPath $DiligentRoot) {
-            if (@(Get-ChildItem -LiteralPath $DiligentRoot -Force).Count -ne 0) {
-                throw 'DiligentCore staging path exists but is not the expected git checkout.'
-            }
-            Remove-Item -LiteralPath $DiligentRoot -Force
-        }
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DiligentRoot) | Out-Null
-        Write-Host '[HULK/DIRECT-STAGE] diligent-clone-start'
-        Invoke-CheckedWithSafeDiagnostics 'git' @('clone','--no-checkout','https://github.com/DiligentGraphics/DiligentCore.git',$DiligentRoot) -FailureLabel 'DiligentCore git clone'
+    # The Windows runner checks out the exact reviewed DiligentCore commit
+    # with recursive submodules via actions/checkout. Do not perform a second
+    # network clone from this build script.
+    if (-not (Test-Path -LiteralPath (Join-Path $DiligentRoot '.git')) -or
+        -not (Test-Path -LiteralPath (Join-Path $DiligentRoot 'CMakeLists.txt'))) {
+        throw 'Pinned DiligentCore checkout or root CMakeLists.txt is missing.'
     }
-    Write-Host '[HULK/DIRECT-STAGE] diligent-fetch-start'
-    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'fetch','--depth','1','origin',$DiligentCommit) -FailureLabel 'DiligentCore pinned revision fetch'
-    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-start'
-    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'checkout','--detach',$DiligentCommit) -FailureLabel 'DiligentCore detached checkout'
-    Write-Host '[HULK/DIRECT-STAGE] diligent-submodules-start'
-    Invoke-CheckedWithSafeDiagnostics 'git' @('-C',$DiligentRoot,'submodule','update','--init','--recursive') -FailureLabel 'DiligentCore recursive submodule initialization'
-    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-complete'
+    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-verify-start'
     $actualDiligent = (& git -C $DiligentRoot rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $actualDiligent -cne $DiligentCommit) {
         throw 'Standalone DiligentCore checkout does not match the reviewed Vulkan revision.'
     }
+    $diligentSubmodules = @(& git -C $DiligentRoot submodule status --recursive 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'DiligentCore recursive submodule status check failed.'
+    }
+    $uninitialized = @($diligentSubmodules | Where-Object { ([string]$_) -match '^[-+U]' })
+    if ($uninitialized.Count -ne 0) {
+        foreach ($line in $uninitialized) {
+            Write-Host ('[HULK/DIRECT-DILIGENT-SUBMODULE] ' + [string]$line)
+        }
+        throw 'DiligentCore has uninitialized or mismatched recursive submodules.'
+    }
+    Write-Host '[HULK/DIRECT-STAGE] diligent-checkout-verified'
 
     # XEXRecomp requires the clang-cl MSVC frontend and the initialized Windows SDK.
     $cmakeArgs = @(

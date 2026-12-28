@@ -267,11 +267,21 @@ jobs:
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
+      HULK_NATIVE_DILIGENT_SOURCE_DIR: ${{ github.workspace }}/hulk-diligent-core
     steps:
       - name: Checkout exact public source revision
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Checkout pinned standalone DiligentCore with recursive submodules
+        uses: actions/checkout@v4
+        with:
+          repository: DiligentGraphics/DiligentCore
+          ref: '074060cfd1db73064d7a18cf40df86af6531520c'
+          path: hulk-diligent-core
+          submodules: recursive
           persist-credentials: false
 
       - name: Configure Visual Studio x64 environment

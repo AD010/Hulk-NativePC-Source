@@ -42,17 +42,22 @@ class DirectXexRecompBuildTests(unittest.TestCase):
     def test_direct_builder_reports_diligent_and_cmake_failure_stages(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         for marker in (
-            "[HULK/DIRECT-STAGE] diligent-clone-start",
-            "[HULK/DIRECT-STAGE] diligent-fetch-start",
-            "[HULK/DIRECT-STAGE] diligent-checkout-start",
-            "[HULK/DIRECT-STAGE] diligent-submodules-start",
+            "[HULK/DIRECT-STAGE] diligent-checkout-verify-start",
+            "[HULK/DIRECT-STAGE] diligent-checkout-verified",
             "[HULK/DIRECT-STAGE] cmake-configure-start",
             "[HULK/DIRECT-STAGE] cmake-configure-complete",
-            "DiligentCore recursive submodule initialization",
+            "DiligentCore recursive submodule status check failed",
             "Direct XEXRecomp CMake configure (pinned SDK/DiligentCore)",
             "CMake Error|CMake Warning|Could NOT",
         ):
             self.assertIn(marker,builder)
+        self.assertNotIn("diligent-clone-start",builder)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        candidate = workflow.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("repository: DiligentGraphics/DiligentCore",candidate)
+        self.assertIn("074060cfd1db73064d7a18cf40df86af6531520c",candidate)
+        self.assertIn("submodules: recursive",candidate)
+        self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR",candidate)
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
