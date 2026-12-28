@@ -52,6 +52,44 @@ def diagnostics(log):
         if len(emitted) >= 30:
             break
 
+
+def configure_diagnostics(log):
+    """Emit only a bounded, redacted summary of a CMake configure failure."""
+    lines = log.splitlines()
+    triggers = re.compile(
+        r"(?i)CMake (?:Error|Warning)|Could NOT find|Could not find|"
+        r"No CMAKE_[A-Z0-9_]+|unknown CMake command|"
+        r"No such file or directory|is not a directory|"
+        r"ninja: error:|FAILED:|fatal error:|error:"
+    )
+    path = re.compile(r"(?i)(?:[A-Z]:\\\\|/)[^\\s:]+")
+    private = re.compile(
+        r"(?i)default\\.xex|assets[/\\\\]|generated[/\\\\]|"
+        r"ppc_recomp\\.\\d+|__imp__sub_[0-9a-f]+|\\bsub_[0-9a-f]{8}\\b|"
+        r"https?://|token|password|[0-9a-f]{16,}"
+    )
+    emitted = []
+    seen = set()
+    for i, line in enumerate(lines):
+        if not triggers.search(line):
+            continue
+        # Include a short continuation so CMake's multi-line error explains
+        # the cause, but never dump arbitrary build output or source excerpts.
+        for candidate in lines[i:min(i + 5, len(lines))]:
+            clean = candidate.strip()
+            if not clean:
+                break
+            clean = path.sub("[runner-path]", clean)
+            clean = private.sub("[private-value]", clean)
+            clean = re.sub(r"(?i)(?:[A-Z]:[\\\\][^ ]+|/[A-Za-z0-9_./-]+)", "[path]", clean)
+            clean = clean[:320]
+            if clean and clean not in seen:
+                seen.add(clean)
+                emitted.append(clean)
+            if len(emitted) >= 24:
+                return emitted
+    return emitted
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--phase', required=True, choices=('configure','scanner','recompiler','codegen','host','game-dll'))
@@ -73,11 +111,10 @@ def main():
         with a.log.open('rb') as stream:
             stream.seek(begin)
             data = stream.read().decode('utf-8', errors='replace')
-        count = 0
-        for record in diagnostics(data):
+        records = configure_diagnostics(data) if a.phase == 'configure' else list(diagnostics(data))
+        for record in records:
             print(record, flush=True)
-            count += 1
-        print(f'FAILED PHASE={a.phase}; exit={result.returncode}; public-source diagnostics={count}', flush=True)
+        print(f'FAILED PHASE={a.phase}; exit={result.returncode}; sanitized diagnostics={len(records)}', flush=True)
     else:
         print(f'PASSED PHASE={a.phase}', flush=True)
     return result.returncode
