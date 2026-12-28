@@ -382,7 +382,8 @@ try {
         # stderr stream. CMake configure runs Python unittest fixtures whose
         # normal progress output is written to stderr; the native-command
         # pipeline can surface that text as an ErrorRecord before CMake exits.
-        $cmakeCommand = Get-Command 'cmake' -CommandType Application -ErrorAction Stop
+        $cmakeCommand = Get-Command 'cmake' -CommandType Application -ErrorAction Stop |
+            Select-Object -First 1
         $cmakeExecutable = [string]$cmakeCommand.Path
         if ([string]::IsNullOrWhiteSpace($cmakeExecutable) -or
             -not (Test-Path -LiteralPath $cmakeExecutable -PathType Leaf)) {
