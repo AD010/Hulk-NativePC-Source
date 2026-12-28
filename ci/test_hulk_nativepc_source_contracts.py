@@ -487,5 +487,27 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("hulk_add_eor_native_pc_archive_runtime_target()", cmake)
 
 
+    def test_havok_counter_first_finish_tags_require_only_touched_ranges(self):
+        source = (ROOT / "native_port/src/eor_havok_native_finish_dispatch.cpp").read_text(encoding="utf-8")
+        cases = (
+            ("if(tag==1u || tag==2u)", "if(tag==4u)", "0x78u"),
+            ("if(tag==4u)", "if(tag==5u)", "0x59u"),
+            ("if(tag==8u)", "if(tag==9u)", "0x7eu"),
+            ("if(tag==9u)", "if(tag==10u)", "0x7eu"),
+            ("// CP356 tag 7:", "} catch(...)", "0x7eu"),
+        )
+        for start, end, terminal_size in cases:
+            with self.subTest(start=start):
+                begin = source.index(start)
+                body = source[begin:source.index(end, begin)]
+                counter = body.index("ResolveLocked(state_address,4u)")
+                incomplete = body.index("if(remaining!=0u)")
+                terminal = body.index(f"ResolveLocked(state_address,{terminal_size})")
+                self.assertLess(counter, incomplete)
+                self.assertLess(incomplete, terminal)
+        test_source = (ROOT / "ci/eor_native_havok_job_queue_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("TestCp359CounterOnlyMappings();", test_source)
+        self.assertIn("Terminal completion needs the larger state footprint", test_source)
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)

@@ -1212,6 +1212,67 @@ void TestCp359Tags8_9_10() {
     Check(state10_partial[0x1cu]==std::byte{0x7A});
 }
 
+void TestCp359CounterOnlyMappings() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    using Q=hulk::eor::havok::NativeHavokJobQueue;
+    constexpr std::uint32_t state_address=0x10218000u;
+    std::array<std::byte,4> state{};
+    AddressSpace address_space;
+    address_space.Register(state_address,state);
+    Dispatcher dispatcher(address_space);
+
+    // These source arms only touch the BE32 state counter while work remains.
+    // The mapped state owner intentionally contains no terminal-only fields.
+    constexpr std::array<std::uint16_t,6> tags{1u,2u,4u,7u,8u,9u};
+    for(const auto tag:tags) {
+        PutBe32(state,0u,2u);
+        std::array<std::byte,Q::kJobEntryBytes> full{};
+        std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes> integrate{};
+        std::span<const std::byte> input;
+        if(tag==2u) {
+            PutBe16(integrate,0u,tag);
+            PutBe32(integrate,8u,state_address);
+            input=integrate;
+        } else {
+            PutBe16(full,0u,tag);
+            PutBe32(full,8u,state_address);
+            PutBe32(full,0x1cu,0xDEAD0000u);
+            input=full;
+        }
+        Q::JobQueueEntryBatch batch{};
+        Check(dispatcher.Process(input,batch)==Q::JobCreationStatus::NoJobCreated);
+        Check(batch.count==0u);
+        Check(ReadBe32(state,0u)==1u);
+        Check(dispatcher.LastError()==
+              hulk::eor::havok::NativeHavokFinishDispatchError::None);
+    }
+
+    // Terminal completion needs the larger state footprint. Missing tail
+    // mappings are rejected transactionally: the counter is not decremented.
+    for(const auto tag:tags) {
+        PutBe32(state,0u,1u);
+        std::array<std::byte,Q::kJobEntryBytes> full{};
+        std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes> integrate{};
+        std::span<const std::byte> input;
+        if(tag==2u) {
+            PutBe16(integrate,0u,tag);
+            PutBe32(integrate,8u,state_address);
+            input=integrate;
+        } else {
+            PutBe16(full,0u,tag);
+            PutBe32(full,8u,state_address);
+            input=full;
+        }
+        Q::JobQueueEntryBatch batch{};
+        Check(dispatcher.Process(input,batch)==Q::JobCreationStatus::JobRejected);
+        Check(batch.count==0u);
+        Check(ReadBe32(state,0u)==1u);
+        Check(dispatcher.LastError()==
+              hulk::eor::havok::NativeHavokFinishDispatchError::UnmappedStateAddress);
+    }
+}
+
 void TestCp356Tag6AndTag11() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -2484,6 +2545,7 @@ int main() {
     TestCp356Tag4Transitions();
     TestCp356Tag4QueuePublicationOrder();
     TestCp359Tags8_9_10();
+    TestCp359CounterOnlyMappings();
     TestCp356Tag6AndTag11();
     TestCp356Tag11QueueOnePublication();
     TestCp360JobPopSelector7();
