@@ -8,6 +8,7 @@
 - No Windows build, source preflight or game launch was run after these integration commits. The last reported Actions runs are earlier revisions and are not evidence for this HEAD. Do not claim compile or gameplay success until a new controlled validation completes.
 - GitHub currently lists 34 refs: `main` plus 33 historical refs. There are no open pull requests. All historical branch tips are already reachable from `main`, so their refs can be deleted without losing commit history. The connected GitHub interface exposes ref reads/updates but no ref-delete operation; physical deletion remains outstanding and must be done from GitHub's Branches page. Do not install local Git for this.
 - The Windows Release workflow remains manual-dispatch-only. Do not add a cleanup workflow, re-enable push-triggered build loops, or create duplicate workflows.
+- Its only manual targets are `native_host` (zero-Xbox host/resource/CPU validation; no game EXE/ZIP) and `pc2008_asi` (the separate x86/D3D9 bridge). The broken transitional `xbox_nativepc` PPC/ReXGlue target is removed.
 - `pc2008_mod/` and the private PC2008 bridge remain untouched.
 
 ## Retired duplicate root-level XEXRecomp tree — 2026-12-28

@@ -48,6 +48,7 @@ Those entry counts are a historical snapshot, not current tree counts. Much of `
 - No new Windows build, local preflight, EXE/ZIP creation or game launch was run on this revision. Earlier Actions results apply only to their own older source SHAs.
 - GitHub currently lists 34 refs total (main plus 33 historical refs) and no open PRs. Every historical tip is already in main's ancestry. The available GitHub connection cannot issue ref deletions; physical removal remains outstanding through the repository Branches page. No local Git installation is required.
 - The Windows workflow remains manual-dispatch-only; do not restore push-triggered builds or add another workflow.
+- The workflow exposes only `native_host` (zero-Xbox Win64/Vulkan host/resource/CPU validation; no game EXE/ZIP) and `pc2008_asi` (separate x86/D3D9 bridge). The old `xbox_nativepc` PPC/ReXGlue job is retired.
 - `pc2008_mod/` and the private PC2008 bridge were not changed.
 
 ### Earlier direct-runtime evidence — 2026-12-21

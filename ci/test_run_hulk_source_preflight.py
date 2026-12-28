@@ -51,6 +51,7 @@ class SourceGateTests(unittest.TestCase):
         body = actual[0][1]
         for required in (
             "python ci/test_hulk_nativepc_zero_xbox_workflow.py",
+            "python native_port/recompiler/tools/test_zero_xbox_gate.py",
             "python ci/test_hulk_verify_usa_original_shader_effects.py",
             "python ci/test_run_hulk_source_preflight.py",
             "python ci/test_main_branch_policy.py",
@@ -68,16 +69,16 @@ class SourceGateTests(unittest.TestCase):
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertEqual(
             re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["pc2008_asi"],
+            ["native_host", "pc2008_asi"],
         )
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi", "xexrecomp_qa"],
+            ["native_host", "pc2008_asi"],
         )
-        self.assertIn("default: pc2008_asi", header)
-        self.assertNotIn("inputs.target == 'native_port'", jobs)
-        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
+        self.assertIn("default: native_host", header)
+        self.assertIn("inputs.target == 'native_host'", jobs)
         self.assertIn("inputs.target == 'pc2008_asi'", jobs)
+        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
         self.assertNotIn("source_preflight", header.split("workflow_dispatch:", 1)[1])
 
     def test_invalid_layout_fails_closed(self):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enforce the no-XEX NativePC host-validation build boundary."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,7 +9,7 @@ WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
-def native_port_job(workflow: str) -> str:
+def native_host_job(workflow: str) -> str:
     start = workflow.index("  native_host:")
     end = workflow.index("  pc2008_asi:", start)
     return workflow[start:end]
@@ -16,7 +17,7 @@ def native_port_job(workflow: str) -> str:
 
 class NativePcZeroXboxWorkflowTests(unittest.TestCase):
     def test_nativepc_job_never_downloads_or_stages_a_default_xex(self):
-        workflow = native_port_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        workflow = native_host_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
         for forbidden in (
             "default.xex",
             "HULK_PINNED_XEX_SHA256",
@@ -30,7 +31,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
     def test_nativepc_job_is_validation_only_and_never_publishes_a_game_zip(self):
-        workflow = native_port_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        workflow = native_host_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
         self.assertIn("no game EXE", workflow)
         self.assertIn("-DHULK_NATIVE_EOR_PC_GPU_ONLY=ON", workflow)
         self.assertIn("hulk_eor_win32_vulkan_host", workflow)
@@ -73,37 +74,12 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
-    def test_retired_builder_contains_no_legacy_guest_or_xbox_build_path(self):
-        builder = (
-            ROOT / "ci" / "build_hulk_nativepc_direct.ps1"
-        ).read_text(encoding="utf-8")
-        self.assertEqual(
-            builder.splitlines(),
-            [
-                "[CmdletBinding()]",
-                "param()",
-                "",
-                "$ErrorActionPreference = 'Stop'",
-                "",
-                "throw 'Retired: this entry point does not build a game executable. "
-                "NativePC currently has no standalone application target; use the "
-                "Windows host-validation workflow for the supported library and package tests.'",
-            ],
-        )
-        for forbidden in (
-            "default.xex",
-            "XEXRecomp",
-            "HULK_PC_GUEST_IMAGE",
-            "xboxkrnl",
-            "xam.xex",
-            "rexruntime",
-            "Copy-Item",
-            "clang-cl",
-            "cmake",
-            "diligent",
-        ):
-            with self.subTest(forbidden=forbidden):
-                self.assertNotIn(forbidden.casefold(), builder.casefold())
+    def test_retired_direct_builder_and_stale_workflow_test_are_absent(self):
+        self.assertFalse((ROOT / "ci" / "build_hulk_nativepc_direct.ps1").exists())
+        self.assertFalse((ROOT / "ci" / "test_hulk_native_port_workflow.py").exists())
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("build_hulk_nativepc_direct.ps1", workflow)
+        self.assertNotIn("xexrecomp_port", workflow)
 
     def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
@@ -187,30 +163,30 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
 
 
 
-    def test_xexrecomp_qa_is_separate_from_zero_xbox_nativepc_job(self):
+    def test_workflow_has_only_the_two_manual_product_targets(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        native = native_port_job(workflow)
-        self.assertNotIn("default.xex", native)
-        self.assertNotIn("XEXRecomp", native)
-        self.assertIn("xexrecomp_port/**", workflow)
-        self.assertLess(workflow.index("  pc2008_asi:"), workflow.index("  xexrecomp_qa:"))
-        qa = workflow.split("  xexrecomp_qa:", 1)[1]
-        self.assertIn("github.event_name == 'push'", qa)
-        self.assertIn("github.ref == 'refs/heads/main'", qa)
-        self.assertIn("TGP482/Xbox360XEXRecomp", (
-            ROOT / "xexrecomp_port" / "CMakeLists.txt"
-        ).read_text(encoding="utf-8"))
-        for required in (
-            "HULK_PRIVATE_REPO_TOKEN",
-            "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0",
-            "cmake --build --preset release --target incredible_hulk incredible_hulk_code",
-            "actions/upload-artifact@v4",
-            "incredible_hulk.exe",
-        ):
-            self.assertIn(required, qa)
-        self.assertIn("gh release upload hulk-ci-input-on-publish", qa)
-        self.assertIn("--repo AD010/hulk-cloud", qa)
-        self.assertNotIn("default.xex", qa.split("Upload compile-QA package", 1)[1])
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.assertNotIn("\n  push:", workflow)
+        self.assertNotIn("\n  pull_request:", workflow)
+        self.assertEqual(
+            re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
+            ["native_host", "pc2008_asi"],
+        )
+        self.assertIn("default: native_host", header)
+        self.assertEqual(
+            re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
+            ["native_host", "pc2008_asi"],
+        )
+        for retired in ("xbox_nativepc", "xexrecomp_qa", "xexrecomp_port"):
+            self.assertNotIn(retired, workflow)
+        host = native_host_job(workflow)
+        self.assertIn("inputs.target == 'native_host'", host)
+        self.assertIn("cmake -S native_port -B $sourceBuild", host)
+        self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
+        self.assertIn("eor_native_havok_heap_test", host)
+        self.assertIn("eor_native_present_contract_test", host)
+        self.assertIn("python native_port/recompiler/tools/test_zero_xbox_gate.py", host)
+        self.assertIn("ctest --test-dir $sourceBuild", host)
 
 
 if __name__ == "__main__":

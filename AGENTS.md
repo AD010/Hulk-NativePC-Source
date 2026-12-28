@@ -32,12 +32,13 @@ runs the main-branch policy and source-gate regression tests. It does not downlo
 private game assets or build/package the game application, although it compiles
 and runs the focused C++ regression executables in that source step.
 The current workflow has no `source_preflight` dispatch target. The manual
-`native_port` target continues beyond source validation into private downloads
-and the game build, so it is not a source-only substitute. Record the tested
-revision, rerun after concurrent source changes, and do not claim a green source
-gate without an actual pass. If a session has only repository API access and
-cannot run the gate, do not treat source inspection as test execution or request
-an expensive Release.
+`native_host` target continues beyond the source gate into isolated Win32/
+Vulkan host, package-GPU and CPU regression builds; it does not download an XEX
+or create a game executable/ZIP. Record the tested revision, rerun after
+concurrent source changes, and do not claim a green source gate without an
+actual pass. If a session has only repository API access and cannot run the
+gate, do not treat source inspection as test execution or dispatch an expensive
+Release.
 Never skip a failed test merely to get a green build.
 Implement the next missing runtime link, not another status-only report.
 Distinguish source tests, compiled Windows tests, and real gameplay evidence.
