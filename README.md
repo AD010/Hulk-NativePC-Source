@@ -41,7 +41,7 @@ Those entry counts are a historical snapshot, not current tree counts. Much of `
 
 ## Latest NativePC evidence — 2026-12-28
 
-- Current public `main` HEAD: `4569cf80038a709a27babd440ef9e9626e95e09c`. The history consolidation commit `023e409f4279628404cb3445826dcab9141718ed` makes all 33 existing non-main branch heads reachable from `main`; their commits are preserved, not discarded.
+- Public `main` source integration snapshot: `4569cf80038a709a27babd440ef9e9626e95e09c` (the following commits update status documentation only). The history consolidation commit `023e409f4279628404cb3445826dcab9141718ed` makes all 33 existing non-main branch heads reachable from `main`; their commits are preserved, not discarded.
 - The original IND/ARC migration is now integrated into the production EoR/Vulkan source path: startup authenticates the USA archive family; the live resource bridge reads the original indexed model and texture archives; CMake builds the direct archive/texture-residency provider.
 - HPK/DDS packages remain optional offline caches. The active archive-backed renderer and runtime ZIP verifier no longer require `models.hpk` or `textures.hpk`. The proprietary original archives remain user-supplied and are not committed or embedded in the public repository.
 - The current source still does not provide a complete standalone native game: the active EoR bridge retains XDK-captured Draw provenance; native WinMain/game lifecycle, full gameplay simulation, independent scene/Draw production and authentic gameplay Present remain open. This source integration is not a playable build.
