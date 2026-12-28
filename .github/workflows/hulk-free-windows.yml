@@ -245,6 +245,8 @@ jobs:
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
           python native_port/recompiler/tools/test_package_xexrecomp_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
+          python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
+          if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake CPU-floor/package contract regression failed' }
           python native_port/recompiler/tools/test_zero_xbox_gate.py
           if ($LASTEXITCODE -ne 0) { throw 'Independent final zero-Xbox package-gate regression failed' }
 

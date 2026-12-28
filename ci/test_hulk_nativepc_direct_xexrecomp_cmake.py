@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Protect the direct XEXRecomp QA candidate's real delayed-code DLL and CPU floor."""
+from pathlib import Path
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+CMAKE=ROOT/"native_port"/"recompiler"/"CMakeLists.txt"
+BUILDER=ROOT/"ci"/"build_hulk_nativepc_direct.ps1"
+PACKER=ROOT/"native_port"/"recompiler"/"tools"/"package_xexrecomp_qa.py"
+WORKFLOW=ROOT/".github"/"workflows"/"hulk-free-windows.yml"
+
+
+class DirectXexRecompBuildTests(unittest.TestCase):
+    def test_generated_guest_dll_does_not_inherit_native_or_avx_isa(self):
+        source=CMAKE.read_text(encoding="utf-8")
+        start=source.index("add_xex_image(incredible_hulk default.xex")
+        end=source.index("# Produce the exact USA function-import inventory",start)
+        block=source[start:end]
+        self.assertIn("TARGET incredible_hulk_code",block)
+        self.assertIn("list(REMOVE_ITEM _hulk_guest_code_options -march=native -mavx -mavx2 /arch:AVX /arch:AVX2)",block)
+        self.assertIn("-march=x86-64-v2 -mno-avx -mno-avx2",block)
+        self.assertNotIn("target_compile_options(incredible_hulk_code PRIVATE -march=native",block)
+
+    def test_builder_compiles_both_delay_load_exe_and_code_dll(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        exe=builder.index("'--target','incredible_hulk'")
+        dll=builder.index("'--target','incredible_hulk_code'")
+        self.assertLess(exe,dll)
+        self.assertIn("The executable delay-loads the translated PPC function library.",builder)
+
+    def test_package_requires_and_audits_the_exact_code_dll(self):
+        package=PACKER.read_text(encoding="utf-8")
+        self.assertIn('code_dll=build/"incredible_hulk.dll"',package)
+        self.assertIn('audit_amd64_pe(code_dll.read_bytes())',package)
+        self.assertIn('add("incredible_hulk.dll",code_dll)',package)
+        self.assertIn('"incredible_hulk.dll"',package.split("required={",1)[1].split("}",1)[0])
+
+    def test_candidate_workflow_runs_this_contract_before_private_download(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        self.assertIn("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py",candidate)
+        test_call=candidate.index("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py")
+        download=candidate.index("Download and authenticate original USA XEX")
+        self.assertLess(test_call,download)
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)

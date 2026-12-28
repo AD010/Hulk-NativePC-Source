@@ -20,7 +20,7 @@ EOR_SOURCE_FILES = {
 MANIFEST="HULK-XEXRECOMP-QA-MANIFEST.json"
 FORBIDDEN_SUFFIXES={".xex",".xbe",".iso",".xiso",".arc",".ind"}
 FORBIDDEN_NAMES={"HulkXexNative.exe","HulkXexNative.dll","HulkXexNative_code.dll",
-                 "incredible_hulk.dll","rexruntime.dll","rexgpu-xenos.dll"}
+                 "rexruntime.dll","rexgpu-xenos.dll"}
 REX_MARKERS=(b"rexruntime.dll",b"rexgpu-xenos.dll",b"rexglue",b"rex_define_app",b"make_rex_context")
 CRT_NAMES=("msvcp140.dll","msvcp140_atomic_wait.dll","vcruntime140.dll","vcruntime140_1.dll")
 FFMPEG_PATTERNS=("avcodec-*.dll","avutil-*.dll","swresample-*.dll")
@@ -89,7 +89,7 @@ def verify_archive(path,revision,source_tree):
         hashes=manifest.get("sha256")
         if not isinstance(hashes,dict) or set(hashes)!=set(names)-{MANIFEST}:
             raise ValueError("QA manifest SHA inventory mismatch")
-        required={"incredible_hulk.exe","incredible_hulk.toml","dxcompiler.dll","dxil.dll",
+        required={"incredible_hulk.exe","incredible_hulk.dll","incredible_hulk.toml","dxcompiler.dll","dxil.dll",
                   "FFmpeg-LICENSE.txt","LICENSE.upstream.txt","XEXRECOMP-QA-README.txt",*CRT_NAMES}
         if not required.issubset(names): raise ValueError("QA package lacks required runtime members")
         audit_amd64_pe(archive.read("incredible_hulk.exe"))
@@ -125,6 +125,11 @@ def package(build,crt,project,output,revision,source_tree,eor_source):
             raise ValueError("Missing, duplicate or invalid QA package member: "+name)
         files[name]=path
     add("incredible_hulk.exe",exe)
+    code_dll=build/"incredible_hulk.dll"
+    if not code_dll.is_file() or code_dll.is_symlink():
+        raise ValueError("The delay-loaded USA PPC code library incredible_hulk.dll was not built")
+    audit_amd64_pe(code_dll.read_bytes())
+    add("incredible_hulk.dll",code_dll)
     for name in ("dxcompiler.dll","dxil.dll","FFmpeg-LICENSE.txt"): add(name,build/name)
     for pattern in FFMPEG_PATTERNS:
         matches=sorted(build.glob(pattern))

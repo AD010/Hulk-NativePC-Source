@@ -456,6 +456,9 @@ try {
     # incredible_hulk / incredible_hulk.exe. The final host build consumes the
     # completed ABI, scanner, recompiler and codegen stages.
     Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk','--parallel','2')
+    # The executable delay-loads the translated PPC function library.
+    # Build it explicitly; an EXE-only target is not a runnable package.
+    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk_code','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Unified direct runtime did not link incredible_hulk.exe.'

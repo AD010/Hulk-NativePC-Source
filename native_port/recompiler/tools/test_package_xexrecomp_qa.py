@@ -25,6 +25,7 @@ class XexRecompQaPackageTests(unittest.TestCase):
         project=root/"native_port"/"recompiler"; eor=root/"eor"
         for directory in (build,crt,project,eor): directory.mkdir(parents=True,exist_ok=True)
         (build/"incredible_hulk.exe").write_bytes(synthetic_amd64_pe())
+        (build/"incredible_hulk.dll").write_bytes(synthetic_amd64_pe(b"PPC_GAME_CODE"))
         for name in ("dxcompiler.dll","dxil.dll","FFmpeg-LICENSE.txt","avcodec-62.dll","avutil-60.dll","swresample-6.dll"):
             (build/name).write_bytes(("build:"+name).encode())
         for name in qa.CRT_NAMES: (crt/name).write_bytes(("crt:"+name).encode())
@@ -44,6 +45,7 @@ class XexRecompQaPackageTests(unittest.TestCase):
                 qa.package(build,crt,project,output,"a"*40,"b"*40,eor)
                 names=qa.verify_archive(output,"a"*40,"b"*40)
             self.assertIn("incredible_hulk.exe",names)
+            self.assertIn("incredible_hulk.dll",names)
             self.assertIn("eor_offline/HEORMAT2.bin",names)
             self.assertFalse(any(Path(n).suffix.casefold() in qa.FORBIDDEN_SUFFIXES for n in names))
             with zipfile.ZipFile(output) as archive: manifest=json.loads(archive.read(qa.MANIFEST))
