@@ -19,8 +19,9 @@ EOR_SOURCE_FILES = {
 }
 MANIFEST="HULK-XEXRECOMP-QA-MANIFEST.json"
 FORBIDDEN_SUFFIXES={".xex",".xbe",".iso",".xiso",".arc",".ind"}
-FORBIDDEN_NAMES={"incredible_hulk.dll","HulkXexNative.exe","HulkXexNative.dll","HulkXexNative_code.dll",
+FORBIDDEN_NAMES={"HulkXexNative.exe","HulkXexNative.dll","HulkXexNative_code.dll",
                  "rexruntime.dll","rexgpu-xenos.dll"}
+GAME_CODE_LINKAGES={"static_builtin","split_dll"}
 REX_MARKERS=(b"rexruntime.dll",b"rexgpu-xenos.dll",b"rexglue",b"rex_define_app",b"make_rex_context")
 CRT_NAMES=("msvcp140.dll","msvcp140_atomic_wait.dll","vcruntime140.dll","vcruntime140_1.dll")
 FFMPEG_PATTERNS=("avcodec-*.dll","avutil-*.dll","swresample-*.dll")
@@ -86,6 +87,9 @@ def verify_archive(path,revision,source_tree):
         }
         if not isinstance(manifest,dict) or any(manifest.get(k)!=v for k,v in expected.items()):
             raise ValueError("XEXRecomp QA provenance/status mismatch")
+        linkage=manifest.get("game_code_linkage")
+        if linkage not in GAME_CODE_LINKAGES:
+            raise ValueError("QA manifest has an unknown game-code linkage mode")
         hashes=manifest.get("sha256")
         if not isinstance(hashes,dict) or set(hashes)!=set(names)-{MANIFEST}:
             raise ValueError("QA manifest SHA inventory mismatch")
@@ -93,6 +97,10 @@ def verify_archive(path,revision,source_tree):
                   "FFmpeg-LICENSE.txt","LICENSE.upstream.txt","XEXRECOMP-QA-README.txt",*CRT_NAMES}
         if not required.issubset(names): raise ValueError("QA package lacks required runtime members")
         expected_names=set(required)
+        if linkage=="split_dll":
+            expected_names.add("incredible_hulk.dll")
+        elif "incredible_hulk.dll" in names:
+            raise ValueError("Static built-in package unexpectedly contains a separate game-code DLL")
         expected_names.update("eor_offline/"+name for name in EOR_SOURCE_FILES)
         for pattern in FFMPEG_PATTERNS:
             matches=[name for name in names if PurePosixPath(name).match(pattern)]
@@ -101,6 +109,8 @@ def verify_archive(path,revision,source_tree):
         if set(names)!=(expected_names|{MANIFEST}):
             raise ValueError("QA package contains unallowlisted or missing runtime members")
         audit_amd64_pe(archive.read("incredible_hulk.exe"))
+        if linkage=="split_dll":
+            audit_amd64_pe(archive.read("incredible_hulk.dll"))
         if FORBIDDEN_NAMES.intersection(names): raise ValueError("QA package contains a ReX/duplicate runtime sidecar")
         eor={n.removeprefix("eor_offline/") for n in names if n.startswith("eor_offline/")}
         if eor!=set(EOR_SOURCE_FILES): raise ValueError("QA EoR bank inventory mismatch")
@@ -117,13 +127,22 @@ def verify_archive(path,revision,source_tree):
     return sorted(names)
 
 
-def package(build,crt,project,output,revision,source_tree,eor_source):
+def package(build,crt,project,output,revision,source_tree,eor_source,game_code_linkage="static_builtin"):
     if not valid_sha(revision) or not valid_sha(source_tree): raise ValueError("Invalid source provenance SHA")
+    if game_code_linkage not in GAME_CODE_LINKAGES:
+        raise ValueError("Unsupported game-code linkage mode: "+str(game_code_linkage))
     exe=build/"incredible_hulk.exe"
+    code_dll=build/"incredible_hulk.dll"
     if not exe.is_file() or exe.is_symlink(): raise ValueError("incredible_hulk.exe was not built")
     audit_amd64_pe(exe.read_bytes())
+    if game_code_linkage=="split_dll":
+        if not code_dll.is_file() or code_dll.is_symlink():
+            raise ValueError("Split-DLL linkage requires the built incredible_hulk.dll")
+        audit_amd64_pe(code_dll.read_bytes())
+    elif code_dll.exists():
+        raise ValueError("Static built-in linkage cannot ship an unrelated incredible_hulk.dll")
     forbidden=sorted(n for n in FORBIDDEN_NAMES if (build/n).exists())
-    if forbidden: raise ValueError("Forbidden split-code/ReX/duplicate runtime sidecars: "+", ".join(forbidden))
+    if forbidden: raise ValueError("Forbidden ReX/duplicate runtime sidecars: "+", ".join(forbidden))
     for path in build.rglob("*"):
         if path.is_file() and path.suffix.casefold() in FORBIDDEN_SUFFIXES:
             raise ValueError("Build output contains a loose Xbox container: "+path.relative_to(build).as_posix())
@@ -133,6 +152,8 @@ def package(build,crt,project,output,revision,source_tree,eor_source):
             raise ValueError("Missing, duplicate or invalid QA package member: "+name)
         files[name]=path
     add("incredible_hulk.exe",exe)
+    if game_code_linkage=="split_dll":
+        add("incredible_hulk.dll",code_dll)
     for name in ("dxcompiler.dll","dxil.dll","FFmpeg-LICENSE.txt"): add(name,build/name)
     for pattern in FFMPEG_PATTERNS:
         matches=sorted(build.glob(pattern))
@@ -149,6 +170,7 @@ def package(build,crt,project,output,revision,source_tree,eor_source):
     manifest={"schema":1,"source_commit":revision,"source_tree":source_tree,
               "runtime_status":"xexrecomp_usa_qa_candidate","gameplay_certified":False,
               "zero_xbox_compatible":False,"guest_runtime":"Xbox360XEXRecomp",
+              "game_code_linkage":game_code_linkage,
               "renderer":"NativePort EoR Vulkan host","sha256":hashes}
     output.parent.mkdir(parents=True,exist_ok=True); temporary=output.with_suffix(output.suffix+".tmp")
     try:
@@ -167,6 +189,8 @@ def main():
     parser.add_argument("--build",type=Path); parser.add_argument("--crt",type=Path)
     parser.add_argument("--project",type=Path); parser.add_argument("--output",type=Path)
     parser.add_argument("--eor-source",type=Path)
+    parser.add_argument("--game-code-linkage",choices=sorted(GAME_CODE_LINKAGES),default="static_builtin",
+                        help="static_builtin embeds PPC translations in the EXE; split_dll ships incredible_hulk.dll")
     args=parser.parse_args()
     if args.verify_archive:
         if not args.revision or not args.source_tree: parser.error("--verify-archive requires --revision and --source-tree")
@@ -176,7 +200,8 @@ def main():
               "--crt":args.crt,"--project":args.project,"--output":args.output,"--eor-source":args.eor_source}
     missing=[k for k,v in required.items() if v is None]
     if missing: parser.error("build mode requires "+", ".join(missing))
-    package(args.build,args.crt,args.project,args.output,args.revision,args.source_tree,args.eor_source)
+    package(args.build,args.crt,args.project,args.output,args.revision,args.source_tree,args.eor_source,
+            args.game_code_linkage)
 
 
 if __name__=="__main__": main()
