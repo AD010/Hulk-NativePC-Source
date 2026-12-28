@@ -13,6 +13,19 @@
 #include <string>
 #include <vector>
 namespace fs=std::filesystem;
+
+// Use the wide Windows CRT entry point so clang-cl does not trip the UCRT
+// deprecated-fopen diagnostic under the test's warnings-as-errors policy.
+FILE* OpenTestFile(const fs::path& path) {
+    FILE* fp = nullptr;
+#if defined(_WIN32)
+    if (::_wfopen_s(&fp, path.c_str(), L"w+b") != 0) return nullptr;
+#else
+    const std::string native = path.string();
+    fp = std::fopen(native.c_str(), "w+b");
+#endif
+    return fp;
+}
 struct NativeSaveStage {
     fs::path host;
     std::string device, link;
@@ -71,8 +84,8 @@ int main(int argc,char** argv) {
             assert(!CloseNativeSaveStage(alias,device,(root/"bad").string()));
             assert(!stage->closed && g_native_stage==stage);
             File f;f.host=payload;f.stage=stage;
-            f.fp=std::fopen(payload.string().c_str(),"w+b");assert(f.fp);
-            File unrelated;unrelated.host=root/"OTHER";unrelated.fp=std::fopen(unrelated.host.string().c_str(),"w+b");assert(unrelated.fp);
+            f.fp=OpenTestFile(payload);assert(f.fp);
+            File unrelated;unrelated.host=root/"OTHER";unrelated.fp=OpenTestFile(unrelated.host);assert(unrelated.fp);
             g_open={&f,&unrelated};
             assert(std::fwrite("HULK",1,4,f.fp)==4);
             assert(Seek(f.fp,0));assert(!Seek(f.fp,UINT64_MAX));
