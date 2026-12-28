@@ -1,11 +1,21 @@
-## Current repository checkpoint — 2026-12-27
+## Current NativePC checkpoint — 2026-12-28
 
-- Public `main` was verified at `93d2b9cbc04a7b80ba11fa3611c44983947170ea` after merging the XMA2 and GAMMA research branches. See [BUILD_STATUS.md](BUILD_STATUS.md#main-consolidation-checkpoint) for branch disposition and remaining blockers.
-- GitHub Actions run [#1338 / 52177002411](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52177002411) completed successfully on that exact HEAD. It builds/tests the currently configured Win64 Vulkan host, normalized-package PC GPU/resource graph and native CPU regression suite; it does **not** build a game EXE/ZIP or prove an original-game frame/Present.
-- Eleven branch-only research files are now in `main`: XMA2 packet parsing/tests and GAMMA source-shader identity/variant auditing. These are research artifacts and are not yet connected to production audio/render runtime.
-- The original IND/ARC preservation branch retains unique code, but its catalog/texture-residency coupling is transitional and its CMake path uses the legacy EoR/XDK target. Do not merge it mechanically. A clean host-only IND/ARC asset catalog remains an open integration requirement.
-- Three old branches still back open PRs #4, #5 and #6. No Git branch refs were deleted: the current GitHub connection has no ref-delete operation. The local source preflight was not run because no paired DevKit machine/local checkout is available.
-- `pc2008_mod/` and the private PC2008 bridge were not changed during this NativePC-only consolidation.
+- Canonical writable branch remains `main`; the verified source HEAD before this cleanup is `73e402e31b6c767d206f738d19baaa6eb9b07bfa`. The existing Windows workflow is manual-dispatch-only. Do not restore push-triggered build loops or add a second workflow.
+- Resource export has advanced and is recorded in [NATIVEPC_RESOURCE_EXPORT_2026-12-28.md](native_port/docs/NATIVEPC_RESOURCE_EXPORT_2026-12-28.md): 3,806 geometry-bearing models, 6,669 textures and 5,194 AOT SPIR-V modules were converted/validated from the already recovered inputs. `models.hpk` SHA-256: `c5350926249cee046bf2d5a1b4bd5814145f8be59818a65062b4f2c723398e91`; `textures.hpk`: `5ab8773dde6477bdf96df258a6e3abeb68de16004212a30b6aa566245c3dac70`; AOT bank: `994cda2e7027b158de579476657354338a706e0b3fbe61414a2c69b13112ac20`. All 5,194 modules passed `spirv-val --target-env vulkan1.1`; HPK cross-validation reports zero missing texture candidates. The binaries are private staged data, not public Git files; they are not mounted in this runtime, and Library storage rejected their upload because its quota was full. Do not repeat extraction/export.
+- The duplicate repository-root `xexrecomp_port/` tree has been removed. Before deletion its 70 files were compared by Git blob SHA against `native_port/recompiler/`: 42 were byte-identical, 16 were divergent copies and 12 existed only in the duplicate root tree. The fuller existing `native_port/recompiler/` tree is preserved unchanged; it remains historical PPC/XEX/XDK research, not the zero-Xbox NativePC product runtime.
+- Current zero-Xbox PC-GPU CMake mode still builds native Win32/Vulkan host libraries, converted-package GPU/resource code and CPU regression targets only. It returns before a game application target and creates no standalone `incredible_hulk.exe` or gameplay ZIP.
+- `NativePcGameRuntime` owns the normalized HPK/AOT catalog, Vulkan texture/mesh residency and asynchronous model stream. It still has no owning native WinMain/game lifecycle, recovered simulation, independent scene/material Draw producer or authentic game-to-Vulkan Present path.
+- Havok work has progressed beyond the CP359 notes below: CP360/CP367 provide bounded native worker-task translations; CP372–CP377 extend JobPop chunking, selector/fallback routing and queue integration tests. These are not the full 14 callback set, all transitive worker jobs, hkpWorld/solver, collision/destruction or playable physics.
+- Windows Actions run #1376 on the earlier source revision failed overall in its experimental XEXRecomp QA job; the NativePC host/resource test job passed on the preceding source snapshot. The workflow was subsequently restored to manual-only. This cleanup does not claim a new Windows build, EXE, ZIP or gameplay pass.
+- `pc2008_mod/` and the private PC2008 bridge remain untouched.
+
+## Retired duplicate root-level XEXRecomp tree — 2026-12-28
+
+- Removed the redundant root-level `xexrecomp_port/` directory after a full 70-file path/SHA comparison against the existing `native_port/recompiler/` source tree.
+- Preserved `native_port/recompiler/` byte-for-byte. It contains the fuller legacy research/source patch chain and its explicit zero-Xbox release gate; it must not be enabled, linked or packaged as the final NativePC product.
+- No new branch, worktree, parallel repository, alternate release path or duplicate top-level development folder is created. Continue NativePC product work inside `native_port/`; keep the original x86 PC2008 bridge in `pc2008_mod/`.
+- Removing the duplicate research copy does not produce an EXE. The actual native application lifecycle and independent game Draw/Present producer remain open product blockers.
+
 
 ## Native FinishJobFunc completion dispatcher — CP357–CP359 (2026-12-27)
 
@@ -20,13 +30,9 @@
 - Important boundary: CP359 handles the Xenon `ld/std` 8-byte transfers with exact-address memory-transfer hooks because Unicorn PPC32 does not implement those instructions; surrounding control-flow instructions execute. No full PPC64 epilogue, native JobPop task bodies, complete worker pool, hkpWorld/solver or game runtime is claimed.
 - Next reverse-engineering work is the 14 direct JobPop callbacks and transitive task/helper behavior, using CP352/CP353 identities rather than re-extracting the original image. Next product-level blocker remains a real native game lifecycle/world→Draw→Vulkan Present producer; no standalone game EXE or runtime ZIP exists.
 
-## Restored Windows XEXRecomp build stage — 2026-12-28
+## Duplicate integration folder retired — 2026-12-28
 
-- The saved Hulk XEXRecomp integration is restored under `xexrecomp_port/` and remains separate from the pure `native_port/` no-Xbox host-validation path and from the original x86 PC2008 ASI bridge.
-- It uses TGP482's pinned `Xbox360XEXRecomp` SDK directly (not ReXGlue), with the Hulk USA XDK 6534 layout/signature profile and the authenticated USA retail XEX SHA-256 `346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0`.
-- The compile-QA target emits `incredible_hulk.exe` and `incredible_hulk.dll`. The separate Actions QA job is triggered only on main pushes that match the `xexrecomp_port/**` path filter, downloads the XEX only from private `AD010/hulk-cloud`, and publishes an allowlisted QA ZIP that excludes the XEX, generated PPC/game code, and title assets.
-- Static profile preflight on the exact USA XEX: 59 layout fields, 20 named XDK bindings, no missing entries. Local Windows compile/link has not yet passed in this checkpoint. `HULK_XEX_BUILD_GAME` remains gated; successful compile-QA is not proof of a playable title, complete rendering, or the independent NativePC port.
-- The 6534 XEXRecomp stage executes translated PPC and provides Xbox kernel/XAM/XDK compatibility. It is an explicit interim XEXRecomp product path, not the final no-Xbox NativePC engine.
+The former root-level XEXRecomp copy has been removed. Its complete-file comparison, preserved `native_port/recompiler/` research boundary and product blockers are recorded in the current checkpoint at the top of this index. Do not recreate the duplicate directory or treat the historical research harness as a zero-Xbox game build.
 
 # Hulk project continuity index
 

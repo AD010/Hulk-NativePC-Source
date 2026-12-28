@@ -1,9 +1,0 @@
-/assets/
-/generated/
-/out/
-/sdk/
-/compiler/
-/build/
-*.dll
-*.exe
-__pycache__/
