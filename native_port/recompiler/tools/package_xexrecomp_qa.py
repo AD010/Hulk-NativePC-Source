@@ -92,7 +92,16 @@ def verify_archive(path,revision,source_tree):
         required={"incredible_hulk.exe","incredible_hulk.dll","incredible_hulk.toml","dxcompiler.dll","dxil.dll",
                   "FFmpeg-LICENSE.txt","LICENSE.upstream.txt","XEXRECOMP-QA-README.txt",*CRT_NAMES}
         if not required.issubset(names): raise ValueError("QA package lacks required runtime members")
+        expected_names=set(required)
+        expected_names.update("eor_offline/"+name for name in EOR_SOURCE_FILES)
+        for pattern in FFMPEG_PATTERNS:
+            matches=[name for name in names if PurePosixPath(name).match(pattern)]
+            if len(matches)!=1: raise ValueError("QA package must contain exactly one "+pattern)
+            expected_names.add(matches[0])
+        if set(names)!=(expected_names|{MANIFEST}):
+            raise ValueError("QA package contains unallowlisted or missing runtime members")
         audit_amd64_pe(archive.read("incredible_hulk.exe"))
+        audit_amd64_pe(archive.read("incredible_hulk.dll"))
         if FORBIDDEN_NAMES.intersection(names): raise ValueError("QA package contains a ReX/duplicate runtime sidecar")
         eor={n.removeprefix("eor_offline/") for n in names if n.startswith("eor_offline/")}
         if eor!=set(EOR_SOURCE_FILES): raise ValueError("QA EoR bank inventory mismatch")

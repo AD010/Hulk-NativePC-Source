@@ -62,6 +62,35 @@ class XexRecompQaPackageTests(unittest.TestCase):
         image=bytearray(synthetic_amd64_pe()); struct.pack_into("<H",image,0x84,0x1f0)
         with self.assertRaisesRegex(ValueError,"not AMD64"): qa.audit_amd64_pe(image)
 
+
+    def test_candidate_rejects_non_amd64_code_dll(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); build,crt,project,eor,inventory=self.fixture(root)
+            image=bytearray(synthetic_amd64_pe(b"PPC_GAME_CODE"))
+            struct.pack_into("<H",image,0x84,0x14c)
+            (build/"incredible_hulk.dll").write_bytes(image)
+            output=root/"candidate.zip"
+            with patch.dict(qa.EOR_SOURCE_FILES,inventory,clear=True):
+                with self.assertRaisesRegex(ValueError,"not AMD64"):
+                    qa.package(build,crt,project,output,"a"*40,"b"*40,eor)
+
+    def test_candidate_rejects_unallowlisted_member_even_with_manifest_hash(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); build,crt,project,eor,inventory=self.fixture(root)
+            output=root/"candidate.zip"
+            with patch.dict(qa.EOR_SOURCE_FILES,inventory,clear=True):
+                qa.package(build,crt,project,output,"a"*40,"b"*40,eor)
+            rewritten=root/"rewritten.zip"
+            with zipfile.ZipFile(output) as source, zipfile.ZipFile(rewritten,"w") as target:
+                rows={name:source.read(name) for name in source.namelist()}
+                rows["unlisted.dll"]=b"unexpected"
+                manifest=json.loads(rows[qa.MANIFEST])
+                manifest["sha256"]["unlisted.dll"]=hashlib.sha256(rows["unlisted.dll"]).hexdigest()
+                rows[qa.MANIFEST]=json.dumps(manifest,indent=2,sort_keys=True).encode()+b"\\n"
+                for name,payload in rows.items(): target.writestr(name,payload)
+            with self.assertRaisesRegex(ValueError,"unallowlisted"):
+                qa.verify_archive(rewritten,"a"*40,"b"*40)
+
     def test_candidate_rejects_loose_xex_member(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); build,crt,project,eor,inventory=self.fixture(root); output=root/"candidate.zip"

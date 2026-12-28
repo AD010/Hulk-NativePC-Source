@@ -633,7 +633,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     set(GAME_PARTITIONS "${CMAKE_MATCH_1}")
     # Attach the USA recompilation to the established NativePC executable
     # name. The application, product filename and CMake target stay aligned.
-    add_xex_image(incredible_hulk default.xex game.toml \${GAME_PARTITIONS} game)
+    add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)
     # The upstream SDK gives the generated PPC code DLL -march=native.
     # Do not inherit the build runner's host ISA: this distributable must run
     # on the x86-64-v2 floor, with AVX/AVX2 explicitly disabled.
@@ -645,7 +645,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         set(_hulk_guest_code_options)
     endif()
     list(REMOVE_ITEM _hulk_guest_code_options -march=native -mavx -mavx2 /arch:AVX /arch:AVX2)
-    set_property(TARGET incredible_hulk_code PROPERTY COMPILE_OPTIONS "\${_hulk_guest_code_options}")
+    set_property(TARGET incredible_hulk_code PROPERTY COMPILE_OPTIONS "${_hulk_guest_code_options}")
     target_compile_options(incredible_hulk_code PRIVATE -march=x86-64-v2 -mno-avx -mno-avx2)
     message(STATUS "USA PPC code DLL CPU floor: x86-64-v2; AVX/AVX2 disabled")
 
