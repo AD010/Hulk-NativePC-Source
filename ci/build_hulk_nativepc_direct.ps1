@@ -423,10 +423,20 @@ try {
         $cmakeCode = $cmakeProcess.ExitCode
         $cmakeStdout = $stdoutTask.GetAwaiter().GetResult()
         $cmakeStderr = $stderrTask.GetAwaiter().GetResult()
-        $cmakeOutput = @(
-            @($cmakeStdout -split '\r?\n')
-            @($cmakeStderr -split '\r?\n')
-        ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
+        $cmakeOutput = [System.Collections.Generic.List[string]]::new()
+        $cmakeStdoutLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')
+        $cmakeStderrLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')
+        foreach ($line in $cmakeStdoutLines) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) {
+                [void]$cmakeOutput.Add('[stdout] ' + $line)
+            }
+        }
+        foreach ($line in $cmakeStderrLines) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) {
+                [void]$cmakeOutput.Add('[stderr] ' + $line)
+            }
+        }
+        Write-Host ('[HULK/CMAKE-PROCESS] stdout-lines=' + $cmakeStdoutLines.Count + ' stderr-lines=' + $cmakeStderrLines.Count + ' preserved-lines=' + $cmakeOutput.Count)
         Write-Host '[HULK/DIRECT-STAGE] cmake-process-streams-captured'
     } catch {
         $exception = $_.Exception

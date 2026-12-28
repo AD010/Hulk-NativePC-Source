@@ -60,10 +60,12 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
     def test_cmake_capture_splits_all_crlf_and_lf_output_lines(self):
         builder=BUILDER.read_text(encoding="utf-8")
-        self.assertIn("$cmakeStdout -split '\\r?\\n'",builder)
-        self.assertIn("$cmakeStderr -split '\\r?\\n'",builder)
-        self.assertNotIn("$cmakeStdout -split '\\\\r?\\\\n'",builder)
-        self.assertNotIn("$cmakeStderr -split '\\\\r?\\\\n'",builder)
+        self.assertIn("[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
+        self.assertIn("[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
+        self.assertIn("[System.Collections.Generic.List[string]]::new()",builder)
+        self.assertIn("$cmakeOutput.Add('[stdout] ' + $line)",builder)
+        self.assertIn("$cmakeOutput.Add('[stderr] ' + $line)",builder)
+        self.assertIn("preserved-lines=",builder)
 
     def test_cmake_child_process_uses_verified_runner_temp_working_directory(self):
         builder=BUILDER.read_text(encoding="utf-8")

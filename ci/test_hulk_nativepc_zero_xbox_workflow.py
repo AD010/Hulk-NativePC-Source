@@ -209,7 +209,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             )
             candidate_guard = workflow.split("  native_recomp_candidate:", 1)[1]
             self.assertIn(
-                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with complete CMake diagnostics'",
+                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with line-preserving CMake output'",
                 candidate_guard,
             )
         else:
