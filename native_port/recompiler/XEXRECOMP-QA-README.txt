@@ -10,8 +10,13 @@ Runtime architecture:
 
 The executable contains the authenticated USA game image and still uses the
 XEXRecomp guest CPU/kernel and Xbox XAM/XDK compatibility services. The
-generated USA PPC translation units are statically linked into this single
-incredible_hulk.exe; there is no split incredible_hulk.dll game-code sidecar.
+generated USA PPC translation units are statically linked into this
+current incredible_hulk.exe build. This selected static-built-in layout does
+not need a separate game-code DLL. The packager also supports the upstream
+split-DLL layout: when that linkage is selected and the executable requires
+incredible_hulk.dll, the DLL is included, PE-audited and SHA-256 recorded.
+Runtime DLLs are not prohibited merely because they are DLLs; only unused or
+unresolved dependencies should be excluded from a release.
 It is not ReXGlue, but it is also not independent native Win64 game logic.
 
 The QA ZIP does not contain a loose default.xex, ISO, original ARC/IND archives,
