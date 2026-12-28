@@ -628,7 +628,8 @@ try {
         '--output',$OutputZip,
         '--revision',$SourceSha,
         '--source-tree',$SourceTree,
-        '--eor-source',$EorSource
+        '--eor-source',$EorSource,
+        '--game-code-linkage','static_builtin'
     )
     Invoke-Checked 'python' @(
         'native_port/recompiler/tools/package_xexrecomp_qa.py',
