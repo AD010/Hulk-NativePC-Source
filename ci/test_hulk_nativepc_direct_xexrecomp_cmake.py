@@ -58,6 +58,15 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
         self.assertNotIn("$cmakeCommand.Source",builder)
 
+    def test_cmake_child_process_uses_verified_runner_temp_working_directory(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        self.assertIn("Test-Path -LiteralPath $cmakeWorkingDirectory -PathType Container",builder)
+        self.assertIn("$startInfo.WorkingDirectory = $cmakeWorkingDirectory",builder)
+        self.assertIn("$cmakeWorkingDirectory = [string]$env:RUNNER_TEMP",builder)
+        self.assertIn("cmake-launch-preflight executable-present=true working-directory-present=true",builder)
+        self.assertIn("win32-error=",builder)
+        self.assertIn("exception-type=",builder)
+
     def test_direct_builder_reports_diligent_and_cmake_failure_stages(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         for marker in (
