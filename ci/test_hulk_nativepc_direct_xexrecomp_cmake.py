@@ -37,7 +37,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
     def test_package_requires_only_the_static_guest_executable(self):
         package=PACKER.read_text(encoding="utf-8")
         self.assertIn('add("incredible_hulk.exe",exe)',package)
-        self.assertIn('"incredible_hulk.dll"',package.split("FORBIDDEN_NAMES=",1)[1].split("\\n",1)[0])
+        self.assertIn('"incredible_hulk.dll"',package.split("FORBIDDEN_NAMES=",1)[1].splitlines()[0])
         self.assertNotIn('code_dll=build/"incredible_hulk.dll"',package)
         self.assertNotIn('add("incredible_hulk.dll",code_dll)',package)
 
