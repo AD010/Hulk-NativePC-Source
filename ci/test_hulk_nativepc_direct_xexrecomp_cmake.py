@@ -39,6 +39,20 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn('"incredible_hulk.dll"',package.split("required={",1)[1].split("}",1)[0])
 
 
+    def test_cmake_capture_drains_child_stdout_and_stderr_outside_powershell_error_stream(self):
+        builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        for marker in (
+            "[System.Diagnostics.ProcessStartInfo]::new()",
+            "RedirectStandardOutput = $true",
+            "RedirectStandardError = $true",
+            "ArgumentList.Add([string]$argument)",
+            "StandardOutput.ReadToEndAsync()",
+            "StandardError.ReadToEndAsync()",
+            "cmake-process-streams-captured",
+        ):
+            self.assertIn(marker,builder)
+        self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
+
     def test_direct_builder_reports_diligent_and_cmake_failure_stages(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         for marker in (
@@ -46,8 +60,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[HULK/DIRECT-STAGE] diligent-checkout-verified",
             "[HULK/DIRECT-STAGE] cmake-configure-start",
             "[HULK/DIRECT-STAGE] cmake-configure-complete",
+            "[HULK/DIRECT-STAGE] cmake-process-streams-captured",
             "DiligentCore recursive submodule status check failed",
-            "Direct XEXRecomp CMake configure could not be invoked by PowerShell.",
+            "Direct XEXRecomp CMake configure process could not be started or collected.",
             "[HULK/CMAKE-POWERSHELL]",
             "[HULK/CMAKE-OUTPUT]",
             "cmake-configure-failed exit=",
