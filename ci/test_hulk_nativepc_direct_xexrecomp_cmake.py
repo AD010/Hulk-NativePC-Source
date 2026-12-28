@@ -47,8 +47,11 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[HULK/DIRECT-STAGE] cmake-configure-start",
             "[HULK/DIRECT-STAGE] cmake-configure-complete",
             "DiligentCore recursive submodule status check failed",
-            "Direct XEXRecomp CMake configure (pinned SDK/DiligentCore)",
-            "CMake Error|CMake Warning|Could NOT",
+            "Direct XEXRecomp CMake configure could not be invoked by PowerShell.",
+            "[HULK/CMAKE-POWERSHELL]",
+            "[HULK/CMAKE-OUTPUT]",
+            "cmake-configure-failed exit=",
+            "-Last 60",
         ):
             self.assertIn(marker,builder)
         self.assertNotIn("diligent-clone-start",builder)

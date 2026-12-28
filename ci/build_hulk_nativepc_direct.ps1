@@ -342,7 +342,25 @@ try {
         Remove-Item -LiteralPath $BuildDir -Recurse -Force
     }
     Write-Host '[HULK/DIRECT-STAGE] cmake-configure-start'
-    Invoke-CheckedWithSafeDiagnostics 'cmake' $cmakeArgs -FailureLabel 'Direct XEXRecomp CMake configure (pinned SDK/DiligentCore)'
+    $cmakeOutput = @()
+    $cmakeCode = 1
+    try {
+        $cmakeOutput = @(& cmake @cmakeArgs 2>&1)
+        $cmakeCode = $LASTEXITCODE
+    } catch {
+        $cmakeException = ([string]$_.Exception.Message) -replace '(?i)[A-Z]:\\[^\\\s]+', '<absolute-path>'
+        Write-Host ('[HULK/CMAKE-POWERSHELL] ' + $cmakeException)
+        throw 'Direct XEXRecomp CMake configure could not be invoked by PowerShell.'
+    }
+    if ($cmakeCode -ne 0) {
+        Write-Host ('[HULK/DIRECT-STAGE] cmake-configure-failed exit=' + $cmakeCode)
+        foreach ($item in ($cmakeOutput | Select-Object -Last 60)) {
+            $line = [string]$item
+            $safe = $line -replace '(?i)[A-Z]:\\[^\\\s]+', '<absolute-path>'
+            Write-Host ('[HULK/CMAKE-OUTPUT] ' + $safe)
+        }
+        throw ('Direct XEXRecomp CMake configure failed with exit code ' + $cmakeCode)
+    }
     Write-Host '[HULK/DIRECT-STAGE] cmake-configure-complete'
 
     $compileDb = Join-Path $BuildDir 'compile_commands.json'
