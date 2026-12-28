@@ -51,6 +51,7 @@ class SourceGateTests(unittest.TestCase):
         body = actual[0][1]
         for required in (
             "python ci/test_hulk_nativepc_zero_xbox_workflow.py",
+            "python ci/test_hulk_nativepc_source_contracts.py",
             "python native_port/recompiler/tools/test_zero_xbox_gate.py",
             "python ci/test_hulk_verify_usa_original_shader_effects.py",
             "python ci/test_run_hulk_source_preflight.py",

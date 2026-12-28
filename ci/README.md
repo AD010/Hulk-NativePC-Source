@@ -51,8 +51,9 @@ gate.
 ## Directory contents
 
 - `test_*.py` and `*_test.cpp`: source/ABI/format/runtime regressions and
-  synthetic fixtures. Tests that inspect the original USA source contract do
-  not contain proprietary game bytes.
+  synthetic fixtures. `test_hulk_nativepc_source_contracts.py` protects the
+  current PC-GPU/resource graph and the original USA IND/ARC source provider;
+  tests do not contain proprietary game bytes.
 - `eor_export_*.cpp`, `eor_verify_native_pc_packages.cpp`: offline converter
   and package-verifier tools. Their successful compilation is not evidence
   that private game archives were exported during CI.

@@ -52,6 +52,8 @@ jobs:
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing required NativePC source-gate tool: $tool" }
           }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
+          python ci/test_hulk_nativepc_source_contracts.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC architecture/source-contract regression failed.' }
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
           python native_port/recompiler/tools/test_zero_xbox_gate.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC executable/archive safety-gate regression failed.' }
