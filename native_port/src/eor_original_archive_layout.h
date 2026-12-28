@@ -62,8 +62,9 @@ std::optional<std::filesystem::path> FindPinnedUsaIndexWithLoader(
   return std::nullopt;
 }
 // This checks only the SHA-pinned USA index/table identity. It deliberately
-// does not require or open MODELS.ARC, TEXTURES.ARC or TexStreams.ARC;
-// production NativePC geometry and immutable images live in HPK packages.
+// does not require or open MODELS.ARC, TEXTURES.ARC or TexStreams.ARC. Callers
+// that load original resources must separately select and range-check a
+// coherent archive family with FindGraphicsArchives/FindTextureArchives.
 inline std::optional<std::filesystem::path> FindPinnedUsaIndex(
     const std::filesystem::path& root) {
   return FindPinnedUsaIndexWithLoader(
@@ -138,9 +139,9 @@ std::optional<GraphicsArchivePaths> FindGraphicsArchivesWithIndex(
   }
   return resident_only;
 }
-// Texture-only resolver for the NativePC model path. It authenticates the
-// same USA index/texture/stream family but intentionally does not require
-// MODELS.ARC: static model geometry is supplied by models.hpk.
+// Texture-only resolver for callers whose model source is supplied by a
+// separate provider. It authenticates the same USA index/texture/stream
+// family but intentionally does not require MODELS.ARC.
 template<class LoadIndex>
 std::optional<TextureArchivePaths> FindTextureArchivesWithIndex(
     const std::filesystem::path& root,LoadIndex&& load_index) {
