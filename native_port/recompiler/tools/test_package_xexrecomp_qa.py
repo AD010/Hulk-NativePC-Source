@@ -52,6 +52,7 @@ class XexRecompQaPackageTests(unittest.TestCase):
             self.assertFalse(manifest["zero_xbox_compatible"])
             self.assertFalse(manifest["gameplay_certified"])
             self.assertEqual(manifest["guest_runtime"],"Xbox360XEXRecomp")
+            self.assertEqual(manifest["game_code_linkage"],"static_builtin")
 
     def test_candidate_rejects_rexglue_runtime(self):
         with self.assertRaisesRegex(ValueError,"ReXGlue"):
@@ -62,14 +63,37 @@ class XexRecompQaPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"not AMD64"): qa.audit_amd64_pe(image)
 
 
-    def test_candidate_rejects_split_guest_code_dll_sidecar(self):
+    def test_static_builtin_mode_rejects_an_unselected_game_code_dll(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); build,crt,project,eor,inventory=self.fixture(root)
-            (build/"incredible_hulk.dll").write_bytes(synthetic_amd64_pe(b"unexpected split guest code"))
+            (build/"incredible_hulk.dll").write_bytes(synthetic_amd64_pe(b"static mode must not silently bundle this"))
             output=root/"candidate.zip"
             with patch.dict(qa.EOR_SOURCE_FILES,inventory,clear=True):
-                with self.assertRaisesRegex(ValueError,"split-code"):
-                    qa.package(build,crt,project,output,"a"*40,"b"*40,eor)
+                with self.assertRaisesRegex(ValueError,"Static built-in linkage"):
+                    qa.package(build,crt,project,output,"a"*40,"b"*40,eor,"static_builtin")
+
+    def test_split_dll_mode_includes_and_audits_required_game_code_dll(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); build,crt,project,eor,inventory=self.fixture(root)
+            code_dll=build/"incredible_hulk.dll"
+            code_dll.write_bytes(synthetic_amd64_pe(b"required PPC game-code library"))
+            output=root/"candidate.zip"
+            with patch.dict(qa.EOR_SOURCE_FILES,inventory,clear=True):
+                qa.package(build,crt,project,output,"a"*40,"b"*40,eor,"split_dll")
+                names=qa.verify_archive(output,"a"*40,"b"*40)
+            self.assertIn("incredible_hulk.dll",names)
+            with zipfile.ZipFile(output) as archive:
+                manifest=json.loads(archive.read(qa.MANIFEST))
+                self.assertEqual(manifest["game_code_linkage"],"split_dll")
+                self.assertEqual(archive.read("incredible_hulk.dll"),code_dll.read_bytes())
+
+    def test_split_dll_mode_requires_the_game_code_dll(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); build,crt,project,eor,inventory=self.fixture(root)
+            output=root/"candidate.zip"
+            with patch.dict(qa.EOR_SOURCE_FILES,inventory,clear=True):
+                with self.assertRaisesRegex(ValueError,"requires the built incredible_hulk.dll"):
+                    qa.package(build,crt,project,output,"a"*40,"b"*40,eor,"split_dll")
 
     def test_candidate_rejects_unallowlisted_member_even_with_manifest_hash(self):
         with tempfile.TemporaryDirectory() as td:
