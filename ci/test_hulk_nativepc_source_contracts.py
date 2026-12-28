@@ -544,29 +544,32 @@ class NativePcSourceContractTests(unittest.TestCase):
         source = (ROOT / "native_port/src/eor_diligent_mesh_buffers.cpp").read_text(encoding="utf-8")
         state = source.split("struct DiligentMeshUploadBackend::State", 1)[1].split("};", 1)[0]
         self.assertIn("mutable std::mutex mutex", state)
-        methods = (
-            "DiligentMeshUploadBackend::Create(",
-            "DiligentMeshUploadBackend::ReleaseBuffer(",
-            "DiligentMeshUploadBackend::FindBuffer(",
-            "DiligentMeshUploadBackend::KindOf(",
-            "DiligentMeshUploadBackend::MaxIndexOf(",
-            "DiligentMeshUploadBackend::MinIndexOf(",
-            "DiligentMeshUploadBackend::IndexWindowInRange(",
-            "DiligentMeshUploadBackend::LiveBufferCount(",
+        method_patterns = (
+            r"uint64_t DiligentMeshUploadBackend::Create\(.*?\n\}",
+            r"uint64_t DiligentMeshUploadBackend::UploadPrimitiveIndices\(.*?\n\}",
+            r"void DiligentMeshUploadBackend::ReleaseBuffer\(.*?\n\}",
+            r"Diligent::IBuffer\* DiligentMeshUploadBackend::FindBuffer\(.*?\n\}",
+            r"uint32_t DiligentMeshUploadBackend::KindOf\(.*?\n\}",
+            r"uint32_t DiligentMeshUploadBackend::MaxIndexOf\(.*?\n\}",
+            r"uint32_t DiligentMeshUploadBackend::MinIndexOf\(.*?\n\}",
+            r"bool DiligentMeshUploadBackend::IndexWindowInRange\(.*?\n\}",
+            r"size_t DiligentMeshUploadBackend::LiveBufferCount\(.*?\n\}",
         )
-        for signature in methods:
-            start = source.index(signature)
-            body = source.find("std::lock_guard lock(state_->mutex);", start)
-            next_method = source.find("\nuint", start + len(signature))
-            if next_method < 0:
-                next_method = source.find("\nbool", start + len(signature))
-            if next_method >= 0:
-                self.assertLess(body, next_method, signature)
-            else:
-                self.assertGreaterEqual(body, start, signature)
+        for pattern in method_patterns:
+            with self.subTest(method=pattern.split("::", 1)[-1].split(r"\(", 1)[0]):
+                match = re.search(pattern, source, re.S)
+                self.assertIsNotNone(match)
+                self.assertIn("std::lock_guard lock(state_->mutex);", match.group(0))
         self.assertIn("The logical handle is not returned to a caller", source)
         header = (ROOT / "native_port/src/eor_diligent_mesh_buffers.h").read_text(encoding="utf-8")
         self.assertIn("while the caller keeps the owning", header)
+        runtime = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
+        lease = runtime.split("struct ResidentModelLease", 1)[1].split("};", 1)[0]
+        self.assertLess(
+            lease.index("std::shared_ptr<gpu::DiligentMeshUploadBackend> backend"),
+            lease.index("std::shared_ptr<const model::UploadedOriginalModel> resident"),
+        )
+        self.assertIn("std::shared_ptr<const model::UploadedOriginalModel>(lease,value)", runtime)
 
 
 if __name__ == "__main__":
