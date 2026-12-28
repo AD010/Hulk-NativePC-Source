@@ -94,6 +94,16 @@ NativeWorldStream& NativePcGameRuntime::WorldStream() {
   return *state_->world_stream;
 }
 
+gpu::DiligentMeshUploadBackend& NativePcGameRuntime::MeshUploadBackend() {
+  if(!state_ || state_->stopped)
+    throw std::logic_error("NativePC game runtime is shut down");
+  return state_->mesh_upload;
+}
+
+Diligent::IRenderDevice* NativePcGameRuntime::Device() const noexcept {
+  return state_ && !state_->stopped?state_->device.RawPtr():nullptr;
+}
+
 std::shared_ptr<const gpu::NativePcUploadedTexture>
 NativePcGameRuntime::AcquireTexture(std::uint32_t hash,
     gpu::NativePcTextureColorSpace color_space,gpu::NativePcTextureViewKind view) {
