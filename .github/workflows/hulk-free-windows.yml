@@ -1,10 +1,6 @@
 name: Hulk NativePC and original PC2008 - Manual Windows Validation
 on:
-  # One-time source validation for current NativePC source contracts.
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/hulk-free-windows.yml
+  # One owner-triggered workflow; no automatic push/PR build loop.
   workflow_dispatch:
     inputs:
       target:
@@ -32,13 +28,7 @@ concurrency:
 jobs:
   native_host:
     name: Win64 Vulkan host and native CPU validation (no game EXE)
-    if: >-
-      github.repository == 'AD010/Hulk-NativePC-Source' &&
-      github.ref == 'refs/heads/main' &&
-      (
-        (github.event_name == 'workflow_dispatch' && inputs.target == 'native_host') ||
-        (github.event_name == 'push' && github.event.head_commit.message == 'ci: validate native Havok completion chain on Windows')
-      )
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
