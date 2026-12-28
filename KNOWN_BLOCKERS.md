@@ -1,6 +1,6 @@
 # Current blocker snapshot — 2026-12-28 (main branch consolidation + original IND/ARC integration)
 
-- Current public `main` HEAD: `4569cf80038a709a27babd440ef9e9626e95e09c`.
+- Public `main` source integration snapshot: `4569cf80038a709a27babd440ef9e9626e95e09c`; subsequent commits update status documentation only.
 - Commit `023e409f4279628404cb3445826dcab9141718ed` places the previous `main` and all 33 historical non-main branch tips in one ancestry graph. All branch histories remain recoverable from `main`; no branch-specific commit history was dropped.
 - The original USA `INDEX.IND`/ARC runtime path from `nativepc-preserve-original-ind-arc` is now wired into the production EoR/Vulkan source graph. The live bridge verifies a coherent pinned-USA archive family and loads original model/texture resources directly. HPK/DDS is optional cache/export tooling, not the active runtime's required asset format.
 - This integration is not yet validated by a new Windows build or game launch. It also does not remove the remaining XDK-captured Draw provenance from the active bridge, so it is not proof of a completed zero-Xbox game.
