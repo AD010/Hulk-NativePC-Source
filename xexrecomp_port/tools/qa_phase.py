@@ -54,7 +54,7 @@ def diagnostics(log):
 
 
 def configure_diagnostics(log):
-    """Emit only a bounded, redacted summary of a CMake configure failure."""
+    """Emit a bounded, redacted summary of CMake configure failures."""
     lines = log.splitlines()
     triggers = re.compile(
         r"(?i)CMake (?:Error|Warning)|Could NOT find|Could not find|"
@@ -62,26 +62,24 @@ def configure_diagnostics(log):
         r"No such file or directory|is not a directory|"
         r"ninja: error:|FAILED:|fatal error:|error:"
     )
-    path = re.compile(r"(?i)(?:[A-Z]:\\\\|/)[^\\s:]+")
+    windows_path = re.compile(r"(?i)\b[A-Z]:[\\/][^\s:]+")
+    posix_path = re.compile(r"(?<!:)/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+")
     private = re.compile(
-        r"(?i)default\\.xex|assets[/\\\\]|generated[/\\\\]|"
-        r"ppc_recomp\\.\\d+|__imp__sub_[0-9a-f]+|\\bsub_[0-9a-f]{8}\\b|"
-        r"https?://|token|password|[0-9a-f]{16,}"
+        r"(?i)default\.xex|assets[\\/]|generated[\\/]|"
+        r"ppc_recomp\.\d+|__imp__sub_[0-9a-f]+|\bsub_[0-9a-f]{8}\b|"
+        r"https?://|\btoken\b|\bpassword\b|[0-9a-f]{16,}"
     )
-    emitted = []
-    seen = set()
+    emitted, seen = [], set()
     for i, line in enumerate(lines):
         if not triggers.search(line):
             continue
-        # Include a short continuation so CMake's multi-line error explains
-        # the cause, but never dump arbitrary build output or source excerpts.
         for candidate in lines[i:min(i + 5, len(lines))]:
             clean = candidate.strip()
             if not clean:
                 break
-            clean = path.sub("[runner-path]", clean)
+            clean = windows_path.sub("[runner-path]", clean)
+            clean = posix_path.sub("[runner-path]", clean)
             clean = private.sub("[private-value]", clean)
-            clean = re.sub(r"(?i)(?:[A-Z]:[\\\\][^ ]+|/[A-Za-z0-9_./-]+)", "[path]", clean)
             clean = clean[:320]
             if clean and clean not in seen:
                 seen.add(clean)
