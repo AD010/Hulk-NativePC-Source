@@ -11,13 +11,14 @@ The active main-branch workflow now runs a host-only validation path:
 - Workflow: '.github/workflows/hulk-free-windows.yml'.
 - CMake mode: 'HULK_NATIVE_EOR_VULKAN_ONLY=ON' together with 'HULK_NATIVE_EOR_PC_GPU_ONLY=ON'.
 - Native package GPU layer: 'hulk_eor_native_pc_gpu'.
+- Native package composition root: 'NativePcGameRuntime' (`eor_native_pc_game_runtime.*`), which owns the authenticated AOT package, package-only model/texture catalog, Vulkan mesh upload backend, asynchronous world-model stream and GPU-safe teardown.
 - Native Win32/Vulkan device and swapchain library: 'hulk_eor_win32_vulkan_host'.
 - Native CPU/Havok regression targets: the 'eor_native_havok_*_test' targets.
 - Converted package contract: 'models.hpk' and 'textures.hpk'.
 
 The PC-GPU-only CMake graph returns before constructing the original EoR source-call graph. It does not add the XDK Draw/Present capture, Xenos source texture decoder, XEX guest bridge, ReXGlue application, or an executable target. It builds native libraries and CPU regression executables only.
 
-The validation workflow does **not** download, stage, embed, recompile or package 'default.xex'. It does not produce a game ZIP or a release candidate.
+The validation workflow does **not** download, stage, embed, recompile or package 'default.xex'. It does not produce a game ZIP or a release candidate. `NativePcGameRuntime` now composes the existing asset and GPU services, but it is not yet called by a standalone WinMain or connected to a recovered game simulation/scene loop.
 
 ## Architecture boundary
 
