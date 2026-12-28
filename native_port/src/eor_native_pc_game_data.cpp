@@ -4,6 +4,20 @@
 #include <utility>
 
 namespace hulk::eor::world {
+namespace {
+std::filesystem::path ResolveNativePcAotFile(
+    const std::filesystem::path& root,const char* filename) {
+  const auto direct=root/filename;
+  std::error_code error;
+  if(std::filesystem::is_regular_file(direct,error) && !error)return direct;
+  error.clear();
+  const auto offline=root/"eor_offline"/filename;
+  if(std::filesystem::is_regular_file(offline,error) && !error)return offline;
+  // Preserve the direct path in the eventual diagnostic when neither
+  // installation layout contains the required authenticated source bank.
+  return direct;
+}
+} // namespace
 
 NativePcGameDataCatalog::NativePcGameDataCatalog(
     const std::filesystem::path& install_root)
@@ -61,9 +75,14 @@ std::unique_ptr<ModelSource> NativePcGameDataCatalog::TakeModelSource() {
 void NativePcGameDataCatalog::InitializeAotShaderPackage(Diligent::IRenderDevice* device) {
   if(aot_shader_package_)
     throw std::logic_error("NativePC AOT shader package is already initialized");
+  // Support both portable installation layouts: AOT files beside the
+  // HPK packages, or grouped under eor_offline/. Each file is still parsed
+  // and cross-validated by NativePcAotShaderPackage before device attach.
   auto package=std::make_unique<NativePcAotShaderPackage>(
-      root_/"hulk_shader_bank.bin",root_/"HEORMAT2.bin",
-      root_/"HEORREF1.bin",root_/"HEORSMP1.bin");
+      ResolveNativePcAotFile(root_,"hulk_shader_bank.bin"),
+      ResolveNativePcAotFile(root_,"HEORMAT2.bin"),
+      ResolveNativePcAotFile(root_,"HEORREF1.bin"),
+      ResolveNativePcAotFile(root_,"HEORSMP1.bin"));
   package->AttachVulkanDevice(device);
   aot_shader_package_=std::move(package);
 }
