@@ -100,6 +100,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         ):
             self.assertIn(marker,builder)
         self.assertNotIn("diligent-clone-start",builder)
+        self.assertIn("[HULK/DIRECT-STAGE] command-start executable=",builder)
+        self.assertIn("[HULK/DIRECT-STAGE] command-failed executable=",builder)
+        self.assertIn("[HULK/DIRECT-STAGE] failure-output ",builder)
+        self.assertIn("Traceback \\(most recent call last\\)",builder)
         self.assertIn("function ConvertTo-WindowsProcessArgument",builder)
         self.assertIn("$startInfo.Arguments = $encodedArguments -join ' '",builder)
         self.assertIn("2 * $backslashCount + 1",builder)
