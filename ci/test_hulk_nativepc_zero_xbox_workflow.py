@@ -206,7 +206,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             self.assertIn(".github/workflows/hulk-free-windows.yml", push)
             self.assertEqual(push.count("\n      - "), 1)
             self.assertIn(
-                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA after CMake stream fix'",
+                "github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with PS5-compatible process args'",
                 workflow.split("  native_recomp_candidate:", 1)[1],
             )
         else:

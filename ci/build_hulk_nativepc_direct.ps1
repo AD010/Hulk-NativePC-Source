@@ -34,6 +34,38 @@ $ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0
 $CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
 $StagedProjectAssets = $false
 
+function ConvertTo-WindowsProcessArgument {
+    param([Parameter(Mandatory=$true)][AllowEmptyString()][string]$Value)
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+
+    # Quote for the Windows CRT command-line parser (also valid in .NET Framework).
+    $quoted = [System.Text.StringBuilder]::new()
+    [void]$quoted.Append('"')
+    $backslashCount = 0
+    foreach ($character in $Value.ToCharArray()) {
+        if ([int]$character -eq 92) {
+            $backslashCount++
+            continue
+        }
+        if ([int]$character -eq 34) {
+            [void]$quoted.Append(('\' * (2 * $backslashCount + 1)))
+            [void]$quoted.Append('"')
+            $backslashCount = 0
+            continue
+        }
+        if ($backslashCount -gt 0) {
+            [void]$quoted.Append(('\' * $backslashCount))
+            $backslashCount = 0
+        }
+        [void]$quoted.Append($character)
+    }
+    if ($backslashCount -gt 0) {
+        [void]$quoted.Append(('\' * (2 * $backslashCount)))
+    }
+    [void]$quoted.Append('"')
+    return $quoted.ToString()
+}
+
 function Invoke-Checked {
     param(
         [Parameter(Mandatory=$true)][string]$Executable,
@@ -358,9 +390,10 @@ try {
         $startInfo.CreateNoWindow = $true
         $startInfo.RedirectStandardOutput = $true
         $startInfo.RedirectStandardError = $true
-        foreach ($argument in $cmakeArgs) {
-            [void]$startInfo.ArgumentList.Add([string]$argument)
+        $encodedArguments = foreach ($argument in $cmakeArgs) {
+            ConvertTo-WindowsProcessArgument -Value ([string]$argument)
         }
+        $startInfo.Arguments = $encodedArguments -join ' '
 
         $cmakeProcess = [System.Diagnostics.Process]::new()
         $cmakeProcess.StartInfo = $startInfo

@@ -70,6 +70,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         ):
             self.assertIn(marker,builder)
         self.assertNotIn("diligent-clone-start",builder)
+        self.assertIn("function ConvertTo-WindowsProcessArgument",builder)
+        self.assertIn("$startInfo.Arguments = $encodedArguments -join ' '",builder)
+        self.assertIn("2 * $backslashCount + 1",builder)
+        self.assertNotIn(".ArgumentList",builder)
         workflow = WORKFLOW.read_text(encoding="utf-8")
         candidate = workflow.split("  native_recomp_candidate:", 1)[1]
         self.assertIn("CMAKE-OUTPUT|CMAKE-POWERSHELL",workflow)

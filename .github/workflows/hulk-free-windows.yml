@@ -1,6 +1,11 @@
 name: Hulk NativePC and original PC2008 - Manual Windows Validation
 on:
   # One owner-triggered workflow; no automatic push/PR build loop.
+  # Exact one-commit retry; remove after Actions registers this run.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/hulk-free-windows.yml
   workflow_dispatch:
     inputs:
       target:
@@ -262,7 +267,13 @@ jobs:
 
   native_recomp_candidate:
     name: Win64 direct XEXRecomp + EoR Vulkan gameplay-test candidate (not zero-Xbox)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
+    if: >-
+      github.repository == 'AD010/Hulk-NativePC-Source' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate') ||
+        (github.event_name == 'push' && github.event.head_commit.message == 'build: retry Hulk XEXRecomp QA with PS5-compatible process args')
+      )
     runs-on: windows-2022
     timeout-minutes: 330
     env:
