@@ -137,13 +137,24 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, game_data)
 
-    def test_pc_gpu_target_uses_only_native_host_package_sources(self):
+    def test_pc_gpu_target_uses_shared_native_mesh_backend_and_package_sources(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
+        backend_start = cmake.index(
+            "function(hulk_add_eor_native_mesh_upload_backend_target)"
+        )
+        backend_end = cmake.index("endfunction()", backend_start)
+        backend = cmake[backend_start:backend_end]
+        self.assertIn("add_library(hulk_eor_native_mesh_upload_backend STATIC", backend)
+        self.assertIn("src/eor_diligent_mesh_buffers.cpp", backend)
+        self.assertEqual(cmake.count("src/eor_diligent_mesh_buffers.cpp"), 1)
+
         start = cmake.index("function(hulk_add_eor_native_pc_gpu_target)")
         end = cmake.index("endfunction()", start)
         target = cmake[start:end]
+        self.assertIn("hulk_add_eor_native_mesh_upload_backend_target()", target)
+        self.assertIn("hulk_eor_native_mesh_upload_backend", target)
+        self.assertNotIn("src/eor_diligent_mesh_buffers.cpp", target)
         for source in (
-            "src/eor_diligent_mesh_buffers.cpp",
             "src/eor_diligent_pc_texture.cpp",
             "src/eor_diligent_pc_dds_upload.cpp",
             "src/eor_diligent_pc_texture_residency.cpp",
@@ -174,8 +185,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, target)
-
-
 
     def test_workflow_has_only_three_manual_product_targets(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
