@@ -34,12 +34,16 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("eor_havok_native_job_pop_dispatch.cpp",builder)
         self.assertIn("eor_havok_motion_accumulator.cpp",builder)
 
-    def test_package_requires_only_the_static_guest_executable(self):
+    def test_package_supports_required_split_game_code_dll_conditionally(self):
         package=PACKER.read_text(encoding="utf-8")
+        builder=BUILDER.read_text(encoding="utf-8")
         self.assertIn('add("incredible_hulk.exe",exe)',package)
-        self.assertIn('"incredible_hulk.dll"',package.split("FORBIDDEN_NAMES=",1)[1].splitlines()[0])
-        self.assertNotIn('code_dll=build/"incredible_hulk.dll"',package)
-        self.assertNotIn('add("incredible_hulk.dll",code_dll)',package)
+        self.assertIn('GAME_CODE_LINKAGES={"static_builtin","split_dll"}',package)
+        self.assertIn('if game_code_linkage=="split_dll":',package)
+        self.assertIn('add("incredible_hulk.dll",code_dll)',package)
+        self.assertIn('audit_amd64_pe(code_dll.read_bytes())',package)
+        self.assertIn("'--game-code-linkage','static_builtin'",builder)
+        self.assertNotIn('"incredible_hulk.dll"',package.split("FORBIDDEN_NAMES=",1)[1].splitlines()[0])
 
 
     def test_cmake_capture_drains_child_stdout_and_stderr_outside_powershell_error_stream(self):
