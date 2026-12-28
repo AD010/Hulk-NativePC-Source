@@ -1,9 +1,13 @@
 # Current blocker snapshot — 2026-12-28 (main branch consolidation + original IND/ARC integration)
 
-- Public `main` source integration snapshot: `4569cf80038a709a27babd440ef9e9626e95e09c`; subsequent commits update status documentation only.
+- Public `main` tip after the 2026-12-28 workflow/source-gate correction: `1682faacbf9bd1922fb818f07921a06708b5dd8a`. The original USA IND/ARC integration checkpoint remains `4569cf80038a709a27babd440ef9e9626e95e09c`; later commits align its validation workflow, source contracts and documentation.
 - Commit `023e409f4279628404cb3445826dcab9141718ed` places the previous `main` and all 33 historical non-main branch tips in one ancestry graph. All branch histories remain recoverable from `main`; no branch-specific commit history was dropped.
 - The original USA `INDEX.IND`/ARC runtime path from `nativepc-preserve-original-ind-arc` is now wired into the production EoR/Vulkan source graph. The live bridge verifies a coherent pinned-USA archive family and loads original model/texture resources directly. HPK/DDS is optional cache/export tooling, not the active runtime's required asset format.
 - This integration is not yet validated by a new Windows build or game launch. It also does not remove the remaining XDK-captured Draw provenance from the active bridge, so it is not proof of a completed zero-Xbox game.
+
+- The repository has one Windows workflow YAML, `.github/workflows/hulk-free-windows.yml`, with two manual targets: `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation only; no game EXE or ZIP) and `pc2008_asi` (the separate original x86/D3D9 bridge). There is no push/PR build trigger or active XEXRecomp job.
+- The former `ci/build_hulk_nativepc_direct.ps1` file was a fail-closed stub and has been removed. The older `native_port/BUILD_WINDOWS.ps1` remains guarded as a transitional PPC/ReXGlue research tool; it is not a standalone NativePC release builder.
+
 
 ## Still open — release blockers
 
@@ -64,7 +68,7 @@ PR #12 is merged into public `main` as `e3cbab12d6e452564332d7dc8f8bdd99edcdc226
 ## NativePC no-XEX gate
 
 - Active workflow contains no USA XEX download, staging, XEXRecomp invocation or guest execution.
-- Legacy `ci/build_hulk_nativepc_direct.ps1` remains permanently fail-closed; no developer bypass switch.
+- The former fail-closed `ci/build_hulk_nativepc_direct.ps1` stub has been removed. No standalone game-EXE builder currently exists; keep the remaining transitional `native_port/BUILD_WINDOWS.ps1` out of product CI.
 - Original PC2008 ASI remains separate.
 - No game EXE/runtime ZIP exists as a deliverable from this host-validation workflow.
 

@@ -1,6 +1,6 @@
-# Authoritative handoff — 2026-12-26 (CP356 tag13, verified source inputs)
+# Historical handoff snapshot — 2026-12-26 (CP356 tag13, verified source inputs)
 
-This update supersedes earlier continuation priorities below wherever they conflict. Public `AD010/Hulk-NativePC-Source/main` at update: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Private `AD010/hulk-cloud/main` latest observed CP356 head: `226e61e3d6f520c7c6230fc942bf46b6c3dd4e46`.
+This is a historical source/Havok checkpoint, superseded for current workflow and product status by `KNOWN_BLOCKERS.md` and `BUILD_STATUS.md` (2026-12-28). It preserves the source findings below; do not use its 2026-12-26 HEAD or build-target descriptions as current. Public `AD010/Hulk-NativePC-Source/main` at update: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Private `AD010/hulk-cloud/main` latest observed CP356 head: `226e61e3d6f520c7c6230fc942bf46b6c3dd4e46`.
 
 ## Latest tested state
 

@@ -1,33 +1,39 @@
-# Hulk NativePC — integrated PPC guest and EoR/Vulkan host
+# Historical USA PPC/XEX research tree — not the NativePC product builder
 
-This directory is the PPC guest/runtime integration module of the single
-Windows x64 NativePC executable. It is not a separate game, release, or
-runtime folder. The manual NativePC build entrypoint is
-`ci/build_hulk_nativepc_direct.ps1`; it configures this module and links
-`HulkXexNative` with the existing `native_port` EoR/Vulkan host.
+This directory is retained for reverse-engineering evidence, PPC ABI/source
+analysis, differential tests and historical compatibility experiments. It is
+not the source of a standalone native Win64 game executable and is not part
+of the current product-validation target.
 
-The guest compiler input is the SHA-pinned USA `default.xex`, downloaded
-privately at build time. The release ZIP contains one `incredible_hulk.exe`,
-its TOML configuration, linked runtime dependencies, and the authenticated
-EoR banks in `eor_offline/`. It excludes all XEX/XBE/ISO/XISO files and the
-Xbox `Data/ARC/IND` tree. The executable embeds the translated guest image;
-it does not load an external `default.xex` at runtime.
+The current Windows Actions workflow is
+`.github/workflows/hulk-free-windows.yml` and has one NativePC target:
+`native_host`. That target compiles/tests the zero-guest Win32/Vulkan host,
+resource converters and CPU regression libraries. It does not configure this
+recompiler application graph, download or execute `default.xex`, or produce
+`incredible_hulk.exe`/a game ZIP. The other manual target, `pc2008_asi`, is
+the separate original x86/D3D9 bridge under `pc2008_mod/`.
 
-The guest still executes translated PPC code and host implementations of
-kernel/XAM/XDK contracts. This is not a completed hand-written native rewrite
-of all EoR gameplay logic. The source tree has not yet proven a complete
-live Draw/material/texture owner chain or a first independent in-game
-Vulkan Present. A successful compile or link does not certify gameplay or
-frame correctness.
+The former `ci/build_hulk_nativepc_direct.ps1` entrypoint was a fail-closed
+stub and was deleted on 2026-12-28. The remaining
+`native_port/BUILD_WINDOWS.ps1` is guarded transitional research tooling;
+`-AllowTransitionalReXRuntime` is not a product build mode. No replacement
+standalone NativePC game-EXE builder currently exists.
 
-The renderer path remains the existing `native_port` EoR/Vulkan device,
-swapchain, and presentation path. Do not create another Vulkan device or
-presenter in this module. Keep the compact EoR bank directory name
-`eor_offline/` unchanged.
+The original USA `INDEX.IND`/ARC resource provider is integrated in the
+archive-backed EoR/Vulkan source graph. The final product still lacks a
+PC-native scene/Draw producer and complete independent gameplay runtime; the
+archive-backed renderer continues to contain XDK-captured Draw provenance.
+Do not infer a zero-Xbox or playable game from compilation of host libraries.
+
+Everything below this notice is preserved historical implementation/research
+material. Statements that describe a guest build, a release ZIP, the
+`HulkXexNative` target or the prior ReXGlue/XEX integration are not current
+build instructions, product claims or supported release steps.
 
 ---
 
-## Guest recompiler implementation notes
+## Historical guest recompiler implementation notes (not current build instructions)
+
 
 Uses TGP482's pinned MIT SDK `f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e` for
 the guest-code/runtime migration. The guest runtime is now linked with the primary EoR Vulkan renderer in `native_port/`.

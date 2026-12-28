@@ -123,7 +123,7 @@ try {
     exit 0
   }
   if (-not $AllowTransitionalReXRuntime) {
-    throw 'This legacy NativePort builder is not the standalone NativePC release path. Use ci/build_hulk_nativepc_direct.ps1; pass -AllowTransitionalReXRuntime only for explicit developer QA.'
+    throw 'Retired transitional builder: this is not a standalone NativePC release target. The manual native_host workflow validates only Win64/Vulkan host, resource and CPU layers; it creates no game EXE or ZIP. -AllowTransitionalReXRuntime is restricted to isolated PPC/ReXGlue research QA.'
   }
   foreach ($cmd in @('git', 'cmake', 'ctest', 'ninja', 'clang++', 'python')) { Require-Command $cmd }
   # Fail early if a future update reintroduces PAL data acceptance or unbounded GPU.

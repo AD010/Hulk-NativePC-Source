@@ -2,7 +2,7 @@
 
 ## Main history and source consolidation
 
-- Canonical branch: `main`; source integration snapshot: `4569cf80038a709a27babd440ef9e9626e95e09c` (subsequent commits update status documentation only).
+- Canonical branch: `main`; current workflow/source-gate tip: `1682faacbf9bd1922fb818f07921a06708b5dd8a`; original IND/ARC source integration checkpoint: `4569cf80038a709a27babd440ef9e9626e95e09c`. Later commits retain that integration and align its manual validation workflow and source-contract tests.
 - History commit `023e409f4279628404cb3445826dcab9141718ed` preserves the previous `main` and all 33 non-main branch heads as parents. Every old branch tip is therefore part of `main`'s reachable history; no unique research commit was discarded.
 - The December 25 original IND/ARC migration is now integrated into the active EoR/Vulkan source path. Production CMake links the native archive/texture reader; the live EoR resource bridge opens a coherent USA `INDEX.IND` + `MODELS.ARC` + `TEXTURES.ARC` + `TEXSTREAMS.ARC` family and verifies the indexed coverage/census (4,174 models, 6,669 textures, 5,836 streams).
 - HPK/DDS remains an optional offline conversion/cache path. The shipping EoR renderer no longer selects `models.hpk`/`textures.hpk` as its live model and texture provider; the runtime package verifier no longer requires those files.
@@ -16,6 +16,10 @@
 - No standalone NativePC application is established: native WinMain/game lifecycle, full gameplay simulation, an independent source-owned scene/Draw producer, complete Havok world/solver/collision/destruction, and authentic game Vulkan Present remain open.
 - The active EoR bridge still depends on XDK-captured Draw provenance. Do not label this source integration a completed zero-Xbox runtime or playable port.
 - The Windows Release workflow remains manual-dispatch-only. Do not add duplicate workflows or restore push-triggered builds.
+- The only manual targets are `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation; no game executable or ZIP) and `pc2008_asi` (separate x86/D3D9 bridge). There is one workflow YAML; no active `xbox_nativepc` or XEXRecomp game-build target.
+- The obsolete fail-closed `ci/build_hulk_nativepc_direct.ps1` stub was deleted on 2026-12-28. `native_port/BUILD_WINDOWS.ps1` remains a guarded transitional research builder, not the current game delivery path.
+- The dated build and CI entries below are historical snapshots. References in those entries to the former direct builder describe the pre-2026-12-28 state, not a file or runnable target in current `main`.
+
 
 ---
 
@@ -211,7 +215,7 @@ This section supersedes older build-status statements below wherever the source 
 - Public `main` at audit time: `9e3807d694fb843ad02c66150e8823575a79aea2`. The NativePC-relevant callback ABI correction is `69a8ada6e452e77a18e906b52f0a166628badbb8`; later `06f97f5...` and `9e3807d...` commits are separate `pc2008_mod` work and must not be counted as NativePC implementation.
 - Private `AD010/hulk-cloud` `main`: `de3a7210a5d1d4c75a0b880ae96680f76355dc50`, containing CP340.
 - Windows CI #1192 failed in `eor_native_havok_job_queue_test.cpp` because the test callback narrowed the raw PPC argument to `uint8_t`. Commit `69a8ada...` changes that callback argument to `uint32_t`; on #1193 the source-validation step passed.
-- CI #1193 then stopped in the direct builder before a usable compiler diagnostic or package was produced. This is a deliberate policy gate, not a newly observed C++ compiler failure: `ci/build_hulk_nativepc_direct.ps1` throws unless `-AllowTransitionalXexGuest` is supplied, while the release workflow and regression test intentionally do not supply it. Do not add this switch merely to turn CI green: it would re-enable packaging the PPC/XEX guest that the zero-Xbox requirement forbids. No ZIP, release asset or game executable was produced by #1193.
+- Historical Dec-25 CI #1193 stopped at the then-present direct-builder fail-closed stub before a compiler diagnostic or package was produced. That stub was removed on 2026-12-28 with the stale workflow target; it must not be restored or bypassed. No ZIP, release asset or game executable was produced by #1193.
 
 ## Corrected HPK integration status
 
@@ -219,7 +223,7 @@ The Dec-23 statement that HPK files were only conversion artifacts is now stale 
 
 - `native_port/src/eor_xdk_hook_bridge.cpp` installs a NativePC package root and constructs production `AutomaticEorResources` from `models.hpk` and `textures.hpk`. Static world geometry is loaded through `NativePcPackageModelSource` / `NativeWorldStream`; texture residency is backed by `NativePcTexturePackage`. A missing/corrupt model package is not permitted to fall back to `MODELS.ARC` for that HPK-backed source stream.
 - This does **not** complete the native port or remove the original asset dependency. Startup still resolves the pinned USA `INDEX.IND`; `assets_locator.cpp` still requires original `MODELS.ARC` and `TEXTURES.ARC`; the native FMOD source adapter still reads `FMODPROJ.ARC` and the indexed wave archive. The HPK path therefore coexists with the original archive-backed guest/source path.
-- A second packaging inconsistency remains: `package_runtime.py` requires and audits `models.hpk` and `textures.hpk`, but the current `ci/build_hulk_nativepc_direct.ps1` does not invoke the native model/texture exporters or stage those package files into its build directory before packaging. The builder is currently fail-closed before reaching this stage; do not assume a ZIP can be produced merely by enabling the transitional switch.
+- Historical Dec-25 packaging note: that retired direct-builder draft did not stage the optional HPK/DDS cache files before invoking `package_runtime.py`. This is not an active build pipeline; no NativePC ZIP or executable is currently produced.
 
 ## Why this is not yet the requested full-native Windows game
 
