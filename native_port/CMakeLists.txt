@@ -531,9 +531,8 @@ function(hulk_add_eor_native_pc_gpu_target)
     if(NOT TARGET hulk_eor_native_pc_resources)
         hulk_add_eor_native_pc_resources_target()
     endif()
-    if(NOT TARGET hulk_eor_native_pc_archive_source)
-        hulk_add_eor_native_pc_archive_source_target()
-    endif()
+    # Runtime GPU resources consume normalized HPK data only. The USA
+    # IND/ARC reader belongs to offline conversion and source-research tests.
     add_library(hulk_eor_native_pc_gpu STATIC
         src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_pc_texture.cpp
@@ -545,7 +544,7 @@ function(hulk_add_eor_native_pc_gpu_target)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
-        hulk_eor_native_pc_resources hulk_eor_native_pc_archive_source hulk_native_core
+        hulk_eor_native_pc_resources hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
     hulk_enable_native_host_exceptions(hulk_eor_native_pc_gpu)
@@ -726,6 +725,10 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_game_data_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_game_data_test COMMAND eor_native_pc_game_data_test)
+            # Archive parsing remains a separately linked research/test
+            # dependency. It is never linked through the NativePC runtime GPU
+            # library or the eventual standalone application.
+            hulk_add_eor_native_pc_archive_source_target()
             add_executable(eor_native_pc_archive_source_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_archive_source_test.cpp")
             target_link_libraries(eor_native_pc_archive_source_test PRIVATE
