@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -23,6 +24,10 @@ static_assert(std::is_trivially_copyable_v<model::NativePosition>);
 struct DiligentMeshUploadBackend::State {
   explicit State(Diligent::IRenderDevice* dev) : device(dev) {}
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
+  // Uploaded model owners can be released from any fence/retention thread.
+  // Serialize logical handles and immutable index metadata across those
+  // releases and concurrent native upload/query calls.
+  mutable std::mutex mutex;
   struct IndexMetadata {
     uint32_t maximum_index=UINT32_MAX;
     uint32_t minimum_index=UINT32_MAX;
@@ -49,8 +54,9 @@ DiligentMeshUploadBackend::DiligentMeshUploadBackend(Diligent::IRenderDevice* de
 }
 DiligentMeshUploadBackend::~DiligentMeshUploadBackend() noexcept = default;
 uint64_t DiligentMeshUploadBackend::Create(const void* bytes, uint64_t length, uint32_t kind) {
-  if (!bytes || !length || length > kMaxUploadBytes || kind>4u ||
-      state_->next_handle == std::numeric_limits<uint64_t>::max()) return 0;
+  if (!bytes || !length || length > kMaxUploadBytes || kind>4u) return 0;
+  std::lock_guard lock(state_->mutex);
+  if(state_->next_handle==std::numeric_limits<uint64_t>::max())return 0;
   Diligent::BufferDesc description;
   description.Name = kind == 0 ? "EoR decoded XYZ" :
                      kind == 1 ? "EoR original BE attribute stream" :
@@ -107,14 +113,8 @@ uint64_t DiligentMeshUploadBackend::UploadPrimitiveIndices(std::span<const uint3
   const auto handle=Create(v.data(),v.size_bytes(),2);
   if(!handle)return 0;
   try {
-    auto& record=state_->live.at(handle);
-    auto* physical=record.buffer.RawPtr();
-    if(const auto old=state_->index_metadata.find(physical);old!=state_->index_metadata.end()) {
-      if(auto shared=old->second.lock()) {
-        record.indices=std::move(shared);
-        return handle;
-      }
-    }
+    // This logical handle is not yet returned to a caller, so no release can
+    // race this metadata construction. The map publication below is locked.
     auto metadata=std::make_shared<State::IndexMetadata>();
     auto& mirror=metadata->immutable_indices;
     auto& extrema=metadata->index_block_extrema;
@@ -130,11 +130,23 @@ uint64_t DiligentMeshUploadBackend::UploadPrimitiveIndices(std::span<const uint3
     }
     metadata->minimum_index=minimum;
     metadata->maximum_index=maximum;
-    record.indices=metadata;
+
+    std::lock_guard lock(state_->mutex);
+    const auto record=state_->live.find(handle);
+    if(record==state_->live.end())
+      throw std::logic_error("Native index buffer disappeared before metadata publication");
+    auto* physical=record->second.buffer.RawPtr();
+    if(const auto old=state_->index_metadata.find(physical);old!=state_->index_metadata.end()) {
+      if(auto shared=old->second.lock()) {
+        record->second.indices=std::move(shared);
+        return handle;
+      }
+    }
+    record->second.indices=metadata;
     state_->index_metadata.insert_or_assign(physical,metadata);
     return handle;
   } catch (...) {
-    // The logical handle was never published to a Draw. Roll it back.
+    // The logical handle was never published to a caller. Roll it back.
     // The optional immutable GPU cache may retain the physical allocation.
     ReleaseBuffer(handle);
     return 0;
@@ -163,6 +175,7 @@ uint64_t DiligentMeshUploadBackend::UploadDecodedIntegerAttributes(
   return Create(values.data(),values.size_bytes(),4);
 }
 void DiligentMeshUploadBackend::ReleaseBuffer(uint64_t handle) noexcept {
+  std::lock_guard lock(state_->mutex);
   const auto it=state_->live.find(handle);
   if(it==state_->live.end())return;
   auto* physical=it->second.buffer.RawPtr();
@@ -177,19 +190,23 @@ void DiligentMeshUploadBackend::ReleaseBuffer(uint64_t handle) noexcept {
   state_->live.erase(it);
 }
 Diligent::IBuffer* DiligentMeshUploadBackend::FindBuffer(uint64_t handle) const noexcept {
+  std::lock_guard lock(state_->mutex);
   const auto it=state_->live.find(handle);
   return it==state_->live.end()?nullptr:it->second.buffer.RawPtr();
 }
 uint32_t DiligentMeshUploadBackend::KindOf(uint64_t handle) const noexcept {
+  std::lock_guard lock(state_->mutex);
   const auto it=state_->live.find(handle);
   return it==state_->live.end()?UINT32_MAX:it->second.kind;
 }
 uint32_t DiligentMeshUploadBackend::MaxIndexOf(uint64_t handle) const noexcept {
+  std::lock_guard lock(state_->mutex);
   const auto it=state_->live.find(handle);
   return it==state_->live.end() || it->second.kind!=2 || !it->second.indices?
       UINT32_MAX:it->second.indices->maximum_index;
 }
 uint32_t DiligentMeshUploadBackend::MinIndexOf(uint64_t handle) const noexcept {
+  std::lock_guard lock(state_->mutex);
   const auto it=state_->live.find(handle);
   return it==state_->live.end() || it->second.kind!=2 || !it->second.indices ?
       UINT32_MAX : it->second.indices->minimum_index;
@@ -197,6 +214,7 @@ uint32_t DiligentMeshUploadBackend::MinIndexOf(uint64_t handle) const noexcept {
 bool DiligentMeshUploadBackend::IndexWindowInRange(
     uint64_t handle,uint32_t first,uint32_t count,
     int32_t base,uint32_t vertex_count,bool point_list,bool line_list) const noexcept {
+  std::lock_guard lock(state_->mutex);
   if(point_list && line_list)return false;
   const uint32_t group=point_list?1u:line_list?2u:3u;
   const auto it=state_->live.find(handle);
@@ -232,5 +250,8 @@ bool DiligentMeshUploadBackend::IndexWindowInRange(
   return int64_t(minimum)+base>=0 &&
          int64_t(maximum)+base<vertex_count;
 }
-size_t DiligentMeshUploadBackend::LiveBufferCount() const noexcept {return state_->live.size();}
+size_t DiligentMeshUploadBackend::LiveBufferCount() const noexcept {
+  std::lock_guard lock(state_->mutex);
+  return state_->live.size();
+}
 } // namespace hulk::eor::gpu

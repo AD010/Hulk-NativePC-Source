@@ -27,7 +27,9 @@ class DiligentMeshUploadBackend final : public model::NativeMeshUploadBackend {
   uint64_t UploadDecodedIntegerAttributes(
       std::span<const std::array<uint32_t,4>>) override;
   void ReleaseBuffer(uint64_t handle) noexcept override;
-  // Raw, borrowed pointer: valid only until ReleaseBuffer or destruction.
+  // Raw, borrowed pointer: valid only while the caller keeps the owning
+  // UploadedOriginalModel/mesh batch alive; ReleaseBuffer or backend
+  // destruction invalidates it. Handle maps are internally synchronized.
   Diligent::IBuffer* FindBuffer(uint64_t handle) const noexcept;
   // 0: decoded XYZ, 1: RAW big-endian Xbox (never bind), 2: native index32,
   // 3: decoded float4 attributes, 4: decoded uint4 indices; UINT32_MAX: missing/stale handle.

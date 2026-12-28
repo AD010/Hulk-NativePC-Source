@@ -540,5 +540,33 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("TestCp359CounterOnlyMappings();", test_source)
         self.assertIn("Terminal completion needs the larger state footprint", test_source)
 
+    def test_diligent_mesh_upload_backend_serializes_external_resident_release(self):
+        source = (ROOT / "native_port/src/eor_diligent_mesh_buffers.cpp").read_text(encoding="utf-8")
+        state = source.split("struct DiligentMeshUploadBackend::State", 1)[1].split("};", 1)[0]
+        self.assertIn("mutable std::mutex mutex", state)
+        methods = (
+            "DiligentMeshUploadBackend::Create(",
+            "DiligentMeshUploadBackend::ReleaseBuffer(",
+            "DiligentMeshUploadBackend::FindBuffer(",
+            "DiligentMeshUploadBackend::KindOf(",
+            "DiligentMeshUploadBackend::MaxIndexOf(",
+            "DiligentMeshUploadBackend::MinIndexOf(",
+            "DiligentMeshUploadBackend::IndexWindowInRange(",
+            "DiligentMeshUploadBackend::LiveBufferCount(",
+        )
+        for signature in methods:
+            start = source.index(signature)
+            body = source.find("std::lock_guard lock(state_->mutex);", start)
+            next_method = source.find("\nuint", start + len(signature))
+            if next_method < 0:
+                next_method = source.find("\nbool", start + len(signature))
+            if next_method >= 0:
+                self.assertLess(body, next_method, signature)
+            else:
+                self.assertGreaterEqual(body, start, signature)
+        self.assertIn("The logical handle is not returned to a caller", source)
+        header = (ROOT / "native_port/src/eor_diligent_mesh_buffers.h").read_text(encoding="utf-8")
+        self.assertIn("while the caller keeps the owning", header)
+
 
 if __name__ == "__main__":
