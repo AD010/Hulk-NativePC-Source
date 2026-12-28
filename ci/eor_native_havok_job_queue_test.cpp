@@ -524,6 +524,130 @@ void TestCp356Tag13IsPublishedThroughNativeQueue() {
           hulk::eor::havok::NativeHavokFinishDispatchError::None);
 }
 
+
+void TestCp341ShortIntegrateCompletionDescriptor() {
+    using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
+    using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
+    using Q=hulk::eor::havok::NativeHavokJobQueue;
+
+    static_assert(Q::kIntegrateCompletionDescriptorBytes==12u);
+    constexpr std::uint32_t state_positive_address=0x1020F000u;
+    constexpr std::uint32_t state_cleanup_address=0x1020F100u;
+    std::array<std::byte,0x78> state_positive{};
+    PutBe32(state_positive,0x00u,2u);
+    PutBe32(state_positive,0x74u,1u); // Signed-positive -> tag 3.
+    std::array<std::byte,0x78> state_cleanup{};
+    PutBe32(state_cleanup,0x00u,1u);
+    PutBe32(state_cleanup,0x4Cu,0x4C4C4C4Cu);
+    PutBe32(state_cleanup,0x68u,0x68686868u);
+    state_cleanup[0x58u]=std::byte{0x58};
+    PutBe32(state_cleanup,0x6Cu,0x6C6C6C6Cu);
+
+    AddressSpace address_space;
+    address_space.Register(state_positive_address,state_positive);
+    address_space.Register(state_cleanup_address,state_cleanup);
+    Dispatcher dispatcher(address_space);
+
+    std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes> descriptor{};
+    PutBe16(descriptor,0x00u,2u); // USA INTEGRATE completion tag.
+    PutBe16(descriptor,0x02u,0x1357u);
+    PutBe32(descriptor,0x04u,0x2468ACE0u);
+    PutBe32(descriptor,0x08u,state_positive_address);
+
+    Q::JobQueueEntryBatch batch{};
+    Check(dispatcher.Process(std::span<const std::byte>(descriptor),batch)==
+          Q::JobCreationStatus::NoJobCreated);
+    Check(batch.count==0u);
+    Check(ReadBe32(state_positive,0x00u)==1u);
+    Check(dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+
+    Check(dispatcher.Process(std::span<const std::byte>(descriptor),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    Check(batch.entries[0].queue_index==0u);
+    Check(batch.entries[0].job_priority==
+          static_cast<std::uint32_t>(Q::JobPriority::High));
+    const auto& tag3=batch.entries[0].job.data;
+    Check(ReadBe16(tag3,0x00u)==3u);
+    Check(ReadBe16(tag3,0x02u)==0x1357u);
+    Check(ReadBe32(tag3,0x04u)==0x2468ACE0u);
+    Check(ReadBe32(tag3,0x08u)==state_positive_address);
+    Check(ReadBe32(state_positive,0x00u)==0u);
+
+    // The non-positive source branch invokes the shared tag-4 helper. A
+    // 12-byte descriptor carries only the four header words; the native
+    // output is zero-initialized and the helper writes its recovered fields.
+    PutBe32(descriptor,0x08u,state_cleanup_address);
+    batch={};
+    Check(dispatcher.Process(std::span<const std::byte>(descriptor),batch)==
+          Q::JobCreationStatus::JobCreated);
+    Check(batch.count==1u);
+    const auto& tag4=batch.entries[0].job.data;
+    Check(ReadBe16(tag4,0x00u)==4u);
+    Check(ReadBe16(tag4,0x02u)==0x1357u);
+    Check(ReadBe32(tag4,0x04u)==0x2468ACE0u);
+    Check(ReadBe32(tag4,0x08u)==state_cleanup_address);
+    Check(ReadBe32(tag4,0x10u)==0x68686868u);
+    Check(ReadBe32(tag4,0x14u)==0x4C4C4C4Cu);
+    Check(tag4[0x18u]==std::byte{0x58});
+    Check(tag4[0x20u]==std::byte{0u});
+    Check(tag4[0x7Fu]==std::byte{0u});
+    Check(ReadBe32(state_cleanup,0x00u)==0x6C6C6C6Cu);
+
+    // Only the exact source-proven tag-2/12-byte pair is allowed.
+    std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes-1u> short_record{};
+    std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes+1u> long_record{};
+    PutBe16(short_record,0x00u,2u);
+    PutBe16(long_record,0x00u,2u);
+    PutBe16(descriptor,0x00u,1u);
+    for(const auto& invalid: {std::span<const std::byte>(short_record),
+                              std::span<const std::byte>(long_record),
+                              std::span<const std::byte>(descriptor)}) {
+        batch={};
+        Check(dispatcher.Process(invalid,batch)==Q::JobCreationStatus::JobRejected);
+        Check(batch.count==0u);
+        Check(dispatcher.LastError()==
+              hulk::eor::havok::NativeHavokFinishDispatchError::InvalidRecord);
+    }
+
+    // End-to-end queue integration: a worker owns an active 128-byte record,
+    // then reports its source-proven 12-byte INTEGRATE completion descriptor.
+    constexpr std::uint32_t queue_state_address=0x1020F200u;
+    std::array<std::byte,0x78> queue_state{};
+    PutBe32(queue_state,0x00u,1u);
+    PutBe32(queue_state,0x74u,1u);
+    AddressSpace queue_space;
+    queue_space.Register(queue_state_address,queue_state);
+    Dispatcher queue_dispatcher(queue_space);
+    Q queue(nullptr,&Dispatcher::QueueCallback,&queue_dispatcher);
+    auto queued=Job(818u);
+    Check(queue.AddJob(queued,Q::JobPriority::High,0u));
+    Q::JobQueueEntry active{};
+    Check(queue.GetNextJob(0u,active,Q::WaitStatus::DoNotWaitForNextJob)==
+          Q::JobStatus::GotNextJob);
+    Check(queue.GetDynamicData().active_jobs==1);
+
+    std::array<std::byte,Q::kIntegrateCompletionDescriptorBytes> queue_descriptor{};
+    PutBe16(queue_descriptor,0x00u,2u);
+    PutBe16(queue_descriptor,0x02u,0xABCDu);
+    PutBe32(queue_descriptor,0x04u,0x10293847u);
+    PutBe32(queue_descriptor,0x08u,queue_state_address);
+    Q::JobQueueEntry next{};
+    Check(queue.FinishJobAndGetNextJob(
+        0u,std::span<const std::byte>(queue_descriptor),next,
+        Q::WaitStatus::DoNotWaitForNextJob)==Q::JobStatus::GotNextJob);
+    Check(ReadBe16(next.data,0x00u)==3u);
+    Check(ReadBe16(next.data,0x02u)==0xABCDu);
+    Check(ReadBe32(next.data,0x04u)==0x10293847u);
+    Check(ReadBe32(next.data,0x08u)==queue_state_address);
+    Check(ReadBe32(queue_state,0x00u)==0u);
+    Check(queue.GetDynamicData().active_jobs==1);
+    Check(queue.GetDynamicData().queued_by_queue[0u]==0u);
+    Check(queue_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokFinishDispatchError::None);
+}
+
 void TestCp356Tag1AndTag2CounterPaths() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Dispatcher=hulk::eor::havok::NativeHavokFinishDispatcher;
@@ -2335,6 +2459,7 @@ int main() {
     TestCp356Tag13Tag14Continuation();
     TestCp356Tag13IsPublishedThroughNativeQueue();
     TestCp356Tag1AndTag2CounterPaths();
+    TestCp341ShortIntegrateCompletionDescriptor();
     TestCp356Tag3AndTag7Continuations();
     TestCp356Tag4Transitions();
     TestCp356Tag4QueuePublicationOrder();

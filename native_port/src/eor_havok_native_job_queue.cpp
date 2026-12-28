@@ -187,7 +187,8 @@ NativeHavokJobQueue::JobStatus NativeHavokJobQueue::FinishJobAndGetNextJob(
         throw std::invalid_argument("invalid USA Havok finish wait argument");
     std::unique_lock lock(mutex_);
     if(!finished.empty()) {
-        if(finished.size()!=12u && finished.size()!=kJobEntryBytes)
+        if(finished.size()!=kIntegrateCompletionDescriptorBytes &&
+           finished.size()!=kJobEntryBytes)
             throw std::invalid_argument("Havok completion input must be a 12-byte descriptor or 128-byte task record");
         if(finish_) {
             JobQueueEntryBatch created{};

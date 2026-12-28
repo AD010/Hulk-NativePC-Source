@@ -16,6 +16,9 @@ namespace hulk::eor::havok {
 class NativeHavokJobQueue final {
 public:
     static constexpr std::size_t kJobEntryBytes=128u;
+    // CP341: INTEGRATE's subtype-0 producer supplies a tagged 12-byte
+    // FinishJob completion descriptor; other worker completions use 0x80 bytes.
+    static constexpr std::size_t kIntegrateCompletionDescriptorBytes=12u;
     static constexpr std::size_t kQueueCount=4u;
     static constexpr std::size_t kWorkerSelectorCount=2u;
     static constexpr std::size_t kInitialQueueCapacity=128u;

@@ -127,7 +127,12 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
                           std::memory_order_relaxed);
         return Status::JobRejected;
     }
-    if(input.size()!=NativeHavokJobQueue::kJobEntryBytes) {
+    // CP341's subtype-0 INTEGRATE worker passes a 12-byte tag-2 descriptor
+    // through r5. All other translated completion tags use the full 0x80-byte
+    // record. Accept only this exact tag/length pair; do not admit truncations.
+    const bool integrate_descriptor = tag==2u &&
+        input.size()==NativeHavokJobQueue::kIntegrateCompletionDescriptorBytes;
+    if(input.size()!=NativeHavokJobQueue::kJobEntryBytes && !integrate_descriptor) {
         last_error_.store(NativeHavokFinishDispatchError::InvalidRecord,
                           std::memory_order_relaxed);
         return Status::JobRejected;
