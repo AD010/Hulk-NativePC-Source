@@ -1,4 +1,4 @@
-HULK XEXRecomp — PRIVATE QA, NOT A VERIFIED PLAYABLE RELEASE
+The Incredible Hulk — XEXRecomp compile QA, NOT A VERIFIED PLAYABLE RELEASE
 ===========================================================
 Use a separate writable folder. Do not overwrite your last NativePC build.
 Put your own extracted USA game (default.xex and its original data folders)

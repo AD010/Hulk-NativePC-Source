@@ -72,7 +72,7 @@ class SourceGateTests(unittest.TestCase):
         )
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi"],
+            ["native_host", "pc2008_asi", "xexrecomp_qa"],
         )
         self.assertIn("default: pc2008_asi", header)
         self.assertNotIn("inputs.target == 'native_port'", jobs)

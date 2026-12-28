@@ -207,7 +207,8 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             "incredible_hulk.exe",
         ):
             self.assertIn(required, qa)
-        self.assertNotIn("gh release upload", qa)
+        self.assertIn("gh release upload hulk-ci-input-on-publish", qa)
+        self.assertIn("--repo AD010/hulk-cloud", qa)
         self.assertNotIn("default.xex", qa.split("Upload compile-QA package", 1)[1])
 
 
