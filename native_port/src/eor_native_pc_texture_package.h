@@ -1,6 +1,7 @@
 #pragma once
-// Host-only reader for the converted PC DDS texture package. No Xbox INDEX,
-// ARC, TexStreams, guest memory or Xenos decoder is linked by this API.
+// Optional host-only reader for a converted PC DDS texture cache. The
+// installed game's canonical source remains INDEX.IND + TEXTURES.ARC +
+// TEXSTREAMS.ARC; this cache is for offline conversion/QA only.
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
