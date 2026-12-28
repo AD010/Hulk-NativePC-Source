@@ -478,10 +478,13 @@ class NativePcSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(required, runtime_cpp)
         self.assertIn("UploadVerifiedOriginalTexture", residency_cpp)
+        self.assertIn("NativeCube", residency_cpp)
+        self.assertIn("IsVerifiedOriginalArchiveTextureRequest", residency_cpp)
         self.assertIn("ArchiveTextureRetention", residency_cpp)
         self.assertIn("pinned_usa_index", residency_cpp)
         self.assertIn("absolute_source_offsets_proven", residency_cpp)
         self.assertNotIn("xdk::RuntimePixelImage", residency_h + residency_cpp)
+        self.assertIn("IsVerifiedOriginalArchiveTextureRequest", residency_h)
         self.assertNotIn("BindMaterial(", residency_h + residency_cpp)
         self.assertIn("eor_native_pc_original_arc_runtime_test", cmake)
         self.assertIn("hulk_add_eor_native_pc_archive_runtime_target()", cmake)

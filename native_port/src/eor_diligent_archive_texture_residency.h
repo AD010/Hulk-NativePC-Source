@@ -14,6 +14,13 @@ namespace Diligent { struct IRenderDevice; }
 
 namespace hulk::eor::gpu {
 
+// Verifies the distinct authenticated source-owner requirements for 2D/array/
+// 1D mip chains versus standalone inline cube textures.
+bool IsVerifiedOriginalArchiveTextureRequest(
+    const textures::OriginalTexture& original,
+    OriginalTextureColorSpace source_proven_color_space,
+    OriginalTextureViewKind source_proven_view) noexcept;
+
 class DiligentOriginalArchiveTextureResidency final {
  public:
   DiligentOriginalArchiveTextureResidency(

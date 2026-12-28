@@ -47,6 +47,39 @@ int main() {
   { std::ofstream out(regular_file,std::ios::binary); out<<"not a game directory"; }
   ExpectException([&] { NativeOriginalArcGameRuntime runtime(regular_file,nullptr); });
 
+  // Texture-view admission has two different source-proof forms:
+  // mip-layout proofs for 2D/array/1D and one standalone inline proof for cube.
+  hulk::eor::textures::OriginalTexture texture{};
+  texture.hash=0x13572468u;
+  texture.source_record.hash=texture.hash;
+  texture.pinned_usa_index=true;
+  texture.original_mip_plan.emplace();
+  texture.original_mip_plan->absolute_source_offsets_proven=true;
+  texture.verified_gpu_mips.emplace();
+  using Color=hulk::eor::gpu::OriginalTextureColorSpace;
+  using View=hulk::eor::gpu::OriginalTextureViewKind;
+  Check(hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Linear,View::Native2D));
+  Check(hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::SRGB,View::NativeX2DArray));
+  Check(hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Linear,View::Native1D));
+  Check(!hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Unknown,View::Native2D));
+  Check(!hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Linear,View::NativeCube));
+  texture.verified_cube.emplace();
+  texture.original_inline_section.emplace();
+  texture.verified_gpu_mips.reset();
+  texture.original_mip_plan.reset();
+  Check(hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Linear,View::NativeCube));
+  Check(!hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::SRGB,View::NativeCube));
+  texture.original_stream.emplace();
+  Check(!hulk::eor::gpu::IsVerifiedOriginalArchiveTextureRequest(
+      texture,Color::Linear,View::NativeCube));
+
   // The hash-domain predicate accepts only an indexed, non-zero record.
   const std::array<hulk::eor::Resource,3> indexed{{
       {0x10203040u,0u,16u,0u},

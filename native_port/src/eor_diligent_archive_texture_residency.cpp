@@ -12,6 +12,28 @@
 
 namespace hulk::eor::gpu {
 
+bool IsVerifiedOriginalArchiveTextureRequest(
+    const textures::OriginalTexture& original,
+    OriginalTextureColorSpace color_space,
+    OriginalTextureViewKind view) noexcept {
+  if(!original.hash || original.source_record.hash!=original.hash ||
+     !original.pinned_usa_index || color_space==OriginalTextureColorSpace::Unknown)
+    return false;
+  if(view==OriginalTextureViewKind::NativeCube)
+    return color_space==OriginalTextureColorSpace::Linear &&
+        original.verified_cube.has_value() &&
+        original.original_inline_section.has_value() &&
+        !original.original_stream.has_value();
+  if(view!=OriginalTextureViewKind::Native2D &&
+     view!=OriginalTextureViewKind::NativeX2DArray &&
+     view!=OriginalTextureViewKind::Native1D)
+    return false;
+  return !original.verified_cube.has_value() &&
+      original.original_mip_plan.has_value() &&
+      original.original_mip_plan->absolute_source_offsets_proven &&
+      original.verified_gpu_mips.has_value();
+}
+
 struct DiligentOriginalArchiveTextureResidency::State {
   State(Diligent::IRenderDevice* render_device,
         const textures::OriginalXboxTextureAssets& owner)
@@ -43,7 +65,8 @@ DiligentOriginalArchiveTextureResidency::Acquire(
   if(!hash || color_space==OriginalTextureColorSpace::Unknown ||
      (view!=OriginalTextureViewKind::Native2D &&
       view!=OriginalTextureViewKind::NativeX2DArray &&
-      view!=OriginalTextureViewKind::Native1D))
+      view!=OriginalTextureViewKind::Native1D &&
+      view!=OriginalTextureViewKind::NativeCube))
     throw std::invalid_argument(
         "Original USA archive texture identity/color space/view is not proven");
 
@@ -52,12 +75,9 @@ DiligentOriginalArchiveTextureResidency::Acquire(
   if(auto resident=state_->textures.Find(key))return resident;
 
   auto original=state_->assets.LoadHash(hash);
-  if(!original || !original->pinned_usa_index ||
-     !original->original_mip_plan ||
-     !original->original_mip_plan->absolute_source_offsets_proven ||
-     !original->verified_gpu_mips)
+  if(!original || !IsVerifiedOriginalArchiveTextureRequest(*original,color_space,view))
     throw std::invalid_argument(
-        "Original USA texture is missing a complete authenticated mip/source layout");
+        "Original USA texture lacks the source proof required by its Vulkan image view");
 
   auto uploaded=UploadVerifiedOriginalTexture(
       state_->device.RawPtr(),*original,color_space,view);
