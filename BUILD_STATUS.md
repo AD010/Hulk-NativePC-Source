@@ -2,7 +2,7 @@
 
 ## Main history and source consolidation
 
-- Canonical branch: `main`; current workflow/source-gate tip: `1682faacbf9bd1922fb818f07921a06708b5dd8a`; original IND/ARC source integration checkpoint: `4569cf80038a709a27babd440ef9e9626e95e09c`. Later commits retain that integration and align its manual validation workflow and source-contract tests.
+- Canonical branch: `main`; current NativePC source tip: `af3e2aa8e8861163f44ef64751b8103986a4f4c5`; original IND/ARC source integration checkpoint: `4569cf80038a709a27babd440ef9e9626e95e09c`. Later commits retain that source integration, add the zero-guest archive-backed runtime and complete the FinishJob tag translation.
 - History commit `023e409f4279628404cb3445826dcab9141718ed` preserves the previous `main` and all 33 non-main branch heads as parents. Every old branch tip is therefore part of `main`'s reachable history; no unique research commit was discarded.
 - The December 25 original IND/ARC migration is now integrated into the active EoR/Vulkan source path. Production CMake links the native archive/texture reader; the live EoR resource bridge opens a coherent USA `INDEX.IND` + `MODELS.ARC` + `TEXTURES.ARC` + `TEXSTREAMS.ARC` family and verifies the indexed coverage/census (4,174 models, 6,669 textures, 5,836 streams).
 - HPK/DDS remains an optional offline conversion/cache path. The shipping EoR renderer no longer selects `models.hpk`/`textures.hpk` as its live model and texture provider; the runtime package verifier no longer requires those files.
@@ -18,6 +18,11 @@
 - The Windows Release workflow remains manual-dispatch-only. Do not add duplicate workflows or restore push-triggered builds.
 - The only manual targets are `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation; no game executable or ZIP) and `pc2008_asi` (separate x86/D3D9 bridge). There is one workflow YAML; no active `xbox_nativepc` or XEXRecomp game-build target.
 - The obsolete fail-closed `ci/build_hulk_nativepc_direct.ps1` stub was deleted on 2026-12-28. `native_port/BUILD_WINDOWS.ps1` remains a guarded transitional research builder, not the current game delivery path.
+- New source on the current tip adds `hulk_eor_native_pc_archive_runtime`: authenticated USA IND/ARC ownership, asynchronous model streaming, native Diligent mesh upload and source-proven original-texture residency. It is compiled as a library/test target in `native_host`; it does not create a game EXE or submit scene Draw/Present.
+- The NativeHavokFinishDispatcher handles all FinishJobFunc tags 1–13. CP358 and CP359 PPC replay evidence is bounded to the handler bodies; tag8's eight Xenon `ld/std` transfers are emulated as exact big-endian memory copies by the verifier. The native dispatcher has matching C++ cases/tests.
+- The latest counter-first range correction makes incomplete FinishJob tags 1/2/4/7/8/9 resolve only the four-byte counter; terminal state spans are preflighted before mutation. A new C++ test checks both short mappings and transactional terminal rejection.
+- None of the archive-runtime or counter-range edits on the current HEAD has a new recorded Windows build result. The source/test additions are not claimed as compiled or passing CI until the manual `native_host` workflow runs on this exact tip.
+
 - The dated build and CI entries below are historical snapshots. References in those entries to the former direct builder describe the pre-2026-12-28 state, not a file or runnable target in current `main`.
 
 
@@ -71,7 +76,7 @@ CP359 tag-8 has eight adjacent Xenon `ld/std` pairs that Unicorn's PPC32 backend
 
 ## Remaining native physics/runtime boundary
 
-The 13-tag FinishJob completion state machine is now implemented and its Windows C++ regressions pass. This does **not** complete the rest of Havok:
+The 13-tag FinishJob completion state machine is implemented and has source/queue C++ regression coverage. The recorded Windows run #1311 applies only to its exact tested SHA; the later archive-runtime and counter-range changes have not yet been rebuilt. This does **not** complete the rest of Havok:
 - the 15-selector JobPop map has 14 callback targets plus a shared fallback;
 - native JobPop callback bodies and their transitive helper side effects remain incomplete;
 - the 14 CPU task bodies, worker scheduling/ownership and full completion barrier remain incomplete;
@@ -92,7 +97,7 @@ This section supersedes earlier status snapshots below wherever they conflict. P
 - CTest: **10/10 passed**. This includes the new CP356 tag13 → tag14 direct-dispatch test and queue-publication test, plus eight Havok core regressions.
 - The job remains explicitly `no game EXE`: it emits host libraries and test executables only. No `incredible_hulk.exe`, game ZIP, or release candidate was created.
 
-## Current CP356 FinishJobFunc support
+## Historical CP356 FinishJobFunc support — superseded by CP357–CP359 above
 
 Private CP356 pins USA image `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29`, PData `155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a`, FinishJobFunc `0x8253DF88..0x8253E6B0` and the 13-entry switch table. Public native dispatcher now handles **7 of 13 tags: 1, 2, 3, 5, 7, 12, 13**.
 
@@ -104,7 +109,7 @@ Private CP356 pins USA image `aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab
 - Tag13: resolve its independent pointer at record+0x28 through the host address-space map, decrement mapped object+0x04, and on zero emit tag14.
 - Every 32-bit USA pointer is resolved through explicit registered host-owned byte regions; no guest address is cast to a Win64 pointer. Null/unmapped/unsupported records fail closed.
 
-**Still unsupported:** tags 4, 6, 8, 9, 10 and 11. Tag4's inline tag5 enqueue plus callback-r6-dependent tag6/tag7 branch is not implemented; tag6's callback-byte owner semantics are incomplete; tags8/9 continuation gates, tag10 linked-list cleanup and tag11 batch decrement/output remain open. Tag11 +0x28 producer provenance remains unresolved. Do not guess.
+At the CP356 historical checkpoint, tags 4, 6, 8, 9, 10 and 11 were unsupported. CP357–CP359 above supersede that list: all FinishJob tags 1–13 now have native translations. The 14 CPU worker bodies and their transitive callees remain incomplete.
 
 ## Authenticated original USA source inputs (local verification, not a CI conversion)
 
@@ -154,7 +159,7 @@ The new source files `native_port/src/eor_havok_native_finish_dispatch.h/.cpp` a
 
 Regression coverage tests tag 3/5/7/12, byte order, generated continuation metadata/fields, tag-5 wraparound, tag-7 counter reload, unmapped pointers and unsupported tags. Windows run #1261 and post-merge main run #1262 passed all.
 
-**CP356 in public main now supports 6 of 13 tags (1, 2, 3, 5, 7, 12)**, not a complete FinishJobFunc:
+**At that CP356 historical revision, public main supported 6 of 13 tags (1, 2, 3, 5, 7, 12)**; CP357–CP359 later completed the FinishJob callback dispatcher:
 - tag 1/2 use the source-proven shared counter path: nonzero remainder returns no-output; on zero, signed-positive state+0x74 emits tag3, otherwise a host-owned 128-byte copy is rewritten to tag4 using the verified helper field map;
 - tag 4's inline tag-5 publication plus primary tag-6/tag-7 selection is unsupported;
 - tag 6's callback byte/state mapping is unsupported;

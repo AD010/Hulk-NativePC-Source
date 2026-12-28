@@ -1,30 +1,31 @@
-# Current blocker snapshot — 2026-12-28 (main branch consolidation + original IND/ARC integration)
+# Current blocker snapshot — 2026-12-28 (NativePC archive runtime + Havok FinishJob CP359)
 
-- Public `main` tip after the 2026-12-28 workflow/source-gate correction: `1682faacbf9bd1922fb818f07921a06708b5dd8a`. The original USA IND/ARC integration checkpoint remains `4569cf80038a709a27babd440ef9e9626e95e09c`; later commits align its validation workflow, source contracts and documentation.
-- Commit `023e409f4279628404cb3445826dcab9141718ed` places the previous `main` and all 33 historical non-main branch tips in one ancestry graph. All branch histories remain recoverable from `main`; no branch-specific commit history was dropped.
-- The original USA `INDEX.IND`/ARC runtime path from `nativepc-preserve-original-ind-arc` is now wired into the production EoR/Vulkan source graph. The live bridge verifies a coherent pinned-USA archive family and loads original model/texture resources directly. HPK/DDS is optional cache/export tooling, not the active runtime's required asset format.
-- This integration is not yet validated by a new Windows build or game launch. It also does not remove the remaining XDK-captured Draw provenance from the active bridge, so it is not proof of a completed zero-Xbox game.
-
-- The repository has one Windows workflow YAML, `.github/workflows/hulk-free-windows.yml`, with two manual targets: `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation only; no game EXE or ZIP) and `pc2008_asi` (the separate original x86/D3D9 bridge). There is no push/PR build trigger or active XEXRecomp job.
-- The former `ci/build_hulk_nativepc_direct.ps1` file was a fail-closed stub and has been removed. The older `native_port/BUILD_WINDOWS.ps1` remains guarded as a transitional PPC/ReXGlue research tool; it is not a standalone NativePC release builder.
-
+- Canonical public `main` tip: `af3e2aa8e8861163f44ef64751b8103986a4f4c5`. The original USA IND/ARC source-integration checkpoint is `4569cf80038a709a27babd440ef9e9626e95e09c`; subsequent commits preserve it and align the zero-Xbox host build.
+- History consolidation commit `023e409f4279628404cb3445826dcab9141718ed` preserves all 33 historical non-main branch tips in the `main` ancestry graph. No branch-specific commit history was discarded.
+- The canonical installed game-data source remains the authenticated USA `INDEX.IND`, `MODELS.ARC`, `TEXTURES.ARC`, and `TEXSTREAMS.ARC` family. The runtime checks the indexed counts (4,174 / 6,669 / 5,836) and all archive coverage before starting its model worker or Vulkan resources. HPK/DDS remains an optional offline cache.
+- A new zero-guest `hulk_eor_native_pc_archive_runtime` target now owns the original-archive model source, NativeWorldStream worker, native Vulkan mesh uploader, and original archive texture residency. It is part of the `native_host` compile graph. It is not a game executable and does not generate scene placements, material bindings, Draw commands or Present.
+- World-model requests are checked against the authenticated Models hash set before the asynchronous queue is mutated. Unknown and zero hashes are rejected as a whole batch.
+- `NativeHavokFinishDispatcher` now translates all 13 USA FinishJobFunc switch tags (1–13), including CP357 tags 6/11 and CP358/359 tags 4/8/9/10. 32-bit USA addresses resolve only through registered host-owned byte spans. The latest change tightens counter-first paths: tags 1/2/4/7/8/9 map only the four-byte counter while work remains and resolve their extended state span before terminal processing.
+- The new counter-only C++ regressions and archive-runtime link test are committed, but no Windows build has been run after these final source changes. The latest code must not be described as compiled or passing CI until a new manual `native_host` run completes.
 
 ## Still open — release blockers
 
-1. No standalone NativePC `incredible_hulk.exe`, native `WinMain`, application lifecycle, message loop or shutdown target.
-2. No complete x64 gameplay/engine CPU implementation. The native Havok task dispatcher still accepts only the implemented worker task cases; the complete worker/world/solver path is not integrated.
-3. No independent PC-native world/scene-to-Draw producer. Current host is a Win32/Vulkan library, resource runtime is a composition root, and the current AOT Draw bridge still validates XDK-captured Draw provenance.
-4. The newly exported HPK/AOT data packages have passed offline integrity tests, but have not been loaded by a final standalone game executable and have not produced a real gameplay scene.
-5. No integrated hkpWorld/entity/island/solver/broadphase/collision/destruction lifecycle.
-6. No fully integrated game UI/HUD, keyboard/mouse and camera controls, animation, audio, PC-native save/load.
-7. No final standalone PE and dependency/content audit proving there is no embedded PPC/XEX guest image, XDK/XAM/XboxKrnl, Xenos/PM4/EDRAM or Xbox GPU/CPU runtime.
-8. No authentic gameplay frame, end-to-end controls/physics/audio/save-reload test, or sustained Windows stability acceptance.
+1. No standalone NativePC `incredible_hulk.exe`, native WinMain, application lifecycle, message loop or shutdown target.
+2. The 14 USA Havok worker task bodies and their transitive helper graphs are not implemented as a complete Win64 worker pipeline. JobPop selector routing and FinishJob completion translation do not complete the workers.
+3. No integrated native worker/TLS/scheduler ownership, full `hkpWorld`, entities/islands, broadphase, collision, constraints, solver, destruction or fixed-step gameplay lifecycle.
+4. No independent PC-native world/scene-to-Draw producer. The active original EoR bridge still consumes XDK-captured Draw provenance; the new archive runtime supplies verified models/textures but does not invent scene placements or material passes.
+5. No game loop consuming the authenticated archive runtime and submitting a source-owned Vulkan frame. No first authentic gameplay Present is established.
+6. Game UI/HUD, keyboard/mouse and camera, animation, audio routing and PC-native save/load are not integrated end-to-end into a standalone runtime.
+7. No final standalone PE and dependency/content audit proves there is no embedded PPC/XEX image, XDK/XAM/XboxKrnl, ReXGlue, Xenos/PM4/EDRAM or Xbox CPU/GPU runtime.
+8. No authentic gameplay frame, controls/physics/audio/save-reload test or sustained Windows stability acceptance.
 
-Do not label host CI, converted packages, or isolated CPU tests as a completed or playable native port.
+There remains exactly one Windows workflow YAML with two manual targets: `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation; no game EXE or ZIP) and `pc2008_asi` (separate original x86/D3D9 bridge). There is no active XEXRecomp game-build target or push/PR build trigger. The fail-closed direct-builder stub has been removed; the older PowerShell builder is guarded transitional research only.
+
+Do not label the host build, native archive runtime, FinishJob dispatcher, converted assets or isolated CPU tests a completed/playable port.
 
 ---
 
-# Current blocker snapshot — 2026-12-26 (CP356 tag13)
+# Historical blocker snapshot — 2026-12-26 (CP356 tag13)
 
 This section supersedes stale blocker wording below. Public `main`: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Windows run #1288 / [51958131670](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51958131670) passed on that exact HEAD: no-XEX policy, Windows host/package build, and 10/10 CTest.
 
@@ -36,7 +37,7 @@ This section supersedes stale blocker wording below. Public `main`: `f789a60da4d
 - The USA source index and MODELS/TEXTURES/TEXSTREA archives are hash-pinned and all 16,679 indexed byte ranges are in bounds.
 - CP356 FinishJobFunc subset now supports tags 1/2/3/5/7/12/13, with tag13 publishing tag14 through the native queue. Windows CTest 10/10 passed.
 
-## Still open in FinishJobFunc
+## FinishJobFunc state at that historical checkpoint
 
 - Tag4: inline tag5 publication plus callback-r6-dependent choice of tag6/tag7; no guessed r6 default.
 - Tag6: callback byte and associated state-owner semantics.
