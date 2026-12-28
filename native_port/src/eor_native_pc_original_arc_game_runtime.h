@@ -51,9 +51,9 @@ class NativeOriginalArcGameRuntime final {
   // Read-only ownership of the source model after it becomes GPU-resident.
   // UploadedOriginalModel retains original surface/material texture candidates.
   [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
-  ResidentModel(std::uint32_t original_hash) const noexcept;
+  ResidentModel(std::uint32_t original_hash) const;
   [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
-  LastUploadedModel() const noexcept;
+  LastUploadedModel() const;
   [[nodiscard]] bool Failed(std::uint32_t original_hash) const;
   // Load exact per-surface candidate slots from the same pinned USA
   // TEXTURES.ARC. Candidate slots stay unbound to shader/sampler semantics.

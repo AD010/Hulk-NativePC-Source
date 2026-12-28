@@ -503,6 +503,14 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertNotIn("BindMaterial(", residency_h + residency_cpp)
         self.assertNotIn("NativeWorldStream& WorldStream()", runtime_h)
         self.assertNotIn("DiligentMeshUploadBackend& MeshUploadBackend()", runtime_h)
+        lease = runtime_cpp.split("struct ResidentModelLease", 1)[1].split("};", 1)[0]
+        self.assertLess(
+            lease.index("std::shared_ptr<gpu::DiligentMeshUploadBackend> backend"),
+            lease.index("std::shared_ptr<const model::UploadedOriginalModel> resident"),
+        )
+        self.assertIn("lease->backend=state_->mesh_upload", runtime_cpp)
+        self.assertIn("lease->resident=std::move(resident)", runtime_cpp)
+        self.assertIn("std::shared_ptr<const model::UploadedOriginalModel>(lease,value)", runtime_cpp)
         self.assertIn("textures::OriginalTextureBatch", runtime_h)
         self.assertIn("state_->indexed_model_hashes.contains(hash)", runtime_cpp)
         self.assertIn("if(!resident)", runtime_cpp)
