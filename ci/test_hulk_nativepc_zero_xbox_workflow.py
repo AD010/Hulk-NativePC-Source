@@ -39,6 +39,8 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_game_data_test", workflow)
         self.assertIn("eor_native_pc_game_runtime_link_test", workflow)
         self.assertIn("eor_native_pc_archive_source_test", workflow)
+        self.assertIn("hulk_eor_native_pc_archive_runtime", workflow)
+        self.assertIn("eor_native_pc_original_arc_runtime_test", workflow)
         self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_achievement_store_test", workflow)
         self.assertIn(
@@ -92,8 +94,10 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         end = cmake.index("    # Original EoR archives", start)
         pc_only = cmake[start:end]
         self.assertIn("hulk_add_eor_native_pc_gpu_target()", pc_only)
+        self.assertIn("hulk_add_eor_native_pc_archive_runtime_target()", pc_only)
         self.assertIn("eor_native_pc_game_data_test", pc_only)
         self.assertIn("eor_native_pc_archive_source_test", pc_only)
+        self.assertIn("eor_native_pc_original_arc_runtime_test", pc_only)
         self.assertIn("eor_native_pc_texture_source_test", pc_only)
         self.assertIn("eor_native_pc_aot_shader_bank_test", pc_only)
         self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)

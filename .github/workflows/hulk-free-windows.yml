@@ -103,7 +103,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test eor_native_pc_game_data_test eor_native_pc_game_runtime_link_test eor_native_pc_archive_source_test eor_native_pc_texture_source_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test --parallel 4
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_pc_gpu eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test eor_native_pc_game_data_test eor_native_pc_game_runtime_link_test hulk_eor_native_pc_archive_runtime eor_native_pc_archive_source_test eor_native_pc_texture_source_test eor_native_pc_original_arc_runtime_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, package-GPU path or CPU regression build failed.' }
       - name: Run NativePC host and CPU regression suite
         shell: pwsh

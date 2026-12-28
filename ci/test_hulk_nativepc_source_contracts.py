@@ -439,5 +439,50 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("ReadIndexed(", compat_header)
 
 
+    def test_original_arc_game_runtime_is_native_and_compiled_into_zero_xbox_graph(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        runtime_h = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.h").read_text(encoding="utf-8")
+        runtime_cpp = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
+        residency_h = (ROOT / "native_port/src/eor_diligent_archive_texture_residency.h").read_text(encoding="utf-8")
+        residency_cpp = (ROOT / "native_port/src/eor_diligent_archive_texture_residency.cpp").read_text(encoding="utf-8")
+        for source in (
+            "src/eor_diligent_mesh_buffers.cpp",
+            "src/eor_diligent_texture.cpp",
+            "src/eor_diligent_xenos_textures.cpp",
+            "src/eor_diligent_archive_texture_residency.cpp",
+            "src/eor_native_pc_original_arc_game_runtime.cpp",
+        ):
+            self.assertIn(source, cmake)
+        target = cmake.split("function(hulk_add_eor_native_pc_archive_runtime_target)", 1)[1].split("endfunction()", 1)[0]
+        self.assertIn("hulk_eor_native_pc_archive_source", target)
+        self.assertIn("hulk_native_core", target)
+        self.assertIn("Diligent-GraphicsEngineVkInterface", target)
+        for forbidden in ("eor_xdk_draw_capture.cpp", "eor_aot_draw_bridge.cpp",
+                          "eor_diligent_runtime_texture_upload.cpp",
+                          "xex_guest_runtime_api.cpp", "rex/runtime"):
+            self.assertNotIn(forbidden, target + residency_cpp)
+        for required in (
+            "Index::LoadPinnedUsaGraphicsArchive",
+            "models->second.size()!=4174u",
+            "texture_group->second.size()!=6669u",
+            "streams->second.size()!=5836u",
+            "ArchiveCoversIndexedGroup(models->second,found->models)",
+            "ArchiveCoversIndexedGroup(texture_group->second,found->textures)",
+            "ArchiveCoversIndexedGroup(streams->second,found->streams)",
+            "OriginalXboxTextureAssets::OpenPinnedUsa",
+            "std::make_unique<ArchiveModelSource>",
+            "std::make_unique<NativeWorldStream>",
+        ):
+            self.assertIn(required, runtime_cpp)
+        self.assertIn("UploadVerifiedOriginalTexture", residency_cpp)
+        self.assertIn("ArchiveTextureRetention", residency_cpp)
+        self.assertIn("pinned_usa_index", residency_cpp)
+        self.assertIn("absolute_source_offsets_proven", residency_cpp)
+        self.assertNotIn("xdk::RuntimePixelImage", residency_h + residency_cpp)
+        self.assertNotIn("BindMaterial(", residency_h + residency_cpp)
+        self.assertIn("eor_native_pc_original_arc_runtime_test", cmake)
+        self.assertIn("hulk_add_eor_native_pc_archive_runtime_target()", cmake)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -558,6 +558,38 @@ function(hulk_add_eor_native_pc_gpu_target)
     endif()
 endfunction()
 
+# Canonical original IND/ARC game-data runtime for NativePC. Unlike the
+# transitional EoR capture renderer, this target contains only native archive
+# readers, verified model streaming, decoded Xenos asset formats and Vulkan
+# buffer/image uploads. It has no XDK Draw/Present, guest image or runtime
+# pixel-capture adapter.
+function(hulk_add_eor_native_pc_archive_runtime_target)
+    if(TARGET hulk_eor_native_pc_archive_runtime)
+        return()
+    endif()
+    hulk_add_eor_native_pc_archive_source_target()
+    add_library(hulk_eor_native_pc_archive_runtime STATIC
+        src/eor_diligent_mesh_buffers.cpp
+        src/eor_diligent_texture.cpp
+        src/eor_diligent_xenos_textures.cpp
+        src/eor_diligent_archive_texture_residency.cpp
+        src/eor_native_pc_original_arc_game_runtime.cpp)
+    target_include_directories(hulk_eor_native_pc_archive_runtime PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_pc_archive_runtime PUBLIC
+        hulk_eor_native_pc_archive_source
+        hulk_eor_native_pc_resources
+        hulk_native_core
+        Diligent-GraphicsEngineVkInterface Diligent-Common
+        PRIVATE volk::volk Vulkan::Headers)
+    hulk_enable_native_host_exceptions(hulk_eor_native_pc_archive_runtime)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_pc_archive_runtime PRIVATE
+            NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
+
 # This is a host library build, not a second game executable or a release.
 # It can be compiled and exercised without fetching any SDK or game bytes.
 option(HULK_NATIVE_RESOURCE_EXPORT_ONLY
@@ -691,12 +723,12 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         target_compile_definitions(hulk_eor_win32_vulkan_host PRIVATE HULK_DILIGENT_PRESENT_RESULT=1)
     endif()
     if(HULK_NATIVE_EOR_PC_GPU_ONLY)
-        # This graph is the zero-guest NativePC asset/GPU foundation. It uses
-        # only normalized host packages and native CPU services. Deliberately
-        # do not construct the original EoR source-call graph: that graph
-        # still contains XDK Draw/Present capture and is not a PC renderer.
-        message(STATUS "Hulk NativePC PC-GPU-only graph: no XEX guest, XDK capture, Xenos command processor, or ReXGlue")
+        # This graph is the zero-guest NativePC resource/runtime foundation.
+        # Both the optional HPK cache path and the canonical original IND/ARC
+        # runtime are built without constructing the XDK Draw/Present graph.
+        message(STATUS "Hulk NativePC PC-GPU-only graph: original IND/ARC + optional HPK cache; no XEX guest, XDK capture, or ReXGlue")
         hulk_add_eor_native_pc_gpu_target()
+        hulk_add_eor_native_pc_archive_runtime_target()
         if(BUILD_TESTING)
             enable_testing()
             foreach(_native_test IN ITEMS
@@ -763,6 +795,18 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_texture_source_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_texture_source_test COMMAND eor_native_pc_texture_source_test)
+            add_executable(eor_native_pc_original_arc_runtime_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_original_arc_runtime_test.cpp")
+            target_link_libraries(eor_native_pc_original_arc_runtime_test PRIVATE
+                hulk_eor_native_pc_archive_runtime)
+            hulk_enable_native_host_exceptions(eor_native_pc_original_arc_runtime_test)
+            if(MSVC)
+                target_compile_options(eor_native_pc_original_arc_runtime_test PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(eor_native_pc_original_arc_runtime_test PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME eor_native_pc_original_arc_runtime_test
+                COMMAND eor_native_pc_original_arc_runtime_test)
             add_executable(eor_native_pc_aot_shader_bank_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_aot_shader_bank_test.cpp")
             target_link_libraries(eor_native_pc_aot_shader_bank_test PRIVATE

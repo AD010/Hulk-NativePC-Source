@@ -11,19 +11,23 @@ The canonical game-data family is the authenticated original USA
 packages remain optional offline caches; they are not a prerequisite for the
 original archive-backed source path.
 
-The original archive-backed EoR/Vulkan graph contains the indexed archive
-reader and original texture residency. It is still an intermediate renderer
-path: its Draw provenance remains connected to XDK-captured records, so it
-does not satisfy the final PC-native scene/Draw producer requirement and is
-not a standalone game runtime.
+The original archive-backed resource runtime is now also compiled in the
+zero-guest NativePC graph. It authenticates the USA index/census, owns the model
+I/O worker, uploads source-decoded mesh buffers and exposes archive texture
+residency without guest runtime-image APIs. It still does not invent model
+placement, material-pass ownership or Draw commands: the separate production
+EoR renderer remains an intermediate path whose Draw provenance consumes
+XDK-captured records.
 
 The single manual Windows workflow exposes two independent targets:
 
 - `native_host`: configures `HULK_NATIVE_EOR_VULKAN_ONLY=ON` with
   `HULK_NATIVE_EOR_PC_GPU_ONLY=ON`. This isolated zero-guest graph builds the
-  Win32/Vulkan host, normalized package-GPU/cache code, native archive-source
-  parser tests and CPU/Havok regressions. It returns before the original
-  XDK Draw/Present graph and creates no game EXE or ZIP.
+  Win32/Vulkan host, the optional HPK package-GPU cache path, and the canonical
+  original IND/ARC runtime (pinned-USA model/texture/stream readers, async model
+  I/O, native Vulkan mesh upload and archive texture residency), plus CPU/Havok
+  regressions. It returns before the XDK Draw/Present graph and creates no game
+  EXE or ZIP.
 - `pc2008_asi`: builds the separate original Windows x86/D3D9 ASI candidate.
   It does not share the NativePC renderer or its assets.
 

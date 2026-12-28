@@ -1,0 +1,176 @@
+#include "eor_native_pc_original_arc_game_runtime.h"
+
+#include "RenderDevice.h"
+#include "RefCntAutoPtr.hpp"
+
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace hulk::eor::world {
+
+struct NativeOriginalArcGameRuntime::State {
+  Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
+  std::filesystem::path root;
+  source::GraphicsArchivePaths archives{};
+  std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
+  std::unique_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
+  std::unique_ptr<gpu::DiligentOriginalArchiveTextureResidency> texture_residency;
+  std::unique_ptr<NativeWorldStream> world_stream;
+  std::size_t model_count=0;
+  std::size_t texture_count=0;
+  std::size_t stream_texture_count=0;
+  bool stopped=false;
+
+  State(const std::filesystem::path& selected_root,
+        Diligent::IRenderDevice* vulkan_device) {
+    if(selected_root.empty())
+      throw std::invalid_argument("Original USA game-data root is empty");
+
+    std::error_code error;
+    root=std::filesystem::weakly_canonical(selected_root,error);
+    if(error || root.empty() || !std::filesystem::is_directory(root))
+      throw std::invalid_argument(
+          "Original USA game-data root is not an accessible directory");
+
+    const auto found=source::FindGraphicsArchives(root);
+    if(!found || found->streams.empty())
+      throw std::runtime_error(
+          "No complete original USA INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family was found");
+
+    // Authenticate the index identity, the exact resource census and every
+    // indexed byte range before creating Vulkan resources or starting the
+    // asynchronous model worker.
+    const auto index=Index::LoadPinnedUsaGraphicsArchive(found->index);
+    const auto models=index.groups().find("Models");
+    const auto texture_group=index.groups().find("Textures");
+    const auto streams=index.groups().find("TexStreams");
+    if(models==index.groups().end() || models->second.size()!=4174u ||
+       texture_group==index.groups().end() || texture_group->second.size()!=6669u ||
+       streams==index.groups().end() || streams->second.size()!=5836u ||
+       !ArchiveCoversIndexedGroup(models->second,found->models) ||
+       !ArchiveCoversIndexedGroup(texture_group->second,found->textures) ||
+       !ArchiveCoversIndexedGroup(streams->second,found->streams))
+      throw std::runtime_error(
+          "Original USA IND/ARC family failed complete model/texture/stream coverage");
+
+    if(!vulkan_device ||
+       vulkan_device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN)
+      throw std::invalid_argument(
+          "Original USA game runtime requires an initialized native Vulkan device");
+
+    // The texture source is opened from the same authenticated archive family
+    // as the model worker. It is not discovered from a second arbitrary root.
+    auto assets=textures::OriginalXboxTextureAssets::OpenPinnedUsa(
+        found->index,found->textures,found->streams);
+    texture_count=assets.IndexedTextureCount();
+    if(texture_count!=6669u)
+      throw std::runtime_error("Original USA texture catalog changed after authentication");
+    texture_assets=std::make_unique<textures::OriginalXboxTextureAssets>(
+        std::move(assets));
+    device=vulkan_device;
+    archives=*found;
+    mesh_upload=std::make_unique<gpu::DiligentMeshUploadBackend>(device.RawPtr());
+    texture_residency=
+        std::make_unique<gpu::DiligentOriginalArchiveTextureResidency>(
+            device.RawPtr(),*texture_assets);
+    auto model_source=std::make_unique<ArchiveModelSource>(
+        archives.index,archives.models);
+    model_count=model_source->IndexedModelCount();
+    if(model_count!=4174u)
+      throw std::runtime_error("Original USA model catalog changed after authentication");
+    stream_texture_count=streams->second.size();
+    world_stream=std::make_unique<NativeWorldStream>(
+        std::move(model_source),*mesh_upload,std::vector<LodTier>{});
+  }
+
+  void Shutdown() noexcept {
+    if(stopped)return;
+    stopped=true;
+    try {if(device)device->IdleGPU();} catch(...) {}
+    world_stream.reset();
+    if(texture_residency)texture_residency->Clear();
+    texture_residency.reset();
+    mesh_upload.reset();
+    texture_assets.reset();
+  }
+};
+
+NativeOriginalArcGameRuntime::NativeOriginalArcGameRuntime(
+    const std::filesystem::path& selected_root,
+    Diligent::IRenderDevice* vulkan_device)
+    :state_(std::make_unique<State>(selected_root,vulkan_device)) {}
+
+NativeOriginalArcGameRuntime::~NativeOriginalArcGameRuntime() noexcept {
+  ShutdownAfterGpuCompletion();
+}
+
+const std::filesystem::path&
+NativeOriginalArcGameRuntime::GameDataRoot() const noexcept {
+  static const std::filesystem::path empty;
+  return state_?state_->root:empty;
+}
+
+const source::GraphicsArchivePaths&
+NativeOriginalArcGameRuntime::Archives() const noexcept {
+  static const source::GraphicsArchivePaths empty;
+  return state_?state_->archives:empty;
+}
+
+std::size_t NativeOriginalArcGameRuntime::ModelCount() const noexcept {
+  return state_?state_->model_count:0u;
+}
+
+std::size_t NativeOriginalArcGameRuntime::TextureCount() const noexcept {
+  return state_?state_->texture_count:0u;
+}
+
+std::size_t NativeOriginalArcGameRuntime::StreamTextureCount() const noexcept {
+  return state_?state_->stream_texture_count:0u;
+}
+
+void NativeOriginalArcGameRuntime::RequestWorldModels(
+    std::span<const std::uint32_t> hashes,bool current_frame) {
+  if(!state_ || state_->stopped || !state_->world_stream)
+    throw std::logic_error("Original USA game runtime is shut down");
+  state_->world_stream->RequestSourceVerifiedModels(hashes,current_frame);
+}
+
+bool NativeOriginalArcGameRuntime::TickSourceVerifiedModels() {
+  if(!state_ || state_->stopped || !state_->world_stream)
+    throw std::logic_error("Original USA game runtime is shut down");
+  return state_->world_stream->TickSourceVerifiedModels();
+}
+
+NativeWorldStream& NativeOriginalArcGameRuntime::WorldStream() {
+  if(!state_ || state_->stopped || !state_->world_stream)
+    throw std::logic_error("Original USA game runtime is shut down");
+  return *state_->world_stream;
+}
+
+gpu::DiligentMeshUploadBackend&
+NativeOriginalArcGameRuntime::MeshUploadBackend() {
+  if(!state_ || state_->stopped || !state_->mesh_upload)
+    throw std::logic_error("Original USA game runtime is shut down");
+  return *state_->mesh_upload;
+}
+
+std::shared_ptr<const gpu::UploadedEorTexture>
+NativeOriginalArcGameRuntime::AcquireTexture(
+    std::uint32_t hash,gpu::OriginalTextureColorSpace color_space,
+    gpu::OriginalTextureViewKind view) {
+  if(!state_ || state_->stopped || !state_->texture_residency)
+    throw std::logic_error("Original USA game runtime is shut down");
+  return state_->texture_residency->Acquire(hash,color_space,view);
+}
+
+Diligent::IRenderDevice* NativeOriginalArcGameRuntime::Device() const noexcept {
+  return state_ && !state_->stopped?state_->device.RawPtr():nullptr;
+}
+
+void NativeOriginalArcGameRuntime::ShutdownAfterGpuCompletion() noexcept {
+  if(state_)state_->Shutdown();
+}
+
+} // namespace hulk::eor::world

@@ -1,0 +1,62 @@
+#pragma once
+
+// Canonical native game-data runtime for the authenticated original USA
+// INDEX.IND/MODELS.ARC/TEXTURES.ARC/TEXSTREAMS.ARC family. HPK/DDS remains an
+// optional cache path. This runtime owns native file readers, a model I/O
+// worker, Vulkan mesh buffers and immutable original-texture SRVs; it does
+// not implement scene generation, material-pass selection or Present.
+#include "eor_diligent_archive_texture_residency.h"
+#include "eor_diligent_mesh_buffers.h"
+#include "eor_native_archive_source.h"
+#include "eor_native_world_stream.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+
+namespace Diligent { struct IRenderDevice; }
+
+namespace hulk::eor::world {
+
+class NativeOriginalArcGameRuntime final {
+ public:
+  NativeOriginalArcGameRuntime(const std::filesystem::path& selected_game_root,
+                               Diligent::IRenderDevice* vulkan_device);
+  NativeOriginalArcGameRuntime(const NativeOriginalArcGameRuntime&)=delete;
+  NativeOriginalArcGameRuntime& operator=(const NativeOriginalArcGameRuntime&)=delete;
+  NativeOriginalArcGameRuntime(NativeOriginalArcGameRuntime&&)=delete;
+  NativeOriginalArcGameRuntime& operator=(NativeOriginalArcGameRuntime&&)=delete;
+  ~NativeOriginalArcGameRuntime() noexcept;
+
+  [[nodiscard]] const std::filesystem::path& GameDataRoot() const noexcept;
+  [[nodiscard]] const source::GraphicsArchivePaths& Archives() const noexcept;
+  [[nodiscard]] std::size_t ModelCount() const noexcept;
+  [[nodiscard]] std::size_t TextureCount() const noexcept;
+  [[nodiscard]] std::size_t StreamTextureCount() const noexcept;
+
+  // Hashes must come from a separate authenticated native world/scene owner.
+  // This API does not enumerate a world from arbitrary archive candidates.
+  void RequestWorldModels(std::span<const std::uint32_t> original_hashes,
+                          bool current_frame=false);
+  bool TickSourceVerifiedModels();
+  [[nodiscard]] NativeWorldStream& WorldStream();
+  [[nodiscard]] gpu::DiligentMeshUploadBackend& MeshUploadBackend();
+  [[nodiscard]] std::shared_ptr<const gpu::UploadedEorTexture> AcquireTexture(
+      std::uint32_t original_hash,
+      gpu::OriginalTextureColorSpace source_proven_color_space,
+      gpu::OriginalTextureViewKind source_proven_view=
+          gpu::OriginalTextureViewKind::Native2D);
+  [[nodiscard]] Diligent::IRenderDevice* Device() const noexcept;
+
+  // Drain Vulkan before model buffers or archive-backed texture SRVs are
+  // released. Idempotent and also called by the destructor.
+  void ShutdownAfterGpuCompletion() noexcept;
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
+} // namespace hulk::eor::world
