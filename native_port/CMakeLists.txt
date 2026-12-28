@@ -244,6 +244,30 @@ function(hulk_enable_native_host_exceptions target)
         target_compile_options(${target} PRIVATE -fexceptions)
     endif()
 endfunction()
+
+function(hulk_add_eor_native_mesh_upload_backend_target)
+    if(TARGET hulk_eor_native_mesh_upload_backend)
+        return()
+    endif()
+    # The immutable Vulkan buffer backend is shared by the original IND/ARC
+    # runtime and optional converted-HPK cache. Compile it once so all
+    # NativePC resource providers use the same logical-handle owner.
+    add_library(hulk_eor_native_mesh_upload_backend STATIC
+        src/eor_diligent_mesh_buffers.cpp)
+    target_include_directories(hulk_eor_native_mesh_upload_backend PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(hulk_eor_native_mesh_upload_backend PUBLIC
+        hulk_native_core
+        Diligent-GraphicsEngineVkInterface Diligent-Common
+        PRIVATE volk::volk Vulkan::Headers)
+    hulk_enable_native_host_exceptions(hulk_eor_native_mesh_upload_backend)
+    if(WIN32)
+        target_compile_definitions(hulk_eor_native_mesh_upload_backend PRIVATE
+            NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+endfunction()
+
+
 hulk_enable_native_host_exceptions(hulk_native_core)
 
 # Original FEV/FSB3 readers and XAudio2 voices form a transitional console-
@@ -491,8 +515,8 @@ function(hulk_add_eor_native_gpu_target)
         hulk_add_eor_native_resources_target()
     endif()
     hulk_add_original_archive_compat()
+    hulk_add_eor_native_mesh_upload_backend_target()
     add_library(hulk_eor_native_gpu STATIC
-        src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_scene_targets.cpp
         src/eor_diligent_texture.cpp
         src/eor_diligent_native_transfer.cpp
@@ -509,6 +533,7 @@ function(hulk_add_eor_native_gpu_target)
     target_include_directories(hulk_eor_native_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_gpu PUBLIC
+        hulk_eor_native_mesh_upload_backend
         hulk_eor_native_resources hulk_native_core
         hulk_original_archive_compat
         Diligent-GraphicsEngineVkInterface Diligent-Common
@@ -537,8 +562,8 @@ function(hulk_add_eor_native_pc_gpu_target)
     endif()
     # Runtime GPU resources consume normalized HPK data only. The USA
     # IND/ARC reader belongs to offline conversion and source-research tests.
+    hulk_add_eor_native_mesh_upload_backend_target()
     add_library(hulk_eor_native_pc_gpu STATIC
-        src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_pc_texture.cpp
         src/eor_diligent_pc_dds_upload.cpp
         src/eor_diligent_pc_texture_residency.cpp
@@ -549,6 +574,7 @@ function(hulk_add_eor_native_pc_gpu_target)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
+        hulk_eor_native_mesh_upload_backend
         hulk_eor_native_pc_resources hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common
         PRIVATE volk::volk Vulkan::Headers)
@@ -568,8 +594,8 @@ function(hulk_add_eor_native_pc_archive_runtime_target)
         return()
     endif()
     hulk_add_eor_native_pc_archive_source_target()
+    hulk_add_eor_native_mesh_upload_backend_target()
     add_library(hulk_eor_native_pc_archive_runtime STATIC
-        src/eor_diligent_mesh_buffers.cpp
         src/eor_diligent_texture.cpp
         src/eor_diligent_xenos_textures.cpp
         src/eor_diligent_archive_texture_residency.cpp
@@ -577,6 +603,7 @@ function(hulk_add_eor_native_pc_archive_runtime_target)
     target_include_directories(hulk_eor_native_pc_archive_runtime PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_archive_runtime PUBLIC
+        hulk_eor_native_mesh_upload_backend
         hulk_eor_native_pc_archive_source
         hulk_eor_native_pc_resources
         hulk_native_core

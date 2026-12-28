@@ -572,4 +572,26 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("std::shared_ptr<const model::UploadedOriginalModel>(lease,value)", runtime)
 
 
+    def test_native_pc_and_arc_runtime_share_one_mesh_upload_backend_target(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertEqual(cmake.count("src/eor_diligent_mesh_buffers.cpp"), 1)
+        backend = cmake.split(
+            "function(hulk_add_eor_native_mesh_upload_backend_target)", 1
+        )[1].split("endfunction()", 1)[0]
+        self.assertIn("add_library(hulk_eor_native_mesh_upload_backend STATIC", backend)
+        self.assertIn("hulk_native_core", backend)
+        self.assertIn("Diligent-GraphicsEngineVkInterface", backend)
+        consumers = (
+            "hulk_add_eor_native_gpu_target",
+            "hulk_add_eor_native_pc_gpu_target",
+            "hulk_add_eor_native_pc_archive_runtime_target",
+        )
+        for consumer in consumers:
+            with self.subTest(consumer=consumer):
+                body = cmake.split(f"function({consumer})", 1)[1].split("endfunction()", 1)[0]
+                self.assertIn("hulk_add_eor_native_mesh_upload_backend_target()", body)
+                self.assertIn("hulk_eor_native_mesh_upload_backend", body)
+                self.assertNotIn("src/eor_diligent_mesh_buffers.cpp", body)
+
+
 if __name__ == "__main__":

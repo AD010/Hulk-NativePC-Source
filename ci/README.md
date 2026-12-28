@@ -52,8 +52,9 @@ gate.
 
 - `test_*.py` and `*_test.cpp`: source/ABI/format/runtime regressions and
   synthetic fixtures. `test_hulk_nativepc_source_contracts.py` protects the
-  current PC-GPU graph, the original USA IND/ARC runtime, and source-provider
-  boundaries; tests do not contain proprietary game bytes.
+  current PC-GPU graph, the original USA IND/ARC runtime, the single shared
+  Diligent mesh-buffer backend and source-provider boundaries; tests do not
+  contain proprietary game bytes.
 - `eor_export_*.cpp`, `eor_verify_native_pc_packages.cpp`: offline converter
   and package-verifier tools. Their successful compilation is not evidence
   that private game archives were exported during CI.
