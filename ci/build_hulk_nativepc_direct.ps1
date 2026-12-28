@@ -228,6 +228,9 @@ try {
         '-I',$NativeHavokSource,
         $NativeHavokQueueTest,
         (Join-Path $NativeHavokSource 'eor_havok_native_job_queue.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_finish_dispatch.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_native_job_pop_dispatch.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_motion_accumulator.cpp'),
         '-o',$NativeHavokQueueExe
     )
     Write-Host '[HULK/DIRECT-STAGE] native-job-queue-arguments-built'

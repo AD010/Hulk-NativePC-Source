@@ -27,6 +27,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         dll=builder.index("'--target','incredible_hulk_code'")
         self.assertLess(exe,dll)
         self.assertIn("The executable delay-loads the translated PPC function library.",builder)
+        self.assertIn("eor_havok_native_finish_dispatch.cpp",builder)
+        self.assertIn("eor_havok_native_job_pop_dispatch.cpp",builder)
+        self.assertIn("eor_havok_motion_accumulator.cpp",builder)
 
     def test_package_requires_and_audits_the_exact_code_dll(self):
         package=PACKER.read_text(encoding="utf-8")
