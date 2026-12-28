@@ -27,7 +27,7 @@
 7. No final standalone PE and dependency/content audit proves there is no embedded PPC/XEX image, XDK/XAM/XboxKrnl, ReXGlue, Xenos/PM4/EDRAM or Xbox CPU/GPU runtime.
 8. No authentic gameplay frame, controls/physics/audio/save-reload test or sustained Windows stability acceptance.
 
-There remains exactly one Windows workflow YAML with two manual targets: `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation; no game EXE or ZIP) and `pc2008_asi` (separate original x86/D3D9 bridge). There is no active XEXRecomp game-build target or push/PR build trigger. The fail-closed direct-builder stub has been removed; the older PowerShell builder is guarded transitional research only.
+There remains exactly one Windows workflow YAML and it is manual-dispatch-only. Its three targets are `native_host` (zero-guest Win64/Vulkan host/resource/CPU validation; no game EXE or ZIP), `pc2008_asi` (separate original x86/D3D9 bridge), and `native_recomp_candidate` (explicit transitional XEXRecomp/PPC QA, not zero-Xbox and not a retail build). There is no push/PR build trigger. `ci/build_hulk_nativepc_direct.ps1` is gated by `-AllowTransitionalXexGuest` and must remain outside the NativePC retail path. The December 28 CMake process-launch failure has a committed working-directory/Win32-diagnostics correction; a fresh Windows run is still required to verify it.
 
 Do not label the host build, native archive runtime, FinishJob dispatcher, converted assets or isolated CPU tests a completed/playable port.
 
