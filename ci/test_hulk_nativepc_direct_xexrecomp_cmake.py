@@ -11,32 +11,35 @@ WORKFLOW=ROOT/".github"/"workflows"/"hulk-free-windows.yml"
 
 
 class DirectXexRecompBuildTests(unittest.TestCase):
-    def test_generated_guest_dll_does_not_inherit_native_or_avx_isa(self):
+    def test_static_guest_translation_is_linked_into_one_portable_executable(self):
         source=CMAKE.read_text(encoding="utf-8")
         start=source.index("add_xex_image(incredible_hulk default.xex")
         end=source.index("# Produce the exact USA function-import inventory",start)
         block=source[start:end]
-        self.assertIn("TARGET incredible_hulk_code",block)
-        self.assertIn("list(REMOVE_ITEM _hulk_guest_code_options -march=native -mavx -mavx2 /arch:AVX /arch:AVX2)",block)
-        self.assertIn("-march=x86-64-v2 -mno-avx -mno-avx2",block)
-        self.assertNotIn("target_compile_options(incredible_hulk_code PRIVATE -march=native",block)
+        self.assertIn("if(NOT TARGET incredible_hulk)",block)
+        self.assertIn("if(TARGET incredible_hulk_code)",block)
+        self.assertIn("COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN",block)
+        self.assertIn("-march=x86-64-v2",block)
+        self.assertIn("-mno-avx",block)
+        self.assertIn("-mno-avx2",block)
+        self.assertIn("add_library(" + "$" + "{target}_code SHARED",block)
+        self.assertNotIn("target_compile_options(incredible_hulk_code",block)
 
-    def test_builder_compiles_both_delay_load_exe_and_code_dll(self):
+    def test_builder_builds_only_the_static_guest_executable(self):
         builder=BUILDER.read_text(encoding="utf-8")
-        exe=builder.index("'--target','incredible_hulk'")
-        dll=builder.index("'--target','incredible_hulk_code'")
-        self.assertLess(exe,dll)
-        self.assertIn("The executable delay-loads the translated PPC function library.",builder)
+        self.assertIn("'--target','incredible_hulk'",builder)
+        self.assertNotIn("'--target','incredible_hulk_code'",builder)
+        self.assertIn("Static USA guest build unexpectedly emitted an incredible_hulk.dll sidecar.",builder)
         self.assertIn("eor_havok_native_finish_dispatch.cpp",builder)
         self.assertIn("eor_havok_native_job_pop_dispatch.cpp",builder)
         self.assertIn("eor_havok_motion_accumulator.cpp",builder)
 
-    def test_package_requires_and_audits_the_exact_code_dll(self):
+    def test_package_requires_only_the_static_guest_executable(self):
         package=PACKER.read_text(encoding="utf-8")
-        self.assertIn('code_dll=build/"incredible_hulk.dll"',package)
-        self.assertIn('audit_amd64_pe(code_dll.read_bytes())',package)
-        self.assertIn('add("incredible_hulk.dll",code_dll)',package)
-        self.assertIn('"incredible_hulk.dll"',package.split("required={",1)[1].split("}",1)[0])
+        self.assertIn('add("incredible_hulk.exe",exe)',package)
+        self.assertIn('"incredible_hulk.dll"',package.split("FORBIDDEN_NAMES=",1)[1].split("\\n",1)[0])
+        self.assertNotIn('code_dll=build/"incredible_hulk.dll"',package)
+        self.assertNotIn('add("incredible_hulk.dll",code_dll)',package)
 
 
     def test_cmake_capture_drains_child_stdout_and_stderr_outside_powershell_error_stream(self):
