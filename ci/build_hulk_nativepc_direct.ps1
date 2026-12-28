@@ -383,8 +383,14 @@ try {
         # normal progress output is written to stderr; the native-command
         # pipeline can surface that text as an ErrorRecord before CMake exits.
         $cmakeCommand = Get-Command 'cmake' -CommandType Application -ErrorAction Stop
+        $cmakeExecutable = [string]$cmakeCommand.Path
+        if ([string]::IsNullOrWhiteSpace($cmakeExecutable) -or
+            -not (Test-Path -LiteralPath $cmakeExecutable -PathType Leaf)) {
+            throw ('PowerShell resolved cmake but its ApplicationInfo.Path is not an executable file: ' + $cmakeExecutable)
+        }
+        Write-Host '[HULK/DIRECT-STAGE] cmake-executable-resolved'
         $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-        $startInfo.FileName = $cmakeCommand.Source
+        $startInfo.FileName = $cmakeExecutable
         $startInfo.WorkingDirectory = $RepoRoot
         $startInfo.UseShellExecute = $false
         $startInfo.CreateNoWindow = $true
