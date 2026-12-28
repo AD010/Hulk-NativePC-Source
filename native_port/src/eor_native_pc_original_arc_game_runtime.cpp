@@ -3,6 +3,8 @@
 #include "RenderDevice.h"
 #include "DeviceContext.h"
 #include "RefCntAutoPtr.hpp"
+#include "eor_diligent_mesh_buffers.h"
+#include "eor_native_world_stream.h"
 
 #include <stdexcept>
 #include <system_error>
@@ -175,17 +177,31 @@ bool NativeOriginalArcGameRuntime::TickSourceVerifiedModels() {
   return state_->world_stream->TickSourceVerifiedModels();
 }
 
-NativeWorldStream& NativeOriginalArcGameRuntime::WorldStream() {
-  if(!state_ || state_->stopped || !state_->world_stream)
-    throw std::logic_error("Original USA game runtime is shut down");
-  return *state_->world_stream;
+std::shared_ptr<const model::UploadedOriginalModel>
+NativeOriginalArcGameRuntime::ResidentModel(std::uint32_t hash) const noexcept {
+  if(!state_ || state_->stopped || !state_->world_stream)return {};
+  return state_->world_stream->ResidentShared(hash);
 }
 
-gpu::DiligentMeshUploadBackend&
-NativeOriginalArcGameRuntime::MeshUploadBackend() {
-  if(!state_ || state_->stopped || !state_->mesh_upload)
+std::shared_ptr<const model::UploadedOriginalModel>
+NativeOriginalArcGameRuntime::LastUploadedModel() const noexcept {
+  if(!state_ || state_->stopped || !state_->world_stream)return {};
+  return state_->world_stream->LastUploadedOriginalSourceModel();
+}
+
+bool NativeOriginalArcGameRuntime::Failed(std::uint32_t hash) const {
+  if(!state_ || state_->stopped || !state_->world_stream)
     throw std::logic_error("Original USA game runtime is shut down");
-  return *state_->mesh_upload;
+  return state_->world_stream->Failed(hash);
+}
+
+void NativeOriginalArcGameRuntime::RetryFailed(std::uint32_t hash) {
+  if(!state_ || state_->stopped || !state_->world_stream)
+    throw std::logic_error("Original USA game runtime is shut down");
+  if(!hash || !state_->indexed_model_hashes.contains(hash))
+    throw std::invalid_argument(
+        "Retry hash is not present in the authenticated USA Models index");
+  state_->world_stream->RetryFailed(hash);
 }
 
 std::shared_ptr<const gpu::UploadedEorTexture>

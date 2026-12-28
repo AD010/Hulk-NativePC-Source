@@ -6,9 +6,8 @@
 // worker, Vulkan mesh buffers and immutable original-texture SRVs; it does
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
-#include "eor_diligent_mesh_buffers.h"
 #include "eor_native_archive_source.h"
-#include "eor_native_world_stream.h"
+#include "eor_original_model_upload.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +18,8 @@
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
 
 namespace hulk::eor::world {
+
+class NativeWorldStream;
 
 // Pure source-index predicate. Only resource hashes already present in the
 // authenticated Models group are accepted as runtime world-model requests.
@@ -47,8 +48,14 @@ class NativeOriginalArcGameRuntime final {
   void RequestWorldModels(std::span<const std::uint32_t> original_hashes,
                           bool current_frame=false);
   bool TickSourceVerifiedModels();
-  [[nodiscard]] NativeWorldStream& WorldStream();
-  [[nodiscard]] gpu::DiligentMeshUploadBackend& MeshUploadBackend();
+  // Read-only ownership of the source model after it becomes GPU-resident.
+  // UploadedOriginalModel retains original surface/material texture candidates.
+  [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
+  ResidentModel(std::uint32_t original_hash) const noexcept;
+  [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
+  LastUploadedModel() const noexcept;
+  [[nodiscard]] bool Failed(std::uint32_t original_hash) const;
+  void RetryFailed(std::uint32_t original_hash);
   [[nodiscard]] std::shared_ptr<const gpu::UploadedEorTexture> AcquireTexture(
       std::uint32_t original_hash,
       gpu::OriginalTextureColorSpace source_proven_color_space,
