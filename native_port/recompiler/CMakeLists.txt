@@ -634,20 +634,35 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     # Attach the USA recompilation to the established NativePC executable
     # name. The application, product filename and CMake target stay aligned.
     add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)
-    # The upstream SDK gives the generated PPC code DLL -march=native.
-    # Do not inherit the build runner's host ISA: this distributable must run
-    # on the x86-64-v2 floor, with AVX/AVX2 explicitly disabled.
-    if(NOT TARGET incredible_hulk_code)
-        message(FATAL_ERROR "XEXRecomp did not create the generated incredible_hulk_code DLL target")
+    # patch_sdk_static_dispatch.py deliberately moves every generated USA PPC
+    # translation unit into incredible_hulk.exe. There is no game-code DLL,
+    # code.lib, delayimp path or LoadLibrary dependency in this one-PE layout.
+    if(NOT TARGET incredible_hulk)
+        message(FATAL_ERROR "XEXRecomp did not create the NativePC incredible_hulk executable target")
     endif()
-    get_target_property(_hulk_guest_code_options incredible_hulk_code COMPILE_OPTIONS)
-    if(NOT _hulk_guest_code_options)
-        set(_hulk_guest_code_options)
+    if(TARGET incredible_hulk_code)
+        message(FATAL_ERROR "Static NativePC guest unexpectedly created a split incredible_hulk_code DLL target")
     endif()
-    list(REMOVE_ITEM _hulk_guest_code_options -march=native -mavx -mavx2 /arch:AVX /arch:AVX2)
-    set_property(TARGET incredible_hulk_code PROPERTY COMPILE_OPTIONS "${_hulk_guest_code_options}")
-    target_compile_options(incredible_hulk_code PRIVATE -march=x86-64-v2 -mno-avx -mno-avx2)
-    message(STATUS "USA PPC code DLL CPU floor: x86-64-v2; AVX/AVX2 disabled")
+    # Verify the exact patched upstream function that attaches generated
+    # freestanding PPC sources to the executable with the x86-64-v2 floor.
+    file(READ "${SDK}/cmake/XexRecomp.cmake" HULK_PATCHED_XEXRECOMP_CMAKE)
+    foreach(_hulk_static_guest_marker IN ITEMS
+        "COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN"
+        "-march=x86-64-v2"
+        "-mno-avx"
+        "-mno-avx2"
+        "\${GEN_SOURCES}"
+        "add_dependencies(\${target} recompile_\${target})")
+        string(FIND "${HULK_PATCHED_XEXRECOMP_CMAKE}" "${_hulk_static_guest_marker}" _hulk_static_guest_position)
+        if(_hulk_static_guest_position EQUAL -1)
+            message(FATAL_ERROR "Pinned XEXRecomp static guest CMake patch is incomplete: ${_hulk_static_guest_marker}")
+        endif()
+    endforeach()
+    string(FIND "${HULK_PATCHED_XEXRECOMP_CMAKE}" "add_library(\${target}_code SHARED" _hulk_split_guest_dll_position)
+    if(NOT _hulk_split_guest_dll_position EQUAL -1)
+        message(FATAL_ERROR "Pinned XEXRecomp still defines a split guest-code DLL")
+    endif()
+    message(STATUS "USA PPC code is statically linked into incredible_hulk.exe; x86-64-v2 floor, AVX/AVX2 disabled")
 
     # Produce the exact USA function-import inventory from the generated PPCImports[]
     # table and cross-reference it against native SDK export declarations.
