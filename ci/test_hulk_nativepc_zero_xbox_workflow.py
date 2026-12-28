@@ -30,7 +30,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
-    def test_nativepc_job_is_validation_only_and_never_publishes_a_game_zip(self):
+    def test_nativepc_job_privately_publishes_host_bundle_but_never_a_game_release(self):
         workflow = native_host_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
         self.assertIn("no game EXE", workflow)
         self.assertIn("-DHULK_NATIVE_EOR_PC_GPU_ONLY=ON", workflow)
@@ -54,8 +54,9 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(target, workflow)
         self.assertNotIn("hulk_eor_native_gpu", workflow)
+
         # Offline conversion remains available, but its tools are never linked
-        # into the PC runtime or shipped executable.
+        # into the PC runtime or described as a game release.
         self.assertIn("HULK_NATIVE_RESOURCE_EXPORT_ONLY=ON", workflow)
         for target in (
             "hulk_export_native_models",
@@ -67,14 +68,24 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(target, workflow)
         self.assertIn("ctest --test-dir $resourceBuild -C Release --output-on-failure", workflow)
-        for forbidden in (
-            "OutputZip",
-            "Hulk-NativePC-Vulkan-PresentFix",
-            "gh release upload",
-            "Verify final private NativePC package",
-        ):
-            with self.subTest(forbidden=forbidden):
-                self.assertNotIn(forbidden.casefold(), workflow.casefold())
+
+        # Only the host-validation bundle is uploaded. It is not a game ZIP,
+        # and GitHub Actions' public artifact service is not used.
+        self.assertIn("ci/package_hulk_nativepc_host_validation.py", workflow)
+        self.assertIn("Hulk-NativePC-Host-Validation-", workflow)
+        self.assertIn("gh release upload hulk-ci-input-on-publish", workflow)
+        self.assertIn("repos/AD010/hulk-cloud", workflow)
+        self.assertIn("HULK_PRIVATE_REPO_TOKEN", workflow)
+        self.assertIn("gh release download hulk-ci-input-on-publish", workflow)
+        self.assertIn("--verify-archive", workflow)
+        self.assertNotIn("actions/upload-artifact", workflow)
+        self.assertNotIn("Hulk-NativePC-Vulkan-PresentFix", workflow)
+        package_tool = (
+            ROOT / "ci" / "package_hulk_nativepc_host_validation.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"runtime_status": "host_validation_only"', package_tool)
+        self.assertIn('"game_executable": False', package_tool)
+        self.assertIn('"zero_xbox_host": True', package_tool)
 
     def test_direct_xexrecomp_builder_is_explicitly_qa_only(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
