@@ -540,7 +540,8 @@ function(hulk_add_eor_native_pc_gpu_target)
         src/eor_diligent_pc_texture_residency.cpp
         src/eor_diligent_spirv_shaders.cpp
         src/eor_native_pc_game_data.cpp
-        src/eor_native_pc_aot_shader_package.cpp)
+        src/eor_native_pc_aot_shader_package.cpp
+        src/eor_native_pc_game_runtime.cpp)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
