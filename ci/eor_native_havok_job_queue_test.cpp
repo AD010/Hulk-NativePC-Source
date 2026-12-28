@@ -1440,6 +1440,7 @@ void TestCp360JobPopSelector7() {
     PutBe32(context_data,0x1BCu,0x40800000u); // 4.0f
 
     std::array<std::byte,0x180> mixed{};
+    constexpr std::uint32_t dispatcher_array_address=0x10247000u;
     std::array<std::byte,0x100> type2_then_type0{};
     std::array<std::byte,0x180> early_return{};
     std::array<std::byte,0x180> late_return{};
@@ -1482,6 +1483,7 @@ void TestCp360JobPopSelector7() {
     initialize_record(mixed,0u,0u,input0);
     initialize_record(mixed,0x80u,1u,input1);
     initialize_record(mixed,0x100u,0u,input2);
+    auto dispatcher_array=mixed;
 
     initialize_record(type2_then_type0,0u,2u,input1);
     initialize_record(type2_then_type0,0x80u,0u,input2);
@@ -1502,6 +1504,7 @@ void TestCp360JobPopSelector7() {
     address_space.Register(context_object_address,context_object);
     address_space.Register(context_data_address,context_data);
     address_space.Register(mixed_array_address,mixed);
+    address_space.Register(dispatcher_array_address,dispatcher_array);
     address_space.Register(type2_array_address,type2_then_type0);
     address_space.Register(early_return_address,early_return);
     address_space.Register(late_return_address,late_return);
@@ -1517,6 +1520,23 @@ void TestCp360JobPopSelector7() {
         PutBe32(job.data,0x14u,end);
         return job;
     };
+
+    // Exercise the actual USA worker task-switch entry, not only the isolated
+    // 0x829161F0 helper: callback 0x8253AA70 uses r28 as the prepared context.
+    hulk::eor::havok::NativeHavokCpuTaskDispatcher cpu_dispatcher(address_space);
+    auto dispatched_job=make_record(dispatcher_array_address,
+                                    dispatcher_array_address+0x180u);
+    PutBe16(dispatched_job.data,0u,7u);
+    Check(cpu_dispatcher.Process(context_object_address,
+          std::span<const std::byte>(dispatched_job.data))==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchStatus::Processed);
+    Check(cpu_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchError::None);
+    Check(cpu_dispatcher.LastSelector7Error()==Error::None);
+    for(std::size_t lane=0;lane<4u;++lane) {
+        Check(ReadBe32(dispatcher_array,0x10u+lane*4u)==expected0[lane]);
+        Check(ReadBe32(dispatcher_array,0x100u+0x10u+lane*4u)==expected2[lane]);
+    }
 
     auto job=make_record(mixed_array_address,mixed_array_end);
     const int previous_rounding=std::fegetround();

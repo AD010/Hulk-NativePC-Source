@@ -1113,6 +1113,8 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
     last_task_subtype_.store(0xFFFFu,std::memory_order_relaxed);
     last_build_error_.store(NativeHavokBuildAccumulatorsJobError::None,
                             std::memory_order_relaxed);
+    last_selector7_error_.store(NativeHavokJobPopSelector7Error::None,
+                                std::memory_order_relaxed);
 
     if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes) {
         last_error_.store(Error::InvalidJobRecord,std::memory_order_relaxed);
@@ -1122,6 +1124,21 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
     last_task_subtype_.store(subtype,std::memory_order_relaxed);
     if(!task_context_address) {
         last_error_.store(Error::NullTaskContext,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(subtype==7u) {
+        // Callback 0x8253AA70 passes its r28 prepared-context object to the
+        // 0x829161F0 helper through *(r28)+0x1A0. The native selector resolves
+        // that same object and applies the helper's +0x1B0 constant offsets.
+        NativeHavokJobPopSelector7 selector7(address_space_,task_context_address);
+        const auto result=selector7.Process(job_record);
+        last_selector7_error_.store(selector7.LastError(),
+                                     std::memory_order_relaxed);
+        if(result==NativeHavokJobPopSelector7Status::Processed)
+            return Status::Processed;
+        if(result==NativeHavokJobPopSelector7Status::NoOperation)
+            return Status::NoOperation;
+        last_error_.store(Error::Selector7Rejected,std::memory_order_relaxed);
         return Status::Rejected;
     }
     if(subtype!=1u) {

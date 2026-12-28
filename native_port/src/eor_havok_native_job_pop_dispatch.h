@@ -374,7 +374,8 @@ enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
     InvalidJobRecord,
     NullTaskContext,
     UnsupportedTaskSubtype,
-    BuildAccumulatorsRejected
+    BuildAccumulatorsRejected,
+    Selector7Rejected
 };
 
 enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
@@ -384,9 +385,10 @@ enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
 };
 
 // Host entry for the USA worker's 15-way task switch at 0x82530990.
-// Only subtype 1 is currently connected: BUILD_ACCUMULATORS at 0x8253B5B0.
+// Subtype 1 calls BUILD_ACCUMULATORS (0x8253B5B0); subtype 7 calls the exact
+// record-array helper reached by callback 0x8253AA70 (0x829161F0).
 // The caller supplies the source worker/task context created by the worker
-// prologue (0x8253DD20); unknown task cases fail closed.
+// prologue (0x8253DD20). Outer scheduler publication remains with the queue owner.
 class NativeHavokCpuTaskDispatcher final {
 public:
     explicit NativeHavokCpuTaskDispatcher(
@@ -410,6 +412,9 @@ public:
     [[nodiscard]] NativeHavokBuildAccumulatorsJobError LastBuildError() const noexcept {
         return last_build_error_.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] NativeHavokJobPopSelector7Error LastSelector7Error() const noexcept {
+        return last_selector7_error_.load(std::memory_order_relaxed);
+    }
 
 private:
     NativeHavokCompletionAddressSpace& address_space_;
@@ -418,6 +423,8 @@ private:
     std::atomic<std::uint16_t> last_task_subtype_{0xFFFFu};
     std::atomic<NativeHavokBuildAccumulatorsJobError> last_build_error_{
         NativeHavokBuildAccumulatorsJobError::None};
+    std::atomic<NativeHavokJobPopSelector7Error> last_selector7_error_{
+        NativeHavokJobPopSelector7Error::None};
 };
 
 } // namespace hulk::eor::havok
