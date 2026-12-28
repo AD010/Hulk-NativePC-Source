@@ -195,6 +195,22 @@ bool NativeOriginalArcGameRuntime::Failed(std::uint32_t hash) const {
   return state_->world_stream->Failed(hash);
 }
 
+textures::OriginalTextureBatch
+NativeOriginalArcGameRuntime::LoadSurfaceTextureCandidates(
+    std::uint32_t hash) const {
+  if(!state_ || state_->stopped || !state_->world_stream || !state_->texture_assets)
+    throw std::logic_error("Original USA game runtime is shut down");
+  if(!hash || !state_->indexed_model_hashes.contains(hash))
+    throw std::invalid_argument(
+        "Surface texture source request is not an indexed USA Models hash");
+  const auto resident=state_->world_stream->ResidentShared(hash);
+  if(!resident)
+    throw std::logic_error(
+        "Surface texture candidates require a resident source-authenticated model");
+  return state_->texture_assets->LoadSurfaceCandidates(
+      resident->original_surface_candidates);
+}
+
 void NativeOriginalArcGameRuntime::RetryFailed(std::uint32_t hash) {
   if(!state_ || state_->stopped || !state_->world_stream)
     throw std::logic_error("Original USA game runtime is shut down");

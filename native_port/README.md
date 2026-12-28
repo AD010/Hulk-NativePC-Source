@@ -21,7 +21,7 @@ context and uses context-level flush/wait before teardown. Its public API
 validates every model request and retry against the indexed USA Models group,
 exposes strong resident-model references with original surface/material
 texture candidate records, and keeps the raw worker and uploader private.
-These candidate records are not shader/sampler bindings. The runtime still
+The runtime can resolve the resident model's exact surface slots to unique, authenticated TEXTURES.ARC payloads; these candidates still are not shader/sampler bindings. The runtime still
 does not invent model placement, material-pass ownership or Draw commands:
 the separate production EoR renderer remains an intermediate path whose Draw
 provenance consumes XDK-captured records.

@@ -55,6 +55,10 @@ class NativeOriginalArcGameRuntime final {
   [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
   LastUploadedModel() const noexcept;
   [[nodiscard]] bool Failed(std::uint32_t original_hash) const;
+  // Load exact per-surface candidate slots from the same pinned USA
+  // TEXTURES.ARC. Candidate slots stay unbound to shader/sampler semantics.
+  [[nodiscard]] textures::OriginalTextureBatch
+  LoadSurfaceTextureCandidates(std::uint32_t resident_model_hash) const;
   void RetryFailed(std::uint32_t original_hash);
   [[nodiscard]] std::shared_ptr<const gpu::UploadedEorTexture> AcquireTexture(
       std::uint32_t original_hash,

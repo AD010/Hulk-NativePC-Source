@@ -478,6 +478,9 @@ class NativePcSourceContractTests(unittest.TestCase):
             "ResidentModel",
             "LastUploadedModel",
             "RetryFailed",
+            "LoadSurfaceTextureCandidates",
+            "resident->original_surface_candidates",
+            "state_->texture_assets->LoadSurfaceCandidates",
         ):
             self.assertIn(required, runtime_cpp)
         self.assertIn("UploadVerifiedOriginalTexture", residency_cpp)
@@ -500,6 +503,9 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertNotIn("BindMaterial(", residency_h + residency_cpp)
         self.assertNotIn("NativeWorldStream& WorldStream()", runtime_h)
         self.assertNotIn("DiligentMeshUploadBackend& MeshUploadBackend()", runtime_h)
+        self.assertIn("textures::OriginalTextureBatch", runtime_h)
+        self.assertIn("state_->indexed_model_hashes.contains(hash)", runtime_cpp)
+        self.assertIn("if(!resident)", runtime_cpp)
         self.assertIn("eor_native_pc_original_arc_runtime_test", cmake)
         self.assertIn("hulk_add_eor_native_pc_archive_runtime_target()", cmake)
 
