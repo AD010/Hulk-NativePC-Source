@@ -281,6 +281,10 @@ class NativePcSourceContractTests(unittest.TestCase):
             "std::make_unique<world::ArchiveModelSource>",
         ):
             self.assertIn(token, bridge)
+        owner = bridge.split("struct AutomaticEorOwner {", 1)[1].split(
+            "AutomaticEorOwner(", 1
+        )[0]
+        self.assertIn("gpu::DiligentOriginalTextureResidency& textures;", owner)
         for forbidden in (
             "NativePcPackageModelSource",
             "NativePcTexturePackage",
