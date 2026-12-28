@@ -16,3 +16,4 @@ menu and full mouse/keyboard migration have not been certified in this build.
 If it fails, retain logs/ (including compile.log), crash information and
 QA-MANIFEST.json. Do not overwrite your existing saves or report a successful
 gameplay test based solely on the first-launch compiler window.
+If the Windows compile-QA workflow fails, its raw CMake/compiler log is stored only in the private AD010/hulk-cloud research release.
