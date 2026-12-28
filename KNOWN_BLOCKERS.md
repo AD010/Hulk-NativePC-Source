@@ -1,3 +1,28 @@
+# Current blocker snapshot — 2026-12-28 (native data export + selector7)
+
+This section supersedes older status text below where it conflicts. The exact resource export, output SHA-256 values, AOT validation and remaining product blockers are recorded in [NATIVEPC_RESOURCE_EXPORT_2026-12-28.md](native_port/docs/NATIVEPC_RESOURCE_EXPORT_2026-12-28.md).
+
+- Current public `main`: `0a2647091bc77d1892cd4ab423387c4e8dee8daf`. This head includes selector-7 CPU dispatcher integration from `3a80a9f00dbe88ebd386c91ced6b95096d19df73`.
+- Full NativePC model and texture package export has now been executed using the already supplied and SHA-pinned USA inputs. 3,806 geometry-bearing models and all 6,669 indexed textures were converted; package cross-validation reports zero missing texture candidates.
+- The complete 5,194-module AOT Vulkan bank and HEORMAT2/HEORREF1/HEORSMP1 catalogs were structurally cross-validated; all 5,194 modules pass `spirv-val --target-env vulkan1.1`.
+- These payloads are local staged assets, not committed binaries. Upload to Library was rejected because its storage quota is full; no stored files were deleted.
+- The previous combined Actions run #1376 failed as a whole due to the separate XEXRecomp QA job; its NativePC library/CPU test job passed on parent commit `3a80a9f`. The later workflow-only commit `0a264709` restored manual-only triggers and has not itself been built by a new Actions run.
+
+## Still open — release blockers
+
+1. No standalone NativePC `incredible_hulk.exe`, native `WinMain`, application lifecycle, message loop or shutdown target.
+2. No complete x64 gameplay/engine CPU implementation. The native Havok task dispatcher still accepts only the implemented worker task cases; the complete worker/world/solver path is not integrated.
+3. No independent PC-native world/scene-to-Draw producer. Current host is a Win32/Vulkan library, resource runtime is a composition root, and the current AOT Draw bridge still validates XDK-captured Draw provenance.
+4. The newly exported HPK/AOT data packages have passed offline integrity tests, but have not been loaded by a final standalone game executable and have not produced a real gameplay scene.
+5. No integrated hkpWorld/entity/island/solver/broadphase/collision/destruction lifecycle.
+6. No fully integrated game UI/HUD, keyboard/mouse and camera controls, animation, audio, PC-native save/load.
+7. No final standalone PE and dependency/content audit proving there is no embedded PPC/XEX guest image, XDK/XAM/XboxKrnl, Xenos/PM4/EDRAM or Xbox GPU/CPU runtime.
+8. No authentic gameplay frame, end-to-end controls/physics/audio/save-reload test, or sustained Windows stability acceptance.
+
+Do not label host CI, converted packages, or isolated CPU tests as a completed or playable native port.
+
+---
+
 # Current blocker snapshot — 2026-12-26 (CP356 tag13)
 
 This section supersedes stale blocker wording below. Public `main`: `f789a60da4da81c99ae1d17d4853fe755c6f3445`. Windows run #1288 / [51958131670](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/51958131670) passed on that exact HEAD: no-XEX policy, Windows host/package build, and 10/10 CTest.
