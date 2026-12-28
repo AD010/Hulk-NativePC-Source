@@ -9,8 +9,10 @@ Runtime architecture:
   + the existing NativePort EoR Vulkan host and direct EoR source bridge.
 
 The executable contains the authenticated USA game image and still uses the
-XEXRecomp guest CPU/kernel and Xbox XAM/XDK compatibility services. It is
-not ReXGlue, but it is also not independent native Win64 game logic.
+XEXRecomp guest CPU/kernel and Xbox XAM/XDK compatibility services. The
+generated USA PPC translation units are statically linked into this single
+incredible_hulk.exe; there is no split incredible_hulk.dll game-code sidecar.
+It is not ReXGlue, but it is also not independent native Win64 game logic.
 
 The QA ZIP does not contain a loose default.xex, ISO, original ARC/IND archives,
 or copied game-data directory. The original USA game-data directory remains
