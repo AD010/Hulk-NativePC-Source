@@ -93,8 +93,8 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 
-    // Worker-switch index 2 branches to the shared completion path at
-    // 0x82530BD8 without executing a task body.
+    // Worker-switch index 2 has no task-body call. With r30 still zero,
+    // 0x82530BD8 re-enters the selector load at 0x82530A28.
     auto skipped_job=job;
     Put16(skipped_job,0u,2u);
     assert(dispatcher.PrepareAndProcess(D,W,P,J,skipped_job)==
