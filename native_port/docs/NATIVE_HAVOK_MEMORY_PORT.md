@@ -68,11 +68,42 @@ solver behavior.
 - Original root-thread and worker entrypoint installation, OS worker creation, profile-context lifecycle, queue/task callback registration and continuation dispatch. The current owner exposes explicit host TLS install/clear but is not wired into the game's worker/task entrypoints.
 - Full source provider memory-class semantics. The direct `>8192` route preserves and validates the supplied class in the backend allocation record. The `<=8192` cache/batch route correctly has no class argument, but the native host does not yet reproduce source class accounting, provider vtable/listener propagation or class-specific failure diagnostics.
 - A proven nested stack-overflow/underflow lifecycle. The literal PPC body leaves `+0x24` and `+0x2C` unchanged; after nested underflow the host refuses a size-mismatched outer free rather than guessing.
-- Native Havok object reference lifecycle, class constructors/destructors beyond serialized packfile ownership, collision agents, constraints, contacts, island updates and solver integration.
+- Native Havok object reference lifecycle, class constructors/destructors beyond serialized packfile ownership, collision agents, constraints, contacts, island updates and solver integration. Dataset-to-snapshot ingestion is connected; serialized guest identities are not solver-ready native objects.
 - Binding this allocator to a fully native Havok/world implementation and removing all guest PPC/XDK dependencies from the final game runtime.
 
 This is a verified memory foundation only, not a claim that Havok, complete game logic or the final native Windows game has been completed.
 
+
+## USA Dataset-to-native-packfile ingestion — 2026-12-29
+
+The native original-ARC runtime now has a bounded reader for the two
+source-verified Dataset owner envelopes:
+
+- `Havoks`: three big-endian version halfwords (the complete USA corpus uses
+  0,0,0), a NUL-terminated resource name, a big-endian packfile byte count,
+  one boolean allocated-reader flag, then the exact packfile bytes.
+- `HavokMopps`: a NUL-terminated resource name, a big-endian packfile byte
+  count, then the exact packfile bytes; there is no allocated-reader flag.
+
+`LoadDatasetHavokImage(dataset_resource_hash, embedded_resource_hash, kind)`
+requires both the outer Dataset resource and the nested record ID. It selects
+the exact `Havoks` or `HavokMopps` group, validates the complete nested
+envelope, then passes the unchanged Xbox 360 packfile bytes and nested record
+ID to `NativeHavokStore`. The returned image owns its serialized snapshot
+and shared native heap. Invalid versions, names, flags, zero/oversized sizes,
+truncation and trailing bytes fail closed.
+
+The parser was checked against every body in the authenticated USA
+`DATASETS.ARC`: 4,970 Havoks plus 2,918 HavokMopps, 56,925,456 total
+packfile bytes, all three Havok versions zero and all 4,970 Havok allocation
+flags set. GCC 14.2 and Clang 17 warning-clean builds both passed the full
+7,888-record envelope-corpus replay; synthetic negative tests passed under
+ASan/UBSan.
+
+This connects nested Dataset records to the existing native packfile snapshot
+store. It does not apply virtual-class finish routines to native host objects,
+construct C++ `hkpRigidBody` instances, bind collision agents, or execute a
+Havok solver.
 
 ## Native-owned serialized packfile snapshots
 

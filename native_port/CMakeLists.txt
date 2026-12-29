@@ -220,6 +220,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_achievement_store.cpp
     src/eor_dataset_deflate.cpp
     src/eor_dataset_document.cpp
+    src/eor_havok_dataset_entry.cpp
     src/eor_dataset_group_codec.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -988,6 +989,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_dataset_group_codec_test
         eor_dataset_deflate_test
         eor_dataset_document_test
+        eor_havok_dataset_entry_test
         eor_native_audio_pcm_test
         eor_native_wave_cache_test
         eor_native_wave_job_test

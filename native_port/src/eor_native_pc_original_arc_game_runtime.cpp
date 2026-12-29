@@ -5,6 +5,7 @@
 #include "RefCntAutoPtr.hpp"
 #include "eor_diligent_mesh_buffers.h"
 #include "eor_native_world_stream.h"
+#include "eor_havok_native_packfile_image.h"
 #include "eor_native_dataset_archive.h"
 
 #include <stdexcept>
@@ -40,6 +41,7 @@ struct NativeOriginalArcGameRuntime::State {
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
   std::unique_ptr<dataset::OriginalDatasetArchive> dataset_archive;
+  std::unique_ptr<havok::NativeHavokStore> havok_store;
   std::shared_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
   std::unique_ptr<gpu::DiligentOriginalArchiveTextureResidency> texture_residency;
   std::unique_ptr<NativeWorldStream> world_stream;
@@ -88,6 +90,7 @@ struct NativeOriginalArcGameRuntime::State {
     dataset_archive=std::make_unique<dataset::OriginalDatasetArchive>(
         dataset::OriginalDatasetArchive::OpenFromArchiveDirectory(
             root,found->models.parent_path()));
+    havok_store=std::make_unique<havok::NativeHavokStore>();
 
     // Retain the immutable, authenticated model-hash domain. Runtime scene
     // producers must not enqueue unindexed candidates into the I/O worker.
@@ -134,6 +137,7 @@ struct NativeOriginalArcGameRuntime::State {
     // context-level wait submits outstanding work and waits for its completion.
     try {if(immediate_context)immediate_context->WaitForIdle();} catch(...) {}
     world_stream.reset();
+    havok_store.reset();
     if(texture_residency)texture_residency->Clear();
     texture_residency.reset();
     mesh_upload.reset();
@@ -206,6 +210,48 @@ NativeOriginalArcGameRuntime::ReadParsedDatasetResource(
   return dataset::OwnDatasetDocument(
       ReadDecodedDatasetResource(resource_hash, resource_limits),
       dataset::ByteOrder::BigEndian, parse_limits);
+}
+
+NativeDatasetHavokImage NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
+    std::uint32_t dataset_resource_hash,
+    std::uint32_t embedded_resource_hash,
+    havok::DatasetPackfileKind kind,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const havok::DatasetPackfileLimits& envelope_limits) const {
+  if (!state_ || state_->stopped || !state_->dataset_archive || !state_->havok_store)
+    throw std::logic_error("Original USA Dataset/Havok runtime is unavailable or shut down");
+  if (kind != havok::DatasetPackfileKind::Havok &&
+      kind != havok::DatasetPackfileKind::HavokMopp)
+    throw std::invalid_argument("Unsupported original USA Havok group kind");
+
+  auto document = ReadParsedDatasetResource(
+      dataset_resource_hash, resource_limits, parse_limits);
+  const std::string_view group_name = kind == havok::DatasetPackfileKind::Havok
+      ? "Havoks" : "HavokMopps";
+  const auto group = std::find_if(document.groups.begin(), document.groups.end(),
+      [&](const dataset::Group& candidate) { return candidate.name == group_name; });
+  if (group == document.groups.end())
+    throw std::out_of_range("Requested Havok group is absent from this Dataset resource");
+  const auto record = std::find_if(group->records.begin(), group->records.end(),
+      [&](const dataset::Record& candidate) {
+        return candidate.resource_id == embedded_resource_hash;
+      });
+  if (record == group->records.end())
+    throw std::out_of_range("Embedded Havok resource ID is absent from the selected group");
+
+  auto envelope = havok::DecodeDatasetPackfileEnvelope(
+      document.BodyBytes(*record), kind, envelope_limits);
+  auto image = state_->havok_store->Load(
+      envelope.packfile_bytes, embedded_resource_hash, havok::Platform::Xbox360);
+  NativeDatasetHavokImage result;
+  result.kind = envelope.kind;
+  result.resource_name = std::move(envelope.resource_name);
+  result.version_chain = envelope.version_chain;
+  result.has_allocated_packfile_flag = envelope.has_allocated_packfile_flag;
+  result.allocated_packfile = envelope.allocated_packfile;
+  result.image = std::move(image);
+  return result;
 }
 
 void NativeOriginalArcGameRuntime::RequestWorldModels(

@@ -7,14 +7,18 @@
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
+#include "eor_havok_dataset_entry.h"
+#include "eor_havok_native_packfile_image.h"
 #include "eor_native_archive_source.h"
 #include "eor_original_model_upload.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
@@ -23,6 +27,15 @@ namespace hulk::eor::dataset { class OriginalDatasetArchive; }
 namespace hulk::eor::world {
 
 class NativeWorldStream;
+
+struct NativeDatasetHavokImage final {
+  havok::DatasetPackfileKind kind = havok::DatasetPackfileKind::Havok;
+  std::string resource_name;
+  std::array<std::uint16_t, 3> version_chain{};
+  bool has_allocated_packfile_flag = false;
+  bool allocated_packfile = false;
+  havok::NativeHavokPackfileImage image;
+};
 
 // Pure source-index predicate. Only resource hashes already present in the
 // authenticated Models group are accepted as runtime world-model requests.
@@ -59,6 +72,14 @@ class NativeOriginalArcGameRuntime final {
       std::uint32_t resource_hash,
       const dataset::DatasetResourceLimits& resource_limits = {},
       const dataset::ParseLimits& parse_limits = {}) const;
+
+  [[nodiscard]] NativeDatasetHavokImage LoadDatasetHavokImage(
+      std::uint32_t dataset_resource_hash,
+      std::uint32_t embedded_resource_hash,
+      havok::DatasetPackfileKind kind,
+      const dataset::DatasetResourceLimits& resource_limits = {},
+      const dataset::ParseLimits& parse_limits = {},
+      const havok::DatasetPackfileLimits& envelope_limits = {}) const;
 
   // Hashes must come from a separate authenticated native world/scene owner.
   // This API does not enumerate a world from arbitrary archive candidates.
