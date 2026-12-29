@@ -27,8 +27,15 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
     def test_builder_builds_only_the_static_guest_executable(self):
         builder=BUILDER.read_text(encoding="utf-8")
-        self.assertIn("'--target','incredible_hulk'",builder)
+        self.assertIn("$buildTargets = @(",builder)
+        self.assertIn("'incredible_hulk'",builder)
+        self.assertIn("'hulk_xex_abi_tests'",builder)
+        self.assertIn("'hulk_cloud_vulkan_pixel_test'",builder)
+        self.assertIn("$buildArguments = @('--build',$BuildDir,'--target') + $buildTargets + @('--parallel','2')",builder)
         self.assertNotIn("'--target','incredible_hulk_code'",builder)
+        self.assertNotIn("'--target','hulk_xex_scan'",builder)
+        self.assertNotIn("'--target','xex_recomp'",builder)
+        self.assertNotIn("'--target','recompile_incredible_hulk'",builder)
         self.assertIn("Static USA guest build unexpectedly emitted an incredible_hulk.dll sidecar.",builder)
         self.assertIn("eor_havok_native_finish_dispatch.cpp",builder)
         self.assertIn("eor_havok_native_job_pop_dispatch.cpp",builder)
