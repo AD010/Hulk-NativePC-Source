@@ -450,7 +450,8 @@ class NativePcSourceContractTests(unittest.TestCase):
         header = (ROOT / "native_port/src/eor_dataset_group_codec.h").read_text(encoding="utf-8")
         source = (ROOT / "native_port/src/eor_dataset_group_codec.cpp").read_text(encoding="utf-8")
         self.assertIn("Record bodies remain opaque byte ranges", header)
-        self.assertIn("group_stream begins at the first NUL-terminated group name", header)
+        self.assertIn("group_stream begins at the first NUL-terminated group name",
+                      header.replace("`", ""))
         self.assertIn("duplicate resource ID within group", source)
         self.assertIn("record body exceeds remaining payload", source)
         self.assertIn("output.insert(output.end(), body.begin(), body.end())", source)
@@ -472,7 +473,11 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn('location.directory / "DATASETS.ARC"', archive_cpp)
         self.assertIn("ArchiveCoversIndexedGroup(group->second, resolved_archive)", archive_cpp)
         self.assertIn("ReadPackedResource", archive_h + archive_cpp)
-        self.assertIn("DecodeDatasetResource", archive_cpp)
+        # Require the stronger index-hash-verified wrapper, not bare decoding.
+        self.assertIn("DecodeIndexedDatasetResource(packed, resource_id, limits)", archive_cpp)
+        deflate_cpp = (ROOT / "native_port/src/eor_dataset_deflate.cpp").read_text(encoding="utf-8")
+        self.assertIn("DecodeDatasetResource(packed_resource, limits)", deflate_cpp)
+        self.assertIn("ArchiveResourceHash(decoded.resource_name) != expected_resource_hash", deflate_cpp)
         self.assertIn("ReadDecodedResource", archive_h + archive_cpp)
         self.assertIn("DatasetResourceCount()", runtime_h)
         self.assertIn("ReadPackedDatasetResource", runtime_h)
