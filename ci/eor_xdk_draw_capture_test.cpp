@@ -1242,6 +1242,7 @@ int main() {
   RawDraw a{Kind::DrawIndexedVertices,0x8288E318u,0x8263BF50u,{3,4,5,6,7,8,9,10}};
   RawDraw b{Kind::DrawVertices,0x8288DF30u,0x8263BF54u,
             {4,5,6,7,8,9,10,11}};
+  a.source_r11=32u; // ninth XDK draw argument, preserved outside r3..r10
   a.observed_vs_matrices=*matrix;
   a.observed_shader_constants=std::make_shared<OriginalShaderRegisters>(complete);
   {
@@ -1271,6 +1272,8 @@ int main() {
   auto initial_prefix=capture.SnapshotNativePrefix({0,0});
   assert(initial_prefix && initial_prefix->calls.size()==1 &&
          initial_prefix->commands.size()==1);
+  assert(initial_prefix->calls[0].source_r11==32u &&
+         initial_prefix->commands[0].source_r11==32u);
   const hulk::eor::gpu::NativePrefixRange initial_range{1,0,0,1,1};
   assert(ValidateCapturedNativePrefix(initial_range,*initial_prefix));
   capture.Record(b);
