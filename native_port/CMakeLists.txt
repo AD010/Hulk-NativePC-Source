@@ -206,6 +206,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_native_heap.cpp
     src/eor_havok_native_backend.cpp
     src/eor_havok_native_packfile_image.cpp
+    src/eor_havok_native_object_sidecars.cpp
     src/eor_havok_native_memory_context.cpp
     src/eor_havok_native_thread_memory.cpp
     src/eor_havok_native_job_queue.cpp
@@ -1045,6 +1046,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_dds_export_test
         eor_resource_generation_test
         eor_havok_packfile_test
+        eor_havok_native_object_sidecars_test
         eor_native_havok_heap_test
         eor_native_havok_backend_test
         eor_native_havok_packfile_image_test
