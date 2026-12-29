@@ -75,6 +75,21 @@ This is a verified memory foundation only, not a claim that Havok, complete game
 
 
 ## USA Dataset-to-native-packfile ingestion — 2026-12-29
+Nested resource IDs are not a global key. A complete scan of the pinned USA
+DATASETS.ARC found:
+
+| Group | Records | Distinct nested IDs | IDs present in multiple outer Datasets | Maximum copies |
+|---|---:|---:|---:|---:|
+| `Havoks` | 4,970 | 1,582 | 1,036 | 15 |
+| `HavokMopps` | 2,918 | 1,018 | 701 | 15 |
+
+For example, embedded Havok ID `0x56677D94` occurs under multiple outer
+Dataset IDs (`0x005BB01E`, `0x658CF3BA`, `0xE795E16F`) with the same
+packfile digest. Therefore NativePC deliberately does not auto-resolve an
+outer Dataset from a nested ID alone. `LoadDatasetHavokImage` takes both
+identifiers and resolves the nested ID only inside the caller-selected outer
+resource; level/owner context must choose that outer resource.
+
 
 The native original-ARC runtime now has a bounded reader for the two
 source-verified Dataset owner envelopes:

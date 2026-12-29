@@ -64,6 +64,8 @@ class NativeOriginalArcGameRuntime final {
       const dataset::DatasetResourceLimits& resource_limits = {},
       const dataset::ParseLimits& parse_limits = {}) const;
 
+  // Both hashes are required: nested Havok IDs recur under different
+  // outer Dataset resources in the authenticated USA corpus.
   [[nodiscard]] NativeDatasetHavokImage LoadDatasetHavokImage(
       std::uint32_t dataset_resource_hash,
       std::uint32_t embedded_resource_hash,
