@@ -28,13 +28,6 @@ std::uint32_t ReadBe32(std::span<const std::byte> bytes,
         std::uint32_t(std::to_integer<std::uint8_t>(bytes[offset+3u]));
 }
 
-std::uint16_t ReadBe16(std::span<const std::byte> bytes,
-                       std::size_t offset) noexcept {
-    return static_cast<std::uint16_t>(
-        (std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset]))<<8u) |
-        std::uint16_t(std::to_integer<std::uint8_t>(bytes[offset+1u])));
-}
-
 float ReadBeFloat(std::span<const std::byte> bytes,
                   std::size_t offset) noexcept {
     return std::bit_cast<float>(ReadBe32(bytes,offset));
@@ -56,7 +49,8 @@ void WriteBeFloat(std::span<std::byte> bytes,std::size_t offset,
 bool AddAddress(std::uint32_t base,std::uint64_t offset,
                 std::size_t bytes,std::uint32_t& result) noexcept {
     const std::uint64_t address=std::uint64_t(base)+offset;
-    if(!base || address+bytes>kAddressLimit)return false;
+    if(!base || address>=kAddressLimit || address+bytes>kAddressLimit)
+        return false;
     result=static_cast<std::uint32_t>(address);
     return true;
 }
