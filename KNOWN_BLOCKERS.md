@@ -27,7 +27,7 @@
 ## Still open — release blockers
 
 1. No standalone NativePC `incredible_hulk.exe`, native WinMain, application lifecycle, message loop or shutdown target.
-2. The 14 USA Havok worker task bodies and their transitive helper graphs are not implemented as a complete Win64 worker pipeline. The exact common context-construction prologue `0x8253DD20` is now ported and PPC-fixture tested; the native CPU task dispatcher still implements only the bounded subtype-1 accumulator path and subtype-7 selector path. Other task bodies, their helpers, scheduler publication and root/worker lifetime integration remain open.
+2. The 14 USA Havok worker task bodies and their transitive helper graphs are not implemented as a complete Win64 worker pipeline. The exact common context-construction prologue `0x8253DD20` is ported and now has a `PrepareAndProcess` adapter that builds the context before entering the existing native CPU dispatcher; the bounded subtype-1 accumulator path and subtype-7 selector path are the only task bodies implemented. Other task bodies, their helpers, scheduler publication and root/worker lifetime integration remain open.
 3. No integrated native worker/TLS/scheduler ownership, full `hkpWorld`, entities/islands, broadphase, collision, constraints, solver, destruction or fixed-step gameplay lifecycle.
 4. No independent PC-native world/scene-to-Draw producer. The active original EoR bridge still consumes XDK-captured Draw provenance; the new archive runtime supplies verified models/textures but does not invent scene placements or material passes.
 5. No game loop consuming the authenticated archive runtime and submitting a source-owned Vulkan frame. No first authentic gameplay Present is established.

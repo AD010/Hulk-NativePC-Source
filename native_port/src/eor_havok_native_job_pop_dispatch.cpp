@@ -1145,6 +1145,33 @@ NativeHavokBuildAccumulatorsJob::Process(
 }
 
 
+NativeHavokCpuTaskDispatchStatus
+NativeHavokCpuTaskDispatcher::PrepareAndProcess(
+    std::uint32_t destination_context_address,
+    std::uint32_t worker_context_address,
+    std::uint32_t parent_context_address,
+    std::uint32_t job_context_address,
+    std::span<const std::byte> job_record) noexcept {
+    using Status=NativeHavokCpuTaskDispatchStatus;
+    using Error=NativeHavokCpuTaskDispatchError;
+    const auto built=context_builder_.Build(
+        destination_context_address,worker_context_address,
+        parent_context_address,job_context_address);
+    if(built!=NativeHavokWorkerTaskContextStatus::Built) {
+        last_error_.store(Error::WorkerContextBuildRejected,
+                          std::memory_order_relaxed);
+        last_task_subtype_.store(0xFFFFu,std::memory_order_relaxed);
+        last_build_error_.store(NativeHavokBuildAccumulatorsJobError::None,
+                                std::memory_order_relaxed);
+        last_selector7_error_.store(NativeHavokJobPopSelector7Error::None,
+                                    std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    // The USA worker calls 0x8253DD20 immediately before the task switch.
+    // Do not enter a task body until that complete context has been published.
+    return Process(destination_context_address,job_record);
+}
+
 NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Callback(
     void* context,std::uint32_t task_context_address,
     std::span<const std::byte> job_record) noexcept {

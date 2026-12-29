@@ -57,5 +57,36 @@ void TestRejectBeforePublish(){
  assert(b.Build(0xFFFFFF80u,W,P,J)==NativeHavokWorkerTaskContextStatus::Rejected);
  assert(b.LastError()==NativeHavokWorkerTaskContextError::AddressWrap);assert(d==before);
 }
+
+void Put16(std::span<std::byte>b,std::size_t o,std::uint16_t v) {
+    b[o]=std::byte((v>>8u)&0xFFu); b[o+1u]=std::byte(v&0xFFu);
 }
-int main(){TestPpc8253DD20();TestRejectBeforePublish();return 0;}
+void TestPrepareAndDispatchBuiltContext() {
+    constexpr std::uint32_t H=G+0xA000u;
+    alignas(16) std::array<std::byte,0xC8> destination{};
+    alignas(16) std::array<std::byte,0x2C4> worker{};
+    alignas(16) std::array<std::byte,0x70> source{};
+    std::array<std::byte,0x34> task_header{};
+    std::array<std::byte,0x80> job{};
+    Put32(worker,0x6C,S);
+    PutF(worker,0x2AC,1.25f); PutF(worker,0x2BC,2.5f);
+    PutF(worker,0x2B0,3.75f); PutF(worker,0x2C0,4.5f);
+    PutF(worker,0x1A4,5.25f); PutF(worker,0x1A8,6.5f);
+    PutF(worker,0x1F4,7.75f); PutF(worker,0x1FC,8.125f);
+    Put32(worker,0x198,0x11223344u); Put32(worker,0x19C,0xAABBCCDDu);
+    Put16(job,0u,1u); // USA worker task subtype 1.
+    Put32(job,0x08u,H); // Null/empty entity batch: source worker returns no-op.
+    NativeHavokCompletionAddressSpace address_space;
+    address_space.Register(D,destination); address_space.Register(W,worker);
+    address_space.Register(S,source); address_space.Register(H,task_header);
+    NativeHavokCpuTaskDispatcher dispatcher(address_space);
+    assert(dispatcher.PrepareAndProcess(D,W,P,J,job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==1u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
+    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+}
+
+}
+int main(){TestPpc8253DD20();TestRejectBeforePublish();TestPrepareAndDispatchBuiltContext();return 0;}

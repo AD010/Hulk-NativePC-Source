@@ -395,7 +395,8 @@ enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
     NullTaskContext,
     UnsupportedTaskSubtype,
     BuildAccumulatorsRejected,
-    Selector7Rejected
+    Selector7Rejected,
+    WorkerContextBuildRejected
 };
 
 enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
@@ -413,7 +414,18 @@ class NativeHavokCpuTaskDispatcher final {
 public:
     explicit NativeHavokCpuTaskDispatcher(
         NativeHavokCompletionAddressSpace& address_space) noexcept
-        : address_space_(address_space) {}
+        : address_space_(address_space), context_builder_(address_space) {}
+
+    [[nodiscard]] NativeHavokCpuTaskDispatchStatus PrepareAndProcess(
+        std::uint32_t destination_context_address,
+        std::uint32_t worker_context_address,
+        std::uint32_t parent_context_address,
+        std::uint32_t job_context_address,
+        std::span<const std::byte> job_record) noexcept;
+
+    [[nodiscard]] NativeHavokWorkerTaskContextError LastContextBuildError() const noexcept {
+        return context_builder_.LastError();
+    }
 
     [[nodiscard]] static NativeHavokCpuTaskDispatchStatus Callback(
         void* context,std::uint32_t task_context_address,
@@ -438,6 +450,7 @@ public:
 
 private:
     NativeHavokCompletionAddressSpace& address_space_;
+    NativeHavokWorkerTaskContextBuilder context_builder_;
     std::atomic<NativeHavokCpuTaskDispatchError> last_error_{
         NativeHavokCpuTaskDispatchError::None};
     std::atomic<std::uint16_t> last_task_subtype_{0xFFFFu};
