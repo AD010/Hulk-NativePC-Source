@@ -573,6 +573,9 @@ def patch_cmake(source: str) -> str:
     source = _replace_once(source, CMAKE_CODELIB_LINK, "", "code.lib/delayimp link")
     source = _replace_once(source, CMAKE_LINK_OPTIONS_OLD, CMAKE_LINK_OPTIONS_NEW, "delay-load linker option")
     start = source.find(CMAKE_DLL_BLOCK_MARKER)
+    if start < 0:
+        # Legacy fixture compatibility; current upstream capitalized this comment.
+        start = source.find("    # without a C runtime: the executable passes on what the code calls.")
     end = source.find("\nendfunction()", start) if start >= 0 else -1
     if start < 0 or end < 0 or source.find(CMAKE_DLL_BLOCK_MARKER, start + 1) >= 0:
         raise ValueError("Pinned XexRecomp.cmake generated-DLL target block mismatch")
