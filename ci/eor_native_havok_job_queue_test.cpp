@@ -2389,7 +2389,7 @@ void TestCp375JobPopSelector12Fallback() {
     Check(ReadBe32(borrowed_state_bytes,0x0Cu)==13u&&ReadBe32(borrowed_state_bytes,0x10u)==23u);
     Check(ReadBe32(borrowed_state_bytes,0x5Cu)==0u&&ReadBe32(borrowed_state_bytes,0x60u)==0u);
     Check(ReadBe32(borrowed_state_bytes,0x64u)==0x80000003u);
-    Check(borrowed_batch.Snapshot()==std::vector<std::uint32_t>{object_a,object_b,object_a});
+    Check((borrowed_batch.Snapshot()==std::vector<std::uint32_t>{object_a,object_b,object_a}));
     // The borrowed source mapping remains registered. Fallback then emits
     // the three native-list entries one at a time using the normal selector.
     Q::JobQueueEntry borrowed_output2{};
