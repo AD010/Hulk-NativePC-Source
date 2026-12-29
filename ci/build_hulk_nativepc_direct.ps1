@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputZip,
     [Parameter(Mandatory=$true)][string]$SourceSha,
     [Parameter(Mandatory=$true)][string]$SourceTree,
-    [switch]$AllowTransitionalXexGuest
+    [switch]$AllowXexRecompQaCandidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,8 +17,8 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 # This script still compiles and executes the USA PPC guest through XEXRecomp.
 # It is retained only for explicitly requested developer/research QA. The
 # NativePC release workflow must never invoke it as a finished native build.
-if (-not $AllowTransitionalXexGuest) {
-    throw 'Blocked: this builder embeds and executes the USA XEX guest and requires Xbox-format runtime services. It is not a zero-Xbox NativePC build. Use -AllowTransitionalXexGuest only for explicit developer QA; do not package its output as the finished port.'
+if (-not $AllowXexRecompQaCandidate) {
+    throw 'Blocked: this builder embeds and executes the USA XEX guest and requires Xbox-format runtime services. It is not a zero-Xbox NativePC build. Use -AllowXexRecompQaCandidate only for explicit developer QA; do not package its output as the finished port.'
 }
 $XexProject = Join-Path $RepoRoot 'native_port/recompiler'
 $XexAssets = Join-Path $XexProject 'assets'
