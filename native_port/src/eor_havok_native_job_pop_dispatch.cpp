@@ -1320,10 +1320,10 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
     const std::uint16_t subtype=ReadBe16(job_record,0u);
     last_task_subtype_.store(subtype,std::memory_order_relaxed);
     if(subtype==2u) {
-        // USA worker switch index 2 targets 0x82530BD8 directly: it skips
-        // every task body and enters the common completion/requeue path.
-        // The original worker reaches this branch even when context creation
-        // failed and r31 is zero; no task body dereferences that context.
+        // USA table index 2 targets 0x82530BD8 without calling a task body.
+        // The worker's r30 remains zero, so 0x82530BD8 branches back to the
+        // selector load at 0x82530A28. Report one retry iteration; this is
+        // not a terminal completion and does not require a prepared context.
         return Status::NoOperation;
     }
     if(!task_context_address) {
