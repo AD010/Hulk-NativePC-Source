@@ -1,4 +1,4 @@
-name: Hulk NativePC - Unified Windows Build, Validation and Private QA
+name: Hulk Native PC
 
 on:
   push:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   native_host:
-    name: Win64 Vulkan host and native CPU validation (no game EXE)
+    name: Windows NativePC source and Vulkan host validation
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: windows-2022
     timeout-minutes: 180
@@ -345,7 +345,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank failed its exact fingerprint check' }
           Write-Host '[HULK/XEXRECOMP-QA] Authenticated EoR and PC UI banks ready.'
 
-      - name: Build XEXRecomp transitional QA executable and NativePort EoR Vulkan host
+      - name: Build current XEXRecomp Windows game candidate and NativePC Vulkan host
         id: build_candidate
         shell: pwsh
         run: |
