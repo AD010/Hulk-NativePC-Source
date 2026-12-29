@@ -2,6 +2,7 @@
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
 #include "../native_port/src/eor_frontend_pointer_navigation.h"
+#include "../native_port/src/launcher/native_menu_press_latch.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/native_resize_request.h"
@@ -236,6 +237,15 @@ int main(){
     FrontendExitEdges mouse_edges;
     Check(mouse_edges.PollMenu(0u,true,hulk::input::MouseLeft)==hulk::input::MouseLeft);
     Check(mouse_edges.PollMenu(0u,true,0u)==0u);
+  }
+  {
+    // Physical pointer clicks use the host UI queue independently of the
+    // configurable primary-attack binding.
+    hulk::input::MenuInputQueue pointer_clicks;
+    pointer_clicks.Queue(hulk::input::MouseLeft,0u,false);
+    const auto click=pointer_clicks.Take();
+    Check(click.actions==hulk::input::MouseLeft && click.frontend==0u && !click.pause);
+    Check(pointer_clicks.Take().actions==0u);
   }
   TestNativePcRowText();
   CheckNotificationOwnershipAndResponse();

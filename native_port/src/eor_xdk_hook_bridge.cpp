@@ -1003,6 +1003,21 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
   }
   const bool expanded=g_original_pc_storage_menu.HasOpenPage();
   const bool confirm_held=(held&(Space|Enter))!=0u;
+  // Keep the compact original StorageOption row pointer-accessible even
+  // before the first click. Refresh only while its exact owner is still live.
+  if(!expanded) {
+    const auto flags=ui::WidgetWord(shortcut.root.id.object,16,read);
+    if(!flags || (*flags&0x20000000u) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.root,read) ||
+       !ui::OriginalPcOwnerStillOwned(shortcut.row,read)) {
+      ResetPcSettingsPointer(true);return false;
+    }
+    const auto now=static_cast<uint64_t>(GetTickCount64());
+    if(now>=g_pc_settings_pointer_next) {
+      hulk::NativeInputSetMenuPointerActive(true);
+      g_pc_settings_pointer_next=now+100u;
+    }
+  }
   if(!ui::PcSettingsNeedsKeyInspection(expanded,(edges&(Space|Enter))!=0u,confirm_held) && !(edges&MouseLeft))return false;
   try {
     const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
