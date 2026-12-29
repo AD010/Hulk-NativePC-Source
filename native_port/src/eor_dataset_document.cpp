@@ -1,5 +1,6 @@
 #include "eor_dataset_document.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -36,18 +37,22 @@ void ValidateDatasetDocumentAgainstIndexGroups(
       throw std::invalid_argument(
           "Dataset document group is absent from the authenticated USA index");
     for (const auto& record : group.records) {
-      const ::hulk::eor::Resource* indexed_record = nullptr;
-      for (const auto& candidate : indexed_group->second) {
-        if (candidate.hash != record.resource_id) continue;
-        if (indexed_record)
-          throw std::invalid_argument(
-              "Authenticated USA index has an ambiguous resource ID within a group");
-        indexed_record = &candidate;
-      }
-      if (!indexed_record)
+      const auto first = std::lower_bound(
+          indexed_group->second.begin(), indexed_group->second.end(),
+          record.resource_id,
+          [](const ::hulk::eor::Resource& candidate, std::uint32_t hash) {
+            return candidate.hash < hash;
+          });
+      if (first == indexed_group->second.end() ||
+          first->hash != record.resource_id)
         throw std::invalid_argument(
             "Dataset document resource ID is absent from its authenticated USA group");
-      if (indexed_record->size != record.body_size)
+      const auto duplicate = std::next(first);
+      if (duplicate != indexed_group->second.end() &&
+          duplicate->hash == record.resource_id)
+        throw std::invalid_argument(
+            "Authenticated USA index has an ambiguous resource ID within a group");
+      if (first->size != record.body_size)
         throw std::invalid_argument(
             "Dataset embedded body size differs from its authenticated USA index extent");
       (void)document.BodyBytes(record);
