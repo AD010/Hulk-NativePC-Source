@@ -259,6 +259,50 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       finish.copied_vector.begin());
   finish.initialized_field_20=U32(bytes,base+code_offset+32u,plat);
   finish.initialized_field_24=U32(bytes,base+code_offset+36u,plat);
+  // Source OriginalHavokStorageMesh510 supports one mesh subpart and no
+  // shape subparts for the complete pinned USA MOPP corpus.
+  const auto mesh=out.roots[3].offset;
+  const auto subpart=out.roots[4].offset;
+  RequireOriginal(U32(bytes,base+mesh+0x54u,plat)==1u &&
+      U32(bytes,base+mesh+0x5cu,plat)==0u,
+      "Original MOPP storage-mesh subpart counts");
+  RequireOriginal(local.contains(mesh+0x50u) &&
+      local.contains(mesh+0xc0u) && local.contains(subpart+8u),
+      "Original MOPP storage-mesh relocation fields");
+  const auto source_subpart=local.at(mesh+0x50u);
+  const auto storage_table=local.at(mesh+0xc0u);
+  RequireOriginal(global.contains(storage_table),
+      "Original MOPP storage-mesh global storage reference");
+  const auto storage=global.at(storage_table);
+  RequireOriginal(source_subpart==mesh+224u && storage==subpart &&
+      local.at(subpart+8u)==subpart+84u,
+      "Original MOPP storage-mesh reference ownership");
+  RequireOriginal(source_subpart<=ds.local_fixups &&
+      64u<=uint64_t(ds.local_fixups)-source_subpart &&
+      storage<=ds.local_fixups &&
+      80u<=uint64_t(ds.local_fixups)-storage &&
+      mesh+0x70u<=ds.local_fixups &&
+      64u<=uint64_t(ds.local_fixups)-(mesh+0x70u),
+      "Original MOPP storage-mesh payload extents");
+  auto& mesh_finish=out.storage_mesh_finish;
+  mesh_finish.shape=out.roots[3];
+  mesh_finish.subpart_storage=out.roots[4];
+  mesh_finish.source_subpart_section_offset=source_subpart;
+  mesh_finish.storage_section_offset=storage;
+  mesh_finish.storage_reference_section_offset=local.at(subpart+8u);
+  mesh_finish.target_subpart_section_offset=mesh+0x70u;
+  const auto source_bytes=bytes.subspan(base+source_subpart,64u);
+  std::copy(source_bytes.begin(),source_bytes.end(),mesh_finish.normalized_subpart.begin());
+  mesh_finish.normalized_subpart[1]=std::byte{1};
+  mesh_finish.source_branch_byte_38=std::to_integer<uint8_t>(
+      mesh_finish.normalized_subpart[0x38u]);
+  mesh_finish.selected_storage_member_offset=
+      mesh_finish.source_branch_byte_38==1u?0x14u:0x20u;
+  const auto store_bytes=bytes.subspan(base+storage,80u);
+  mesh_finish.initialized_member_04=U32(store_bytes,0x2cu,plat);
+  mesh_finish.initialized_member_0c=U32(store_bytes,0x38u,plat);
+  mesh_finish.initialized_member_30=U32(
+      store_bytes,mesh_finish.selected_storage_member_offset,plat);
   const auto count=U32(bytes,base+0x264,plat);
   // Both reflected array encodings put the element count at +4.
   // Capacity is not needed for this independent instruction span reader.

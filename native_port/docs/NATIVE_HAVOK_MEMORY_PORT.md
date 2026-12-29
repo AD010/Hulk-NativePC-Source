@@ -133,7 +133,22 @@ store. It does not apply virtual-class finish routines to native host objects,
 construct C++ `hkpRigidBody` instances, bind collision agents, or execute a
 Havok solver.
 
-## Native MOPP BV-tree finish snapshot — 2026-12-29
+## Native MOPP storage-mesh finish snapshot — 2026-12-29
+
+The source `OriginalHavokStorageMesh510()` branch for one mesh subpart and
+zero shape subparts is now represented by a second immutable snapshot.
+It retains the normalized 64-byte source subpart, the source/storage/target
+section-relative offsets, the resolved reference at storage+8, and the
+three scalar writes to target+4, target+0x0c and target+0x30. The selected
+storage field is recorded explicitly: source byte +0x38 equal to one selects
+storage+0x14; other values select storage+0x20.
+
+The current USA MOPP corpus uses storage+0x20 in all 2,918 records. The
+alternate +0x14 branch is also covered by synthetic fixtures. Source semantics
+are retained as shape tag 15, reference count 1 and secondary-member offset
+0x10, without guest vtable values. The original serialized bytes are unchanged;
+this is not native shape construction or solver integration.
+
 
 `DecodeOriginalMopp()` now also records the deterministic
 `hkpMoppBvTreeShape` finish result derived from the verified five-object graph:

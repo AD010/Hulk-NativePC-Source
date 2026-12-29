@@ -52,11 +52,34 @@ struct OriginalMoppBvTreeFinishSnapshot {
   uint8_t shape_tag = 11;
   uint32_t secondary_member_offset = 48;
 };
+// Source-specific snapshot of the supported hkpStorageExtendedMeshShape
+// finish branch (one mesh subpart, zero shape subparts). All references are
+// section-relative; no guest pointer is stored.
+struct OriginalMoppStorageMeshFinishSnapshot {
+  ObjectRef shape{};
+  ObjectRef subpart_storage{};
+  uint32_t source_subpart_section_offset = 0;
+  uint32_t storage_section_offset = 0;
+  uint32_t storage_reference_section_offset = 0;
+  uint32_t target_subpart_section_offset = 0;
+  std::array<std::byte,64> normalized_subpart{};
+  uint32_t initialized_member_04 = 0;
+  uint32_t initialized_member_0c = 0;
+  uint32_t initialized_member_30 = 0;
+  uint8_t source_branch_byte_38 = 0;
+  uint8_t selected_storage_member_offset = 0x20;
+  uint32_t mesh_subpart_count = 1;
+  uint32_t shape_subpart_count = 0;
+  uint16_t reference_count = 1;
+  uint8_t shape_tag = 15;
+  uint32_t secondary_member_offset = 0x10;
+};
 struct OriginalMoppResource {
   TypedGraph graph;
   std::array<ObjectRef,5> roots{};
   std::vector<std::byte> instructions;
   OriginalMoppBvTreeFinishSnapshot bv_tree_finish{};
+  OriginalMoppStorageMeshFinishSnapshot storage_mesh_finish{};
 };
 OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
                                         uint32_t index_hash, Platform platform);
