@@ -1,5 +1,11 @@
 # Current blocker snapshot — 2026-12-29 (USA Dataset index gate + Havok/MOPP corpus replay)
 
+## Latest source-only native core verification — 2026-12-29
+
+- Source revision `a6e56408b5e671412d7e5f9a6ce8a6f0aa2464c5`, GitHub Actions run #24 / [52556115791](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52556115791): the full `HULK_NATIVE_CORE_ONLY=ON` CMake graph built under both GCC and Clang and all 69 registered CTests passed under each compiler. The separate GCC ASan/UBSan worker/job-pop regression job also passed.
+- This was a Linux source-only CPU/core build. It does not configure the Win32/Vulkan host graph, build the original-archive Vulkan runtime, produce `incredible_hulk.exe`, establish a gameplay frame or certify a playable release. The last recorded Windows host validation remains the older run documented below.
+
+
 ## Interim direct XEXRecomp gameplay-test candidate — 2026-12-28
 
 - The single manual Windows workflow has a separate `native_recomp_candidate` target alongside `native_host` and `pc2008_asi`.
@@ -22,7 +28,7 @@
 - The native Havok ingestion path validates the complete `HavokMopps` owner envelope before snapshot admission. The checked-in corpus note records full replay of 4,970 Havoks and 2,918/2,918 MOPPs, with fixup/type-reference inspection; this is serialized-packfile evidence, not native rigid-body construction or solver execution.
 - Original EoR PC Settings gained pointer hit testing through authenticated original UI text geometry and binding-independent host MouseLeft delivery. This remains inside the transitional XEX/VM bridge and is not a standalone zero-Xbox UI.
 - The USA worker prologue `0x8253DD20` is now represented by `NativeHavokWorkerTaskContextBuilder`. It prepares the exact `0xC8`-byte PPC destination record from the registered worker/source spans, preserves untouched padding bytes and rejects unmapped/overflowing spans before writing. The call-site audit found its sole direct caller at `0x82530A18` in the `0x82530990` worker switch, immediately before the 15-way task dispatch. Its PPC fixture is compared across all output bytes (86 original instructions; expected FNV64 `0x2BEFC5033D486F14`) and the span-core test passes GCC/Clang ASan/UBSan. The wrapper/CMake test has been added, but the newest repository commit has not yet passed a full Windows CTest run. The worker-switch table's index 2 is now represented as a verified body-free retry branch: `0x82530BD8` leaves the PPC result `r30` at zero and returns to the selector load at `0x82530A28`. The NativePC dispatcher reports `NoOperation` for one such iteration; this is not terminal task completion, and the surrounding worker loop is still unintegrated. Its `PrepareAndProcess()` fast path bypasses context construction for this selector, matching the original null-context/allocation-failure route.
-- The isolated Dataset-index validator and pointer/input helper smoke checks passed locally with Clang; this is not a full NativePC CMake build or Windows CTest result.
+- The 2026-12-29 source-only Linux CMake graph now builds in full under GCC and Clang, with all 69 registered CTests passing under both compilers; the GCC ASan/UBSan worker/job-pop suite also passes. This is not a Win32/Vulkan build, Windows CTest, standalone EXE or gameplay acceptance.
 
 ## Still open — release blockers
 
