@@ -2,6 +2,7 @@
 
 #include "eor_havok_native_finish_dispatch.h"
 #include "eor_havok_worker_task_context.h"
+#include "eor_havok_native_dynamic_job_batch.h"
 
 #include <atomic>
 #include <cstddef>
@@ -229,7 +230,14 @@ enum class NativeHavokJobPopSelector12FallbackError : std::uint8_t {
     NullPointerTable,
     UnmappedPointerTableEntry,
     UnmappedStateCounter,
-    NonEmptyDynamicBatchUnsupported
+    DynamicBatchUnavailable,
+    DynamicBatchTargetMismatch,
+    UnmappedDynamicSourceArray,
+    UnmappedDynamicObject,
+    OwnedArrayReleaseUnavailable,
+    OwnedArrayMappingNotExact,
+    InvalidOwnedArrayCapacity,
+    DynamicBatchAppendFailed
 };
 
 enum class NativeHavokJobPopSelector12FallbackStatus : std::uint8_t {
@@ -238,18 +246,24 @@ enum class NativeHavokJobPopSelector12FallbackStatus : std::uint8_t {
     Rejected
 };
 
-// Closed fallback arm of USA JobPop subtype 12 (0x8253FD40). When job+8 is
-// null, or the pointed state counter at +0x60 is zero, the PPC decrements
-// the 16-bit item count at job+0x10 and advances the 16-bit table index.
-// A nonempty dynamic-list arm requires hkArray growth/free callbacks and is
-// explicitly rejected until those memory-manager contracts are ported.
+// USA JobPop subtype 12 (0x8253FD40). The empty/null-state arm emits one
+// item per call. The non-empty arm transfers ordered object identity tokens
+// to a native owner bound to the selected task target and updates source
+// object+0x20 indices. No USA address is converted to a host pointer. Owned
+// source arrays require an explicit memory-class-22 release callback.
 class NativeHavokJobPopSelector12Fallback final {
 public:
     NativeHavokJobPopSelector12Fallback(
         NativeHavokCompletionAddressSpace& address_space,
-        std::uint32_t world_user_data_address) noexcept
+        std::uint32_t world_user_data_address,
+        NativeHavokDynamicJobBatch* dynamic_batch = nullptr,
+        NativeHavokOwnedArrayRelease release_owned_array = nullptr,
+        void* release_context = nullptr) noexcept
         : address_space_(address_space),
-          world_user_data_address_(world_user_data_address) {}
+          world_user_data_address_(world_user_data_address),
+          dynamic_batch_(dynamic_batch),
+          release_owned_array_(release_owned_array),
+          release_context_(release_context) {}
 
     [[nodiscard]] NativeHavokJobPopSelector12FallbackStatus Process(
         NativeHavokJobQueue::JobQueueEntry& job_in,
@@ -262,6 +276,9 @@ public:
 private:
     NativeHavokCompletionAddressSpace& address_space_;
     std::uint32_t world_user_data_address_=0u;
+    NativeHavokDynamicJobBatch* dynamic_batch_=nullptr;
+    NativeHavokOwnedArrayRelease release_owned_array_=nullptr;
+    void* release_context_=nullptr;
     std::atomic<NativeHavokJobPopSelector12FallbackError> last_error_{
         NativeHavokJobPopSelector12FallbackError::None};
 };
@@ -283,13 +300,16 @@ class NativeHavokJobPopDispatcher final {
 public:
     NativeHavokJobPopDispatcher(
         NativeHavokCompletionAddressSpace& address_space,
-        std::uint32_t world_user_data_address) noexcept
+        std::uint32_t world_user_data_address,
+        NativeHavokDynamicJobBatch* dynamic_batch = nullptr,
+        NativeHavokOwnedArrayRelease release_owned_array = nullptr,
+        void* release_context = nullptr) noexcept
         : selector0_(address_space,world_user_data_address),
           selector1_(address_space,world_user_data_address),
           simple_(address_space,world_user_data_address),
-          selector12_(address_space,world_user_data_address),
+          selector12_(address_space,world_user_data_address,dynamic_batch,
+                      release_owned_array,release_context),
           finish_dispatcher_(address_space) {}
-
     [[nodiscard]] static NativeHavokJobQueue::PopResult Callback(
         void* context,const NativeHavokJobQueue::DynamicDataView& view,
         NativeHavokJobQueue::JobQueueEntry& job_in,

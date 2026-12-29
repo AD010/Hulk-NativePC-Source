@@ -211,6 +211,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_native_job_queue.cpp
     src/eor_havok_native_finish_dispatch.cpp
     src/eor_havok_native_job_pop_dispatch.cpp
+    src/eor_havok_native_dynamic_job_batch.cpp
     src/eor_havok_motion_accumulator.cpp
     src/eor_frame_scheduler.cpp
     src/eor_native_lod.cpp

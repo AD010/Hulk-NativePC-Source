@@ -375,7 +375,6 @@ NativeHavokJobPopSelector12Fallback::Process(
     using Status=NativeHavokJobPopSelector12FallbackStatus;
     using Error=NativeHavokJobPopSelector12FallbackError;
     last_error_.store(Error::None,std::memory_order_relaxed);
-
     if(&job_in==&job_out) {
         last_error_.store(Error::AliasedInputOutput,std::memory_order_relaxed);
         return Status::Rejected;
@@ -391,7 +390,7 @@ NativeHavokJobPopSelector12Fallback::Process(
     }
 
     try {
-        std::lock_guard lock(address_space_.mutex_);
+        std::unique_lock lock(address_space_.mutex_);
         constexpr std::uint64_t kAddressLimit=
             std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
         const std::uint64_t table_field_address=
@@ -426,9 +425,12 @@ NativeHavokJobPopSelector12Fallback::Process(
             return Status::Rejected;
         }
         const std::uint32_t selected_target=ReadBe32(table_entry,0u);
+        if(!selected_target) {
+            last_error_.store(Error::UnmappedPointerTableEntry,
+                              std::memory_order_relaxed);
+            return Status::Rejected;
+        }
 
-        // The complex path is selected only when job+8 is non-null and the
-        // dword state counter at state+0x60 is nonzero.
         const std::uint32_t state_address=ReadBe32(input,8u);
         if(state_address!=0u) {
             const std::uint64_t count_address=
@@ -444,10 +446,130 @@ NativeHavokJobPopSelector12Fallback::Process(
                                   std::memory_order_relaxed);
                 return Status::Rejected;
             }
-            if(ReadBe32(count_bytes,0u)!=0u) {
-                last_error_.store(Error::NonEmptyDynamicBatchUnsupported,
-                                  std::memory_order_relaxed);
-                return Status::Rejected;
+            const std::uint32_t dynamic_count=ReadBe32(count_bytes,0u);
+            if(dynamic_count!=0u) {
+                if(!dynamic_batch_) {
+                    last_error_.store(Error::DynamicBatchUnavailable,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                if(dynamic_batch_->TaskTargetAddress()!=selected_target) {
+                    last_error_.store(Error::DynamicBatchTargetMismatch,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                if(std::uint64_t(state_address)+0x68u>kAddressLimit) {
+                    last_error_.store(Error::AddressWrap,std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                const auto state=address_space_.ResolveLocked(state_address,0x68u);
+                if(state.size()!=0x68u) {
+                    last_error_.store(Error::UnmappedStateCounter,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+
+                const std::uint32_t source_array_address=ReadBe32(state,0x5Cu);
+                const std::uint64_t source_bytes64=
+                    std::uint64_t(dynamic_count)*sizeof(std::uint32_t);
+                if(!source_array_address ||
+                   source_bytes64>std::numeric_limits<std::size_t>::max() ||
+                   std::uint64_t(source_array_address)+source_bytes64>kAddressLimit) {
+                    last_error_.store(source_array_address
+                        ?Error::AddressWrap:Error::UnmappedDynamicSourceArray,
+                        std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+                const std::size_t source_bytes=static_cast<std::size_t>(source_bytes64);
+                const auto source_array=address_space_.ResolveLocked(
+                    source_array_address,source_bytes);
+                if(source_array.size()!=source_bytes) {
+                    last_error_.store(Error::UnmappedDynamicSourceArray,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+
+                const std::uint32_t capacity_flags=ReadBe32(state,0x64u);
+                const bool owns_source_array=(capacity_flags&0x80000000u)!=0u;
+                const std::uint32_t capacity=capacity_flags&0x7fffffffu;
+                std::size_t release_bytes=0u;
+                if(owns_source_array) {
+                    const std::uint64_t release_bytes64=
+                        std::uint64_t(capacity)*sizeof(std::uint32_t);
+                    if(capacity<dynamic_count ||
+                       release_bytes64>std::numeric_limits<std::size_t>::max() ||
+                       release_bytes64>std::numeric_limits<std::uint32_t>::max()) {
+                        last_error_.store(Error::InvalidOwnedArrayCapacity,
+                                          std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    if(!release_owned_array_) {
+                        last_error_.store(Error::OwnedArrayReleaseUnavailable,
+                                          std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    release_bytes=static_cast<std::size_t>(release_bytes64);
+                    const auto owner=address_space_.regions_.find(source_array_address);
+                    if(owner==address_space_.regions_.end() ||
+                       owner->second.size()!=release_bytes) {
+                        last_error_.store(Error::OwnedArrayMappingNotExact,
+                                          std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                }
+
+                std::vector<std::uint32_t> object_addresses;
+                std::vector<std::span<std::byte>> index_fields;
+                object_addresses.reserve(dynamic_count);
+                index_fields.reserve(dynamic_count);
+                for(std::uint32_t i=0u;i<dynamic_count;++i) {
+                    const auto object_address=ReadBe32(source_array,
+                        static_cast<std::size_t>(i)*4u);
+                    if(!object_address ||
+                       std::uint64_t(object_address)+0x22u>kAddressLimit) {
+                        last_error_.store(Error::UnmappedDynamicObject,
+                                          std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    const auto index_field=address_space_.ResolveLocked(
+                        object_address+0x20u,2u);
+                    if(index_field.size()!=2u) {
+                        last_error_.store(Error::UnmappedDynamicObject,
+                                          std::memory_order_relaxed);
+                        return Status::Rejected;
+                    }
+                    object_addresses.push_back(object_address);
+                    index_fields.push_back(index_field);
+                }
+
+                std::uint32_t first_index=0u;
+                if(!dynamic_batch_->AppendBatch(object_addresses,first_index)) {
+                    last_error_.store(Error::DynamicBatchAppendFailed,
+                                      std::memory_order_relaxed);
+                    return Status::Rejected;
+                }
+
+                job_out=job_in;
+                WriteBe32(job_out.data,4u,selected_target);
+                for(std::uint32_t i=0u;i<dynamic_count;++i) {
+                    WriteBe16(index_fields[i],0u,
+                        static_cast<std::uint16_t>(first_index+i));
+                }
+                WriteBe32(state,0x0Cu,ReadBe32(state,0x0Cu)+dynamic_count);
+                WriteBe32(state,0x10u,ReadBe32(state,0x10u)+dynamic_count);
+                WriteBe32(state,0x5Cu,0u);
+                WriteBe32(state,0x60u,0u);
+                WriteBe32(state,0x64u,capacity_flags|0x80000000u);
+                WriteBe16(job_in.data,0x10u,static_cast<std::uint16_t>(dynamic_count));
+
+                if(owns_source_array) {
+                    address_space_.regions_.erase(source_array_address);
+                    const auto release=release_owned_array_;
+                    void* const context=release_context_;
+                    lock.unlock();
+                    release(context,source_array_address,release_bytes,22u);
+                }
+                return Status::KeepRemainder;
             }
         }
 
@@ -455,7 +577,6 @@ NativeHavokJobPopSelector12Fallback::Process(
         job_out=job_in;
         WriteBe32(job_out.data,4u,selected_target);
         if(item_count<=1u)return Status::PopCurrentEntry;
-
         WriteBe16(job_in.data,2u,static_cast<std::uint16_t>(
             std::uint32_t(table_index)+1u));
         WriteBe16(job_in.data,0x10u,static_cast<std::uint16_t>(
@@ -463,7 +584,7 @@ NativeHavokJobPopSelector12Fallback::Process(
         WriteBe16(job_out.data,0x10u,1u);
         return Status::KeepRemainder;
     } catch(...) {
-        last_error_.store(Error::UnmappedPointerTableEntry,
+        last_error_.store(Error::DynamicBatchAppendFailed,
                           std::memory_order_relaxed);
         return Status::Rejected;
     }
