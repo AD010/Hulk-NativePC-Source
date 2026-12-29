@@ -48,6 +48,31 @@ additional acceptance predicate are not yet present in the checked-in source.
 These two measurements are different acceptance methods and must remain
 separately labelled. Do not force-decode incidental `PK` signatures.
 
+## Mode-2 reference-only resources
+
+USA 826719A0 dispatches mode 2 to `LoadOriginalDatasetReferences` (rather
+than the named-group entry loader). A bounded native parser now handles that
+separate wire shape:
+
+- the second 32-bit Dataset header word is the owner-block count;
+- each block is a NUL-terminated printable owner name;
+- a big-endian 32-bit reference count follows;
+- that many big-endian 32-bit resource IDs follow, in source order.
+
+`NativeOriginalArcGameRuntime::ReadDatasetReferenceList()` returns owning
+owner-name/reference-ID vectors. Duplicate IDs and repeated owner blocks are
+preserved. Truncated names, counts beyond the remaining payload, configured
+limit violations and trailing bytes are rejected. The parser does not resolve
+owner names to runtime singleton pointers and does not activate or construct
+the referenced objects; those operations still require the original owner
+registry and factory/lifecycle integration.
+
+**Corpus limitation:** the pinned USA `DATASETS.ARC` contains 1,114 resources
+and all 1,114 have mode 1; this corpus therefore supplies no real mode-2 body
+for a byte-for-byte replay. The mode-2 parser is covered by bounded synthetic
+fixtures and is grounded in the recovered USA 826719A0 loader. Do not count
+that as retail mode-2 corpus validation.
+
 ## Remaining semantic boundary
 
 The implemented chain is:
