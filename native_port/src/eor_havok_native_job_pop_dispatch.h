@@ -3,6 +3,7 @@
 #include "eor_havok_native_finish_dispatch.h"
 #include "eor_havok_worker_task_context.h"
 #include "eor_havok_native_dynamic_job_batch.h"
+#include "eor_havok_solver_export.h"
 
 #include <atomic>
 #include <cstddef>
@@ -416,7 +417,8 @@ enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
     UnsupportedTaskSubtype,
     BuildAccumulatorsRejected,
     Selector7Rejected,
-    WorkerContextBuildRejected
+    WorkerContextBuildRejected,
+    SolverExportRejected
 };
 
 // Result of one USA worker-task switch iteration. NoOperation maps the PPC
@@ -473,6 +475,10 @@ public:
         return last_selector7_error_.load(std::memory_order_relaxed);
     }
 
+    [[nodiscard]] NativeHavokSolverExportError LastSolverExportError() const noexcept {
+        return last_solver_export_error_.load(std::memory_order_relaxed);
+    }
+
 private:
     NativeHavokCompletionAddressSpace& address_space_;
     NativeHavokWorkerTaskContextBuilder context_builder_;
@@ -483,6 +489,8 @@ private:
         NativeHavokBuildAccumulatorsJobError::None};
     std::atomic<NativeHavokJobPopSelector7Error> last_selector7_error_{
         NativeHavokJobPopSelector7Error::None};
+    std::atomic<NativeHavokSolverExportError> last_solver_export_error_{
+        NativeHavokSolverExportError::None};
 };
 
 } // namespace hulk::eor::havok
