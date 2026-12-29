@@ -93,25 +93,18 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 
-    // Worker-switch index 2 has no task-body call. With r30 still zero,
-    // 0x82530BD8 re-enters the selector load at 0x82530A28.
+    // Worker-switch index 2 has no task-body call. The context prologue
+    // still runs first when its worker memory is available.
     auto skipped_job=job;
     Put16(skipped_job,0u,2u);
     assert(dispatcher.PrepareAndProcess(D,W,P,J,skipped_job)==
            NativeHavokCpuTaskDispatchStatus::NoOperation);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==2u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 
-    // The public preparation adapter must skip 0x8253DD20 entirely for
-    // selector 2, even when no context or worker spans can be resolved.
-    assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,skipped_job)==
-           NativeHavokCpuTaskDispatchStatus::NoOperation);
-    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
-    assert(dispatcher.LastTaskSubtype()==2u);
-    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-
-    // Malformed job spans are rejected before any worker-context build.
+    // Malformed job spans are rejected before another worker-context build.
     const std::span<const std::byte> truncated_job(job.data(),job.size()-1u);
     assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,truncated_job)==
            NativeHavokCpuTaskDispatchStatus::Rejected);
@@ -120,12 +113,41 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 
-    // The original worker permits this body-free switch case even when
-    // its context allocation failed and the context address is zero.
+    // If context allocation/preparation fails, the original worker carries
+    // r31=0 into this body-free fallback instead of rejecting the iteration.
+    assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,skipped_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==2u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::NullDestination);
+
+    // Unsigned selectors above 14 share the exact same fallback at 0x82530BD8.
+    auto out_of_range_job=job;
+    Put16(out_of_range_job,0u,15u);
+    assert(dispatcher.PrepareAndProcess(D,W,P,J,out_of_range_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==15u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
+    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+
+    // The same out-of-range fallback remains reachable when the prologue
+    // fails and leaves r31 at zero.
+    assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,out_of_range_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==15u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::NullDestination);
+
+    // Direct one-iteration dispatch mirrors both body-free fallback arms.
     assert(dispatcher.Process(0u,skipped_job)==
            NativeHavokCpuTaskDispatchStatus::NoOperation);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==2u);
+    assert(dispatcher.Process(0u,out_of_range_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==15u);
 
     // Neighboring worker bodies still require a valid prepared context.
     auto missing_context_task=job;
@@ -136,6 +158,5 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastTaskSubtype()==3u);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 }
-
 }
 int main(){TestPpc8253DD20();TestRejectBeforePublish();TestPrepareAndDispatchBuiltContext();return 0;}
