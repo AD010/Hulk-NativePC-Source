@@ -105,7 +105,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("[HULK/DIRECT-STAGE] failure-output ",builder)
         self.assertEqual(builder.count("Invoke-CapturedNativeProcess -Executable $Executable"),2)
         self.assertIn("function Invoke-CheckedWithSafeDiagnostics",builder)
-        self.assertIn(r"Traceback \\(most recent call last\\)",builder)
+        self.assertIn(r"Traceback \(most recent call last\)",builder)
         self.assertIn("function ConvertTo-WindowsProcessArgument",builder)
         self.assertIn("$startInfo.Arguments = $encodedArguments -join ' '",builder)
         self.assertIn("2 * $backslashCount + 1",builder)
