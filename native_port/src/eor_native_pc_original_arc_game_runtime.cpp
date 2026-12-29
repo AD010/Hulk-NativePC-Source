@@ -216,6 +216,20 @@ NativeOriginalArcGameRuntime::ReadParsedDatasetResource(
   return document;
 }
 
+std::vector<dataset::BruceBreakableQuickData>
+NativeOriginalArcGameRuntime::ReadBruceBreakableQuickDatas(
+    std::uint32_t resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits) const {
+  if (!state_ || state_->stopped || !state_->dataset_archive)
+    throw std::logic_error(
+        "Original USA Dataset archive is unavailable or the runtime is shut down");
+  const auto document = ReadParsedDatasetResource(
+      resource_hash, resource_limits, parse_limits);
+  return dataset::DecodeBruceBreakableQuickDataGroup(
+      document, state_->dataset_archive->IndexedGroups());
+}
+
 dataset::DatasetReferenceDocument
 NativeOriginalArcGameRuntime::ReadDatasetReferenceList(
     std::uint32_t resource_hash,
