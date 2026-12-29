@@ -116,6 +116,9 @@ struct RawCommand {
   uint32_t function=0, lr=0;
   std::array<uint32_t,8> gpr{};  // original r3..r10
   uint32_t draw_ordinal=UINT32_MAX; // populated only for Draw commands
+  // Preserve the ninth XDK DrawIndexedVerticesUP argument independently
+  // from the stable r3..r10 command ABI.
+  uint32_t source_r11=0;
   std::optional<OriginalXdkClearF> captured_clear{};
   std::optional<OriginalResolveRegion> captured_resolve{};
   std::optional<OriginalRasterWindow> captured_resolve_raster{};
