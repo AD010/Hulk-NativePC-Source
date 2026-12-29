@@ -57,7 +57,7 @@ void Reset(bool index32){
 }
 int main(){
     unsigned cases=0;
-    for(bool index32:{false,true})for(unsigned mode=0;mode<9;++mode){
+    for(bool index32:{false,true})for(unsigned mode=0;mode<10;++mode){
         Reset(index32);
         std::array<uint32_t,9> a{device,5,2,4,3,expected_index_address,index32?5u:1u,vertices,4};
         if(mode==1)rejected_page=0x20000;
@@ -68,8 +68,9 @@ int main(){
         if(mode==6)a[7]=0xfffffffcu;
         if(mode==7)a[3]=0;
         if(mode==8)SetIndex(0,6,index32); // index == min+vertex_count is out of range
+        if(mode==9)SetIndex(0,1,index32); // index below min is out of range
         assert(D3DDevice_DrawIndexedVerticesUP(a)==0);
-        assert(draws==unsigned(mode==0)&&host_ptrs==unsigned(mode==0||mode==8)&&writes.empty());++cases;
+        assert(draws==unsigned(mode==0)&&host_ptrs==unsigned(mode==0||mode==8||mode==9)&&writes.empty());++cases;
     }
     for(bool index32:{false,true})for(unsigned mode=0;mode<10;++mode){
         Reset(index32);
