@@ -103,6 +103,14 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastTaskSubtype()==2u);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 
+    // The public preparation adapter must skip 0x8253DD20 entirely for
+    // selector 2, even when no context or worker spans can be resolved.
+    assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,skipped_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==2u);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
+
     // The original worker permits this body-free switch case even when
     // its context allocation failed and the context address is zero.
     assert(dispatcher.Process(0u,skipped_job)==
