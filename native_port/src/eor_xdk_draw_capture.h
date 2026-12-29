@@ -684,6 +684,9 @@ struct RawDraw {
   Kind kind{};
   uint32_t function = 0, lr = 0;
   std::array<uint32_t, 8> gpr{}; // r3..r10 from original USA PPC call.
+  // XDK DrawIndexedVerticesUP's ninth argument is r11 (vertex stride).
+  // Keep it separately so existing eight-register command ABI stays stable.
+  uint32_t source_r11=0;
   // Read BEFORE the guest Draw mutates the XDK device shadow state.
   // A missing snapshot is not a verified camera or constant ABI.
   std::optional<OriginalVsMatrices> observed_vs_matrices{};
