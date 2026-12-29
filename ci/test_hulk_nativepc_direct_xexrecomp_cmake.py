@@ -197,9 +197,17 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE",candidate)
         gamma=candidate.index("Verify Project GAMMA decompilation metadata and NativePC address crosswalk")
         xex=candidate.index("Download and authenticate original USA XEX")
-        self.assertLess(gamma,xex)
-        self.assertNotIn("addresses.bin",candidate[gamma:gamma+1800])
-        self.assertIn("Get-FileHash -LiteralPath $archive -Algorithm SHA256",candidate)
+        eor=candidate.index("Authenticate private EoR banks and PC UI bank")
+        self.assertLess(xex,gamma)
+        self.assertLess(gamma,eor)
+        gamma_step=candidate[gamma:eor]
+        self.assertNotIn("addresses.bin",gamma_step)
+        self.assertIn("Get-FileHash -LiteralPath $archive -Algorithm SHA256",gamma_step)
+        self.assertIn("ci/test_restore_usa_mapped_image.py",gamma_step)
+        self.assertIn("ci/restore_usa_mapped_image.py $xex $mapped",gamma_step)
+        self.assertIn("ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped",gamma_step)
+        self.assertIn("cryptography>=44,<48",gamma_step)
+        self.assertIn("Remove-Item -LiteralPath $mapped -Force",gamma_step)
 
 
 
