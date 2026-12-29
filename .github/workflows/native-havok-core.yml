@@ -82,7 +82,7 @@ jobs:
       - name: Build sanitized worker and queue regressions
         run: >
           cmake --build build/native-havok-core-sanitized
-          --target eor_native_havok_worker_context_test eor_native_havok_job_queue_test eor_native_havok_solver_export_test
+          --target eor_native_havok_worker_context_test eor_native_havok_job_queue_test eor_native_havok_solver_export_test eor_bruce_breakable_quickdata_test
           --parallel 2
       - name: Run sanitized worker and queue regressions
         env:
@@ -90,5 +90,5 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: >
           ctest --test-dir build/native-havok-core-sanitized
-          -R "^(eor_native_havok_worker_context|eor_native_havok_job_queue|eor_native_havok_solver_export)_test$"
+          -R "^(eor_native_havok_worker_context|eor_native_havok_job_queue|eor_native_havok_solver_export|eor_bruce_breakable_quickdata)_test$"
           --output-on-failure
