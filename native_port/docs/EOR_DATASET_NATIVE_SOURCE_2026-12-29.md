@@ -1,29 +1,71 @@
-# NativePC Dataset source boundary — 2026-12-29
+# NativePC Dataset source and owned parsed views — 2026-12-29
 
-This change adds two bounded native components to the canonical USA source path.
+## Authenticated USA source
 
-## Authenticated archive source
+`OriginalDatasetArchive` selects a full-USA `INDEX.IND` paired with the
+same physical directory as the selected graphics archives. It requires the
+pinned global USA index, the exact 1,114-entry `Datasets` group, and verifies
+that every indexed extent fits inside the selected `DATASETS.ARC`.
 
-`OriginalDatasetArchive` selects a full-USA `INDEX.IND` paired with the exact same physical directory as the selected graphics archives, requires the full SHA-pinned USA global index, checks the exact 1,114-entry `Datasets` group, and verifies that every indexed extent is inside the selected archive. Resource reads return the exact packed bytes; they do not silently decompress or reinterpret them.
+The archive API keeps exact packed reads separate from decoding:
 
-## Named-group framing codec
+- `ReadPackedResource` returns the exact indexed bytes.
+- `ReadDecodedResource` applies the bounded native Dataset envelope and
+  ZIP/DEFLATE decoder.
+- `ReadParsedDatasetResource` on `NativeOriginalArcGameRuntime` additionally
+  parses the declared named-group framing and returns an
+  `OwnedDatasetDocument`.
 
-`ParseGroups` / `SerializeGroups` cover the observed system-resource framing:
+The owned view retains the decoded group stream and the value-owned group,
+record-ID, size, auxiliary-word and body-offset metadata. Its `BodyBytes()`
+method checks the requested extent against the owned storage. No temporary
+borrowed parser span escapes into worker queues or caller APIs.
 
-- NUL-terminated group name;
-- 32-bit group record count;
-- repeated `resource_id, body_size, auxiliary, body[body_size]`;
-- little-endian PC or big-endian Xbox numeric framing;
-- original group and record order retained.
+## Verified broad-corpus reproduction
 
-Bodies are deliberately opaque. This codec does not globally byte-swap bodies, infer class fields, fix pointers, or claim that an arbitrary Dataset resource has this group-stream layout. The caller must first supply the exact group-stream boundary; in particular, the `_engine_` wrapper has a distinct prefix.
+The 2026-12-29 native reproduction used the USA global index
+`index(1).ind` (SHA-256
+`ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6090d`) and
+`DATASETS.ARC` (SHA-256
+`4ee64338b1623a5011791573ebab119238517f117c5be86136369a7257dfcede`).
 
-## Evidence and remaining decoding boundaries
+| Measure | Verified broad pass |
+|---|---:|
+| Indexed resources | 1,114 |
+| ZIP/DEFLATE local records | 14,225 |
+| Resources containing ZIP/DEFLATE blocks | 76 |
+| DEFLATE output bytes | 929,565,120 |
+| Total group-stream bytes, including initial raw prefixes | 1,262,986,678 |
+| Named groups | 3,926 |
+| Embedded records | 71,952 |
+| Empty group streams | 77 |
+| Unresolved frames / trailing bytes | 0 |
+| Native-vs-Python/zlib mismatches | 0 |
 
-The 2026-12-26 archive audit records 1,114 USA Dataset resources and 71,952 nested entries. Its system-resource comparison found 13 Xbox `_app_` groups / 1,551 records, five `_engine_` groups / 21 records, and 233 Xbox `_shader_effects_` records. The 923 PC/Xbox common Dataset IDs are not byte-identical as a whole.
+A separate strict scan reported 65 accepted chained resources, 11,245
+blocks and 734,601,240 output bytes. Its exact 11 excluded resource IDs and
+additional acceptance predicate are not yet present in the checked-in source.
+These two measurements are different acceptance methods and must remain
+separately labelled. Do not force-decode incidental `PK` signatures.
 
-A separate strict scan accepted 65 chained raw-DEFLATE resources (11,245 blocks, 734,601,240 decoded bytes); 11 other resources containing incidental `PK` signatures did not pass that validator. The native runtime in this change does **not** yet include that chain decoder or the original codec boundary at USA `826AECB0`.
+## Remaining semantic boundary
 
-The five-word / 20-byte QDMetadata endian-prefix contract applies only to the 199 equal-size common records proven by the research audit. It is not a complete QDMetadata schema and is not applied globally here.
+The implemented chain is:
 
-**This is not complete Dataset semantic integration.** Remaining work includes the native packed-stream decoder, per-class structure schemas tied to USA callsites, resource-reference resolution, and runtime consumers for Objects, QuickDatas, QDMetadata, Models, Havok/MOPP, animation, sound and ShaderEffects. No playable-game claim follows from this source layer alone.
+`USA IND/ARC authentication -> packed resource -> bounded Dataset envelope ->
+raw/ZIP block decoding -> named-group framing -> owned record/body views`.
+
+The following are not yet established by this decoder:
+
+- class-specific schemas for the bodies in `Objects`, `QuickDatas`,
+  `QDMetadatas`, `Models`, `Havoks`, `HavokMopps`, `Animations`,
+  `Skeletons`, `PclEffects`, `Sounds` and `ShaderEffects`;
+- complete owner/factory lookup and typed cross-group reference resolution;
+- runtime instantiation and lifecycle of those resources;
+- scene construction, material/pass selection, full simulation and Present.
+
+The restored USA reader, compressed-stream, Dataset lifecycle and entry-loader
+algorithms remain research evidence and are not interchangeable with a native
+Windows ABI. Their callbacks and guest-address-space operations require
+explicit native services backed by verified call sites. This source layer does
+not constitute a playable-game claim.

@@ -196,6 +196,18 @@ NativeOriginalArcGameRuntime::ReadDecodedDatasetResource(
   return state_->dataset_archive->ReadDecodedResource(resource_hash, limits);
 }
 
+dataset::OwnedDatasetDocument
+NativeOriginalArcGameRuntime::ReadParsedDatasetResource(
+    std::uint32_t resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits) const {
+  // Decode and parse from the same authenticated USA archive source. The
+  // returned document owns the group stream; no borrowed parser span escapes.
+  return dataset::OwnDatasetDocument(
+      ReadDecodedDatasetResource(resource_hash, resource_limits),
+      dataset::ByteOrder::BigEndian, parse_limits);
+}
+
 void NativeOriginalArcGameRuntime::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!state_ || state_->stopped || !state_->world_stream)
