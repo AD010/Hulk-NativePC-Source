@@ -103,12 +103,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("[HULK/DIRECT-STAGE] command-start executable=",builder)
         self.assertIn("[HULK/DIRECT-STAGE] command-failed executable=",builder)
         self.assertIn("[HULK/DIRECT-STAGE] failure-output ",builder)
-        self.assertEqual(builder.count("$savedErrorActionPreference = $ErrorActionPreference"),2)
-        self.assertEqual(builder.count("$ErrorActionPreference = 'Continue'"),2)
-        self.assertEqual(builder.count("$ErrorActionPreference = $savedErrorActionPreference"),2)
-        self.assertIn("$output = @(& $Executable @Arguments 2>&1)",builder)
+        self.assertEqual(builder.count("Invoke-CapturedNativeProcess -Executable $Executable"),2)
         self.assertIn("function Invoke-CheckedWithSafeDiagnostics",builder)
-        self.assertIn("Traceback \\(most recent call last\\)",builder)
+        self.assertIn(r"Traceback \\(most recent call last\\)",builder)
         self.assertIn("function ConvertTo-WindowsProcessArgument",builder)
         self.assertIn("$startInfo.Arguments = $encodedArguments -join ' '",builder)
         self.assertIn("2 * $backslashCount + 1",builder)
@@ -123,7 +120,30 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("R:\\hulk-diligent-core",candidate)
         self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent",candidate)
         self.assertIn("diligent-short-drive-mapped",candidate)
+        self.assertIn("pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1'",candidate)
         self.assertLess(candidate.index("Map DiligentCore to a short workspace drive"),candidate.index("Configure Visual Studio x64 environment"))
+
+    def test_generic_native_commands_capture_stderr_outside_powershell_error_stream(self):
+        builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        helper=builder.split("function Invoke-CapturedNativeProcess",1)[1].split("function Invoke-Checked",1)[0]
+        for marker in (
+            "[System.Diagnostics.ProcessStartInfo]::new()",
+            "RedirectStandardOutput = $true",
+            "RedirectStandardError = $true",
+            "ConvertTo-WindowsProcessArgument -Value ([string]$argument)",
+            "StandardOutput.ReadToEndAsync()",
+            "StandardError.ReadToEndAsync()",
+            "$process.WaitForExit()",
+            "$process.ExitCode",
+            "$output.Add('[stdout] ' + $line)",
+            "$output.Add('[stderr] ' + $line)",
+        ):
+            self.assertIn(marker,helper)
+        self.assertEqual(builder.count("Invoke-CapturedNativeProcess -Executable $Executable"),2)
+        self.assertNotIn("& $Executable @Arguments 2>&1",builder)
+        self.assertNotIn("$LASTEXITCODE",helper)
+        self.assertIn("stderr records can interrupt array capture",builder)
+        self.assertIn("Windows PowerShell 5.1",builder)
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
