@@ -136,18 +136,21 @@ Havok solver.
 ## Native MOPP storage-mesh finish snapshot — 2026-12-29
 
 The source `OriginalHavokStorageMesh510()` branch for one mesh subpart and
-zero shape subparts is now represented by a second immutable snapshot.
-It retains the normalized 64-byte source subpart, the source/storage/target
-section-relative offsets, the resolved reference at storage+8, and the
-three scalar writes to target+4, target+0x0c and target+0x30. The selected
-storage field is recorded explicitly: source byte +0x38 equal to one selects
-storage+0x14; other values select storage+0x20.
+zero shape subparts is represented by a second immutable snapshot. It keeps
+the normalized 64-byte source subpart and the source/storage/target offsets
+relative to `__data__`. Derived fields use tagged `Scalar` or
+`SectionReference` values: storage+8, +0x20, +0x2c and +0x38 are relocated
+references in the current corpus, not plain integers or host pointers.
 
-The current USA MOPP corpus uses storage+0x20 in all 2,918 records. The
-alternate +0x14 branch is also covered by synthetic fixtures. Source semantics
-are retained as shape tag 15, reference count 1 and secondary-member offset
-0x10, without guest vtable values. The original serialized bytes are unchanged;
-this is not native shape construction or solver integration.
+The conditions are independent. Source byte +1 is normalized from zero to
+one; this chooses the reference at storage+0x2c for target+4, otherwise the
+scalar at storage+0x44. Source byte +0x38 equal to one selects the scalar at
+storage+0x14 for target+0x30; all other values select the relocated reference
+at storage+0x20. Across all 2,918 USA MOPPs, the normalized +1 value is one
+and +0x38 is two, so the current corpus uses both reference branches.
+Synthetic tests exercise the alternate scalar branches. Shape tag 15,
+reference count 1 and secondary-member offset 0x10 are preserved as source
+semantics, without guest vtables. The original packfile remains unchanged.
 
 
 `DecodeOriginalMopp()` now also records the deterministic

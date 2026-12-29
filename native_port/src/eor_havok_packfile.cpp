@@ -261,16 +261,15 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
   finish.initialized_field_24=U32(bytes,base+code_offset+36u,plat);
   // Source OriginalHavokStorageMesh510 supports one mesh subpart and no
   // shape subparts for the complete pinned USA MOPP corpus.
-  const auto mesh=out.roots[3].offset;
-  const auto subpart=out.roots[4].offset;
+  // Reuse the exact root offsets parsed above. The two finish conditions
+  // below have different source operands and must remain independent.
   RequireOriginal(U32(bytes,base+mesh+0x54u,plat)==1u &&
       U32(bytes,base+mesh+0x5cu,plat)==0u,
       "Original MOPP storage-mesh subpart counts");
   RequireOriginal(local.contains(mesh+0x50u) &&
       local.contains(mesh+0xc0u) && local.contains(subpart+8u) &&
-      local.contains(subpart+0x20u) && local.contains(subpart+0x2cu) &&
       local.contains(subpart+0x38u),
-      "Original MOPP storage-mesh relocation fields");
+      "Original MOPP storage-mesh common relocation fields");
   const auto source_subpart=local.at(mesh+0x50u);
   const auto storage_table=local.at(mesh+0xc0u);
   RequireOriginal(global.contains(storage_table),
@@ -278,10 +277,8 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
   const auto storage=global.at(storage_table);
   RequireOriginal(source_subpart==mesh+224u && storage==subpart &&
       local.at(subpart+8u)>subpart &&
-      local.at(subpart+0x20u)>subpart &&
-      local.at(subpart+0x2cu)>subpart &&
       local.at(subpart+0x38u)>subpart,
-      "Original MOPP storage-mesh reference ownership");
+      "Original MOPP storage-mesh common reference ownership");
   RequireOriginal(source_subpart<=ds.local_fixups &&
       64u<=uint64_t(ds.local_fixups)-source_subpart &&
       storage<=ds.local_fixups &&
@@ -289,25 +286,66 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       mesh+0x70u<=ds.local_fixups &&
       64u<=uint64_t(ds.local_fixups)-(mesh+0x70u),
       "Original MOPP storage-mesh payload extents");
+
   auto& mesh_finish=out.storage_mesh_finish;
   mesh_finish.shape=out.roots[3];
   mesh_finish.subpart_storage=out.roots[4];
   mesh_finish.source_subpart_section_offset=source_subpart;
   mesh_finish.storage_section_offset=storage;
-  mesh_finish.storage_reference_section_offset=local.at(subpart+8u);
   mesh_finish.target_subpart_section_offset=mesh+0x70u;
   const auto source_bytes=bytes.subspan(base+source_subpart,64u);
-  std::copy(source_bytes.begin(),source_bytes.end(),mesh_finish.normalized_subpart.begin());
-  mesh_finish.normalized_subpart[1]=std::byte{1};
-  mesh_finish.source_branch_byte_38=std::to_integer<uint8_t>(
-      mesh_finish.normalized_subpart[0x38u]);
+  std::copy(source_bytes.begin(),source_bytes.end(),
+            mesh_finish.normalized_subpart.begin());
+  if(mesh_finish.normalized_subpart[1]==std::byte{0})
+    mesh_finish.normalized_subpart[1]=std::byte{1};
+  mesh_finish.source_branch_byte_01=
+      std::to_integer<std::uint8_t>(mesh_finish.normalized_subpart[1]);
+  mesh_finish.source_branch_byte_38=
+      std::to_integer<std::uint8_t>(mesh_finish.normalized_subpart[0x38u]);
   mesh_finish.selected_storage_member_offset=
       mesh_finish.source_branch_byte_38==1u?0x14u:0x20u;
+
+  const auto as_reference=[](std::uint32_t section_offset) {
+    return OriginalMoppFinishValue{
+        OriginalMoppFinishValueKind::SectionReference,0u,section_offset};
+  };
+  const auto as_scalar=[](std::uint32_t value) {
+    return OriginalMoppFinishValue{
+        OriginalMoppFinishValueKind::Scalar,value,0u};
+  };
   const auto store_bytes=bytes.subspan(base+storage,80u);
-  mesh_finish.initialized_member_04=U32(store_bytes,0x2cu,plat);
-  mesh_finish.initialized_member_0c=U32(store_bytes,0x38u,plat);
-  mesh_finish.initialized_member_30=U32(
-      store_bytes,mesh_finish.selected_storage_member_offset,plat);
+
+  // The source byte +1 controls target+4 independently from the +0x38
+  // selector. The former chooses a relocated reference at storage+0x2c
+  // or a scalar at storage+0x44.
+  if(mesh_finish.source_branch_byte_01==1u) {
+    RequireOriginal(local.contains(subpart+0x2cu) &&
+        local.at(subpart+0x2cu)>subpart,
+        "Original MOPP storage-mesh target+4 reference");
+    mesh_finish.initialized_member_04=
+        as_reference(local.at(subpart+0x2cu));
+  } else {
+    mesh_finish.initialized_member_04=
+        as_scalar(U32(store_bytes,0x44u,plat));
+  }
+
+  mesh_finish.initialized_member_0c=
+      as_reference(local.at(subpart+0x38u));
+  mesh_finish.initialized_member_14=
+      as_reference(local.at(subpart+8u));
+
+  // The +0x38 selector chooses the scalar storage+0x14 or relocated
+  // storage+0x20 reference for target+0x30.
+  if(mesh_finish.source_branch_byte_38==1u) {
+    mesh_finish.initialized_member_30=
+        as_scalar(U32(store_bytes,0x14u,plat));
+  } else {
+    RequireOriginal(local.contains(subpart+0x20u) &&
+        local.at(subpart+0x20u)>subpart,
+        "Original MOPP storage-mesh target+0x30 reference");
+    mesh_finish.initialized_member_30=
+        as_reference(local.at(subpart+0x20u));
+  }
   const auto count=U32(bytes,base+0x264,plat);
   // Both reflected array encodings put the element count at +4.
   // Capacity is not needed for this independent instruction span reader.

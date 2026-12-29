@@ -204,6 +204,8 @@ int main() {
     assert(alt_result.storage_mesh_finish.selected_storage_member_offset==0x14u);
     assert(alt_result.storage_mesh_finish.initialized_member_04.kind==OriginalMoppFinishValueKind::Scalar);
     assert(alt_result.storage_mesh_finish.initialized_member_04.scalar_value==0x44454647u);
+    assert(alt_result.storage_mesh_finish.initialized_member_0c.kind==OriginalMoppFinishValueKind::SectionReference);
+    assert(alt_result.storage_mesh_finish.initialized_member_14.kind==OriginalMoppFinishValueKind::SectionReference);
     assert(alt_result.storage_mesh_finish.initialized_member_30.kind==OriginalMoppFinishValueKind::Scalar);
     assert(alt_result.storage_mesh_finish.initialized_member_30.scalar_value==0x14151617u);
     for(size_t i=0;i<13;++i)assert(result.instructions[i]==std::byte(0x90+i));
