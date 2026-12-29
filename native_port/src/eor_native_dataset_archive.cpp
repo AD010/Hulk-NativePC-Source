@@ -3,6 +3,7 @@
 
 #include <stdexcept>
 #include <system_error>
+#include <string>
 #include <utility>
 
 namespace hulk::eor::dataset {

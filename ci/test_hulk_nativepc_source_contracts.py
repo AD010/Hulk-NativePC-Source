@@ -433,6 +433,12 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("uint64_t gamma_components_per_slot", lowerer)
         self.assertIn("handled!=gamma_components_per_slot", lowerer)
 
+    def test_original_archive_candidate_search_includes_all_verified_usa_index_variants(self):
+        layout = (ROOT / "native_port/src/eor_original_archive_layout.h").read_text(encoding="utf-8")
+        test = (ROOT / "ci/eor_original_archive_layout_test.cpp").read_text(encoding="utf-8")
+        self.assertIn('"index(1).ind","index(2).ind","index(3).ind"', layout)
+        self.assertIn('has(root/"index(3).ind",root/"DATA"/"XENON")', test)
+
     def test_native_dataset_group_codec_preserves_opaque_bodies_and_source_order(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
