@@ -68,6 +68,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Single-main branch policy regression failed.' }
           python ci/test_import_gamma_decomp_archive.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
+          python ci/test_crosswalk_gamma_decomp.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA address crosswalk regression failed.' }
+          python ci/test_verify_gamma_stub_targets.py
+          if ($LASTEXITCODE -ne 0) { throw 'Mapped USA PPC jump-stub verification regression failed.' }
           $sourceBuild = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-source-preflight'
           cmake -S native_port -B $sourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_CORE_ONLY=ON
           if ($LASTEXITCODE -ne 0) { throw 'NativePC source-gate CMake configure failed.' }
