@@ -758,8 +758,9 @@ void FrameCapture::Record(RawDraw call) {
   }
   const auto kind=ConvertDraw(call.kind);
   if(!kind)throw std::invalid_argument("Unknown original XDK Draw kind");
-  const RawCommand command{*kind,call.function,call.lr,
-                           call.gpr,static_cast<uint32_t>(calls_.size())};
+  RawCommand command{*kind,call.function,call.lr,
+                      call.gpr,static_cast<uint32_t>(calls_.size())};
+  command.source_r11=call.source_r11;
   try {
     calls_.push_back(std::move(call));
     try {
@@ -816,7 +817,8 @@ bool ValidateOriginalTimelineImpl(const Frame& frame,bool open) noexcept {
       const auto kind=ConvertDraw(original.kind);
       if(!kind || event.kind!=*kind ||
          event.function!=original.function ||
-         event.lr!=original.lr || event.gpr!=original.gpr)
+         event.lr!=original.lr || event.gpr!=original.gpr ||
+         event.source_r11!=original.source_r11)
         return false;
       // Original engine ShaderClass -> XDK Draw identity is retained
       // only if the exact source method/vtable pair, original guest this
@@ -894,7 +896,8 @@ bool ValidateCapturedNativePrefix(const gpu::NativePrefixRange& range,
       const auto& call=prefix.calls[draw++];
       const auto kind=ConvertDraw(call.kind);
       if(!kind || *kind!=cmd.kind || !call.function ||
-         cmd.function!=call.function || cmd.lr!=call.lr || cmd.gpr!=call.gpr)return false;
+         cmd.function!=call.function || cmd.lr!=call.lr || cmd.gpr!=call.gpr ||
+         cmd.source_r11!=call.source_r11)return false;
     } else if(cmd.draw_ordinal!=UINT32_MAX ||
               !KnownUsaCommandAddress(cmd.kind) ||
               cmd.function!=KnownUsaCommandAddress(cmd.kind))return false;
