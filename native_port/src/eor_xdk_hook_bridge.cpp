@@ -3452,6 +3452,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
       kind, guest, static_cast<uint32_t>(ctx.lr),
       {ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
        ctx.r7.u32, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32}};
+  draw.source_r11=ctx.r11.u32;
   // Direct rendering takes priority over the separate research-only full
   // buffer dump. A persisted diagnostic checkbox must not force megabytes
   // of copies for each Draw in a frame already rejected by the shader gate.
