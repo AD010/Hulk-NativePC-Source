@@ -1319,14 +1319,16 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
     }
     const std::uint16_t subtype=ReadBe16(job_record,0u);
     last_task_subtype_.store(subtype,std::memory_order_relaxed);
-    if(!task_context_address) {
-        last_error_.store(Error::NullTaskContext,std::memory_order_relaxed);
-        return Status::Rejected;
-    }
     if(subtype==2u) {
         // USA worker switch index 2 targets 0x82530BD8 directly: it skips
         // every task body and enters the common completion/requeue path.
+        // The original worker reaches this branch even when context creation
+        // failed and r31 is zero; no task body dereferences that context.
         return Status::NoOperation;
+    }
+    if(!task_context_address) {
+        last_error_.store(Error::NullTaskContext,std::memory_order_relaxed);
+        return Status::Rejected;
     }
     if(subtype==7u) {
         // Callback 0x8253AA70 passes its r28 prepared-context object to the
