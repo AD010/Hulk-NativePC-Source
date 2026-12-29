@@ -14,6 +14,10 @@ on:
       - "ci/eor_native_havok_job_queue_test.cpp"
       - "ci/**"
       - "native_port/src/**"
+      - "native_port/recompiler/config/game.toml"
+      - "native_port/missing_funcs.toml"
+      - "native_port/indirect_funcs.toml"
+      - ".github/workflows/hulk-free-windows.yml"
       - ".github/workflows/native-havok-core.yml"
   workflow_dispatch:
 
@@ -25,6 +29,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-source-contracts:
+    name: Python source and Windows source-gate contracts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run source-only Python contracts
+        run: |
+          python3 ci/test_hulk_nativepc_zero_xbox_workflow.py
+          python3 ci/test_hulk_nativepc_source_contracts.py
+          python3 ci/test_run_hulk_source_preflight.py
+          python3 ci/test_main_branch_policy.py
+          python3 ci/test_import_gamma_decomp_archive.py
+
   compiler-regressions:
     name: ${{ matrix.compiler }} full source-only native core
     runs-on: ubuntu-24.04
