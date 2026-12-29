@@ -6,6 +6,7 @@
 #include <cfenv>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 
 using namespace hulk::eor::havok;
@@ -148,8 +149,11 @@ void TestUnsupportedSchemaFailsBeforeWrites() {
     assert(status==NativeHavokCpuTaskDispatchStatus::Rejected);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::SolverExportRejected);
     assert(dispatcher.LastTaskSubtype()==10u);
-    assert(dispatcher.LastSolverExportError()==
-           NativeHavokSolverExportError::UnsupportedSchema);
+    const auto solver_error=dispatcher.LastSolverExportError();
+    if(solver_error!=NativeHavokSolverExportError::UnsupportedSchema)
+        std::fprintf(stderr,"solver export error code=%u\\n",
+                     static_cast<unsigned>(solver_error));
+    assert(solver_error==NativeHavokSolverExportError::UnsupportedSchema);
     assert(fixture.results==before_results);
     assert(fixture.schemas[0]==before_header[0]);
     assert(fixture.schemas[1]==before_header[1]);
