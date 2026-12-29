@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_havok_native_job_pop_dispatch.h"
+#include <bit>
 #include <array>
 #include <cassert>
 #include <cfenv>
