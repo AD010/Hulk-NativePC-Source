@@ -158,7 +158,7 @@ jobs:
         run: |
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64/Vulkan host libraries, package-GPU libraries and CPU tests compiled and passed.'
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] A SHA-verified host-validation ZIP was stored only in private AD010/hulk-cloud.'
-          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] No standalone game executable or playable game ZIP is produced by this target.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] no game EXE or playable game ZIP is produced by this host-validation target.'
   native_havok_compiler_regressions:
     name: ${{ matrix.compiler }} full source-only native core
     runs-on: ubuntu-24.04
