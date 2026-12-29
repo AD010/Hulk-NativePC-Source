@@ -123,7 +123,7 @@ def self_test() -> None:
     assert "im.record < lo_ || im.record >= hi_" not in analysis
     assert patch_analysis(analysis) == analysis
 
-    dispatch = "\n".join((
+    dispatch = "#include <unordered_map>\n" + "\n".join((
         DISPATCH_GLOBAL_OLD,
         DISPATCH_TABLE_INIT_OLD,
         "    size_t n = 0;\n    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {\n" + DISPATCH_MAPPING_OLD,
