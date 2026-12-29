@@ -1274,10 +1274,10 @@ int main() {
          initial_prefix->commands.size()==1);
   assert(initial_prefix->calls[0].source_r11==32u &&
          initial_prefix->commands[0].source_r11==32u);
+  const hulk::eor::gpu::NativePrefixRange initial_range{1,0,0,1,1};
   auto altered_r11=*initial_prefix;
   altered_r11.commands[0].source_r11=28u;
   assert(!ValidateCapturedNativePrefix(initial_range,altered_r11));
-  const hulk::eor::gpu::NativePrefixRange initial_range{1,0,0,1,1};
   assert(ValidateCapturedNativePrefix(initial_range,*initial_prefix));
   capture.Record(b);
   auto next_prefix=capture.SnapshotNativePrefix({1,1});
