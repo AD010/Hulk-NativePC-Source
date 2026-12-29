@@ -93,6 +93,12 @@ resource; level/owner context must choose that outer resource.
 
 The native original-ARC runtime now has a bounded reader for the two
 source-verified Dataset owner envelopes:
+The verifier is given the COMPLETE nested owner body (resource name, NUL,
+big-endian payload size and packfile). The generic bounded envelope parser
+extracts the packfile separately; do not pass only those bytes to
+`DecodeOriginalMopp()`, because that function independently validates the
+outer name/size/CRC contract.
+
 MOPP entries additionally pass the source-specific `DecodeOriginalMopp()`
 verifier before admission. That check validates the resource-name CRC, the
 exact five-object root graph, seven local and four global relocation
@@ -126,6 +132,29 @@ This connects nested Dataset records to the existing native packfile snapshot
 store. It does not apply virtual-class finish routines to native host objects,
 construct C++ `hkpRigidBody` instances, bind collision agents, or execute a
 Havok solver.
+
+## USA Havok and MOPP corpus replay — 2026-12-29
+
+A native C++ corpus replay used the nested resource IDs and complete owner
+bodies. It ran `Inspect()`, `DecodeFixups()` and `DecodeTypeReferences()`
+for every packfile, and also ran the source-specific `DecodeOriginalMopp()`
+on every `HavokMopps` entry.
+
+| Measure | Verified |
+|---|---:|
+| Packfiles | 7,888 / 7,888 |
+| Havoks | 4,970 |
+| HavokMopps passing `DecodeOriginalMopp()` | 2,918 / 2,918 |
+| Virtual-class references | 69,990 |
+| All local/global/virtual fixup edges | 193,286 |
+| Typed object identities | 69,990 |
+| Exact class names | 18 |
+| Bounded MOPP instruction bytes extracted | 10,744,320 |
+
+GCC 14.2, Clang 17 and GCC ASan/UBSan produced identical counts and class
+histograms. MOPP instruction bytes were extracted only as bounded opaque data;
+they were not executed. This verifies serialized graph structure, not solver
+behavior or a playable destruction system.
 
 ## Original Havok finish metadata boundary — 2026-12-29
 

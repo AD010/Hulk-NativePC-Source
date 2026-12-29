@@ -36,12 +36,15 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
     if (record == group->records.end())
         throw std::out_of_range("Embedded Havok resource ID is absent from the selected group");
 
-    auto envelope = DecodeDatasetPackfileEnvelope(
-        document.BodyBytes(*record), kind, envelope_limits);
+    // The original MOPP verifier consumes the complete nested owner body
+    // (name\0 + big-endian size + packfile); the snapshot store below needs
+    // only the exact extracted packfile payload.
+    const auto body = document.BodyBytes(*record);
+    auto envelope = DecodeDatasetPackfileEnvelope(body, kind, envelope_limits);
     std::optional<OriginalMoppResource> original_mopp;
     if (kind == DatasetPackfileKind::HavokMopp) {
         original_mopp = DecodeOriginalMopp(
-            envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
+            body, embedded_resource_hash, Platform::Xbox360);
     }
     auto image = store.Load(
         envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
