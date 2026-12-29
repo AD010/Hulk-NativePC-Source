@@ -8,7 +8,9 @@
 #include "eor_havok_native_packfile_image.h"
 #include "eor_native_dataset_archive.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <unordered_set>
