@@ -121,7 +121,7 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(len(by_id["f1"]["missing_values"]), 2)
         self.assertFalse(result["source"]["same_default_xex_file_hash"])
         self.assertNotEqual(GAMMA_SOURCE_XEX_SHA256, PINNED_NATIVEPC_XEX_SHA256)
-        self.assertIn("source bodies were verified for existence only", result["address_warning"])
+        self.assertIn("verified for existence only and never read", result["address_warning"])
 
     def test_parent_emitted_and_one_hundred_percent_draft_are_valid(self):
         rows = [
