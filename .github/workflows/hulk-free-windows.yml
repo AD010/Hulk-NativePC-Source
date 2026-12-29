@@ -321,6 +321,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake CPU-floor/package contract regression failed' }
+          & pwsh.exe -NoProfile -File 'ci/test_hulk_native_process_capture.ps1'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native process stdout/stderr capture regression failed' }
           python native_port/recompiler/tools/test_zero_xbox_gate.py
           if ($LASTEXITCODE -ne 0) { throw 'Independent final zero-Xbox package-gate regression failed' }
 
