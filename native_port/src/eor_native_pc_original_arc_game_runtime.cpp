@@ -213,6 +213,16 @@ NativeOriginalArcGameRuntime::ReadParsedDatasetResource(
       dataset::ByteOrder::BigEndian, parse_limits);
 }
 
+dataset::DatasetReferenceDocument
+NativeOriginalArcGameRuntime::ReadDatasetReferenceList(
+    std::uint32_t resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::DatasetReferenceLimits& reference_limits) const {
+  return dataset::ParseDatasetReferenceList(
+      ReadDecodedDatasetResource(resource_hash, resource_limits),
+      reference_limits);
+}
+
 NativeDatasetHavokImage
 NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
     std::uint32_t dataset_resource_hash,

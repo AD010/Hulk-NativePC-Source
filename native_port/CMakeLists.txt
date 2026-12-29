@@ -220,6 +220,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_achievement_store.cpp
     src/eor_dataset_deflate.cpp
     src/eor_dataset_document.cpp
+    src/eor_dataset_reference_list.cpp
     src/eor_havok_dataset_entry.cpp
     src/eor_havok_dataset_ingest.cpp
     src/eor_dataset_group_codec.cpp
@@ -990,6 +991,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_dataset_group_codec_test
         eor_dataset_deflate_test
         eor_dataset_document_test
+        eor_dataset_reference_list_test
         eor_havok_dataset_entry_test
         eor_native_audio_pcm_test
         eor_native_wave_cache_test

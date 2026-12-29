@@ -7,6 +7,7 @@
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
+#include "eor_dataset_reference_list.h"
 #include "eor_havok_dataset_ingest.h"
 #include "eor_havok_native_packfile_image.h"
 #include "eor_native_archive_source.h"
@@ -63,6 +64,12 @@ class NativeOriginalArcGameRuntime final {
       std::uint32_t resource_hash,
       const dataset::DatasetResourceLimits& resource_limits = {},
       const dataset::ParseLimits& parse_limits = {}) const;
+  // USA 826719A0 reference-only Dataset mode. The returned names/IDs are
+  // serialized owner references, not resolved native object pointers.
+  [[nodiscard]] dataset::DatasetReferenceDocument ReadDatasetReferenceList(
+      std::uint32_t resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits = {},
+      const dataset::DatasetReferenceLimits& reference_limits = {}) const;
 
   // Both hashes are required: nested Havok IDs recur under different
   // outer Dataset resources in the authenticated USA corpus.
