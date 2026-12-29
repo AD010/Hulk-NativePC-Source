@@ -1044,6 +1044,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_havok_scheduler_test
         eor_native_havok_thread_memory_test
         eor_native_havok_worker_context_test
+        eor_native_havok_job_queue_test
         eor_havok_carry_test
         eor_original_fog_test
         eor_world_request_order_test
