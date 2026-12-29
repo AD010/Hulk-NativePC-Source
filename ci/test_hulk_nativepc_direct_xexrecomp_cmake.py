@@ -31,6 +31,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("'incredible_hulk'",builder)
         self.assertIn("'hulk_xex_abi_tests'",builder)
         self.assertIn("'hulk_cloud_vulkan_pixel_test'",builder)
+        self.assertIn("AllowXexRecompQaCandidate",builder)
         self.assertIn("$buildArguments = @('--build',$BuildDir,'--target') + $buildTargets + @('--parallel','2')",builder)
         self.assertNotIn("'--target','incredible_hulk_code'",builder)
         self.assertNotIn("'--target','hulk_xex_scan'",builder)
