@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Restore the authenticated USA XEX to its mapped PE image for read-only audits.
+
+The output is a private, temporary build artifact. It is never committed or
+published. The routine validates both the input XEX digest and the exact
+mapped-image digest before returning bytes.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import struct
+from pathlib import Path
+import sys
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
+MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+MAPPED_SIZE = 21_594_112
+FORMAT_KEY = bytes.fromhex("20B185A59D28FDC340583FBB0896BF91")
+
+
+def restore(data: bytes) -> bytes:
+    if hashlib.sha256(data).hexdigest() != XEX_SHA256:
+        raise ValueError("unexpected USA XEX SHA-256")
+    if len(data) < 24:
+        raise ValueError("truncated XEX header")
+
+    magic, _, payload, _, security, optional_count = struct.unpack_from(">6I", data)
+    if (
+        magic != 0x58455832
+        or optional_count > (len(data) - 24) // 8
+        or not 24 + optional_count * 8 <= payload <= len(data)
+        or security + 0x160 > payload
+    ):
+        raise ValueError("invalid XEX header bounds")
+
+    optional = dict(
+        struct.unpack_from(">II", data, 24 + index * 8)
+        for index in range(optional_count)
+    )
+    format_offset = optional.get(0x3FF)
+    if format_offset is None or not 0 <= format_offset <= payload - 8:
+        raise ValueError("missing or invalid XEX format header")
+
+    format_size, encryption, compression = struct.unpack_from(">IHH", data, format_offset)
+    if (
+        format_size < 8
+        or (format_size - 8) % 8
+        or format_offset + format_size > payload
+        or (encryption, compression) != (1, 1)
+    ):
+        raise ValueError("unsupported XEX encryption/compression format")
+
+    blocks = list(struct.iter_unpack(">II", data[format_offset + 8:format_offset + format_size]))
+    if (
+        not blocks
+        or any(encrypted % 16 for encrypted, _ in blocks)
+        or sum(encrypted for encrypted, _ in blocks) != len(data) - payload
+        or sum(encrypted + zero_fill for encrypted, zero_fill in blocks) != MAPPED_SIZE
+    ):
+        raise ValueError("invalid XEX basic-block totals")
+
+    key_cipher = Cipher(algorithms.AES(FORMAT_KEY), modes.ECB()).decryptor()
+    aes_key = key_cipher.update(data[security + 0x150:security + 0x160]) + key_cipher.finalize()
+    decryptor = Cipher(algorithms.AES(aes_key), modes.CBC(bytes(16))).decryptor()
+
+    position = payload
+    output = bytearray()
+    for encrypted_size, zero_fill_size in blocks:
+        output.extend(decryptor.update(data[position:position + encrypted_size]))
+        output.extend(bytes(zero_fill_size))
+        position += encrypted_size
+    output.extend(decryptor.finalize())
+
+    mapped = bytes(output)
+    if (
+        len(mapped) != MAPPED_SIZE
+        or mapped[:2] != b"MZ"
+        or hashlib.sha256(mapped).hexdigest() != MAPPED_SHA256
+    ):
+        raise ValueError("restored mapped USA image failed exact identity check")
+    return mapped
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("xex", type=Path)
+    parser.add_argument("mapped_image", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        source = args.xex.expanduser().resolve()
+        output = args.mapped_image.expanduser().resolve()
+        if source == output:
+            raise ValueError("mapped output must not overwrite the source XEX")
+        mapped = restore(source.read_bytes())
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(mapped)
+        print(f"mapped_size={len(mapped)}")
+        print(f"mapped_sha256={hashlib.sha256(mapped).hexdigest()}")
+        return 0
+    except (OSError, ValueError, struct.error) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
