@@ -7,6 +7,7 @@
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
+#include "eor_bruce_breakable_quickdata.h"
 #include "eor_dataset_reference_list.h"
 #include "eor_havok_dataset_ingest.h"
 #include "eor_havok_native_packfile_image.h"
@@ -62,6 +63,14 @@ class NativeOriginalArcGameRuntime final {
   // remain opaque; BodyBytes() spans are valid while this returned value lives.
   [[nodiscard]] dataset::OwnedDatasetDocument ReadParsedDatasetResource(
       std::uint32_t resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits = {},
+      const dataset::ParseLimits& parse_limits = {}) const;
+
+  // Six source-audited USA BruceBreakable QuickData classes. This returns
+  // typed, read-only archive data; it does not construct entities or placements.
+  [[nodiscard]] std::vector<dataset::BruceBreakableQuickData>
+  ReadBruceBreakableQuickDatas(
+      std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits = {},
       const dataset::ParseLimits& parse_limits = {}) const;
   // USA 826719A0 reference-only Dataset mode. The returned names/IDs are
