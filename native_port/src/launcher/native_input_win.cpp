@@ -411,7 +411,8 @@ void NativeInputQueueMouseButtonPress(uint32_t button) {
   // bindings. Queue this click as a menu action, not a configurable attack.
   // The held physical button is disarmed until WM_LBUTTONUP so it cannot
   // leak into gameplay when the short UI pointer lease expires.
-  if(button==input::MouseLeft && NativeInputMenuPointerActive() &&
+  if(button==input::MouseLeft &&
+     GetTickCount64()<g_menu_pointer_until.load(std::memory_order_relaxed) &&
      NativeInputEnabled() && HostWindowAcceptsInput()) {
     (void)g_mouse_rearm.Accept(button,true,false);
     g_menu_events.Queue(input::MouseLeft,0u,false);
