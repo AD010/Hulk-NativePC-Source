@@ -70,6 +70,7 @@ gate.
 - `audit_*.py`, `verify_*.py`, `stage_*.py`, `private_*.py`: independent
   audits and owner-controlled private staging utilities. They are not
   additional product build systems.
+- `import_gamma_decomp_archive.py` and its synthetic tests read the SHA-pinned Project GAMMA function/name/register-warning tables only; GAMMA executable RVAs and source payloads are excluded.
 - Historical PPC/XEX/ReXGlue patchers and decompilation helpers remain only
   where needed by source research or private evidence. They are not wired
   into the current NativePC workflow.

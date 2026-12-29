@@ -2,6 +2,14 @@
 
 **Snapshot:** 2026-12-21. This is a concise state summary; the full ledger and technical evidence remain in the linked resume files and private repository.
 
+## External matching corpus — Project GAMMA (2026-12-29)
+
+- The Project GAMMA v1.0.0 release publishes `hulk2008-x360-decomp-2026-12-28.zip`. Its GitHub release asset metadata reports SHA-256 `96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6`, matching the digest supplied for this task.
+- The release describes 46,818 matched functions out of 53,200, approximately 49% by code size, 4,074 draft functions, and 630 known unresolved register-input cases. These are GAMMA's published figures, not NativePC completion metrics.
+- GAMMA's public importer identifies three metadata tables: `functions.tsv`, `names/function_names.tsv`, and `missing_values.tsv`. The GAMMA `addresses.bin` map resolves guest PPC addresses to that GAMMA build's PC executable RVAs; those RVAs are not portable to this NativePC executable.
+- **Ingestion boundary:** the release asset digest was checked against GitHub's release metadata, but the ZIP bytes have not yet been downloaded and independently hashed or parsed in this work session. No GAMMA function body or address has been imported into the NativePC runtime.
+- Once the archive bytes are available, run `python ci/import_gamma_decomp_archive.py hulk2008-x360-decomp-2026-12-28.zip --json-out gamma-decomp-index.json`. The importer verifies the pinned SHA-256, reads the three TSVs without extracting/executing other members, and deliberately omits GAMMA RVAs. Any candidate must then be verified against the authenticated USA XEX, callsites, ABI and existing NativePC evidence before implementation.
+
 ## Canonical inputs and identity
 
 - Target is the USA Xbox 360 executable, not a blind European XEXP transplant.
