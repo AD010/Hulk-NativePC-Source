@@ -10,6 +10,8 @@
 
 namespace hulk::eor::havok {
 
+class NativeHavokWorkerTaskContextBuilder;
+
 enum class NativeHavokWorkerTaskContextError : std::uint8_t {
     None, NullDestination, NullWorkerContext, AddressWrap, UnalignedDestination,
     UnmappedDestination, UnmappedWorkerContext, NullSourceContext,
@@ -25,6 +27,11 @@ public:
     static constexpr std::size_t kDestinationBytes=0xC8u;
     static constexpr std::size_t kWorkerContextBytes=0x2C4u;
     static constexpr std::size_t kSourceContextBytes=0x70u;
+
+private:
+    // Only the FP-environment-guarded address-space builder may invoke the
+    // resolved helper. Callers cannot bypass its PPC rounding contract.
+    friend class NativeHavokWorkerTaskContextBuilder;
 
     [[nodiscard]] static NativeHavokWorkerTaskContextStatus BuildResolved(
         std::uint32_t destination_address,std::span<std::byte> destination,
