@@ -126,6 +126,15 @@ std::vector<std::byte> MakeHavokBody() {
     body.insert(body.end(), packfile.begin(), packfile.end());
     return body;
 }
+
+std::vector<std::byte> MakeMoppBody() {
+    std::vector<std::byte> body;
+    AppendText(body, "synthetic_mopp_owner");
+    const auto packfile = MakeXboxPackfile();
+    AppendBe32(body, static_cast<std::uint32_t>(packfile.size()));
+    body.insert(body.end(), packfile.begin(), packfile.end());
+    return body;
+}
 OwnedDatasetDocument MakeDataset(std::string_view group_name,
                                  std::uint32_t resource_hash,
                                  const std::vector<std::byte>& body) {
@@ -138,7 +147,6 @@ OwnedDatasetDocument MakeDataset(std::string_view group_name,
     AppendBe32(resource.group_stream, resource_hash);
     AppendBe32(resource.group_stream, static_cast<std::uint32_t>(body.size()));
     AppendBe32(resource.group_stream, 0u);
-    const std::size_t body_offset = resource.group_stream.size();
     resource.group_stream.insert(
         resource.group_stream.end(), body.begin(), body.end());
     return OwnDatasetDocument(std::move(resource), ByteOrder::BigEndian);
@@ -154,7 +162,7 @@ int main() {
             document, kPackfileKey, DatasetPackfileKind::Havok, store);
         assert(image.kind == DatasetPackfileKind::Havok);
         assert(image.resource_name == "synthetic_havok_owner");
-        assert(image.version_chain == std::array<std::uint16_t, 3>{0u, 0u, 0u});
+        assert((image.version_chain == std::array<std::uint16_t, 3>{0u, 0u, 0u}));
         assert(image.has_allocated_packfile_flag && image.allocated_packfile);
         assert(image.image.Root() == (ObjectRef{1u, 8u}));
         assert(image.image.RootType() == "hkpBoxShape");
@@ -164,6 +172,22 @@ int main() {
         assert(store.GetStatistics().live_allocations == 1u);
     }
     assert(store.GetStatistics().live_allocations == 0u);
+    (void)store.Collect();
+    assert(store.GetStatistics().segment_count == 0u);
+
+    const auto mopp_body = MakeMoppBody();
+    auto mopp_document = MakeDataset("HavokMopps", kPackfileKey, mopp_body);
+    {
+        auto mopp_image = LoadDatasetHavokImageFromDocument(
+            mopp_document, kPackfileKey, DatasetPackfileKind::HavokMopp, store);
+        assert(mopp_image.kind == DatasetPackfileKind::HavokMopp);
+        assert(mopp_image.resource_name == "synthetic_mopp_owner");
+        assert(!mopp_image.has_allocated_packfile_flag);
+        assert(!mopp_image.allocated_packfile);
+        assert(mopp_image.image.RootType() == "hkpBoxShape");
+    }
+    assert(store.GetStatistics().live_allocations == 0u);
+    (void)store.Collect();
     assert(store.GetStatistics().segment_count == 0u);
 
     auto wrong_group = MakeDataset("Models", kPackfileKey, body);
