@@ -224,6 +224,7 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
         put(base + virtuals + 12u*i + 8u, name_offsets[i]);
     }
     put(base + virtuals + 60u, 0xffffffffu);
+    put(base + mesh + 0x54u, 1u); // USA hkpStorageExtendedMeshShape subpart count.
     put(base + 0x264u, 13u);
     put(base + 0x268u, 13u);
     for (std::size_t i = 0; i < 13u; ++i)
