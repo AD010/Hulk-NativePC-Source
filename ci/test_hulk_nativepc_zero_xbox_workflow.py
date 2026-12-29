@@ -11,7 +11,7 @@ CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 def native_host_job(workflow: str) -> str:
     start = workflow.index("  native_host:")
-    end = workflow.index("  pc2008_asi:", start)
+    end = workflow.index("  native_havok_compiler_regressions:", start)
     return workflow[start:end]
 
 
@@ -87,22 +87,22 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn('"game_executable": False', package_tool)
         self.assertIn('"zero_xbox_host": True', package_tool)
 
-    def test_direct_xexrecomp_builder_is_explicitly_qa_only(self):
+    def test_transitional_xex_builder_is_not_a_product_workflow(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$AllowTransitionalXexGuest", builder)
         self.assertIn("if (-not $AllowTransitionalXexGuest)", builder)
-        self.assertIn("package_xexrecomp_qa.py", builder)
-        self.assertNotIn("test_hulk_nativepc_direct_paths.py", builder)
+        self.assertIn("not a zero-Xbox NativePC build", builder)
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        host = native_host_job(workflow)
-        self.assertNotIn("build_hulk_nativepc_direct.ps1", host)
-        self.assertNotIn("default.xex", host)
-        self.assertNotIn("xexrecomp_port", workflow)
-        qa = workflow.split("  native_recomp_candidate:", 1)[1]
-        self.assertIn("-AllowTransitionalXexGuest", qa)
-        self.assertIn("HULK_PRIVATE_REPO_TOKEN", qa)
-        self.assertIn("hulk-cloud", qa)
-        self.assertNotIn("actions/upload-artifact", qa)
+        for forbidden in (
+            "build_hulk_nativepc_direct.ps1",
+            "AllowTransitionalXexGuest",
+            "default.xex",
+            "XEXRecomp",
+            "native_recomp_candidate",
+            "Hulk_PC_GUEST_IMAGE",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden.casefold(), workflow.casefold())
 
     def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
@@ -197,57 +197,41 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, target)
 
-    def test_workflow_has_only_three_manual_product_targets(self):
+    def test_nativepc_workflow_is_a_single_manual_zero_xbox_product(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
-        if "\n  push:" in workflow:
-            push = workflow.split("\n  push:\n", 1)[1].split("\n  workflow_dispatch:\n", 1)[0]
-            self.assertIn("branches: [main]", push)
-            self.assertEqual(
-                re.findall(r"^      - (.+)$", push, re.M),
-                [".github/workflows/hulk-free-windows.yml"],
-            )
-            native_host = workflow.split("  native_host:", 1)[1].split(
-                "  pc2008_asi:", 1
-            )[0]
-            self.assertIn(
-                "github.event.head_commit.message == 'ci: validate native Havok completion chain on Windows'",
-                native_host,
-            )
-            self.assertNotIn("head_commit.message", workflow.split("  native_recomp_candidate:", 1)[1])
-            self.assertNotIn("head_commit.message", workflow.split("  pc2008_asi:", 1)[1].split("  native_recomp_candidate:", 1)[0])
-        else:
-            self.assertNotIn("head_commit.message", workflow)
-        self.assertNotIn("\n  pull_request:", workflow)
-        self.assertEqual(
-            re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
-        )
-        self.assertIn("default: native_host", header)
+        self.assertIn("workflow_dispatch:", header)
+        self.assertNotIn("    inputs:", header)
+        self.assertNotIn("push:", header)
+        self.assertNotIn("pull_request:", workflow)
+        self.assertNotIn("pc2008", workflow.casefold())
+        self.assertNotIn("native_recomp_candidate", workflow)
+        self.assertNotIn("inputs.target", workflow)
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
+            ["native_host", "native_havok_compiler_regressions", "native_havok_gcc_sanitizers"],
         )
-        for retired in ("xbox_nativepc", "xexrecomp_port"):
-            self.assertNotIn(retired, workflow)
-        candidate = workflow.split("  native_recomp_candidate:", 1)[1]
-        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
-        self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
-        self.assertIn("package_xexrecomp_qa.py", candidate)
-        package_tool = (ROOT / "native_port" / "recompiler" / "tools" / "package_xexrecomp_qa.py").read_text(encoding="utf-8")
-        self.assertIn("xexrecomp_usa_qa_candidate", package_tool)
-        self.assertNotIn("HULK_PINNED_XEX_SHA256", native_host_job(workflow))
+        for forbidden in ("xbox_nativepc", "xexrecomp_port", "default.xex", "build_hulk_nativepc_direct.ps1"):
+            self.assertNotIn(forbidden.casefold(), workflow.casefold())
         host = native_host_job(workflow)
-        self.assertIn("inputs.target == 'native_host'", host)
         self.assertIn("cmake -S native_port -B $sourceBuild", host)
         self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
-        self.assertIn("eor_native_havok_heap_test", host)
-        self.assertIn("eor_havok_native_object_sidecars_test", host)
-        self.assertIn("eor_native_present_contract_test", host)
-        self.assertIn("python native_port/recompiler/tools/test_zero_xbox_gate.py", host)
         self.assertIn("python ci/test_hulk_nativepc_source_contracts.py", host)
         self.assertIn("ctest --test-dir $sourceBuild", host)
+
+    def test_pc2008_bridge_has_its_own_manual_workflow(self):
+        bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"
+        workflow = bridge_path.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("pc2008_toolchain:", workflow)
+        self.assertIn("pc2008_sm3_bank_check:", workflow)
+        self.assertIn("pc2008_mod/Build-PC-ASI.ps1", workflow)
+        self.assertIn("HulkPC-ASI-x86-candidate-", workflow)
+        self.assertIn("actions/upload-artifact@v4", workflow)
+        self.assertNotIn("native_port/", workflow)
+        self.assertNotIn("default.xex", workflow.casefold())
+        self.assertNotIn("XEXRecomp", workflow)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

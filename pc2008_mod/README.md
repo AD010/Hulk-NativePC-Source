@@ -2,8 +2,9 @@
 
 This is a **separate optional host-game enhancement route** within the owner's
 existing NativePC source repository, NOT a replacement game ZIP or proof that
-the Xbox 360 renderer has been recompiled. It intentionally does not add a
-new repository or Windows release workflow.
+the Xbox 360 renderer has been recompiled. It has its own manual Windows
+workflow at `.github/workflows/hulk-pc2008-bridge.yml`; it never shares the
+NativePC build job and publishes only a test candidate, not a game release.
 
 ## Verified target, using the owner's original PC executable
 
