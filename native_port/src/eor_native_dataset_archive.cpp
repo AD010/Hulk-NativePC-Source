@@ -100,7 +100,7 @@ OriginalDatasetArchive OriginalDatasetArchive::OpenPinnedUsa(
   if (resources.size() != kUsaDatasetResourceCount)
     throw std::runtime_error("Pinned USA Datasets resource identity census changed");
 
-  return OriginalDatasetArchive(resolved_archive, std::move(resources));
+  return OriginalDatasetArchive(resolved_archive, std::move(resources), index.groups());
 }
 
 bool OriginalDatasetArchive::Contains(std::uint32_t resource_id) const noexcept {

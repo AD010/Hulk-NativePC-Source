@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -57,6 +58,38 @@ int main() {
   Check(parsed.groups[1].name == "QuickDatas");
   Check(parsed.groups[0].records.size() == 1u);
   Check(parsed.groups[1].records.size() == 1u);
+  std::map<std::string, std::vector<::hulk::eor::Resource>> index_groups;
+  index_groups["Objects"].push_back({0x12345678u, 0x1000u, 3u, 0u});
+  index_groups["QuickDatas"].push_back({0x87654321u, 0x2000u, 2u, 0u});
+  ValidateDatasetDocumentAgainstIndexGroups(parsed, index_groups);
+
+  auto missing_group = index_groups;
+  missing_group.erase("QuickDatas");
+  bool missing_group_rejected = false;
+  try { ValidateDatasetDocumentAgainstIndexGroups(parsed, missing_group); }
+  catch (const std::invalid_argument&) { missing_group_rejected = true; }
+  Check(missing_group_rejected);
+
+  auto missing_id = index_groups;
+  missing_id["Objects"][0].hash = 0x11111111u;
+  bool missing_id_rejected = false;
+  try { ValidateDatasetDocumentAgainstIndexGroups(parsed, missing_id); }
+  catch (const std::invalid_argument&) { missing_id_rejected = true; }
+  Check(missing_id_rejected);
+
+  auto wrong_extent = index_groups;
+  wrong_extent["QuickDatas"][0].size = 3u;
+  bool wrong_extent_rejected = false;
+  try { ValidateDatasetDocumentAgainstIndexGroups(parsed, wrong_extent); }
+  catch (const std::invalid_argument&) { wrong_extent_rejected = true; }
+  Check(wrong_extent_rejected);
+
+  auto duplicate_id = index_groups;
+  duplicate_id["Objects"].push_back({0x12345678u, 0x3000u, 3u, 0u});
+  bool ambiguous_id_rejected = false;
+  try { ValidateDatasetDocumentAgainstIndexGroups(parsed, duplicate_id); }
+  catch (const std::invalid_argument&) { ambiguous_id_rejected = true; }
+  Check(ambiguous_id_rejected);
   const std::array expected_a{std::byte{0x10}, std::byte{0x20}, std::byte{0x30}};
   const std::array expected_b{std::byte{0xaa}, std::byte{0xbb}};
   Check(std::ranges::equal(parsed.BodyBytes(parsed.groups[0].records[0]), expected_a));

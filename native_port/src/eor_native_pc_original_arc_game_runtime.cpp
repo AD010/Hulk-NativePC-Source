@@ -208,9 +208,12 @@ NativeOriginalArcGameRuntime::ReadParsedDatasetResource(
     const dataset::ParseLimits& parse_limits) const {
   // Decode and parse from the same authenticated USA archive source. The
   // returned document owns the group stream; no borrowed parser span escapes.
-  return dataset::OwnDatasetDocument(
+  auto document = dataset::OwnDatasetDocument(
       ReadDecodedDatasetResource(resource_hash, resource_limits),
       dataset::ByteOrder::BigEndian, parse_limits);
+  dataset::ValidateDatasetDocumentAgainstIndexGroups(
+      document, state_->dataset_archive->IndexedGroups());
+  return document;
 }
 
 dataset::DatasetReferenceDocument

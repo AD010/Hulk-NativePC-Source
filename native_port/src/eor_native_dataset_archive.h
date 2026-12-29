@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -45,6 +47,8 @@ class OriginalDatasetArchive final {
   [[nodiscard]] const std::filesystem::path& ArchivePath() const noexcept {
     return archive_path_;
   }
+  [[nodiscard]] const std::map<std::string, std::vector<Resource>>&
+  IndexedGroups() const noexcept { return indexed_groups_; }
 
   // Returns the exact indexed bytes. A compressed Dataset envelope remains
   // compressed; callers must use a verified decoder before parsing its body.
@@ -59,11 +63,14 @@ class OriginalDatasetArchive final {
 
  private:
   OriginalDatasetArchive(std::filesystem::path archive_path,
-      std::unordered_map<std::uint32_t, Resource> resources)
-      : archive_path_(std::move(archive_path)), resources_(std::move(resources)) {}
+      std::unordered_map<std::uint32_t, Resource> resources,
+      std::map<std::string, std::vector<Resource>> indexed_groups)
+      : archive_path_(std::move(archive_path)), resources_(std::move(resources)),
+        indexed_groups_(std::move(indexed_groups)) {}
 
   std::filesystem::path archive_path_;
   std::unordered_map<std::uint32_t, Resource> resources_;
+  std::map<std::string, std::vector<Resource>> indexed_groups_;
 };
 
 }  // namespace hulk::eor::dataset

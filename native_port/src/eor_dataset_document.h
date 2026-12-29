@@ -1,8 +1,11 @@
 #pragma once
 
+#include "eor_archive.h"
 #include "eor_dataset_deflate.h"
 
+#include <map>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace hulk::eor::dataset {
@@ -19,5 +22,11 @@ struct OwnedDatasetDocument final {
     DecodedDatasetResource resource,
     ByteOrder byte_order = ByteOrder::BigEndian,
     const ParseLimits& limits = {});
+
+// Bind parsed group/resource framing to the exact authenticated USA INDEX.IND.
+// This proves IDs and byte extents without interpreting opaque class bodies.
+void ValidateDatasetDocumentAgainstIndexGroups(
+    const OwnedDatasetDocument& document,
+    const std::map<std::string, std::vector<::hulk::eor::Resource>>& index_groups);
 
 }  // namespace hulk::eor::dataset
