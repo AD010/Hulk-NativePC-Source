@@ -1323,6 +1323,8 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
                             std::memory_order_relaxed);
     last_selector7_error_.store(NativeHavokJobPopSelector7Error::None,
                                 std::memory_order_relaxed);
+    last_solver_export_error_.store(NativeHavokSolverExportError::None,
+                                    std::memory_order_relaxed);
 
     if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes) {
         last_error_.store(Error::InvalidJobRecord,std::memory_order_relaxed);
@@ -1354,6 +1356,21 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
         if(result==NativeHavokJobPopSelector7Status::NoOperation)
             return Status::NoOperation;
         last_error_.store(Error::Selector7Rejected,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+    if(subtype==10u) {
+        // USA worker selector 10 calls 0x8292E0C0 through the
+        // 0x8253AD40 body. This native adapter currently accepts only the
+        // source-verified header/goto/result-shift controls and 1D-bilateral
+        // result rows; unsupported schema types fail closed.
+        NativeHavokSolverExportJob export_job(address_space_);
+        const auto result=export_job.Process(task_context_address,job_record);
+        last_solver_export_error_.store(export_job.LastError(),
+                                        std::memory_order_relaxed);
+        if(result==NativeHavokSolverExportStatus::Processed)
+            return Status::Processed;
+        last_error_.store(Error::SolverExportRejected,
+                          std::memory_order_relaxed);
         return Status::Rejected;
     }
     if(subtype!=1u) {
