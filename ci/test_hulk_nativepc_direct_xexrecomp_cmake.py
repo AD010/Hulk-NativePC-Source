@@ -52,7 +52,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[System.Diagnostics.ProcessStartInfo]::new()",
             "RedirectStandardOutput = $true",
             "RedirectStandardError = $true",
-            "ConvertTo-WindowsProcessArgument -Value ([string]$argument)",
             "StandardOutput.ReadToEndAsync()",
             "StandardError.ReadToEndAsync()",
             "cmake-process-streams-captured",
@@ -62,6 +61,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "cmake-executable-resolved",
         ):
             self.assertIn(marker,builder)
+        process_helper=(ROOT/"ci"/"hulk_native_process_capture.ps1").read_text(encoding="utf-8")
+        self.assertIn("ConvertTo-WindowsProcessArgument -Value ([string]$argument)",process_helper)
         self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
         self.assertNotIn("$cmakeCommand.Source",builder)
 
@@ -155,8 +156,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
         self.assertIn("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py",candidate)
         test_call=candidate.index("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py")
+        smoke_call=candidate.index("ci/test_hulk_native_process_capture.ps1")
         download=candidate.index("Download and authenticate original USA XEX")
-        self.assertLess(test_call,download)
+        self.assertLess(test_call,smoke_call)
+        self.assertLess(smoke_call,download)
 
 
 if __name__=="__main__":
