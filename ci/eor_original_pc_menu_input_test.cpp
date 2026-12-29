@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_original_committed_state.h"
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
+#include "../native_port/src/eor_frontend_pointer_navigation.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/native_resize_request.h"
@@ -209,6 +210,33 @@ static void CheckNotificationOwnershipAndResponse(){
 }
 int main(){
   CheckNativeUiPointerHitTesting();
+  {
+    FrontendPointerNavigation title;
+    title.Request(3u,true,100u);
+    Check(title.Poll(0u,100u).pulse==PointerPulse::Next);
+    FrontendPointerNavigation settings;
+    settings.Request(6u,7u,true,100u);
+    auto poll=settings.Poll(0u,100u);
+    Check(poll.owns && poll.pulse==PointerPulse::Next);
+    poll=settings.Poll(6u,130u);
+    Check(poll.owns && poll.pulse==PointerPulse::None);
+    poll=settings.Poll(6u,260u);
+    Check(poll.owns && poll.pulse==PointerPulse::Select);
+    poll=settings.Poll(6u,270u);
+    Check(poll.owns && poll.pulse==PointerPulse::None);
+    settings.Request(4u,5u,false,400u);
+    poll=settings.Poll(4u,400u);
+    Check(!poll.owns && poll.pulse==PointerPulse::None);
+    FrontendPointerNavigation one_row;
+    one_row.Request(0u,1u,true,500u);
+    poll=one_row.Poll(0u,500u);
+    Check(poll.owns && poll.pulse==PointerPulse::Select);
+  }
+  {
+    FrontendExitEdges mouse_edges;
+    Check(mouse_edges.PollMenu(0u,true,hulk::input::MouseLeft)==hulk::input::MouseLeft);
+    Check(mouse_edges.PollMenu(0u,true,0u)==0u);
+  }
   TestNativePcRowText();
   CheckNotificationOwnershipAndResponse();
   {
@@ -257,6 +285,23 @@ int main(){
     auto stable=[&]{return owned;};
     auto paint=[&](const PcMenuVisual& v){++paints;Check(v.title==kPcEntryText);return true;};
     Check(entry.EnterOwned(1,2,paint,stable)&&entry.Owns(1,2)&&paints==1);
+    auto page_paint=[](const PcMenuVisual&){return true;};
+    Check(entry.VisibleRowCount()==0u);
+    Check(entry.Handle(1,2,PcEvent::Select,true,page_paint,
+      [](std::string_view){return std::string{"false"};},
+      [](std::string_view,std::string_view){return hulk::options::PcMenuCommitResult{true,true};}));
+    Check(entry.VisibleRowCount()==kPcSettingsCategories.size());
+    Check(entry.VisibleCursor()==0u);
+    Check(entry.Handle(1,2,PcEvent::Down,true,page_paint,
+      [](std::string_view){return std::string{"false"};},
+      [](std::string_view,std::string_view){return hulk::options::PcMenuCommitResult{true,true};}));
+    Check(entry.VisibleCursor()==1u);
+    Check(entry.Handle(1,2,PcEvent::Select,true,page_paint,
+      [](std::string_view){return std::string{"false"};},
+      [](std::string_view,std::string_view){return hulk::options::PcMenuCommitResult{true,true};}));
+    Check(entry.VisibleRowCount()>0u && entry.VisibleRowCount()<=kNativePcPageRows);
+    Check(entry.VisibleCursor()==0u);
+    entry.Leave();
     owned=false;
     Check(!entry.EnterOwned(1,2,paint,stable)&&!entry.Owns(1,2)&&paints==1);
     owned=true;

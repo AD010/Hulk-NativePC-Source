@@ -519,6 +519,17 @@ thread_local OriginalPcSettingsShortcutOwner g_pc_settings_shortcut;
 thread_local ui::PcSettingsEscapeEdges g_pc_settings_escape_edges;
 thread_local ui::FrontendExitEdges g_pc_settings_key_edges;
 thread_local bool g_pc_settings_key_release=false;
+thread_local ui::FrontendPointerNavigation g_pc_settings_pointer;
+thread_local std::optional<ui::UiPoint> g_pc_settings_pointer_last;
+thread_local std::optional<size_t> g_pc_settings_pointer_hit;
+thread_local uint64_t g_pc_settings_pointer_next=0;
+thread_local bool g_pc_settings_pointer_keyboard=true;
+void ResetPcSettingsPointer(bool keyboard=true) noexcept {
+  g_pc_settings_pointer.Reset();g_pc_settings_pointer_last.reset();
+  g_pc_settings_pointer_hit.reset();g_pc_settings_pointer_next=0;
+  g_pc_settings_pointer_keyboard=keyboard;
+  hulk::NativeInputSetMenuPointerActive(false);
+}
 template<class Read,class Paint>
 bool InstallOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
     const ui::OriginalWidgetIdentity& row,Read& read,Paint& paint) {
@@ -526,6 +537,7 @@ bool InstallOriginalPcSettingsShortcut(uint8_t* base,uint32_t root,
   g_pc_settings_escape_edges.Reset();
   g_pc_settings_key_edges.Reset();
   g_pc_settings_key_release=false;
+  ResetPcSettingsPointer(true);
   g_original_pc_storage_menu.Leave();
   const auto id=ui::ReadOriginalWidget(root,read);
   if(!base || !id || row.parent!=root || row.definition!=ui::kMenuItemTemplate ||
@@ -954,10 +966,12 @@ bool TickOriginalPcSettingsEscape(PPCContext& ctx,uint8_t* base,bool keyboard_al
     // call. Do not query the selector twice or dequeue before the proof.
     const bool queued=snapshot.TakePause();
     const auto decision=g_pc_settings_escape_edges.PollMessages(true,focused,held,queued);
-    if(decision.back)
+    if(decision.back) {
+      ResetPcSettingsPointer(true);
       // Settings navigation has no desktop-exit permission, including
       // the Escape shortcut's category repaint.
       (void)g_original_pc_storage_menu.Escape(root,row,paint);
+    }
     return decision.consume;
   } catch(...) {
     return unowned_press();
@@ -971,24 +985,25 @@ template<class Read>
 bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allowed,Read& read,
     const hulk::input::MenuPollSnapshot& snapshot) {
   using namespace hulk::input;
-  constexpr uint32_t actions=Space|Enter|Up|Down|Left|Right|E|MouseRight;
+  constexpr uint32_t actions=Space|Enter|Up|Down|Left|Right|E|MouseRight|MouseLeft;
   const bool focused=keyboard_allowed && !(GetAsyncKeyState(VK_MENU)&0x8000) &&
       !(GetAsyncKeyState(VK_CONTROL)&0x8000);
   const uint32_t held=focused?hulk::NativeInputPcMenuHeld()&actions:0u;
   const uint32_t queued=focused?snapshot.actions&actions:0u;
   const uint32_t mouse_held=focused?hulk::NativeInputPcMenuMouseHeld()&actions:0u;
   const auto edges=g_pc_settings_key_edges.PollMenu(mouse_held,focused,queued);
-  if(!focused){g_pc_settings_key_release=false;return false;}
+  if(!focused){g_pc_settings_key_release=false;ResetPcSettingsPointer(true);return false;}
   if(g_pc_settings_key_release) {
-    if(held)return true;
+    if(held){ResetPcSettingsPointer(true);return true;}
     g_pc_settings_key_release=false;
   }
   const auto& shortcut=g_pc_settings_shortcut;
-  if(shortcut.base!=base || !g_original_pc_storage_menu.Owns(shortcut.root.id.object,shortcut.row.id.object))
-    return false;
+  if(shortcut.base!=base || !g_original_pc_storage_menu.Owns(shortcut.root.id.object,shortcut.row.id.object)) {
+    ResetPcSettingsPointer(true);return false;
+  }
   const bool expanded=g_original_pc_storage_menu.HasOpenPage();
   const bool confirm_held=(held&(Space|Enter))!=0u;
-  if(!ui::PcSettingsNeedsKeyInspection(expanded,(edges&(Space|Enter))!=0u,confirm_held))return false;
+  if(!ui::PcSettingsNeedsKeyInspection(expanded,(edges&(Space|Enter))!=0u,confirm_held) && !(edges&MouseLeft))return false;
   try {
     const auto root=shortcut.root.id.object,row=shortcut.row.id.object;
     const auto flags=ui::WidgetWord(root,16,read);
@@ -1013,19 +1028,88 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
       auto restore=[&](const ui::PcMenuVisual& frame) {
         return PaintOriginalPcSettingsVisual(scratch,api,root,row,frame,read);
       };
+      ResetPcSettingsPointer(true);
       return g_original_pc_storage_menu.ReleaseFocus(root,row,restore);
     }
     if(visibility!=ui::PcSettingsFocus::Owned)return false;
     // A simultaneous direction edge cannot authorize the legacy confirm.
-    if(!expanded && !(edges&(Space|Enter)))
+    if(!expanded && !(edges&(Space|Enter)) && !(edges&MouseLeft))
       return ui::PcSettingsConsumeIdleKeys(expanded,confirm_held,visibility);
     ui::PcEvent event=ui::PcEvent::None;
-    if(expanded && (edges&(E|MouseRight)))event=ui::PcEvent::Back;
-    else if(edges&(Space|Enter))event=ui::PcEvent::Select;
-    else if(edges&Up)event=ui::PcEvent::Up;
-    else if(edges&Down)event=ui::PcEvent::Down;
-    else if(edges&Left)event=ui::PcEvent::Decrease;
-    else if(edges&Right)event=ui::PcEvent::Increase;
+    const uint32_t keyboard_edges=edges&(Space|Enter|Up|Down|Left|Right|E|MouseRight);
+    if(keyboard_edges)ResetPcSettingsPointer(true);
+    else if(expanded && g_original_pc_page_view.Active()) {
+      float x=0,y=0;
+      if(hulk::GameWindowNativeMenuPointer(x,y)) {
+        const ui::UiPoint point{x,y};
+        const uint64_t now=static_cast<uint64_t>(GetTickCount64());
+        const bool moved=g_pc_settings_pointer_last &&
+            (std::abs(point.x-g_pc_settings_pointer_last->x)>0.0004f ||
+             std::abs(point.y-g_pc_settings_pointer_last->y)>0.0004f);
+        const bool clicked=(edges&MouseLeft)!=0u;
+        const bool sample_due=now>=g_pc_settings_pointer_next || moved || clicked;
+        g_pc_settings_pointer_last=point;
+        if(sample_due) {
+          g_pc_settings_pointer_next=now+24u;
+          const size_t visible_rows=g_original_pc_storage_menu.VisibleRowCount();
+          const auto regions=g_original_pc_page_view.NativeHitRegions(visible_rows,read);
+          if(regions && visible_rows>0u && visible_rows<=ui::kNativePcPageRows) {
+            const auto hit=ui::HitNativeUiRows(*regions,point);
+            const bool changed=hit!=g_pc_settings_pointer_hit;
+            if(moved || clicked)g_pc_settings_pointer_keyboard=false;
+            hulk::NativeInputSetMenuPointerActive(true);
+            if(!g_pc_settings_pointer_keyboard && (moved || changed || clicked)) {
+              if(hit && *hit<visible_rows)
+                g_pc_settings_pointer.Request(*hit,visible_rows,clicked,now);
+              else g_pc_settings_pointer.Reset();
+            }
+            g_pc_settings_pointer_hit=hit;
+            const auto nav=g_pc_settings_pointer.Poll(
+                g_original_pc_storage_menu.VisibleCursor(),now);
+            switch(nav.pulse) {
+              case ui::PointerPulse::Previous:event=ui::PcEvent::Up;break;
+              case ui::PointerPulse::Next:event=ui::PcEvent::Down;break;
+              case ui::PointerPulse::Select:event=ui::PcEvent::Select;break;
+              default:break;
+            }
+            if(event==ui::PcEvent::Select) {
+              g_pc_settings_pointer.Reset();
+              g_pc_settings_pointer_hit.reset();
+            }
+          } else ResetPcSettingsPointer(true);
+        }
+      } else ResetPcSettingsPointer(true);
+    } else ResetPcSettingsPointer(true);
+    // The compact StorageOption entry is a single original EoR text widget.
+    // Only a click inside its live projected quad can open the PC categories.
+    if(event==ui::PcEvent::None && !expanded && (edges&MouseLeft) && !keyboard_edges) {
+      float x=0,y=0;
+      const auto label=api.Find(row,ui::kTextChild);
+      if(label && label->parent==row && label->definition==ui::kTextTemplate &&
+         ui::VerifyNativeUiProjectionAbi(read) &&
+         ui::ReadOriginalPcTextHidden(label->object,read)==std::optional<bool>{false}) {
+        const auto camera=ui::ReadOriginalUiCamera(root,read);
+        if(camera && hulk::GameWindowNativeMenuPointer(x,y)) {
+          const auto box=ui::ReadOriginalUiTextBox(label->object,*camera,read);
+          if(box && box->Contains({x,y}))event=ui::PcEvent::Select;
+        }
+      }
+      if(event==ui::PcEvent::Select) {
+        ResetPcSettingsPointer(false);
+        hulk::NativeInputSetMenuPointerActive(true);
+      }
+    }
+    // A click outside StorageOption belongs to this menu owner, not combat.
+    if(event==ui::PcEvent::None && !expanded && (edges&MouseLeft) && !keyboard_edges)
+      return true;
+    if(event==ui::PcEvent::None) {
+      if(expanded && (edges&(E|MouseRight)))event=ui::PcEvent::Back;
+      else if(edges&(Space|Enter))event=ui::PcEvent::Select;
+      else if(edges&Up)event=ui::PcEvent::Up;
+      else if(edges&Down)event=ui::PcEvent::Down;
+      else if(edges&Left)event=ui::PcEvent::Decrease;
+      else if(edges&Right)event=ui::PcEvent::Increase;
+    }
     if(event==ui::PcEvent::None)
       return ui::PcSettingsConsumeIdleKeys(expanded,confirm_held,visibility);
     auto paint=[&](const ui::PcMenuVisual& frame){
@@ -1050,6 +1134,7 @@ bool TickOriginalPcSettingsKeys(PPCContext& ctx,uint8_t* base,bool keyboard_allo
         return result;
       },[](std::string_view current,bool forward){return hulk::GameWindowNextResolution(current,forward);},
       [](std::string_view value){return hulk::GameWindowResolutionPending(value);});
+    if(consumed && event==ui::PcEvent::Back)ResetPcSettingsPointer(true);
     if(consumed) {
       // A held confirmation/back must not leak into StorageOption after
       // the PC page changes or fails to repaint.

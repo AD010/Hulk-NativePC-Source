@@ -315,6 +315,18 @@ class OriginalPcStorageMenu {
   bool HasOpenPage() const noexcept {
     return owner_ && row_ && section_!=PcSettingsSection::Entry;
   }
+  size_t VisibleCursor() const noexcept {
+    return section_==PcSettingsSection::Categories?category_:cursor_%kNativePcPageRows;
+  }
+  size_t VisibleRowCount() const noexcept {
+    if(section_==PcSettingsSection::Categories)return kPcSettingsCategories.size();
+    if(!HasOpenPage() || section_==PcSettingsSection::Entry)return 0;
+    size_t total=0;
+    for(const auto& option:options::kPcMenuRows)
+      if(PcStorageRowOption(option,section_))++total;
+    const size_t first=(cursor_/kNativePcPageRows)*kNativePcPageRows;
+    return first<total?std::min(kNativePcPageRows,total-first):0u;
+  }
   template<class Paint>
   bool Escape(uint32_t owner,uint32_t row,Paint& paint) {
     if(!HasOpenPage() || !Owns(owner,row))return false;

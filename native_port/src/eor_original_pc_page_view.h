@@ -3,6 +3,7 @@
 // Preserve the localized original text and value-widget visibility; never
 // mutate a new guest owner which happens to reuse an old object address.
 #include "eor_original_widget_api.h"
+#include "eor_native_menu_geometry.h"
 #include "eor_pc_menu_row_text.h"
 #include <algorithm>
 #include <array>
@@ -188,6 +189,28 @@ class OriginalPcNativePageView {
   bool OwnerStillLive(Read& read) const {
     return Active() && WidgetWord(owner_,124,read)==resource_ &&
         OriginalPcOwnerStillOwned(root_,read);
+  }
+  // Use the exact text objects captured by the native page view.
+  // Their live Hidden fields must match the visible row count before any
+  // hit region is accepted; stale/transitioning layouts fail closed.
+  template<class Read>
+  std::optional<std::array<UiRect,kNativePcPageRows>> NativeHitRegions(
+      size_t visible_rows,Read& read) const {
+    if(!Active() || visible_rows==0u || visible_rows>kNativePcPageRows ||
+       !OwnerStillLive(read) || !VerifyNativeUiProjectionAbi(read))return {};
+    const auto camera=ReadOriginalUiCamera(owner_,read);
+    if(!camera)return {};
+    std::array<UiRowAnchor,kNativePcPageRows> anchors{};
+    for(size_t i=0;i<kNativePcPageRows;++i) {
+      if(!SlotStillOwned(i,true,read) ||
+         ReadOriginalPcTextHidden(labels_[i].id.object,read)!=
+             std::optional<bool>{i>=visible_rows})return {};
+      const auto anchor=ReadOriginalUiRow(labels_[i].id.object,*camera,read);
+      if(!anchor)return {};
+      anchors[i]=*anchor;
+    }
+    if(!OwnerStillLive(read))return {};
+    return BuildNativeUiHitRegions(anchors);
   }
   void Discard() noexcept {owner_=resource_=0;root_={};groups_={};rows_={};labels_={};values_={};value_modified_={};}
   // A removed/recreated native row has no original text left for this
