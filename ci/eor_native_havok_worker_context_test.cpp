@@ -92,6 +92,16 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastTaskSubtype()==1u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+
+    // Worker-switch index 2 branches to the shared completion path at
+    // 0x82530BD8 without executing a task body.
+    auto skipped_job=job;
+    Put16(skipped_job,0u,2u);
+    assert(dispatcher.PrepareAndProcess(D,W,P,J,skipped_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==2u);
+    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 }
 
 }

@@ -1202,6 +1202,11 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
         last_error_.store(Error::NullTaskContext,std::memory_order_relaxed);
         return Status::Rejected;
     }
+    if(subtype==2u) {
+        // USA worker switch index 2 targets 0x82530BD8 directly: it skips
+        // every task body and enters the common completion/requeue path.
+        return Status::NoOperation;
+    }
     if(subtype==7u) {
         // Callback 0x8253AA70 passes its r28 prepared-context object to the
         // 0x829161F0 helper through *(r28)+0x1A0. The native selector resolves
