@@ -382,8 +382,8 @@ class StaticDispatchPatchTests(unittest.TestCase):
             "while (g_resume_points[g_resume_count].at) g_resume_count++;",
             "g_image_lo = PPCImageBase;",
             "g_image_hi = PPCImageEnd;",
-            "GetProcAddress(m, \\"PPCImageBase\\")",
-            "GetProcAddress(m, \\"PPCImageEnd\\")",
+            "GetProcAddress(m, \"PPCImageBase\")",
+            "GetProcAddress(m, \"PPCImageEnd\")",
             "uint32_t ImageBase() { return g_image_lo; }",
             "uint32_t ImageEnd() { return g_image_hi; }",
         ):
