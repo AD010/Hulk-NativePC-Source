@@ -1,4 +1,4 @@
-# Current NativePC repository state — 2026-12-28
+# Current NativePC repository state — 2026-12-29
 
 ## Verified Windows host checkpoint — 2026-12-28
 
@@ -6,9 +6,17 @@
 - Windows 2022 source-gate CTest: **11/11 passed**; resource-export CTest: **4/4 passed**; NativePC host/Havok/asset runtime CTest: **18/18 passed**.
 - The build compiled `hulk_eor_win32_vulkan_host`, `hulk_eor_native_pc_archive_runtime`, the shared native mesh-upload backend, and the CPU Havok job-queue test. The `tag 13 → tag 14` completion path and no-op finish tags were included in the tested queue source.
 - Private host-only ZIP: `Hulk-NativePC-Host-Validation-48409e741ebf-52398599053.zip`, 11,088,684 bytes, SHA-256 `a755dd633dbe2397b3765102ce30deb65f4a7c8d71139d9a40d35cb1ec17df7a`. It was uploaded to private `AD010/hulk-cloud`, downloaded again, and passed SHA/manifest/inventory verification.
-- This is **not** a game build: the host target does not create `incredible_hulk.exe`, has no independent gameplay scene/Draw producer and makes no launch/gameplay claim. The exact tested revision is recorded above; subsequent commits in `main` are build diagnostics and workflow restoration, not changes to the tested production host sources.
+- This is **not** a game build: the host target does not create `incredible_hulk.exe`, has no independent gameplay scene/Draw producer and makes no launch/gameplay claim. The exact tested revision is recorded above. Subsequent `main` commits now include production Dataset/index, Havok/MOPP ingestion and transitional Settings-input changes; none has a new hosted Windows result.
 - The transitional XEXRecomp candidate remains a distinct PPC/Xbox-runtime QA path. Its later run is tracked separately and must not be promoted to a NativePC or retail release.
 
+
+## Additional source integration — 2026-12-29
+
+- Dataset parser results now pass a source-index identity gate at the native runtime boundary. The complete authenticated USA group table is retained by `OriginalDatasetArchive`; each embedded group/hash/size triple is validated before a document is returned.
+- The exact USA archive census found 71,952 embedded records, all mapped to an existing group/hash/size in `index(1).ind`. C++ fixtures cover adversarial missing/duplicate/size-mismatch cases.
+- Havok/MOPP owner parsing and packfile inspection are now exercised across 7,888 nested records in the checked-in corpus evidence; MOPP bodies are passed through the source-specific verifier before admission.
+- Original EoR PC Settings pointer navigation now uses source-authenticated text geometry, with physical MouseLeft routed independently from gameplay rebinds. This is still a transitional guest-bridge feature.
+- The Dataset validator and its adverse-case logic, plus pointer/input helper smoke tests, were compiled and run in isolated local Clang smoke harnesses. These results do not substitute for a complete project build or hosted Windows CTest.
 
 ## Interim direct XEXRecomp gameplay-test candidate — 2026-12-28
 
@@ -30,7 +38,7 @@
 
 ## Validation boundary
 
-- These are committed source changes only. No new hosted Windows build, local source preflight, executable package, game launch or gameplay test was run on this HEAD.
+- These are committed source changes plus isolated local C++ smoke checks. No new hosted Windows build, full repository CMake build, executable package, game launch or gameplay test was run on this HEAD.
 - Earlier Windows run #1376 failed overall in the experimental XEXRecomp QA job; its NativePC host/resource job passed on a preceding source snapshot. That result does not validate the present integration.
 - No standalone NativePC application is established: native WinMain/game lifecycle, full gameplay simulation, an independent source-owned scene/Draw producer, complete Havok world/solver/collision/destruction, and authentic game Vulkan Present remain open.
 - The active EoR bridge still depends on XDK-captured Draw provenance. Do not label this source integration a completed zero-Xbox runtime or playable port.

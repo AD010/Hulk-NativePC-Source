@@ -48,6 +48,30 @@ additional acceptance predicate are not yet present in the checked-in source.
 These two measurements are different acceptance methods and must remain
 separately labelled. Do not force-decode incidental `PK` signatures.
 
+## USA index binding for embedded records
+
+The archive owner now retains the complete group table from the same pinned
+USA `INDEX.IND`. Before `ReadParsedDatasetResource()` returns an owned
+document, the native runtime validates every parsed group/resource pair
+against that table:
+
+- the named group must exist in the authenticated USA index;
+- the embedded resource hash must occur exactly once in that group;
+- the embedded body size must equal the indexed resource extent;
+- the body span must remain inside the owned decoded group stream.
+
+The index decoder already enforces strictly increasing resource hashes
+within each group, so the runtime uses a lower-bound lookup rather than a
+linear scan through thousands of entries. The native fixture test covers
+valid binding and rejects missing groups, missing IDs, duplicate IDs and
+mismatched extents.
+
+An independent exact-byte census of the recovered USA archive compared all
+71,952 embedded records against their indexed group records: zero missing
+groups, zero missing IDs, zero size mismatches and zero out-of-range bodies.
+This validates resource identity and framing; it does not parse arbitrary
+class-specific bodies or turn their contents into live native objects.
+
 ## Mode-2 reference-only resources
 
 USA 826719A0 dispatches mode 2 to `LoadOriginalDatasetReferences` (rather
@@ -78,13 +102,17 @@ that as retail mode-2 corpus validation.
 The implemented chain is:
 
 `USA IND/ARC authentication -> packed resource -> bounded Dataset envelope ->
-raw/ZIP block decoding -> named-group framing -> owned record/body views`.
+raw/ZIP block decoding -> named-group framing -> USA index group/ID/size
+binding -> owned record/body views`.
 
 The following are not yet established by this decoder:
 
 - class-specific schemas for the bodies in `Objects`, `QuickDatas`,
-  `QDMetadatas`, `Models`, `Havoks`, `HavokMopps`, `Animations`,
-  `Skeletons`, `PclEffects`, `Sounds` and `ShaderEffects`;
+  `QDMetadatas`, `Models`, `Animations`, `Skeletons`, `PclEffects`,
+  `Sounds`, `ShaderEffects` and other non-Havok groups;
+- native construction and lifecycle of Havok virtual objects from the
+  validated serialized packfile identities; envelope/fixup inspection is not
+  a live `hkpWorld` or solver;
 - complete owner/factory lookup and typed cross-group reference resolution;
 - runtime instantiation and lifecycle of those resources;
 - scene construction, material/pass selection, full simulation and Present.
