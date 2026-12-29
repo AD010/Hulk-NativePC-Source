@@ -91,6 +91,64 @@ void Init() {
 }
 """
 
+
+CURRENT_HEADER = """#pragma once
+#include <cstdint>
+#include <filesystem>
+#include "cpu/ppc_context.h"
+namespace dispatch {
+bool Load(const std::filesystem::path& dll);  // the game code DLL
+void Init();
+uint32_t EntryPoint();
+bool InCode(uint32_t va);
+}
+"""
+
+CURRENT_DISPATCH = """#include "cpu/dispatch.h"
+#include <windows.h>
+namespace {
+uint32_t g_lo = 0;
+uint32_t g_hi = 0;
+const PPCFuncMapping* g_mappings = nullptr;
+const PPCImport* g_import_list = nullptr;
+PPCFunc* const* g_bodies = nullptr;
+const uint8_t* g_exact = nullptr;
+const uint32_t* g_symbols = nullptr;
+const PPCResumePoint* g_resume_points = nullptr;
+size_t g_resume_count = 0;
+uint32_t g_entry = 0;
+}
+namespace dispatch {
+// the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
+bool Load(const std::filesystem::path& dll) {
+    HMODULE m = LoadLibraryW(dll.c_str());
+    if (!m) return false;
+    g_mappings = reinterpret_cast<const PPCFuncMapping*>(GetProcAddress(m, "PPCFuncMappings"));
+    g_import_list = reinterpret_cast<const PPCImport*>(GetProcAddress(m, "PPCImports"));
+    auto* lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeBase"));
+    auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeEnd"));
+    auto* entry = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCEntryPoint"));
+    g_bodies = reinterpret_cast<PPCFunc* const*>(GetProcAddress(m, "PPCBodies"));
+    g_exact = reinterpret_cast<const uint8_t*>(GetProcAddress(m, "PPCExactCallees"));
+    g_symbols = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCSymbols"));
+    g_resume_points = reinterpret_cast<const PPCResumePoint*>(GetProcAddress(m, "PPCResumePoints"));
+    if (!g_mappings || !g_import_list || !lo || !hi || !entry || !g_bodies || !g_exact || !g_symbols) return false;
+    if (!g_resume_points) return false;
+    while (g_resume_points[g_resume_count].at) g_resume_count++;
+#ifdef IMAGE_LAYOUT_KEYS
+    if (!TakeLayout(reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCLayout")))) return false;
+#endif
+    g_lo = *lo;
+    g_hi = *hi;
+    g_entry = *entry;
+    return true;
+}
+
+uint32_t EntryPoint() { return g_entry; }
+bool InCode(uint32_t va) { return InTitle(va) || ModuleAt(va); }
+}
+"""
+
 PPC_OPS = """#include "ppc_context.h"
 // The recompiled code is built into a host executable.
 #ifdef PPC_GAME_CODE
@@ -233,7 +291,7 @@ function(add_xex_image target xex config partitions game_dir)
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
     target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
     target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll)
-    # without a C runtime: the executable passes on what the code calls.
+# Without a C runtime: the executable passes on what the code calls.
     add_library(${target}_code SHARED ${GEN_SOURCES})
     set_source_files_properties(${GEN_SOURCES} PROPERTIES GENERATED TRUE)
     add_dependencies(${target}_code recompile_${target})
@@ -307,6 +365,31 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertLess(dll_guard, source.index("LoadLibraryW"))
         self.assertLess(dll_guard, source.index("GetProcAddress"))
         self.assertGreater(static_guard, source.index("GetProcAddress"))
+
+    def test_current_upstream_dispatch_exports_static_image_and_resume_tables(self):
+        header = patch_header(CURRENT_HEADER)
+        source = patch_dispatch(CURRENT_DISPATCH)
+        self.assertIn("bool LoadBuiltin();", header)
+        self.assertIn("uint32_t ImageBase();", header)
+        self.assertIn("uint32_t ImageEnd();", header)
+        for token in (
+            "g_mappings = PPCFuncMappings;",
+            "g_import_list = PPCImports;",
+            "g_bodies = PPCBodies;",
+            "g_exact = PPCExactCallees;",
+            "g_symbols = PPCSymbols;",
+            "g_resume_points = PPCResumePoints;",
+            "while (g_resume_points[g_resume_count].at) g_resume_count++;",
+            "g_image_lo = PPCImageBase;",
+            "g_image_hi = PPCImageEnd;",
+            "GetProcAddress(m, \\"PPCImageBase\\")",
+            "GetProcAddress(m, \\"PPCImageEnd\\")",
+            "uint32_t ImageBase() { return g_image_lo; }",
+            "uint32_t ImageEnd() { return g_image_hi; }",
+        ):
+            self.assertIn(token, source)
+        self.assertEqual(patch_header(header), header)
+        self.assertEqual(patch_dispatch(source), source)
 
     def test_boot_rejects_xex_with_different_loaded_image_extent(self):
         source = patch_boot(BOOT)
