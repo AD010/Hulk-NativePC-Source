@@ -243,6 +243,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("cmake -S native_port -B $sourceBuild", host)
         self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
         self.assertIn("eor_native_havok_heap_test", host)
+        self.assertIn("eor_havok_native_object_sidecars_test", host)
         self.assertIn("eor_native_present_contract_test", host)
         self.assertIn("python native_port/recompiler/tools/test_zero_xbox_gate.py", host)
         self.assertIn("python ci/test_hulk_nativepc_source_contracts.py", host)
