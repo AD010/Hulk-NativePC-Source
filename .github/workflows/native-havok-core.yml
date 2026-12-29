@@ -1,0 +1,78 @@
+name: Native Havok core regressions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native_port/CMakeLists.txt"
+      - "native_port/src/eor_havok_native_job_pop_dispatch.*"
+      - "native_port/src/eor_havok_native_dynamic_job_batch.*"
+      - "native_port/src/eor_havok_native_job_queue.*"
+      - "native_port/src/eor_havok_native_finish_dispatch.*"
+      - "native_port/src/eor_havok_motion_accumulator.*"
+      - "ci/eor_native_havok_job_queue_test.cpp"
+      - ".github/workflows/native-havok-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-havok-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compiler-regressions:
+    name: ${{ matrix.compiler }} native job-pop/queue regressions
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native core only
+        run: >
+          cmake -S native_port -B build/native-havok-core
+          -G Ninja
+          -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          -DCMAKE_BUILD_TYPE=Debug
+          -DHULK_NATIVE_CORE_ONLY=ON
+      - name: Build worker and queue regressions
+        run: >
+          cmake --build build/native-havok-core
+          --target eor_native_havok_worker_context_test eor_native_havok_job_queue_test
+          --parallel 2
+      - name: Run worker and queue regressions
+        run: >
+          ctest --test-dir build/native-havok-core
+          -R "^(eor_native_havok_worker_context|eor_native_havok_job_queue)_test$"
+          --output-on-failure
+
+  gcc-sanitizers:
+    name: GCC ASan/UBSan native job-pop/queue regressions
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure sanitized native core only
+        run: >
+          cmake -S native_port -B build/native-havok-core-sanitized
+          -G Ninja
+          -DCMAKE_CXX_COMPILER=g++
+          -DCMAKE_BUILD_TYPE=Debug
+          -DHULK_NATIVE_CORE_ONLY=ON
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: Build sanitized worker and queue regressions
+        run: >
+          cmake --build build/native-havok-core-sanitized
+          --target eor_native_havok_worker_context_test eor_native_havok_job_queue_test
+          --parallel 2
+      - name: Run sanitized worker and queue regressions
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: >
+          ctest --test-dir build/native-havok-core-sanitized
+          -R "^(eor_native_havok_worker_context|eor_native_havok_job_queue)_test$"
+          --output-on-failure
