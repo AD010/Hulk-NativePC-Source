@@ -6,7 +6,6 @@
 #include <cfenv>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <span>
 
 using namespace hulk::eor::havok;
@@ -136,8 +135,11 @@ void TestUnsupportedSchemaFailsBeforeWrites() {
            NativeHavokCpuTaskDispatchStatus::Processed);
 
     fixture.results.fill(std::byte{0xCD});
-    // The completed export writes numBreached over the first word of the
-    // header. Restore its schema discriminator before the second iteration.
+    // The completed export writes numBreached over the first four header
+    // bytes, including the result stride. Restore the complete header.
+    fixture.schemas[0]=std::byte{0};
+    fixture.schemas[1]=std::byte{8};
+    fixture.schemas[2]=std::byte{0};
     fixture.schemas[3]=std::byte{1};
     fixture.schemas[0x13u]=std::byte{9}; // 1D friction is not in this bounded subset.
     const auto before_results=fixture.results;
@@ -149,11 +151,8 @@ void TestUnsupportedSchemaFailsBeforeWrites() {
     assert(status==NativeHavokCpuTaskDispatchStatus::Rejected);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::SolverExportRejected);
     assert(dispatcher.LastTaskSubtype()==10u);
-    const auto solver_error=dispatcher.LastSolverExportError();
-    if(solver_error!=NativeHavokSolverExportError::UnsupportedSchema)
-        std::fprintf(stderr,"solver export error code=%u\\n",
-                     static_cast<unsigned>(solver_error));
-    assert(solver_error==NativeHavokSolverExportError::UnsupportedSchema);
+    assert(dispatcher.LastSolverExportError()==
+           NativeHavokSolverExportError::UnsupportedSchema);
     assert(fixture.results==before_results);
     assert(fixture.schemas[0]==before_header[0]);
     assert(fixture.schemas[1]==before_header[1]);
