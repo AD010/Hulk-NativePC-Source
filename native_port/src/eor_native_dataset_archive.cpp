@@ -120,7 +120,7 @@ std::vector<std::byte> OriginalDatasetArchive::ReadPackedResource(
 DecodedDatasetResource OriginalDatasetArchive::ReadDecodedResource(
     std::uint32_t resource_id, const DatasetResourceLimits& limits) const {
   const auto packed = ReadPackedResource(resource_id);
-  return DecodeDatasetResource(packed, limits);
+  return DecodeIndexedDatasetResource(packed, resource_id, limits);
 }
 
 }  // namespace hulk::eor::dataset

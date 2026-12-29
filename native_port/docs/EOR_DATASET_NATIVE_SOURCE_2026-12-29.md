@@ -51,9 +51,14 @@ separately labelled. Do not force-decode incidental `PK` signatures.
 ## USA index binding for embedded records
 
 The archive owner now retains the complete group table from the same pinned
-USA `INDEX.IND`. Before `ReadParsedDatasetResource()` returns an owned
-document, the native runtime validates every parsed group/resource pair
-against that table:
+USA `INDEX.IND`. Before a decoded resource is returned, the native runtime
+also computes the established EoR archive-name CRC from the envelope's inner
+resource name and requires it to equal the outer indexed resource ID. An
+independent full-corpus scan checked this identity across all 1,114 USA
+Dataset entries with zero mismatches.
+
+Before `ReadParsedDatasetResource()` returns an owned document, the native
+runtime validates every parsed group/resource pair against the same table:
 
 - the named group must exist in the authenticated USA index; matching
   uses ASCII case folding because embedded names such as `wavebanks` are

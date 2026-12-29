@@ -1,4 +1,5 @@
 #include "eor_dataset_deflate.h"
+#include "eor_resource_hash.h"
 
 #include <algorithm>
 #include <array>
@@ -500,6 +501,18 @@ DecodedDatasetResource DecodeDatasetResource(
     offset += 4u + frame_bytes;
   }
   return result;
+}
+
+DecodedDatasetResource DecodeIndexedDatasetResource(
+    std::span<const std::byte> packed_resource,
+    std::uint32_t expected_resource_hash,
+    const DatasetResourceLimits& limits) {
+  if (expected_resource_hash == 0u)
+    Fail("Dataset envelope: authenticated outer resource hash must be nonzero");
+  auto decoded = DecodeDatasetResource(packed_resource, limits);
+  if (detail::ArchiveResourceHash(decoded.resource_name) != expected_resource_hash)
+    Fail("Dataset envelope: inner resource name hash differs from authenticated USA index");
+  return decoded;
 }
 
 Document ParseDatasetGroups(const DecodedDatasetResource& resource,

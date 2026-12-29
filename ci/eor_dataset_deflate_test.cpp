@@ -1,4 +1,5 @@
 #include "eor_dataset_deflate.h"
+#include "eor_resource_hash.h"
 
 #include <algorithm>
 #include <array>
@@ -226,6 +227,14 @@ void TestDatasetEnvelopeAndGroupIntegration() {
   limits.max_trailing_zero_padding_bytes = 2u;
   const auto decoded = DecodeDatasetResource(packed, limits);
   assert(decoded.resource_name == "_native_dataset_test_");
+  const auto indexed_decoded = DecodeIndexedDatasetResource(
+      packed, hulk::eor::detail::ArchiveResourceHash("_native_dataset_test_"), limits);
+  assert(indexed_decoded.resource_name == decoded.resource_name);
+  MustThrow([&] { (void)DecodeIndexedDatasetResource(packed, 0u, limits); });
+  MustThrow([&] {
+    (void)DecodeIndexedDatasetResource(
+        packed, hulk::eor::detail::ArchiveResourceHash("wrong_dataset_name"), limits);
+  });
   assert(decoded.mode == 1u && decoded.block_capacity == 65536u);
   assert(decoded.declared_group_count == 3u);
   assert(decoded.zip_blocks == 1u && decoded.raw_blocks == 1u);

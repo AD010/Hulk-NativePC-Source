@@ -74,6 +74,13 @@ struct DecodedDatasetResource {
     std::span<const std::byte> packed_resource,
     const DatasetResourceLimits& limits = {});
 
+// Decode and authenticate the Dataset envelope's own resource name
+// against the hash supplied by the pinned outer USA INDEX.IND entry.
+[[nodiscard]] DecodedDatasetResource DecodeIndexedDatasetResource(
+    std::span<const std::byte> packed_resource,
+    std::uint32_t expected_resource_hash,
+    const DatasetResourceLimits& limits = {});
+
 // Parse named groups and verify the source-declared group count. The returned
 // Document borrows resource.group_stream; keep resource alive while using it.
 // Reference-only and no-body modes do not have a named-group stream.
