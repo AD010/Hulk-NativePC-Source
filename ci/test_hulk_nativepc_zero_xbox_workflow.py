@@ -44,7 +44,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
         self.assertIn("eor_native_pc_achievement_store_test", workflow)
         self.assertIn(
-            "^(eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)
+            "eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure",
             workflow,
         )
         for target in (
