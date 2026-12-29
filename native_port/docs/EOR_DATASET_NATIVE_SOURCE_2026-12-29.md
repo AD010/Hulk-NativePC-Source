@@ -4,7 +4,7 @@ This change adds two bounded native components to the canonical USA source path.
 
 ## Authenticated archive source
 
-`OriginalDatasetArchive` selects an `INDEX.IND` / `DATASETS.ARC` pair from one candidate directory, requires the full SHA-pinned USA global index, checks the exact 1,114-entry `Datasets` group, and verifies that every indexed extent is inside the selected archive. Resource reads return the exact packed bytes; they do not silently decompress or reinterpret them.
+`OriginalDatasetArchive` selects a full-USA `INDEX.IND` paired with the exact same physical directory as the selected graphics archives, requires the full SHA-pinned USA global index, checks the exact 1,114-entry `Datasets` group, and verifies that every indexed extent is inside the selected archive. Resource reads return the exact packed bytes; they do not silently decompress or reinterpret them.
 
 ## Named-group framing codec
 

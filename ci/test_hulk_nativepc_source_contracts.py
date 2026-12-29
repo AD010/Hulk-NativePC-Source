@@ -466,7 +466,9 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("ReadPackedResource", archive_h + archive_cpp)
         self.assertIn("DatasetResourceCount()", runtime_h)
         self.assertIn("ReadPackedDatasetResource", runtime_h)
-        self.assertIn("OriginalDatasetArchive::OpenFromRoot(root)", runtime_cpp)
+        self.assertIn("OriginalDatasetArchive::OpenFromArchiveDirectory(", runtime_cpp)
+        self.assertIn("found->models.parent_path()", runtime_cpp)
+        self.assertIn("location.directory", archive_cpp)
         self.assertNotIn("pc2008_mod", archive_h + archive_cpp + runtime_h + runtime_cpp)
 
     def test_native_havok_packfile_core_is_independent_of_index_arc_reader(self):

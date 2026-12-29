@@ -28,6 +28,48 @@ OriginalDatasetArchive OriginalDatasetArchive::OpenFromRoot(
   throw std::runtime_error("No DATASETS.ARC was found beside a candidate USA index");
 }
 
+OriginalDatasetArchive OriginalDatasetArchive::OpenFromArchiveDirectory(
+    const std::filesystem::path& game_data_root,
+    const std::filesystem::path& archive_directory) {
+  if (game_data_root.empty() || archive_directory.empty())
+    throw std::invalid_argument("Original USA DATASETS family paths must not be empty");
+
+  std::error_code error;
+  const auto selected_directory = std::filesystem::weakly_canonical(
+      archive_directory, error);
+  if (error || selected_directory.empty() ||
+      !std::filesystem::is_directory(selected_directory, error) || error)
+    throw std::invalid_argument("Selected original USA archive directory is not accessible");
+
+  const auto archive = selected_directory / "DATASETS.ARC";
+  if (!source::IsArchiveFile(archive))
+    throw std::runtime_error("DATASETS.ARC is missing beside the selected original USA graphics archives");
+
+  std::string last_error;
+  for (const auto& location : source::OriginalArchiveLocations(game_data_root)) {
+    const auto candidate_directory = std::filesystem::weakly_canonical(
+        location.directory, error);
+    if (error) {
+      error.clear();
+      continue;
+    }
+    if (candidate_directory != selected_directory)
+      continue;
+    try {
+      // The archive path is fixed to the graphics family's directory. Search
+      // only candidate index files paired with that same physical directory.
+      return OpenPinnedUsa(location.index, archive);
+    } catch (const std::exception& exception) {
+      last_error = exception.what();
+    }
+  }
+  if (!last_error.empty())
+    throw std::runtime_error(
+        "Selected graphics directory has no matching full-USA DATASETS index: " + last_error);
+  throw std::runtime_error(
+      "Selected graphics directory has no candidate full-USA INDEX.IND");
+}
+
 OriginalDatasetArchive OriginalDatasetArchive::OpenPinnedUsa(
     const std::filesystem::path& index_path,
     const std::filesystem::path& archive_path) {

@@ -86,7 +86,8 @@ struct NativeOriginalArcGameRuntime::State {
     // Resolve their own full-USA index and ARC together; do not reuse a
     // graphics-only alternate index or borrow an ARC from another directory.
     dataset_archive=std::make_unique<dataset::OriginalDatasetArchive>(
-        dataset::OriginalDatasetArchive::OpenFromRoot(root));
+        dataset::OriginalDatasetArchive::OpenFromArchiveDirectory(
+            root,found->models.parent_path()));
 
     // Retain the immutable, authenticated model-hash domain. Runtime scene
     // producers must not enqueue unindexed candidates into the I/O worker.

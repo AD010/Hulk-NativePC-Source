@@ -28,6 +28,11 @@ class OriginalDatasetArchive final {
   // it never borrows an ARC from a neighboring candidate directory.
   [[nodiscard]] static OriginalDatasetArchive OpenFromRoot(
       const std::filesystem::path& game_data_root);
+  // Resolve a full-USA index only inside the exact directory that supplied
+  // the selected MODELS/TEXTURES/TEXSTREAMS family; never cross archive roots.
+  [[nodiscard]] static OriginalDatasetArchive OpenFromArchiveDirectory(
+      const std::filesystem::path& game_data_root,
+      const std::filesystem::path& archive_directory);
 
   OriginalDatasetArchive(const OriginalDatasetArchive&) = delete;
   OriginalDatasetArchive& operator=(const OriginalDatasetArchive&) = delete;
