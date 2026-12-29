@@ -141,7 +141,10 @@ void TestUnsupportedSchemaFailsBeforeWrites() {
     fixture.schemas[1]=std::byte{8};
     fixture.schemas[2]=std::byte{0};
     fixture.schemas[3]=std::byte{1};
-    fixture.schemas[0x13u]=std::byte{9}; // 1D friction is not in this bounded subset.
+    // Keep the first valid bilateral row, then place an unsupported row
+    // after it. The exporter must validate the complete schema stream before
+    // committing the first row's otherwise-valid result bytes.
+    fixture.schemas[0x43u]=std::byte{9}; // Late 1D friction schema is unsupported.
     const auto before_results=fixture.results;
     const auto before_header=std::array<std::byte,4>{
         fixture.schemas[0],fixture.schemas[1],
