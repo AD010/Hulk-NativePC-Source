@@ -370,6 +370,14 @@ jobs:
           "HULK_XEXRECOMP_QA_ZIP=$output" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
           Write-Host '[HULK/XEXRECOMP-QA] Win64 executable and EoR Vulkan QA candidate built; this is not the zero-Xbox product.'
 
+      - name: Upload portable QA ZIP to this Actions run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hulk-XEXRecomp-USA-QA-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ env.HULK_XEXRECOMP_QA_ZIP }}
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish QA candidate only to the private Hulk research release and verify download
         shell: pwsh
         env:
