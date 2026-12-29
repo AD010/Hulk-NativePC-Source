@@ -6,11 +6,13 @@ on:
     paths:
       - "native_port/CMakeLists.txt"
       - "native_port/src/eor_havok_native_job_pop_dispatch.*"
+      - "native_port/src/eor_havok_worker_task_context.h"
       - "native_port/src/eor_havok_native_dynamic_job_batch.*"
       - "native_port/src/eor_havok_native_job_queue.*"
       - "native_port/src/eor_havok_native_finish_dispatch.*"
       - "native_port/src/eor_havok_motion_accumulator.*"
       - "ci/eor_native_havok_job_queue_test.cpp"
+      - "ci/eor_native_havok_worker_context_test.cpp"
       - ".github/workflows/native-havok-core.yml"
   workflow_dispatch:
 
