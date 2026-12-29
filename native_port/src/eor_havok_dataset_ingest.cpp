@@ -38,6 +38,11 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
 
     auto envelope = DecodeDatasetPackfileEnvelope(
         document.BodyBytes(*record), kind, envelope_limits);
+    std::optional<OriginalMoppResource> original_mopp;
+    if (kind == DatasetPackfileKind::HavokMopp) {
+        original_mopp = DecodeOriginalMopp(
+            envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
+    }
     auto image = store.Load(
         envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
 
@@ -47,6 +52,7 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
     result.version_chain = envelope.version_chain;
     result.has_allocated_packfile_flag = envelope.has_allocated_packfile_flag;
     result.allocated_packfile = envelope.allocated_packfile;
+    result.original_mopp = std::move(original_mopp);
     result.image = std::move(image);
     return result;
 }

@@ -93,6 +93,13 @@ resource; level/owner context must choose that outer resource.
 
 The native original-ARC runtime now has a bounded reader for the two
 source-verified Dataset owner envelopes:
+MOPP entries additionally pass the source-specific `DecodeOriginalMopp()`
+verifier before admission. That check validates the resource-name CRC, the
+exact five-object root graph, seven local and four global relocation
+descriptors, and the exact opaque instruction extent. The returned
+`original_mopp` retains these verified roots and the bytecode span as owned
+bytes; the instruction bytes are not endian-swapped or executed by ingestion.
+
 
 - `Havoks`: three big-endian version halfwords (the complete USA corpus uses
   0,0,0), a NUL-terminated resource name, a big-endian packfile byte count,
