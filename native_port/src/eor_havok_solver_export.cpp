@@ -66,6 +66,11 @@ float RoundedAdd(float left,float right) noexcept {
     return static_cast<float>(result);
 }
 
+float RoundedSubtract(float left,float right) noexcept {
+    volatile float result=left-right;
+    return static_cast<float>(result);
+}
+
 float RoundedMultiply(float left,float right) noexcept {
     volatile float result=left*right;
     return static_cast<float>(result);
@@ -305,7 +310,7 @@ NativeHavokSolverExportStatus NativeHavokSolverExportJob::Process(
                     const float jacobian_angular_b=
                         ReadBeFloat(jacobian,0x20u+lane*4u);
                     const float row_linear=ReadBeFloat(jacobian,lane*4u);
-                    const float linear_difference=RoundedAdd(linear_a,-linear_b);
+                    const float linear_difference=RoundedSubtract(linear_a,linear_b);
                     const float angular_product_b=
                         RoundedMultiply(angular_b,jacobian_angular_b);
                     const float angular_velocity=RoundedFma(
@@ -319,9 +324,10 @@ NativeHavokSolverExportStatus NativeHavokSolverExportJob::Process(
                     ReadBeFloat(jacobian,0x0Cu),damp_div_tau_dt);
                 const float y_plus_x=RoundedAdd(velocity[1],velocity[0]);
                 const float velocity_sum=RoundedAdd(velocity[2],y_plus_x);
-                const float scaled_velocity=RoundedMultiply(
-                    velocity_sum,steps_dt);
-                const float internal=RoundedAdd(rhs,-scaled_velocity);
+                // The USA helper uses fnmsubs here: one fused
+                // negative multiply-add, not a separately rounded product
+                // followed by subtraction.
+                const float internal=RoundedFma(-steps_dt,velocity_sum,rhs);
                 pending.push_back({result_address,impulse,internal});
                 if(!AddAddress(stream.results,stream.result_stride,0u,
                                stream.results))
