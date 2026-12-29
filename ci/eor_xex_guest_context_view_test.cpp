@@ -29,7 +29,9 @@ int main() {
 
     assert(view.r1.u32 == 1u);
     assert(view.r3.u32 == 3u);
+    assert(view.r11.u32 == 11u);
     assert(view.r3.u64 == source.r[3]);
+    assert(view.r11.u64 == source.r[11]);
     assert(view.r31.u64 == source.r[31]);
     assert(view.f1.f64 == 123.25);
     assert(view.lr == source.lr);
@@ -41,6 +43,7 @@ int main() {
     view.r3.u32 = 0x13579BDFu;
     assert((view.r3.u64 & 0xFFFFFFFF00000000ull) == old_r3_high);
     view.r4.u64 = 0x0123456789ABCDEFull;
+    view.r11.u32 = 0x11223344u;
     view.r31.u32 = 0xAABBCCDDu;
     view.f1.f64 = -456.75;
     view.lr = 0x82654321u;
@@ -49,6 +52,7 @@ int main() {
 
     assert(source.r[3] == (old_r3_high | 0x13579BDFu));
     assert(source.r[4] == 0x0123456789ABCDEFull);
+    assert(source.r[11] == 0xABCDEF0011223344ull);
     assert(source.r[31] == 0xABCDEF00AABBCCDDull);
     assert(source.f[1] == -456.75);
     assert(source.f[2] == -987.5);
@@ -57,6 +61,7 @@ int main() {
     assert(g_host_fp == 0x5F80u);
 
     source.r[3] = 0xFEDCBA9876543210ull;
+    source.r[11] = 0x8877665544332211ull;
     source.f[1] = 19.5;
     source.lr = 0x82600000u;
     view.Refresh();
