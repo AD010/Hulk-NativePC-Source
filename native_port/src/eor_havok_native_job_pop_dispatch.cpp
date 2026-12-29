@@ -151,6 +151,48 @@ private:
 
 } // namespace
 
+NativeHavokWorkerTaskContextStatus NativeHavokWorkerTaskContextBuilder::Build(
+    std::uint32_t destination_context_address,
+    std::uint32_t worker_context_address,
+    std::uint32_t parent_context_address,
+    std::uint32_t job_context_address) noexcept {
+    using Error=NativeHavokWorkerTaskContextError;
+    using Status=NativeHavokWorkerTaskContextStatus;
+    constexpr std::uint64_t limit=std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
+    last_error_.store(Error::None,std::memory_order_relaxed);
+    if(!destination_context_address){last_error_.store(Error::NullDestination,std::memory_order_relaxed);return Status::Rejected;}
+    if(!worker_context_address){last_error_.store(Error::NullWorkerContext,std::memory_order_relaxed);return Status::Rejected;}
+    if(std::uint64_t(destination_context_address)+NativeHavokWorkerTaskContext::kDestinationBytes>limit ||
+       std::uint64_t(worker_context_address)+NativeHavokWorkerTaskContext::kWorkerContextBytes>limit){
+        last_error_.store(Error::AddressWrap,std::memory_order_relaxed);return Status::Rejected;
+    }
+    if(destination_context_address&0x0Fu){last_error_.store(Error::UnalignedDestination,std::memory_order_relaxed);return Status::Rejected;}
+    try{
+        std::lock_guard lock(address_space_.mutex_);
+        auto destination=address_space_.ResolveLocked(destination_context_address,NativeHavokWorkerTaskContext::kDestinationBytes);
+        if(destination.size()!=NativeHavokWorkerTaskContext::kDestinationBytes){last_error_.store(Error::UnmappedDestination,std::memory_order_relaxed);return Status::Rejected;}
+        auto worker=address_space_.ResolveLocked(worker_context_address,NativeHavokWorkerTaskContext::kWorkerContextBytes);
+        if(worker.size()!=NativeHavokWorkerTaskContext::kWorkerContextBytes){last_error_.store(Error::UnmappedWorkerContext,std::memory_order_relaxed);return Status::Rejected;}
+        const std::span<const std::byte> worker_const(worker.data(),worker.size());
+        const std::uint32_t source_address=ReadBe32(worker_const,0x6Cu);
+        if(!source_address){last_error_.store(Error::NullSourceContext,std::memory_order_relaxed);return Status::Rejected;}
+        if(source_address&0x0Fu){last_error_.store(Error::UnalignedSourceContext,std::memory_order_relaxed);return Status::Rejected;}
+        if(std::uint64_t(source_address)+NativeHavokWorkerTaskContext::kSourceContextBytes>limit){last_error_.store(Error::AddressWrap,std::memory_order_relaxed);return Status::Rejected;}
+        auto source=address_space_.ResolveLocked(source_address,NativeHavokWorkerTaskContext::kSourceContextBytes);
+        if(source.size()!=NativeHavokWorkerTaskContext::kSourceContextBytes){last_error_.store(Error::UnmappedSourceContext,std::memory_order_relaxed);return Status::Rejected;}
+        Error error=Error::None;
+        const auto status=NativeHavokWorkerTaskContext::BuildResolved(
+            destination_context_address,destination,worker_context_address,worker_const,
+            parent_context_address,job_context_address,source_address,
+            std::span<const std::byte>(source.data(),source.size()),error);
+        last_error_.store(error,std::memory_order_relaxed);
+        return status;
+    }catch(...){
+        last_error_.store(Error::UnmappedWorkerContext,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
+}
+
 NativeHavokJobPopSelector0Status NativeHavokJobPopSelector0::Process(
     NativeHavokJobQueue::JobQueueEntry& job_in,
     NativeHavokJobQueue::JobQueueEntry& job_out) noexcept {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eor_havok_native_finish_dispatch.h"
+#include "eor_havok_worker_task_context.h"
 
 #include <atomic>
 #include <cstddef>
@@ -8,6 +9,25 @@
 #include <span>
 
 namespace hulk::eor::havok {
+
+class NativeHavokWorkerTaskContextBuilder final {
+public:
+    explicit NativeHavokWorkerTaskContextBuilder(
+        NativeHavokCompletionAddressSpace& address_space) noexcept
+        : address_space_(address_space) {}
+    [[nodiscard]] NativeHavokWorkerTaskContextStatus Build(
+        std::uint32_t destination_context_address,
+        std::uint32_t worker_context_address,
+        std::uint32_t parent_context_address,
+        std::uint32_t job_context_address) noexcept;
+    [[nodiscard]] NativeHavokWorkerTaskContextError LastError() const noexcept {
+        return last_error_.load(std::memory_order_relaxed);
+    }
+private:
+    NativeHavokCompletionAddressSpace& address_space_;
+    std::atomic<NativeHavokWorkerTaskContextError> last_error_{
+        NativeHavokWorkerTaskContextError::None};
+};
 
 enum class NativeHavokJobPopSelector7Error : std::uint8_t {
     None,

@@ -29,6 +29,7 @@ private:
     friend class NativeHavokJobPopSimpleSelectors;
     friend class NativeHavokJobPopSelector12Fallback;
     friend class NativeHavokBuildAccumulatorsJob;
+    friend class NativeHavokWorkerTaskContextBuilder;
     [[nodiscard]] std::span<std::byte> ResolveLocked(
         std::uint32_t usa_address,std::size_t byte_count) noexcept;
 
