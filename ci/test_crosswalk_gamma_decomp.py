@@ -95,7 +95,7 @@ class FunctionIndexTests(unittest.TestCase):
         })
         summary = report["sets"]["mixed"]
         self.assertEqual(summary["address_count"], 3)
-        self.assertEqual(summary["exact_category_counts"], {"jump_stub": 1})
+        self.assertEqual(summary["exact_category_counts"], {"jump_stub": 1, "matched": 1})
         self.assertEqual(summary["interior_enclosing_category_counts"], {"matched": 1})
         self.assertEqual(summary["unique_terminal_game_targets"], 2)
         self.assertEqual(summary["terminal_draft_or_open_targets"], 1)
