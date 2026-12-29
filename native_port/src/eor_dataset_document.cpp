@@ -13,11 +13,14 @@ std::string FoldAsciiGroupName(std::string_view value) {
     throw std::invalid_argument("Dataset document group name is empty");
   std::string folded;
   folded.reserve(value.size());
-  for (const unsigned char c : value) {
+  for (const char raw : value) {
+    const auto c = static_cast<unsigned char>(raw);
     if (c < 0x20u || c > 0x7eu)
       throw std::invalid_argument("Dataset document group name is not printable ASCII");
     folded.push_back(static_cast<char>(
-        c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c));
+        c >= static_cast<unsigned char>('A') &&
+        c <= static_cast<unsigned char>('Z') ?
+            c + static_cast<unsigned char>('a' - 'A') : c));
   }
   return folded;
 }
