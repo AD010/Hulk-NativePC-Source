@@ -1,3 +1,9 @@
+## Latest verification after commit 5a8fc2d — 2026-12-29
+
+- Commit [5a8fc2d42b47d9f9256fbff6092b7bf0e39c6ab7](https://github.com/AD010/Hulk-NativePC-Source/commit/5a8fc2d42b47d9f9256fbff6092b7bf0e39c6ab7) strengthens `ci/eor_native_havok_solver_export_test.cpp`: the unsupported friction schema is now placed after a valid bilateral row, verifying that late schema rejection does not partially write the earlier row's result bytes.
+- Native Havok core workflow run [#43 / 52576520072](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52576520072) completed successfully. GCC and Clang each built the full `HULK_NATIVE_CORE_ONLY=ON` graph and passed all 70 registered CTests. GCC ASan/UBSan built and passed the worker-context, solver-export and job-queue tests (3/3).
+- This verifies the Linux source-only native core and the regression above. It does **not** verify the Win32/Vulkan host graph, Windows build, standalone PE, game launch, original-scene rendering, gameplay Present, physics integration or release package. All release blockers below remain open until separately demonstrated.
+
 # Current blocker snapshot — 2026-12-29 (USA Dataset index gate + Havok/MOPP corpus replay)
 
 ## Latest source-only native core verification — 2026-12-29
