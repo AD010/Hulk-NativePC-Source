@@ -1,29 +1,35 @@
-# Historical USA PPC/XEX research tree — not the NativePC product builder
+# USA XEXRecomp QA candidate — not the finished NativePC product
 
-This directory is retained for reverse-engineering evidence, PPC ABI/source
-analysis, differential tests and historical compatibility experiments. It is
-not the source of a standalone native Win64 game executable and is not part
-of the current product-validation target.
+This directory contains the pinned TGP482 Xbox360XEXRecomp integration and
+Hulk-specific PPC ABI, XDK, renderer-bridge and differential-test work. It is
+used by the current manual Windows QA workflow; it is not a zero-Xbox game
+runtime.
 
-The current Windows Actions workflow is
-`.github/workflows/hulk-free-windows.yml` and has one NativePC target:
-`native_host`. That target compiles/tests the zero-guest Win32/Vulkan host,
-resource converters and CPU regression libraries. It does not configure this
-recompiler application graph, download or execute `default.xex`, or produce
-`incredible_hulk.exe`/a game ZIP. The other manual target, `pc2008_asi`, is
-the separate original x86/D3D9 bridge under `pc2008_mod/`.
+The single manual workflow
+`.github/workflows/hulk-free-windows.yml` downloads and authenticates the
+private USA XEX and EoR banks, builds the statically linked
+`incredible_hulk.exe` QA candidate, checks its package/import inventory and
+publishes the candidate only to the private `AD010/hulk-cloud` release.
+It has one job and one visible build progress indicator. The independent
+PC2008 bridge remains in `.github/workflows/hulk-pc2008-bridge.yml`.
 
-The former `ci/build_hulk_nativepc_direct.ps1` entrypoint was a fail-closed
-stub and was deleted on 2026-12-28. The remaining
-`native_port/BUILD_WINDOWS.ps1` is guarded transitional research tooling;
-`-AllowTransitionalReXRuntime` is not a product build mode. No replacement
-standalone NativePC game-EXE builder currently exists.
+The candidate is based on XEXRecomp, not ReXGlue. However, it still embeds
+and executes translated USA PPC guest code and uses Xbox kernel/XAM/XDK
+compatibility services. Its ZIP is a developer QA artifact, not a playable
+zero-Xbox NativePC release. It does not certify complete gameplay, the live
+EoR Draw-to-Present path, Havok world integration, full input/UI/audio/save
+parity, or stable long-session operation.
 
-The original USA `INDEX.IND`/ARC resource provider is integrated in the
-archive-backed EoR/Vulkan source graph. The final product still lacks a
-PC-native scene/Draw producer and complete independent gameplay runtime; the
-archive-backed renderer continues to contain XDK-captured Draw provenance.
-Do not infer a zero-Xbox or playable game from compilation of host libraries.
+The current workflow intentionally stops after the private QA candidate
+and diagnostic-log publication. It does not build or publish a zero-Xbox
+host-validation ZIP: the former trailing packaging steps referenced build
+directories that this workflow never configured. Those orphaned steps have
+been removed rather than left as a misleading second half of the build.
+
+The final product requirements and canonical original IND/ARC asset policy
+are specified in `NATIVEPC-RUNTIME-README.txt`. Original USA game archives
+remain user-owned external inputs; do not bundle them or replace the normal
+asset path with mandatory HPK conversion.
 
 Everything below this notice is preserved historical implementation/research
 material. Statements that describe a guest build, a release ZIP, the
