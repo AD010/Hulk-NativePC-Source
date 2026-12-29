@@ -420,9 +420,9 @@ enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
 };
 
 // Result of one USA worker-task switch iteration. NoOperation maps the PPC
-// zero return value: the worker loop re-enters its selector dispatch at
-// 0x82530A28; it is not terminal completion. The owner must preserve that
-// retry behavior and keep scheduler publication/lifetime outside this adapter.
+// zero return value from selector 2 or an out-of-range selector (>14): the
+// worker loop re-enters dispatch at 0x82530A28. It is not terminal completion.
+// The owner must preserve retry behavior and worker/scheduler lifetime.
 enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
     Processed,
     NoOperation,
