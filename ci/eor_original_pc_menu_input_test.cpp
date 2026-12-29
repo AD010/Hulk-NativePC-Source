@@ -24,7 +24,6 @@ static void CheckNativeUiPointerHitTesting(){
   Check(regions.has_value());
   Check((*regions)[1].left==0.0f && (*regions)[1].right==0.0f);
   Check(HitNativeUiRows(*regions,{0.25f,0.20f})==0u);
-  Check(!HitNativeUiRows(*regions,{0.25f,0.30f})==false);
   Check(HitNativeUiRows(*regions,{0.25f,0.30f})==2u);
   Check(HitNativeUiRows(*regions,{0.25f,0.40f})==2u);
   Check(HitNativeUiRows(*regions,{0.25f,0.50f})==3u);
