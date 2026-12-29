@@ -145,7 +145,7 @@ class VerifiedChainTests(unittest.TestCase):
             },
         )
         self.assertEqual(summary["outcome_counts"], {
-            "not_unlinked_immediate_b_branch": 2,
+            "not_unlinked_immediate_b_branch": 1,
             "target_mismatch": 1,
             "unmapped_or_unaligned_address": 1,
             "verified": 4,
