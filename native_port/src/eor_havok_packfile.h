@@ -55,17 +55,27 @@ struct OriginalMoppBvTreeFinishSnapshot {
 // Source-specific snapshot of the supported hkpStorageExtendedMeshShape
 // finish branch (one mesh subpart, zero shape subparts). All references are
 // section-relative; no guest pointer is stored.
+enum class OriginalMoppFinishValueKind : uint8_t {
+  Scalar,
+  SectionReference,
+};
+struct OriginalMoppFinishValue {
+  OriginalMoppFinishValueKind kind = OriginalMoppFinishValueKind::Scalar;
+  uint32_t scalar_value = 0;
+  uint32_t section_offset = 0;
+};
 struct OriginalMoppStorageMeshFinishSnapshot {
   ObjectRef shape{};
   ObjectRef subpart_storage{};
   uint32_t source_subpart_section_offset = 0;
   uint32_t storage_section_offset = 0;
-  uint32_t storage_reference_section_offset = 0;
   uint32_t target_subpart_section_offset = 0;
   std::array<std::byte,64> normalized_subpart{};
-  uint32_t initialized_member_04 = 0;
-  uint32_t initialized_member_0c = 0;
-  uint32_t initialized_member_30 = 0;
+  OriginalMoppFinishValue initialized_member_04{};
+  OriginalMoppFinishValue initialized_member_0c{};
+  OriginalMoppFinishValue initialized_member_14{};
+  OriginalMoppFinishValue initialized_member_30{};
+  uint8_t source_branch_byte_01 = 0;
   uint8_t source_branch_byte_38 = 0;
   uint8_t selected_storage_member_offset = 0x20;
   uint32_t mesh_subpart_count = 1;

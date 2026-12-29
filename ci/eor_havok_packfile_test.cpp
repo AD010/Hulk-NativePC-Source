@@ -64,7 +64,7 @@ std::vector<std::byte> Fixture(bool xbox,uint32_t hash=0xAABBAA11u) {
 std::vector<std::byte> MoppFixture(bool be,uint32_t hash) {
   constexpr std::string_view name="MOPP_FIXTURE";
   constexpr size_t m=name.size()+1+4;
-  constexpr uint32_t data=1344, mesh=0x280, sub=mesh+304, loc=sub+80+64;
+  constexpr uint32_t data=1344, mesh=0x280, sub=mesh+304, loc=sub+0x1b0;
   constexpr uint32_t glob=loc+64,virt=glob+48,end=virt+64;
   std::vector<std::byte> b(m+data+end);
   const auto put=[&](size_t at,uint32_t value){Put32(b,at,value,be);};
@@ -96,7 +96,8 @@ std::vector<std::byte> MoppFixture(bool be,uint32_t hash) {
   const size_t base=m+data;
   const std::array<std::pair<uint32_t,uint32_t>,7> locals{{
     {0x260,0x270},{mesh+0x50,mesh+224},{mesh+0xc0,mesh+288},
-    {sub+4,sub+80},{sub+8,sub+84},{sub+12,sub+88},{sub+16,sub+92}}};
+    {sub+8,sub+80},{sub+0x20,sub+0xd0},
+    {sub+0x2c,sub+0x190},{sub+0x38,sub+0x1a0}}};
   const std::array<std::pair<uint32_t,uint32_t>,4> globals{{
     {0x10,0x200},{0x210,0x240},{0x234,mesh},{mesh+288,sub}}};
   for(size_t i=0;i<locals.size();++i){
@@ -116,9 +117,7 @@ std::vector<std::byte> MoppFixture(bool be,uint32_t hash) {
   b[base+mesh+224+1]=std::byte{0};
   b[base+mesh+224+0x38]=std::byte{2};
   put(base+sub+0x14,0x14151617u);
-  put(base+sub+0x20,0x20212223u);
-  put(base+sub+0x2c,0x2c2d2e2fu);
-  put(base+sub+0x38,0x38393a3bu);
+  put(base+sub+0x44,0x44454647u);
   for(size_t i=0;i<16;++i)b[base+0x250+i]=std::byte(0xa0u+i);
   put(base+0x260,0);
   put(base+0x264,13);put(base+0x268,13);
@@ -178,14 +177,19 @@ int main() {
     assert(mesh_finish.subpart_storage==(ObjectRef{1,0x3b0}));
     assert(mesh_finish.source_subpart_section_offset==0x360u);
     assert(mesh_finish.storage_section_offset==0x3b0u);
-    assert(mesh_finish.storage_reference_section_offset==0x404u);
     assert(mesh_finish.target_subpart_section_offset==0x2f0u);
     assert(mesh_finish.normalized_subpart[1]==std::byte{1});
+    assert(mesh_finish.source_branch_byte_01==1u);
     assert(mesh_finish.source_branch_byte_38==2u);
     assert(mesh_finish.selected_storage_member_offset==0x20u);
-    assert(mesh_finish.initialized_member_04==0x2c2d2e2fu);
-    assert(mesh_finish.initialized_member_0c==0x38393a3bu);
-    assert(mesh_finish.initialized_member_30==0x20212223u);
+    assert(mesh_finish.initialized_member_04.kind==OriginalMoppFinishValueKind::SectionReference);
+    assert(mesh_finish.initialized_member_04.section_offset==0x3b0u+0x190u);
+    assert(mesh_finish.initialized_member_0c.kind==OriginalMoppFinishValueKind::SectionReference);
+    assert(mesh_finish.initialized_member_0c.section_offset==0x3b0u+0x1a0u);
+    assert(mesh_finish.initialized_member_14.kind==OriginalMoppFinishValueKind::SectionReference);
+    assert(mesh_finish.initialized_member_14.section_offset==0x3b0u+0x50u);
+    assert(mesh_finish.initialized_member_30.kind==OriginalMoppFinishValueKind::SectionReference);
+    assert(mesh_finish.initialized_member_30.section_offset==0x3b0u+0xd0u);
     assert(mesh_finish.mesh_subpart_count==1u&&mesh_finish.shape_subpart_count==0u);
     assert(mesh_finish.reference_count==1u&&mesh_finish.shape_tag==15u);
     assert(mesh_finish.secondary_member_offset==0x10u);
@@ -193,10 +197,15 @@ int main() {
     auto alternate=fixture;
     const auto alt_pack=Inspect(alternate,hash,platform);
     const auto alt_base=alt_pack.header_offset+alt_pack.section_table[1].absolute_start;
+    alternate[alt_base+0x280u+224u+1u]=std::byte{2};
     alternate[alt_base+0x280u+224u+0x38u]=std::byte{1};
     const auto alt_result=DecodeOriginalMopp(alternate,hash,platform);
+    assert(alt_result.storage_mesh_finish.source_branch_byte_01==2u);
     assert(alt_result.storage_mesh_finish.selected_storage_member_offset==0x14u);
-    assert(alt_result.storage_mesh_finish.initialized_member_30==0x14151617u);
+    assert(alt_result.storage_mesh_finish.initialized_member_04.kind==OriginalMoppFinishValueKind::Scalar);
+    assert(alt_result.storage_mesh_finish.initialized_member_04.scalar_value==0x44454647u);
+    assert(alt_result.storage_mesh_finish.initialized_member_30.kind==OriginalMoppFinishValueKind::Scalar);
+    assert(alt_result.storage_mesh_finish.initialized_member_30.scalar_value==0x14151617u);
     for(size_t i=0;i<13;++i)assert(result.instructions[i]==std::byte(0x90+i));
     const auto pack=Inspect(fixture,hash,platform);
     const auto base=pack.header_offset+pack.section_table[1].absolute_start;

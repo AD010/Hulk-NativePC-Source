@@ -267,7 +267,9 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       U32(bytes,base+mesh+0x5cu,plat)==0u,
       "Original MOPP storage-mesh subpart counts");
   RequireOriginal(local.contains(mesh+0x50u) &&
-      local.contains(mesh+0xc0u) && local.contains(subpart+8u),
+      local.contains(mesh+0xc0u) && local.contains(subpart+8u) &&
+      local.contains(subpart+0x20u) && local.contains(subpart+0x2cu) &&
+      local.contains(subpart+0x38u),
       "Original MOPP storage-mesh relocation fields");
   const auto source_subpart=local.at(mesh+0x50u);
   const auto storage_table=local.at(mesh+0xc0u);
@@ -275,7 +277,10 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       "Original MOPP storage-mesh global storage reference");
   const auto storage=global.at(storage_table);
   RequireOriginal(source_subpart==mesh+224u && storage==subpart &&
-      local.at(subpart+8u)==subpart+84u,
+      local.at(subpart+8u)>subpart &&
+      local.at(subpart+0x20u)>subpart &&
+      local.at(subpart+0x2cu)>subpart &&
+      local.at(subpart+0x38u)>subpart,
       "Original MOPP storage-mesh reference ownership");
   RequireOriginal(source_subpart<=ds.local_fixups &&
       64u<=uint64_t(ds.local_fixups)-source_subpart &&
