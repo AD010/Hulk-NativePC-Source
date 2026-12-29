@@ -1,6 +1,7 @@
 #include "../native_port/src/eor_havok_native_job_pop_dispatch.h"
 #include <array>
 #include <cassert>
+#include <cfenv>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -19,6 +20,32 @@ void TestPpc8253DD20(){
  // Full block compared against the original USA PPC 0x8253DD20 execution (86 instructions).
  assert(Fnv(d)==0x2BEFC5033D486F14ull);
  assert(w[0x6C]==std::byte{0x10}&&w[0x6D]==std::byte{0}&&w[0x6E]==std::byte{0x80}&&w[0x6F]==std::byte{0});
+
+ // The worker-context PPC fmuls must use FE_TONEAREST even when the host
+ // thread entered under FE_UPWARD, then restore the caller's mode.
+ const int saved_rounding=std::fegetround();assert(saved_rounding!=-1);
+ alignas(16) std::array<std::byte,0xC8> rd{};
+ alignas(16) std::array<std::byte,0x2C4> rw{};
+ alignas(16) std::array<std::byte,0x70> rs{};
+ Put32(rw,0x6C,S);
+ constexpr float operand=1.00000011920928955078125f;
+ PutF(rw,0x2AC,operand);PutF(rw,0x2BC,operand);
+ assert(std::fesetround(FE_TONEAREST)==0);
+ volatile float nearest_product=operand*operand;
+ const auto expected_product=std::bit_cast<std::uint32_t>(
+     static_cast<float>(nearest_product));
+ assert(std::fesetround(FE_UPWARD)==0);
+ NativeHavokCompletionAddressSpace rounding_space;
+ rounding_space.Register(D,rd);rounding_space.Register(W,rw);rounding_space.Register(S,rs);
+ NativeHavokWorkerTaskContextBuilder rounding_builder(rounding_space);
+ assert(rounding_builder.Build(D,W,P,J)==NativeHavokWorkerTaskContextStatus::Built);
+ const auto actual_product=(std::uint32_t(std::to_integer<std::uint8_t>(rd[0x84]))<<24u)|
+     (std::uint32_t(std::to_integer<std::uint8_t>(rd[0x85]))<<16u)|
+     (std::uint32_t(std::to_integer<std::uint8_t>(rd[0x86]))<<8u)|
+      std::uint32_t(std::to_integer<std::uint8_t>(rd[0x87]));
+ assert(actual_product==expected_product);
+ assert(std::fegetround()==FE_UPWARD);
+ assert(std::fesetround(saved_rounding)==0);
 }
 void TestRejectBeforePublish(){
  alignas(16)std::array<std::byte,0xC8>d{};alignas(16)std::array<std::byte,0x2C4>w{};alignas(16)std::array<std::byte,0x70>s{};

@@ -167,6 +167,13 @@ NativeHavokWorkerTaskContextStatus NativeHavokWorkerTaskContextBuilder::Build(
         last_error_.store(Error::AddressWrap,std::memory_order_relaxed);return Status::Rejected;
     }
     if(destination_context_address&0x0Fu){last_error_.store(Error::UnalignedDestination,std::memory_order_relaxed);return Status::Rejected;}
+    // PPC fmuls in 0x8253DD20 uses the original round-to-nearest FP mode.
+    // Isolate the helper from a caller's rounding mode and restore it on exit.
+    NearestRoundingScope rounding;
+    if(!rounding.Valid()){
+        last_error_.store(Error::FloatingPointEnvironmentFailure,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
     try{
         std::lock_guard lock(address_space_.mutex_);
         auto destination=address_space_.ResolveLocked(destination_context_address,NativeHavokWorkerTaskContext::kDestinationBytes);

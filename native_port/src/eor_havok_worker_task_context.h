@@ -14,6 +14,7 @@ enum class NativeHavokWorkerTaskContextError : std::uint8_t {
     None, NullDestination, NullWorkerContext, AddressWrap, UnalignedDestination,
     UnmappedDestination, UnmappedWorkerContext, NullSourceContext,
     UnalignedSourceContext, SourceAddressMismatch, UnmappedSourceContext,
+    FloatingPointEnvironmentFailure,
 };
 enum class NativeHavokWorkerTaskContextStatus : std::uint8_t { Built, Rejected };
 
