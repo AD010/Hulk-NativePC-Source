@@ -211,6 +211,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_native_job_queue.cpp
     src/eor_havok_native_finish_dispatch.cpp
     src/eor_havok_native_job_pop_dispatch.cpp
+    src/eor_havok_solver_export.cpp
     src/eor_havok_native_dynamic_job_batch.cpp
     src/eor_havok_motion_accumulator.cpp
     src/eor_frame_scheduler.cpp
@@ -775,7 +776,8 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 eor_native_havok_thread_memory_test
                 eor_native_havok_motion_accumulator_test
                 eor_native_havok_job_queue_test
-                eor_native_havok_worker_context_test)
+                eor_native_havok_worker_context_test
+                eor_native_havok_solver_export_test)
                 add_executable(${_native_test} EXCLUDE_FROM_ALL
                     "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
                 target_link_libraries(${_native_test} PRIVATE hulk_native_core)
@@ -944,7 +946,8 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
             eor_native_havok_thread_memory_test
             eor_native_havok_motion_accumulator_test
             eor_native_havok_job_queue_test
-            eor_native_havok_worker_context_test)
+            eor_native_havok_worker_context_test
+            eor_native_havok_solver_export_test)
             add_executable(${_native_test} EXCLUDE_FROM_ALL
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_native_test}.cpp")
             target_link_libraries(${_native_test} PRIVATE hulk_native_core)
@@ -1045,6 +1048,7 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_havok_scheduler_test
         eor_native_havok_thread_memory_test
         eor_native_havok_worker_context_test
+        eor_native_havok_solver_export_test
         eor_native_havok_job_queue_test
         eor_havok_carry_test
         eor_original_fog_test
