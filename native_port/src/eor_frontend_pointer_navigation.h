@@ -41,6 +41,7 @@ class FrontendPointerNavigation {
  private:
   std::optional<size_t> target_;
   bool click_=false;
+  PointerPulse pulse_=PointerPulse::None;
   uint64_t until_=0,next_=0,hold_=0;
   size_t limit_=0;
 };
