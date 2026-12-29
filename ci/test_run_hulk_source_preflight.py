@@ -66,22 +66,28 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_manual_targets_match_the_native_host_job(self):
+    def test_current_main_triggers_match_the_unified_nativepc_workflow(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
-        header, jobs = workflow.split("\njobs:\n", 1)
-        self.assertEqual(
-            re.findall(r"^          - ([a-z_0-9]+)$", header, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
-        )
+        header, jobs = workflow.split("\\njobs:\\n", 1)
+        self.assertIn("workflow_dispatch:", header)
+        self.assertIn("push:", header)
+        self.assertIn("branches: [main]", header)
+        self.assertNotIn("    inputs:", header)
+        self.assertNotIn("pc2008", workflow.casefold())
+        self.assertNotIn("inputs.target", workflow)
         self.assertEqual(
             re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "pc2008_asi", "native_recomp_candidate"],
+            ["native_host", "native_havok_compiler_regressions", "native_havok_gcc_sanitizers", "native_recomp_candidate"],
         )
-        self.assertIn("default: native_host", header)
-        self.assertIn("inputs.target == 'native_host'", jobs)
-        self.assertIn("inputs.target == 'pc2008_asi'", jobs)
-        self.assertNotIn("inputs.target == 'xbox_nativepc'", jobs)
-        self.assertNotIn("source_preflight", header.split("workflow_dispatch:", 1)[1])
+        candidate = jobs.split("  native_recomp_candidate:", 1)[1]
+        host = jobs.split("  native_recomp_candidate:", 1)[0]
+        self.assertIn("github.event_name == 'push'", candidate)
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("needs.native_host.result == 'success'", candidate)
+        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
+        self.assertIn("Hulk-XEXRecomp-USA-QA-", candidate)
+        self.assertNotIn("default.xex", host)
+        self.assertNotIn("AllowTransitionalXexGuest", host)
 
     def test_invalid_layout_fails_closed(self):
         source = fixture()
