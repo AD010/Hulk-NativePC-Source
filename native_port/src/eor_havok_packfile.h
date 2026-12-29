@@ -37,10 +37,26 @@ TypedGraph DecodeTypedGraph(std::span<const std::byte> bytes,
 // Original HavokMopps resource. The five source object offsets are
 // serialized section-relative identities, never host ABI addresses.
 // MOPP instructions are opaque bytecode: do not endian-swap them.
+// Immutable result of the source hkpMoppBvTreeShape finish routine.
+// Offsets are relative to __data__, never guest virtual addresses.
+// copied_vector is the exact VMX128 lvx/stvx byte result.
+struct OriginalMoppBvTreeFinishSnapshot {
+  ObjectRef shape{};
+  ObjectRef code{};
+  uint32_t vector_source_section_offset = 0;
+  uint32_t vector_destination_section_offset = 0;
+  std::array<std::byte,16> copied_vector{};
+  uint32_t initialized_field_20 = 0;
+  uint32_t initialized_field_24 = 0;
+  uint16_t reference_count = 1;
+  uint8_t shape_tag = 11;
+  uint32_t secondary_member_offset = 48;
+};
 struct OriginalMoppResource {
   TypedGraph graph;
   std::array<ObjectRef,5> roots{};
   std::vector<std::byte> instructions;
+  OriginalMoppBvTreeFinishSnapshot bv_tree_finish{};
 };
 OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
                                         uint32_t index_hash, Platform platform);

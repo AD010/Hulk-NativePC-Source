@@ -217,6 +217,48 @@ OriginalMoppResource DecodeOriginalMopp(std::span<const std::byte> bytes,
       local.contains(mesh+0xc0) && local.at(mesh+0xc0)==mesh+288,
       "Original MOPP relocation ownership");
   const auto base=m+ds.absolute_start;
+  // Source 824D853C/40: lvx128 reads (code+16)&~15 and stvx128 writes
+  // (shape+32)&~15. The packfile base is aligned by the recovered loader;
+  // retain section-relative offsets and copied bytes, never guest pointers.
+  const auto code_offset=global.at(0x210u);
+  const auto shape_offset=out.roots[1].offset;
+  RequireOriginal(code_offset==out.roots[2].offset,
+      "Original MOPP finish code reference");
+  const std::uint64_t source_effective=
+      std::uint64_t(ds.absolute_start)+code_offset+16u;
+  const std::uint64_t destination_effective=
+      std::uint64_t(ds.absolute_start)+shape_offset+32u;
+  const std::uint64_t source_aligned=source_effective&~std::uint64_t{15u};
+  const std::uint64_t destination_aligned=
+      destination_effective&~std::uint64_t{15u};
+  RequireOriginal(source_aligned>=ds.absolute_start &&
+      destination_aligned>=ds.absolute_start,
+      "Original MOPP VMX128 alignment underflows data section");
+  const std::uint64_t source_rel64=source_aligned-ds.absolute_start;
+  const std::uint64_t destination_rel64=destination_aligned-ds.absolute_start;
+  RequireOriginal(source_rel64<=ds.local_fixups &&
+      16u<=std::uint64_t(ds.local_fixups)-source_rel64 &&
+      destination_rel64<=ds.local_fixups &&
+      16u<=std::uint64_t(ds.local_fixups)-destination_rel64,
+      "Original MOPP VMX128 vector extent");
+  RequireOriginal(shape_offset<=ds.local_fixups &&
+      64u<=std::uint64_t(ds.local_fixups)-shape_offset &&
+      code_offset<=ds.local_fixups &&
+      40u<=std::uint64_t(ds.local_fixups)-code_offset,
+      "Original MOPP finish object/code extent");
+  RequireOriginal(source_rel64<=UINT32_MAX &&
+      destination_rel64<=UINT32_MAX,
+      "Original MOPP VMX128 section offset overflow");
+  auto& finish=out.bv_tree_finish;
+  finish.shape=out.roots[1];
+  finish.code=out.roots[2];
+  finish.vector_source_section_offset=static_cast<uint32_t>(source_rel64);
+  finish.vector_destination_section_offset=static_cast<uint32_t>(destination_rel64);
+  std::copy_n(bytes.begin()+static_cast<std::ptrdiff_t>(
+      base+finish.vector_source_section_offset),finish.copied_vector.size(),
+      finish.copied_vector.begin());
+  finish.initialized_field_20=U32(bytes,base+code_offset+32u,plat);
+  finish.initialized_field_24=U32(bytes,base+code_offset+36u,plat);
   const auto count=U32(bytes,base+0x264,plat);
   // Both reflected array encodings put the element count at +4.
   // Capacity is not needed for this independent instruction span reader.

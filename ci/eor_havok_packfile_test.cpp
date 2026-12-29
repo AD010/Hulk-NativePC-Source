@@ -111,6 +111,8 @@ std::vector<std::byte> MoppFixture(bool be,uint32_t hash) {
     put(base+virt+12*i,roots[i]);put(base+virt+12*i+8,names[i]);
   }
   put(base+virt+60,0xffffffffu);
+  for(size_t i=0;i<16;++i)b[base+0x250+i]=std::byte(0xa0u+i);
+  put(base+0x260,0);
   put(base+0x264,13);put(base+0x268,13);
   for(size_t i=0;i<13;++i)b[base+0x270+i]=std::byte(0x90+i);
   return b;
@@ -151,6 +153,18 @@ int main() {
     const auto fixture=MoppFixture(xbox,hash);
     const auto result=DecodeOriginalMopp(fixture,hash,platform);
     assert(result.roots[2]==(ObjectRef{1,576}) && result.instructions.size()==13);
+    const auto& finish=result.bv_tree_finish;
+    assert(finish.shape==(ObjectRef{1,512}));
+    assert(finish.code==(ObjectRef{1,576}));
+    assert(finish.vector_source_section_offset==0x250u);
+    assert(finish.vector_destination_section_offset==0x220u);
+    assert(finish.initialized_field_20==0u);
+    assert(finish.initialized_field_24==13u);
+    assert(finish.reference_count==1u);
+    assert(finish.shape_tag==11u);
+    assert(finish.secondary_member_offset==48u);
+    for(size_t i=0;i<finish.copied_vector.size();++i)
+      assert(finish.copied_vector[i]==std::byte(0xa0u+i));
     for(size_t i=0;i<13;++i)assert(result.instructions[i]==std::byte(0x90+i));
     const auto pack=Inspect(fixture,hash,platform);
     const auto base=pack.header_offset+pack.section_table[1].absolute_start;

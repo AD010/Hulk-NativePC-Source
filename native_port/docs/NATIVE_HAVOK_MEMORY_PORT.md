@@ -133,7 +133,21 @@ store. It does not apply virtual-class finish routines to native host objects,
 construct C++ `hkpRigidBody` instances, bind collision agents, or execute a
 Havok solver.
 
-## USA Havok and MOPP corpus replay — 2026-12-29
+## Native MOPP BV-tree finish snapshot — 2026-12-29
+
+`DecodeOriginalMopp()` now also records the deterministic
+`hkpMoppBvTreeShape` finish result derived from the verified five-object graph:
+the exact shape/code identities, VMX128-aligned source/destination offsets
+relative to `__data__`, the copied 16-byte vector, the two endian-decoded
+code words at +32/+36, the source refcount constant 1, shape tag 11 and
+secondary-member offset 48.
+
+No guest vtable value, guest pointer or PPC callback is emitted. The original
+packfile remains byte-for-byte unchanged; this sidecar records the derived
+state separately. MOPP instructions are still opaque bytes and are not
+executed. This does not instantiate a host `hkpMoppBvTreeShape` or activate a
+native solver.
+
 
 A native C++ corpus replay used the nested resource IDs and complete owner
 bodies. It ran `Inspect()`, `DecodeFixups()` and `DecodeTypeReferences()`
