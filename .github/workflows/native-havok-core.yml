@@ -12,7 +12,8 @@ on:
       - "native_port/src/eor_havok_native_finish_dispatch.*"
       - "native_port/src/eor_havok_motion_accumulator.*"
       - "ci/eor_native_havok_job_queue_test.cpp"
-      - "ci/eor_native_havok_worker_context_test.cpp"
+      - "ci/**"
+      - "native_port/src/**"
       - ".github/workflows/native-havok-core.yml"
   workflow_dispatch:
 
@@ -25,7 +26,7 @@ concurrency:
 
 jobs:
   compiler-regressions:
-    name: ${{ matrix.compiler }} native job-pop/queue regressions
+    name: ${{ matrix.compiler }} full source-only native core
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -40,16 +41,10 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
           -DCMAKE_BUILD_TYPE=Debug
           -DHULK_NATIVE_CORE_ONLY=ON
-      - name: Build worker and queue regressions
-        run: >
-          cmake --build build/native-havok-core
-          --target eor_native_havok_worker_context_test eor_native_havok_job_queue_test
-          --parallel 2
-      - name: Run worker and queue regressions
-        run: >
-          ctest --test-dir build/native-havok-core
-          -R "^(eor_native_havok_worker_context|eor_native_havok_job_queue)_test$"
-          --output-on-failure
+      - name: Build the entire native source-only core and test suite
+        run: cmake --build build/native-havok-core --parallel 2
+      - name: Run every registered source-only regression
+        run: ctest --test-dir build/native-havok-core --output-on-failure
 
   gcc-sanitizers:
     name: GCC ASan/UBSan native job-pop/queue regressions
