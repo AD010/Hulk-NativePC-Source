@@ -195,6 +195,22 @@ class XexContextBridgeTests(unittest.TestCase):
                          "r9", "r10", "r27", "r28", "r31"):
             self.assertIn(f"view.{register}.", source)
 
+    def test_ninth_indexed_up_argument_survives_native_capture_timeline(self):
+        view = (ROOT / "native_port/src/eor_xex_guest_context_view.h").read_text()
+        hook = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text()
+        draw = (ROOT / "native_port/src/eor_xdk_draw_capture.h").read_text()
+        capture = (ROOT / "native_port/src/eor_xdk_draw_capture.cpp").read_text()
+        test = (ROOT / "ci/eor_xdk_draw_capture_test.cpp").read_text()
+        self.assertIn("RegisterValue r11{}", view)
+        self.assertIn("r11.u64 = source_->r[11]", view)
+        self.assertIn("source_->r[11] = r11.u64", view)
+        self.assertIn("draw.source_r11=ctx.r11.u32", hook)
+        self.assertIn("uint32_t source_r11=0", draw)
+        self.assertIn("command.source_r11=call.source_r11", capture)
+        self.assertIn("event.source_r11!=original.source_r11", capture)
+        self.assertIn("cmd.source_r11!=call.source_r11", capture)
+        self.assertIn("initial_prefix->commands[0].source_r11==32u", test)
+
 
 if __name__ == "__main__":
     unittest.main()
