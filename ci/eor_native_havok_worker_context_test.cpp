@@ -111,6 +111,15 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastTaskSubtype()==2u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
 
+    // Malformed job spans are rejected before any worker-context build.
+    const std::span<const std::byte> truncated_job(job.data(),job.size()-1u);
+    assert(dispatcher.PrepareAndProcess(0u,0u,0u,0u,truncated_job)==
+           NativeHavokCpuTaskDispatchStatus::Rejected);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::InvalidJobRecord);
+    assert(dispatcher.LastTaskSubtype()==0xFFFFu);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
+    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+
     // The original worker permits this body-free switch case even when
     // its context allocation failed and the context address is zero.
     assert(dispatcher.Process(0u,skipped_job)==
