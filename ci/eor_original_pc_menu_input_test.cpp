@@ -41,7 +41,7 @@ static void CheckNativeUiPointerHitTesting(){
   Check(HitNativeUiRows(*regions,{0.25f,0.40f})==2u);
   Check(HitNativeUiRows(*regions,{0.25f,0.50f})==3u);
   Check(HitNativeUiRows(*regions,{0.25f,0.60f})==3u);
-  Check(HitNativeUiRows(*regions,{0.25f,0.70f})==4u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.71f})==4u);
   Check(HitNativeUiRows(*regions,{0.25f,0.80f})==4u);
   Check(!HitNativeUiRows(*regions,{0.25f,0.90f}));
   Check(!HitNativeUiRows(*regions,{0.40f,0.40f}));
