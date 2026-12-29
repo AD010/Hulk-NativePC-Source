@@ -3,6 +3,7 @@
 #include "../native_port/src/eor_native_menu_geometry.h"
 #include "../native_port/src/eor_frontend_pointer_navigation.h"
 #include "../native_port/src/launcher/native_menu_press_latch.h"
+#include "../native_port/src/launcher/native_mouse_rearm.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/native_resize_request.h"
@@ -246,6 +247,17 @@ int main(){
     const auto click=pointer_clicks.Take();
     Check(click.actions==hulk::input::MouseLeft && click.frontend==0u && !click.pause);
     Check(pointer_clicks.Take().actions==0u);
+  }
+  {
+    // UI-owned left click is blocked from gameplay until the physical
+    // release rearms the same button; pointer ownership rejects raw look.
+    hulk::input::MouseRearm rearm;
+    Check(!rearm.Accept(hulk::input::MouseLeft,true,false));
+    Check(!rearm.Accept(hulk::input::MouseLeft,true,true));
+    Check(!hulk::input::QueueGameplayPointerMotion(true,false,true));
+    Check(hulk::input::QueueGameplayPointerMotion(true,false,false));
+    Check(!rearm.Accept(hulk::input::MouseLeft,false,true));
+    Check(rearm.Accept(hulk::input::MouseLeft,true,true));
   }
   TestNativePcRowText();
   CheckNotificationOwnershipAndResponse();
