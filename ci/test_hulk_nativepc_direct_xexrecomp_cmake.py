@@ -158,6 +158,16 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("12000",smoke)
         self.assertIn("sys.exit(7)",smoke)
 
+    def test_windows_release_is_one_manual_job_and_pc2008_stays_separate(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:",workflow)
+        self.assertIn("jobs:\\n  native_recomp_candidate:",workflow)
+        self.assertNotIn("\\n  native_host:",workflow)
+        self.assertNotIn("\\n  pc2008_asi:",workflow)
+        self.assertNotIn("inputs.target",workflow)
+        pc2008=(ROOT/".github"/"workflows"/"hulk-pc2008-bridge.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:",pc2008)
+
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
