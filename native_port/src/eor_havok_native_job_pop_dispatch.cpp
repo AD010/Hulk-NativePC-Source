@@ -1275,11 +1275,14 @@ NativeHavokCpuTaskDispatcher::PrepareAndProcess(
     std::span<const std::byte> job_record) noexcept {
     using Status=NativeHavokCpuTaskDispatchStatus;
     using Error=NativeHavokCpuTaskDispatchError;
+    // Reject malformed records before creating or mutating a worker context.
+    if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes)
+        return Process(0u,job_record);
+
     // Selector 2 never enters a worker body: the original switch leaves r30
     // at zero and retries at 0x82530A28. It must bypass context construction,
     // including the allocation-failure path where r31 is null.
-    if(job_record.size()==NativeHavokJobQueue::kJobEntryBytes &&
-       ReadBe16(job_record,0u)==2u)
+    if(ReadBe16(job_record,0u)==2u)
         return Process(0u,job_record);
 
     const auto built=context_builder_.Build(
