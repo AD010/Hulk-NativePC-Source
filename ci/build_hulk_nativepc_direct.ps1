@@ -494,47 +494,38 @@ try {
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_package_runtime.py')
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_zero_xbox_gate.py')
 
-    # Follow the previously used staged build order: validate the ABI first,
-    # complete the XDK scanner, compile the PPC recompiler, generate the USA
-    # translation units, and only then compile/link the final host executable.
-    # Keeping these Ninja phases separate prevents the final host target from
-    # launching the scanner, recompiler and thousands of generated units in one
-    # unconstrained dependency wave.
-    #
-    # Build the independent x64 Havok allocator/backend tests before the
-    # Diligent Vulkan readback target, so GPU/compiler failures cannot mask them.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_heap_test','--parallel','1')
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_backend_test','--parallel','1')
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_packfile_image_test','--parallel','1')
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_scheduler_test','--parallel','1')
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_fixed_provider_test','--parallel','1')
-    # Test the new CPU queue before the still-under-investigation thread-memory CMake target.
-    Invoke-CheckedWithSafeDiagnostics 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_job_queue_test','--parallel','1') -FailureLabel 'CMake Native Havok CPU job-queue target compile/link'
-    Invoke-CheckedWithSafeDiagnostics 'cmake' @('--build',$BuildDir,'--target','eor_native_havok_thread_memory_test','--parallel','1') -FailureLabel 'CMake Native Havok thread-memory target compile/link'
+    # Match the upstream XEXRecomp build model: the CMake target graph owns
+    # scanner -> PPC translation -> generated C++ -> final EXE dependencies.
+    # Build the bounded validation targets and the game in one Ninja invocation;
+    # --parallel 2 limits memory pressure without manually rebuilding each phase.
+    $buildTargets = @(
+        'eor_native_havok_heap_test',
+        'eor_native_havok_backend_test',
+        'eor_native_havok_packfile_image_test',
+        'eor_native_havok_scheduler_test',
+        'eor_native_havok_fixed_provider_test',
+        'eor_native_havok_job_queue_test',
+        'eor_native_havok_thread_memory_test',
+        'hulk_cloud_vulkan_pixel_test',
+        'hulk_original_target_graph_test',
+        'hulk_xex_abi_tests',
+        'incredible_hulk'
+    )
+    $buildArguments = @('--build',$BuildDir,'--target') + $buildTargets + @('--parallel','2')
+    Invoke-Checked 'cmake' $buildArguments
+
     try {
-        Invoke-CheckedWithSafeDiagnostics 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|thread_memory|job_queue)_test','--output-on-failure') -FailureLabel 'Native Havok CTest regressions'
+        Invoke-CheckedWithSafeDiagnostics 'ctest' @(
+            '--test-dir',$BuildDir,
+            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|thread_memory|job_queue)_test',
+            '--output-on-failure'
+        ) -FailureLabel 'Native Havok CTest regressions'
     } catch {
         Write-SafeNativeHavokCtestFailures
         throw
     }
     Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler, fixed-region provider and per-thread cache/stack-header regressions passed.'
-    # The production EoR Vulkan readback is still a hard gate before packaging.
-    # Use two compiler workers for the heavy dependency graph; retry only the
-    # pixel-test target serially if the hosted Windows runner loses a worker.
-    try {
-        Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','2')
-    } catch {
-        Write-Warning '[HULK/DILIGENT] Two-worker Vulkan pixel-test build failed; retrying the same target with one compiler process.'
-        try {
-            Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
-            Write-Host '[HULK/DILIGENT] Serial Vulkan pixel-test compile retry succeeded.'
-        } catch {
-            Write-Warning '[HULK/DILIGENT] Serial Ninja build failed; replaying the two failed DiligentCore compiler commands directly, without sccache.'
-            Invoke-Checked 'python' @('ci/replay_diligent_compile.py',$compileDb)
-            Write-Host '[HULK/DILIGENT] Direct clang-cl replay succeeded; retrying target link/build serially.'
-            Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_cloud_vulkan_pixel_test','--parallel','1')
-        }
-    }
+
     $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
     if ($pixelCandidates.Count -ne 1) {
         throw ("Expected one linked production Vulkan pixel test, found " + $pixelCandidates.Count)
@@ -547,9 +538,6 @@ try {
         '--log',$rectLog
     )
 
-    # Carry forward only source-authenticated initialization from a real prior
-    # Present. The test exercises persistent target identity and Resolve gating.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_original_target_graph_test','--parallel','1')
     $targetGraphCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_original_target_graph_test.exe' -File -Recurse)
     if ($targetGraphCandidates.Count -ne 1) {
         throw ("Expected one original target graph regression executable, found " + $targetGraphCandidates.Count)
@@ -562,33 +550,13 @@ try {
     }
     Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
 
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_abi_tests','--parallel','2')
     try {
-    Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
+        Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
     } catch {
         Write-SafeNativeXexCtestFailures
         throw
     }
 
-    # The USA scanner must finish before PPC recompilation. The custom target
-    # performs the pinned symbol scan and verifies the original USA profile.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','hulk_xex_scan','--parallel','2')
-
-    # Compile the pinned PPC-to-C++ recompiler as its own stage. A failure here
-    # is now distinct from generated-source or final host compile/link failures.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','xex_recomp','--parallel','2')
-
-    # Generated USA code must exist before the host link starts. The target
-    # also rechecks the content-addressed override inventory and scanner stamp.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','recompile_incredible_hulk','--parallel','2')
-    # Regression for the exact first-start guest trap: the USA import thunk
-    # must survive code generation even though its VA is outside .text/.pdata.
-    Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_import_thunk_codegen.py')
-    Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_indirect_dispatch_codegen.py')
-
-    # patch_sdk_static_dispatch.py compiles every generated USA PPC source
-    # into the one incredible_hulk.exe PE. No separate code DLL is produced.
-    Invoke-Checked 'cmake' @('--build',$BuildDir,'--target','incredible_hulk','--parallel','2')
     $exe = Join-Path $BuildDir 'incredible_hulk.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Unified direct runtime did not link incredible_hulk.exe.'
