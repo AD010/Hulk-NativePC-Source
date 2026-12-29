@@ -226,6 +226,7 @@ add_library(hulk_native_core STATIC
     src/eor_havok_dataset_ingest.cpp
     src/eor_dataset_group_codec.cpp
     src/eor_spirv_bank.cpp
+    src/eor_spirv_texture_bindings.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # The recovered Havok helper contains explicit PowerPC FP contracts:
@@ -465,7 +466,6 @@ function(hulk_add_eor_native_resources_target)
         src/eor_native_frame.cpp
         src/eor_original_virtual_shader_identity.cpp
         src/eor_native_shader_constants.cpp
-        src/eor_spirv_texture_bindings.cpp
         src/eor_aot_draw_bridge.cpp
         src/eor_native_draw_geometry.cpp
         src/eor_xdk_draw_capture.cpp
