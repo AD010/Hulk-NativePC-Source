@@ -55,6 +55,27 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Verify Project GAMMA decompilation metadata and NativePC address crosswalk
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'hulk2008-x360-decomp-2026-12-28.zip'
+          $uri = 'https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/hulk2008-x360-decomp-2026-12-28.zip'
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Project GAMMA decompilation archive download failed.' }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6'
+          if ($actual -cne $expected) { throw "Project GAMMA decompilation archive SHA-256 mismatch: $actual" }
+          python ci/test_import_gamma_decomp_archive.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
+          python ci/test_crosswalk_gamma_decomp.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
+          python ci/import_gamma_decomp_archive.py $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
+          python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation crosswalk against current NativePC addresses failed.' }
+          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned decompilation metadata and current NativePC address crosswalk verified.'
+
       - name: Restore Windows Clang compiler cache
         uses: hendrikmuhs/ccache-action@v1.2.22
         with:
