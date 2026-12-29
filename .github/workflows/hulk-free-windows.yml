@@ -55,27 +55,6 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Verify Project GAMMA decompilation metadata and NativePC address crosswalk
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'hulk2008-x360-decomp-2026-12-28.zip'
-          $uri = 'https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/hulk2008-x360-decomp-2026-12-28.zip'
-          Invoke-WebRequest -Uri $uri -OutFile $archive
-          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Project GAMMA decompilation archive download failed.' }
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expected = '96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6'
-          if ($actual -cne $expected) { throw "Project GAMMA decompilation archive SHA-256 mismatch: $actual" }
-          python ci/test_import_gamma_decomp_archive.py
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
-          python ci/test_crosswalk_gamma_decomp.py
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
-          python ci/import_gamma_decomp_archive.py $archive
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
-          python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation crosswalk against current NativePC addresses failed.' }
-          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned decompilation metadata and current NativePC address crosswalk verified.'
-
       - name: Restore Windows Clang compiler cache
         uses: hendrikmuhs/ccache-action@v1.2.22
         with:
@@ -126,6 +105,42 @@ jobs:
           $actual = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
           if ($actual -cne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
           Write-Host '[HULK/XEXRECOMP-QA] Exact USA XEX input authenticated.'
+
+      - name: Verify Project GAMMA decompilation metadata and NativePC address crosswalk
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'hulk2008-x360-decomp-2026-12-28.zip'
+          $uri = 'https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/hulk2008-x360-decomp-2026-12-28.zip'
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Project GAMMA decompilation archive download failed.' }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6'
+          if ($actual -cne $expected) { throw "Project GAMMA decompilation archive SHA-256 mismatch: $actual" }
+          python ci/test_import_gamma_decomp_archive.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
+          python ci/test_crosswalk_gamma_decomp.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
+          python ci/import_gamma_decomp_archive.py $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
+          python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation crosswalk against current NativePC addresses failed.' }
+          python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
+          if ($LASTEXITCODE -ne 0) { throw 'Python cryptography dependency installation failed.' }
+          python ci/test_restore_usa_mapped_image.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA mapped-image restoration regression failed.' }
+          $xex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
+          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
+          python ci/restore_usa_mapped_image.py $xex $mapped
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX mapped-image restoration failed.' }
+          $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-verified-stubs.json'
+          python ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped --root $env:GITHUB_WORKSPACE --json-out $stubReport
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA stub-target instruction verification against the USA image failed.' }
+          $verified = Get-Content -LiteralPath $stubReport -Raw | ConvertFrom-Json
+          $stub = $verified.stub_verification
+          Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+          Remove-Item -LiteralPath $mapped -Force
+          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
