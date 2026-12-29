@@ -205,8 +205,8 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
     const std::size_t base = marker + data;
     constexpr std::array<std::pair<std::uint32_t,std::uint32_t>,7> locals{{
         {0x260u,0x270u},{mesh+0x50u,mesh+224u},{mesh+0xc0u,mesh+288u},
-        {sub+4u,sub+80u},{sub+8u,sub+84u},
-        {sub+0x20u,sub+88u},{sub+0x38u,sub+92u}}};
+        {sub+8u,sub+80u},{sub+0x20u,sub+84u},
+        {sub+0x2cu,sub+88u},{sub+0x38u,sub+92u}}};
     constexpr std::array<std::pair<std::uint32_t,std::uint32_t>,4> globals{{
         {0x10u,0x200u},{0x210u,0x240u},{0x234u,mesh},{mesh+288u,sub}}};
     for (std::size_t i = 0; i < locals.size(); ++i) {
