@@ -106,10 +106,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertEqual(builder.count("Invoke-CapturedNativeProcess -Executable $Executable"),2)
         self.assertIn("function Invoke-CheckedWithSafeDiagnostics",builder)
         self.assertIn(r"Traceback \(most recent call last\)",builder)
-        self.assertIn("function ConvertTo-WindowsProcessArgument",builder)
+        self.assertIn("function ConvertTo-WindowsProcessArgument", (ROOT/"ci"/"hulk_native_process_capture.ps1").read_text(encoding="utf-8"))
         self.assertIn("$startInfo.Arguments = $encodedArguments -join ' '",builder)
-        self.assertIn("2 * $backslashCount + 1",builder)
-        self.assertNotIn(".ArgumentList",builder)
+        self.assertIn("2 * $backslashCount + 1", (ROOT/"ci"/"hulk_native_process_capture.ps1").read_text(encoding="utf-8"))
+        self.assertNotIn(".ArgumentList",builder + (ROOT/"ci"/"hulk_native_process_capture.ps1").read_text(encoding="utf-8"))
         workflow = WORKFLOW.read_text(encoding="utf-8")
         candidate = workflow.split("  native_recomp_candidate:", 1)[1]
         self.assertIn("CMAKE-OUTPUT|CMAKE-POWERSHELL",workflow)
@@ -125,7 +125,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
     def test_generic_native_commands_capture_stderr_outside_powershell_error_stream(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
-        helper=builder.split("function Invoke-CapturedNativeProcess",1)[1].split("function Invoke-Checked",1)[0]
+        helper_path=ROOT/"ci"/"hulk_native_process_capture.ps1"
+        helper=helper_path.read_text(encoding="utf-8")
+        smoke=(ROOT/"ci"/"test_hulk_native_process_capture.ps1").read_text(encoding="utf-8")
         for marker in (
             "[System.Diagnostics.ProcessStartInfo]::new()",
             "RedirectStandardOutput = $true",
@@ -139,11 +141,14 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "$output.Add('[stderr] ' + $line)",
         ):
             self.assertIn(marker,helper)
+        self.assertIn("hulk_native_process_capture.ps1",builder)
         self.assertEqual(builder.count("Invoke-CapturedNativeProcess -Executable $Executable"),2)
         self.assertNotIn("& $Executable @Arguments 2>&1",builder)
         self.assertNotIn("$LASTEXITCODE",helper)
         self.assertIn("stderr records can interrupt array capture",builder)
         self.assertIn("Windows PowerShell 5.1",builder)
+        self.assertIn("12000",smoke)
+        self.assertIn("sys.exit(7)",smoke)
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
