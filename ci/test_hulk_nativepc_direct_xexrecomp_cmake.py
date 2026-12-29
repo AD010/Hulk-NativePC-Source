@@ -193,6 +193,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6",candidate)
         self.assertIn("ci/test_import_gamma_decomp_archive.py",candidate)
         self.assertIn("ci/test_crosswalk_gamma_decomp.py",candidate)
+        self.assertIn("ci/test_verify_gamma_stub_targets.py",candidate)
         self.assertIn("ci/import_gamma_decomp_archive.py $archive",candidate)
         self.assertIn("ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE",candidate)
         gamma=candidate.index("Verify Project GAMMA decompilation metadata and NativePC address crosswalk")
