@@ -243,7 +243,7 @@ SETTINGS_LOAD_RENDERER_OLD = """    std::string renderer = t["renderer"].value_o
 SETTINGS_LOAD_RENDERER_NEW = """    // Ignore legacy renderer selections; only the native EoR Vulkan host is linked.
     s.renderer = Renderer::Vulkan;"""
 
-CMAKE_DLL_BLOCK_MARKER = "    # without a C runtime: the executable passes on what the code calls."
+CMAKE_DLL_BLOCK_MARKER = "# Without a C runtime: the executable passes on what the code calls."
 
 def _replace_once(source: str, old: str, new: str, label: str) -> str:
     count = source.count(old)
@@ -253,14 +253,94 @@ def _replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def patch_header(source: str) -> str:
     if "bool LoadBuiltin();" in source:
-        if ("HULK_XEX_STATIC_BUILTIN" in source and
-            "optional development DLL loader" in source and
-            "uint32_t ImageBase();" in source and "uint32_t ImageEnd();" in source):
+        required = ("uint32_t ImageBase();", "uint32_t ImageEnd();",
+                    "bool Load(const std::filesystem::path& dll);")
+        if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting dispatch.h patch already exists")
+    modern_load = "bool Load(const std::filesystem::path& dll);  // the game code DLL"
+    if source.count(modern_load) == 1:
+        source = _replace_once(source, modern_load,
+            modern_load + "\nbool LoadBuiltin();  // generated PPC code linked into this executable",
+            "dispatch.h current upstream loader")
+        return _replace_once(source, DISPATCH_HEADER_ACCESSORS_OLD,
+            DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
     source = _replace_once(source, DISPATCH_DECL_OLD, DISPATCH_DECL_NEW, "dispatch.h")
     return _replace_once(source, DISPATCH_HEADER_ACCESSORS_OLD,
                          DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
+
+
+def patch_dispatch_current(source: str) -> str:
+    source = _replace_once(source,
+        "uint32_t g_lo = 0;\nuint32_t g_hi = 0;\n",
+        "uint32_t g_lo = 0;\nuint32_t g_hi = 0;\nuint32_t g_image_lo = 0;\nuint32_t g_image_hi = 0;\n",
+        "dispatch.cpp current image bounds")
+    load_comment = ("// the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions\n"
+                    "bool Load(const std::filesystem::path& dll) {")
+    source = _replace_once(source, load_comment,
+        "#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)\n" + load_comment,
+        "dispatch.cpp current DLL loader guard")
+    source = _replace_once(source,
+        '    auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeEnd"));\n',
+        '    auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCCodeEnd"));\n'
+        '    auto* image_lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCImageBase"));\n'
+        '    auto* image_hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "PPCImageEnd"));\n',
+        "dispatch.cpp current image export lookup")
+    source = _replace_once(source,
+        "    if (!g_mappings || !g_import_list || !lo || !hi || !entry || !g_bodies || !g_exact || !g_symbols) return false;",
+        "    if (!g_mappings || !g_import_list || !lo || !hi || !image_lo || !image_hi || !entry || !g_bodies || !g_exact || !g_symbols) return false;",
+        "dispatch.cpp current image export validation")
+    source = _replace_once(source,
+        "    g_lo = *lo;\n    g_hi = *hi;\n    g_entry = *entry;\n    return true;\n}\n\nuint32_t EntryPoint()",
+        """    g_lo = *lo;
+    g_hi = *hi;
+    g_image_lo = *image_lo;
+    g_image_hi = *image_hi;
+    g_entry = *entry;
+    if (g_image_hi <= g_image_lo || g_lo < g_image_lo || g_hi > g_image_hi ||
+        g_hi <= g_lo || (g_lo & 3u) || (g_hi & 3u) ||
+        g_entry < g_lo || g_entry >= g_hi || (g_entry & 3u))
+        return false;
+    return true;
+}
+#endif
+
+#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)
+bool LoadBuiltin() {
+    g_mappings = PPCFuncMappings;
+    g_import_list = PPCImports;
+    g_bodies = PPCBodies;
+    g_exact = PPCExactCallees;
+    g_symbols = PPCSymbols;
+    g_resume_points = PPCResumePoints;
+    g_resume_count = 0;
+    g_lo = PPCCodeBase;
+    g_hi = PPCCodeEnd;
+    g_image_lo = PPCImageBase;
+    g_image_hi = PPCImageEnd;
+    g_entry = PPCEntryPoint;
+    if (!g_mappings[0].host || !g_import_list || !g_bodies || !g_exact ||
+        !g_symbols || !g_resume_points || g_image_hi <= g_image_lo ||
+        g_lo < g_image_lo || g_hi > g_image_hi || g_hi <= g_lo ||
+        (g_lo & 3u) || (g_hi & 3u) ||
+        g_entry < g_lo || g_entry >= g_hi || (g_entry & 3u))
+        return false;
+    while (g_resume_points[g_resume_count].at) g_resume_count++;
+#ifdef IMAGE_LAYOUT_KEYS
+    if (!TakeLayout(PPCLayout)) return false;
+#endif
+    return true;
+}
+#endif
+
+uint32_t EntryPoint()""",
+        "dispatch.cpp current static builtin loader")
+    source = _replace_once(source,
+        "uint32_t EntryPoint() { return g_entry; }\nbool InCode(uint32_t va)",
+        "uint32_t EntryPoint() { return g_entry; }\nuint32_t ImageBase() { return g_image_lo; }\nuint32_t ImageEnd() { return g_image_hi; }\nbool InCode(uint32_t va)",
+        "dispatch.cpp current image accessors")
+    return source
+
 
 def patch_dispatch(source: str) -> str:
     if "bool LoadBuiltin()" in source:
@@ -268,6 +348,11 @@ def patch_dispatch(source: str) -> str:
             "#if defined(_WIN32) && !defined(HULK_XEX_STATIC_BUILTIN)",
             "#if defined(_WIN32) && defined(HULK_XEX_STATIC_BUILTIN)",
             "g_mappings = PPCFuncMappings;",
+            "g_import_list = PPCImports;",
+            "g_bodies = PPCBodies;",
+            "g_exact = PPCExactCallees;",
+            "g_symbols = PPCSymbols;",
+            "g_resume_points = PPCResumePoints;",
             "g_image_lo = PPCImageBase;",
             "g_image_hi = PPCImageEnd;",
             "g_hi > g_image_hi",
@@ -276,11 +361,13 @@ def patch_dispatch(source: str) -> str:
             'GetProcAddress(m, "PPCImageEnd")',
             "uint32_t ImageBase() { return g_image_lo; }",
             "uint32_t ImageEnd() { return g_image_hi; }",
-            "g_image_lo = PPCImageBase;\n    g_image_hi = PPCImageEnd;",
         )
         if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting dispatch.cpp static-image patch already exists")
+    if "g_resume_points = reinterpret_cast<const PPCResumePoint*>" in source and \
+       "bool Load(const std::filesystem::path& dll)" in source:
+        return patch_dispatch_current(source)
     source = _replace_once(source, DISPATCH_GLOBALS_OLD, DISPATCH_GLOBALS_NEW, "dispatch.cpp image state")
     source = _replace_once(source, DISPATCH_LOAD_START_OLD, DISPATCH_LOAD_START_NEW, "dispatch.cpp DLL-loader guard")
     source = _replace_once(source, DISPATCH_DLL_IMAGE_OLD, DISPATCH_DLL_IMAGE_NEW, "dispatch.cpp DLL image exports")
@@ -288,6 +375,7 @@ def patch_dispatch(source: str) -> str:
     source = _replace_once(source, LOAD_FUNCTION_OLD, LOAD_FUNCTION_NEW, "dispatch.cpp static builtin binding")
     source = _replace_once(source, DISPATCH_ACCESSORS_TAIL_OLD, DISPATCH_ACCESSORS_TAIL_NEW, "dispatch.cpp image accessors")
     return _replace_once(source, DISPATCH_INIT_OLD, DISPATCH_INIT_NEW, "dispatch.cpp linked image state")
+
 
 def patch_boot(source: str) -> str:
     if BOOT_IMAGE_ALREADY in source:
