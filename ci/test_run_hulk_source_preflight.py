@@ -68,7 +68,7 @@ class SourceGateTests(unittest.TestCase):
 
     def test_current_main_triggers_match_the_unified_nativepc_workflow(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
-        header, jobs = workflow.split("\\njobs:\\n", 1)
+        header, jobs = workflow.split("jobs:", 1)
         self.assertIn("workflow_dispatch:", header)
         self.assertIn("push:", header)
         self.assertIn("branches: [main]", header)
