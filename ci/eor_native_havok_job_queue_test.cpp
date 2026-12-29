@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using Q=hulk::eor::havok::NativeHavokJobQueue;
 using namespace std::chrono_literals;
@@ -2296,92 +2297,149 @@ void TestCp374JobPopSimpleSelectors() {
     Check(missing_output.data==missing_output_before.data);
 }
 
+struct OwnedArrayReleaseRecord {
+    std::uint32_t calls=0u,address=0u;
+    std::size_t bytes=0u;
+    std::uint32_t memory_class=0u;
+};
+void ReleaseSelector12OwnedArray(void* context,std::uint32_t address,
+    std::size_t bytes,std::uint32_t memory_class) noexcept {
+    auto& record=*static_cast<OwnedArrayReleaseRecord*>(context);
+    ++record.calls;record.address=address;record.bytes=bytes;record.memory_class=memory_class;
+}
 void TestCp375JobPopSelector12Fallback() {
     using AddressSpace=hulk::eor::havok::NativeHavokCompletionAddressSpace;
     using Selector=hulk::eor::havok::NativeHavokJobPopSelector12Fallback;
     using Status=hulk::eor::havok::NativeHavokJobPopSelector12FallbackStatus;
     using Error=hulk::eor::havok::NativeHavokJobPopSelector12FallbackError;
-
-    constexpr std::uint32_t world_user_data=0x15000000u;
-    constexpr std::uint32_t pointer_table=0x15001000u;
+    using DynamicBatch=hulk::eor::havok::NativeHavokDynamicJobBatch;
+    constexpr std::uint32_t world_user_data=0x15000000u,pointer_table=0x15001000u;
     constexpr std::array<std::uint32_t,16> targets{
         0x83000000u,0x83010000u,0x83020000u,0x83030000u,
         0x83040000u,0x83050000u,0x83060000u,0x83070000u,
         0x83080000u,0x83090000u,0x830A0000u,0x830B0000u,
-        0x830C0000u,0x830D0000u,0x830E0000u,0x830F0000u
-    };
-    std::array<std::byte,0x2Cu> world_data{};
-    PutBe32(world_data,0x28u,pointer_table);
+        0x830C0000u,0x830D0000u,0x830E0000u,0x830F0000u};
+    std::array<std::byte,0x2Cu> world_data{};PutBe32(world_data,0x28u,pointer_table);
     std::array<std::byte,targets.size()*4u> table_bytes{};
-    for(std::size_t i=0;i<targets.size();++i)
-        PutBe32(table_bytes,i*4u,targets[i]);
-
-    AddressSpace address_space;
-    address_space.Register(world_user_data,world_data);
+    for(std::size_t i=0;i<targets.size();++i)PutBe32(table_bytes,i*4u,targets[i]);
+    AddressSpace address_space;address_space.Register(world_user_data,world_data);
     address_space.Register(pointer_table,table_bytes);
     Selector selector(address_space,world_user_data);
 
-    // The null-state fallback produces one item per output record.
-    auto input=Job(475u);
-    PutBe16(input.data,0u,12u);
-    PutBe16(input.data,2u,3u);
-    PutBe32(input.data,8u,0u);
-    PutBe16(input.data,0x10u,3u);
+    // Null and zero-count states preserve the original one-item fallback.
+    auto input=Job(475u);PutBe16(input.data,0u,12u);PutBe16(input.data,2u,3u);
+    PutBe32(input.data,8u,0u);PutBe16(input.data,0x10u,3u);
     Q::JobQueueEntry output{};
     Check(selector.Process(input,output)==Status::KeepRemainder);
-    Check(selector.LastError()==Error::None);
-    Check(ReadBe32(output.data,4u)==targets[3]);
-    Check(ReadBe16(output.data,2u)==3u);
-    Check(ReadBe16(output.data,0x10u)==1u);
-    Check(ReadBe16(input.data,2u)==4u);
-    Check(ReadBe16(input.data,0x10u)==2u);
-
-    Q::JobQueueEntry output2{};
-    Check(selector.Process(input,output2)==Status::KeepRemainder);
-    Check(ReadBe16(output2.data,2u)==4u);
-    Check(ReadBe16(output2.data,0x10u)==1u);
-    Check(ReadBe16(input.data,2u)==5u);
-    Check(ReadBe16(input.data,0x10u)==1u);
-
-    Q::JobQueueEntry output3{};
-    Check(selector.Process(input,output3)==Status::PopCurrentEntry);
+    Check(selector.LastError()==Error::None&&ReadBe32(output.data,4u)==targets[3]);
+    Check(ReadBe16(output.data,2u)==3u&&ReadBe16(output.data,0x10u)==1u);
+    Check(ReadBe16(input.data,2u)==4u&&ReadBe16(input.data,0x10u)==2u);
+    Q::JobQueueEntry output2{};Check(selector.Process(input,output2)==Status::KeepRemainder);
+    Check(ReadBe16(output2.data,2u)==4u&&ReadBe16(input.data,2u)==5u);
+    Q::JobQueueEntry output3{};Check(selector.Process(input,output3)==Status::PopCurrentEntry);
     Check(ReadBe16(output3.data,2u)==5u);
-    Check(ReadBe16(output3.data,0x10u)==1u);
-    Check(ReadBe16(input.data,2u)==5u);
-    Check(ReadBe16(input.data,0x10u)==1u);
 
-    // A non-null state whose counter is zero reaches the same fallback.
     constexpr std::uint32_t empty_state=0x15002000u;
-    std::array<std::byte,0x64> empty_state_bytes{};
-    address_space.Register(empty_state,empty_state_bytes);
-    auto state_fallback=Job(476u);
-    PutBe16(state_fallback.data,0u,12u);
-    PutBe16(state_fallback.data,2u,6u);
-    PutBe32(state_fallback.data,8u,empty_state);
-    PutBe16(state_fallback.data,0x10u,2u);
-    Q::JobQueueEntry state_output{};
+    std::array<std::byte,0x64> empty_state_bytes{};address_space.Register(empty_state,empty_state_bytes);
+    auto state_fallback=Job(476u);PutBe16(state_fallback.data,0u,12u);
+    PutBe16(state_fallback.data,2u,6u);PutBe32(state_fallback.data,8u,empty_state);
+    PutBe16(state_fallback.data,0x10u,2u);Q::JobQueueEntry state_output{};
     Check(selector.Process(state_fallback,state_output)==Status::KeepRemainder);
-    Check(ReadBe16(state_fallback.data,2u)==7u);
-    Check(ReadBe16(state_fallback.data,0x10u)==1u);
+    Check(ReadBe16(state_fallback.data,2u)==7u&&ReadBe16(state_fallback.data,0x10u)==1u);
 
-    // Nonempty state enters the separately mapped dynamic-list body. Reject
-    // it before either queue record changes; do not fake the allocator/vector.
-    constexpr std::uint32_t busy_state=0x15003000u;
-    std::array<std::byte,0x64> busy_state_bytes{};
-    PutBe32(busy_state_bytes,0x60u,2u);
-    address_space.Register(busy_state,busy_state_bytes);
-    auto busy=Job(477u);
-    PutBe16(busy.data,0u,12u);
-    PutBe16(busy.data,2u,7u);
-    PutBe32(busy.data,8u,busy_state);
-    PutBe16(busy.data,0x10u,4u);
-    auto busy_output=Job(478u);
-    const auto busy_before=busy;
-    const auto busy_output_before=busy_output;
-    Check(selector.Process(busy,busy_output)==Status::Rejected);
-    Check(selector.LastError()==Error::NonEmptyDynamicBatchUnsupported);
-    Check(busy.data==busy_before.data);
-    Check(busy_output.data==busy_output_before.data);
+    // Non-empty state without a native owner remains unchanged and fails closed.
+    constexpr std::uint32_t unavailable_state=0x15002500u;
+    std::array<std::byte,0x68> unavailable_state_bytes{};
+    PutBe32(unavailable_state_bytes,0x60u,1u);
+    address_space.Register(unavailable_state,unavailable_state_bytes);
+    auto unavailable_job=Job(477u);PutBe16(unavailable_job.data,0u,12u);
+    PutBe16(unavailable_job.data,2u,7u);PutBe32(unavailable_job.data,8u,unavailable_state);
+    auto unavailable_output=Job(478u);
+    const auto unavailable_job_before=unavailable_job;
+    const auto unavailable_output_before=unavailable_output;
+    Check(selector.Process(unavailable_job,unavailable_output)==Status::Rejected);
+    Check(selector.LastError()==Error::DynamicBatchUnavailable);
+    Check(unavailable_job.data==unavailable_job_before.data);
+    Check(unavailable_output.data==unavailable_output_before.data);
+
+    // Borrowed source array: preserve order and duplicates in the native sink.
+    constexpr std::uint32_t borrowed_state=0x15003000u,borrowed_array=0x15004000u;
+    constexpr std::uint32_t object_a=0x15005000u,object_b=0x15005100u;
+    std::array<std::byte,0x68> borrowed_state_bytes{};
+    std::array<std::byte,12> borrowed_array_bytes{};
+    std::array<std::byte,0x40> object_a_bytes{},object_b_bytes{};
+    PutBe32(borrowed_state_bytes,0x0Cu,10u);PutBe32(borrowed_state_bytes,0x10u,20u);
+    PutBe32(borrowed_state_bytes,0x5Cu,borrowed_array);PutBe32(borrowed_state_bytes,0x60u,3u);
+    PutBe32(borrowed_state_bytes,0x64u,3u);
+    PutBe32(borrowed_array_bytes,0u,object_a);PutBe32(borrowed_array_bytes,4u,object_b);
+    PutBe32(borrowed_array_bytes,8u,object_a);
+    address_space.Register(borrowed_state,borrowed_state_bytes);
+    address_space.Register(borrowed_array,borrowed_array_bytes);
+    address_space.Register(object_a,object_a_bytes);address_space.Register(object_b,object_b_bytes);
+    DynamicBatch borrowed_batch{targets[7]};
+    Selector borrowed_selector(address_space,world_user_data,&borrowed_batch);
+    auto borrowed_job=Job(479u);PutBe16(borrowed_job.data,0u,12u);
+    PutBe16(borrowed_job.data,2u,7u);PutBe32(borrowed_job.data,8u,borrowed_state);
+    PutBe16(borrowed_job.data,0x10u,9u);Q::JobQueueEntry borrowed_output{};
+    Check(borrowed_selector.Process(borrowed_job,borrowed_output)==Status::KeepRemainder);
+    Check(borrowed_selector.LastError()==Error::None);
+    Check(ReadBe32(borrowed_output.data,4u)==targets[7]&&ReadBe16(borrowed_output.data,0x10u)==9u);
+    Check(ReadBe16(borrowed_job.data,0x10u)==3u);
+    Check(ReadBe16(object_a_bytes,0x20u)==2u&&ReadBe16(object_b_bytes,0x20u)==1u);
+    Check(ReadBe32(borrowed_state_bytes,0x0Cu)==13u&&ReadBe32(borrowed_state_bytes,0x10u)==23u);
+    Check(ReadBe32(borrowed_state_bytes,0x5Cu)==0u&&ReadBe32(borrowed_state_bytes,0x60u)==0u);
+    Check(ReadBe32(borrowed_state_bytes,0x64u)==0x80000003u);
+    Check(borrowed_batch.Snapshot()==std::vector<std::uint32_t>{object_a,object_b,object_a});
+    // The borrowed source mapping remains registered. Fallback then emits
+    // the three native-list entries one at a time using the normal selector.
+    Q::JobQueueEntry borrowed_output2{};
+    Check(borrowed_selector.Process(borrowed_job,borrowed_output2)==Status::KeepRemainder);
+    Check(ReadBe32(borrowed_output2.data,4u)==targets[7]&&ReadBe16(borrowed_output2.data,0x10u)==1u);
+    Check(ReadBe16(borrowed_job.data,2u)==8u&&ReadBe16(borrowed_job.data,0x10u)==2u);
+
+    // Owned source: capacity is state+0x64 low 31 bits, not count. PPC frees
+    // capacity*4 bytes with memory class 22 when the high ownership bit is set.
+    constexpr std::uint32_t owned_state=0x15006000u,owned_array=0x15007000u,object_c=0x15007100u;
+    std::array<std::byte,0x68> owned_state_bytes{};
+    std::array<std::byte,16> owned_array_bytes{};
+    std::array<std::byte,0x40> object_c_bytes{};
+    PutBe32(owned_state_bytes,0x0Cu,100u);PutBe32(owned_state_bytes,0x10u,200u);
+    PutBe32(owned_state_bytes,0x5Cu,owned_array);PutBe32(owned_state_bytes,0x60u,1u);
+    PutBe32(owned_state_bytes,0x64u,0x80000004u);PutBe32(owned_array_bytes,0u,object_c);
+    address_space.Register(owned_state,owned_state_bytes);address_space.Register(owned_array,owned_array_bytes);
+    address_space.Register(object_c,object_c_bytes);OwnedArrayReleaseRecord released{};
+    DynamicBatch owned_batch{targets[9]};
+    Selector owned_selector(address_space,world_user_data,&owned_batch,&ReleaseSelector12OwnedArray,&released);
+    auto owned_job=Job(480u);PutBe16(owned_job.data,0u,12u);PutBe16(owned_job.data,2u,9u);
+    PutBe32(owned_job.data,8u,owned_state);Q::JobQueueEntry owned_output{};
+    Check(owned_selector.Process(owned_job,owned_output)==Status::KeepRemainder);
+    Check(ReadBe16(object_c_bytes,0x20u)==0u);
+    Check(ReadBe32(owned_state_bytes,0x5Cu)==0u&&ReadBe32(owned_state_bytes,0x60u)==0u);
+    Check(owned_batch.Snapshot()==std::vector<std::uint32_t>{object_c});
+    Check(released.calls==1u&&released.address==owned_array&&released.bytes==16u&&released.memory_class==22u);
+    bool removed=false;try{address_space.Unregister(owned_array);}catch(const std::out_of_range&){removed=true;}
+    Check(removed);
+
+    // No release callback or exact allocation mapping rejects before any
+    // visible mutation or batch append.
+    constexpr std::uint32_t no_release_state=0x15008000u,no_release_array=0x15009000u,no_release_object=0x15009100u;
+    std::array<std::byte,0x68> no_release_state_bytes{};
+    std::array<std::byte,4> no_release_array_bytes{};
+    std::array<std::byte,0x40> no_release_object_bytes{};
+    PutBe32(no_release_state_bytes,0x5Cu,no_release_array);PutBe32(no_release_state_bytes,0x60u,1u);
+    PutBe32(no_release_state_bytes,0x64u,0x80000001u);PutBe32(no_release_array_bytes,0u,no_release_object);
+    address_space.Register(no_release_state,no_release_state_bytes);address_space.Register(no_release_array,no_release_array_bytes);
+    address_space.Register(no_release_object,no_release_object_bytes);
+    DynamicBatch no_release_batch{targets[10]};
+    Selector no_release_selector(address_space,world_user_data,&no_release_batch);
+    auto no_release_job=Job(481u);PutBe16(no_release_job.data,0u,12u);PutBe16(no_release_job.data,2u,10u);
+    PutBe32(no_release_job.data,8u,no_release_state);auto no_release_output=Job(482u);
+    const auto before_job=no_release_job,before_output=no_release_output;
+    Check(no_release_selector.Process(no_release_job,no_release_output)==Status::Rejected);
+    Check(no_release_selector.LastError()==Error::OwnedArrayReleaseUnavailable);
+    Check(no_release_job.data==before_job.data&&no_release_output.data==before_output.data);
+    Check(ReadBe32(no_release_state_bytes,0x60u)==1u&&ReadBe16(no_release_object_bytes,0x20u)==0u);
+    Check(no_release_batch.Size()==0u);
 }
 
 void TestCp376PopDispatcherQueueIntegration() {

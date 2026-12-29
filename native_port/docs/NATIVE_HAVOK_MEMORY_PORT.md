@@ -271,6 +271,28 @@ The first call to `hkThreadMemory::allocateStack()` with no external area does n
 The source API distinction is explicit: cache rows at and below 8192 bytes refill/flush through batch functions with no class parameter; only requests strictly greater than 8192 bytes go through `hkMemory::allocateChunk(size, class)` and the matching `deallocateChunk(ptr, size, class)`. The native thread owner now passes the class only on that direct path. `NativeHavokBackend` records the class alongside requested/usable sizes and rejects a free whose size or class differs. A regression covers 8192 versus 8193 and a class mismatch. This verifies the direct call contract; it does not implement Havok memory-class accounting or multiple class-specific heaps.
 
 
+### Selector-12 dynamic batch transfer
+
+The original non-empty `0x8253FD40` path now appends source object IDs,
+in their original order (including duplicates), to a native-owned
+`NativeHavokDynamicJobBatch` bound to the selected task target. It writes the
+low 16 bits of the destination index to each object+0x20, advances the two
+state counters, clears the source pointer/count and returns the updated job
+record through the existing CPU queue. The source selector's one-item fallback
+continues to process the resulting count afterwards.
+
+Ownership is read from the high bit of state+0x64; its low 31 bits are array
+capacity. For owned data, capacity must cover count, the exact registered
+allocation must be mapped at capacity*4 bytes, and a native release callback
+must be provided. The stale mapping is removed before that callback runs,
+after the address-space lock is released, with the exact capacity*4 size and
+memory class 22. Borrowed arrays are not freed. All pointer identities remain
+32-bit opaque tokens; no guest address is cast to a host pointer.
+
+The destination is a native host vector, not a guest `hkArray` ABI, native
+physics object container or solver. The downstream task owner still needs to
+consume these tokens into separately verified native objects and world state.
+
 ## Native CPU job queue core
 
 A host-only `NativeHavokJobQueue` reconstructs the generic CPU part of
