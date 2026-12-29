@@ -131,11 +131,18 @@ void TestPpcSolverExportFixture() {
 void TestUnsupportedSchemaFailsBeforeWrites() {
     Fixture fixture;
     NativeHavokCpuTaskDispatcher dispatcher(fixture.address_space);
+    assert(dispatcher.PrepareAndProcess(D,W,P,J,fixture.job)==
+           NativeHavokCpuTaskDispatchStatus::Processed);
+
+    fixture.results.fill(std::byte{0xCD});
+    // The completed export writes numBreached over the first word of the
+    // header. Restore its schema discriminator before the second iteration.
+    fixture.schemas[3]=std::byte{1};
+    fixture.schemas[0x13u]=std::byte{9}; // 1D friction is not in this bounded subset.
     const auto before_results=fixture.results;
     const auto before_header=std::array<std::byte,4>{
         fixture.schemas[0],fixture.schemas[1],
         fixture.schemas[2],fixture.schemas[3]};
-    fixture.schemas[0x13u]=std::byte{9}; // 1D friction is not in this bounded subset.
 
     const auto status=dispatcher.Process(D,fixture.job);
     assert(status==NativeHavokCpuTaskDispatchStatus::Rejected);
