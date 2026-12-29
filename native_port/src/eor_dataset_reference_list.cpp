@@ -26,7 +26,7 @@ std::string ReadOwnerName(std::span<const std::byte> bytes,
   if (offset >= bytes.size())
     Fail("Dataset reference list: owner name is missing");
   const auto remaining = bytes.size() - offset;
-  const auto scan = std::min(remaining, maximum + 1u);
+  const auto scan = maximum >= remaining ? remaining : maximum + 1u;
   std::size_t length = 0u;
   bool terminated = false;
   for (; length < scan; ++length) {
