@@ -41,6 +41,8 @@ jobs:
           python3 ci/test_run_hulk_source_preflight.py
           python3 ci/test_main_branch_policy.py
           python3 ci/test_import_gamma_decomp_archive.py
+          python3 ci/test_crosswalk_gamma_decomp.py
+          python3 ci/test_verify_gamma_stub_targets.py
 
   compiler-regressions:
     name: ${{ matrix.compiler }} full source-only native core
