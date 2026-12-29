@@ -232,14 +232,9 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
 }
 
 std::vector<std::byte> MakeMoppBody() {
-    constexpr std::string_view name = "MOPP_FIXTURE";
-    const auto hash = HashResourceName(name);
-    const auto packfile = MakeMoppPackfile(hash);
-    std::vector<std::byte> body;
-    AppendText(body, name);
-    AppendBe32(body, static_cast<std::uint32_t>(packfile.size()));
-    body.insert(body.end(), packfile.begin(), packfile.end());
-    return body;
+    // MakeMoppPackfile already includes the original USA nested entry
+    // envelope (name NUL + BE size + Havok packfile). Do not double-wrap it.
+    return MakeMoppPackfile(HashResourceName("MOPP_FIXTURE"));
 }
 OwnedDatasetDocument MakeDataset(std::string_view group_name,
                                  std::uint32_t resource_hash,

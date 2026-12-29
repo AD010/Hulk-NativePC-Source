@@ -10,10 +10,19 @@
 #include "../native_port/src/native_resize_request.h"
 #include "eor_pc_menu_row_text_test.h"
 #include <cstdlib>
+#include <source_location>
+#include <cstdio>
 #include <map>
 #include <limits>
 using namespace hulk::eor::ui;
-static void Check(bool b){if(!b)std::abort();}
+static void Check(bool b,
+    const std::source_location where=std::source_location::current()) {
+  if(!b) {
+    std::fprintf(stderr,"Menu input check failed at %s:%u\n",
+                 where.file_name(),where.line());
+    std::abort();
+  }
+}
 
 static void CheckNativeUiPointerHitTesting(){
   using namespace hulk::eor::ui;

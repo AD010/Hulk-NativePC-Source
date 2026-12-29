@@ -14,6 +14,8 @@
 #include <initializer_list>
 #include <string_view>
 #include <stdexcept>
+#include <source_location>
+#include <cstdio>
 #include <vector>
 #include <thread>
 using namespace hulk::eor::aot;
@@ -42,7 +44,16 @@ void Write(const std::filesystem::path& p,const std::vector<uint8_t>& bytes){
   file.write(reinterpret_cast<const char*>(bytes.data()),
              static_cast<std::streamsize>(bytes.size()));
 }
-void Bad(std::function<void()> f) {bool threw=false;try{f();}catch(const std::invalid_argument&){threw=true;} assert(threw);}
+void Bad(std::function<void()> f,
+         const std::source_location where=std::source_location::current()) {
+  bool threw=false;
+  try { f(); } catch(const std::invalid_argument&) { threw=true; }
+  if(!threw) {
+    std::fprintf(stderr,"Expected invalid_argument at %s:%u\n",
+                 where.file_name(),where.line());
+    std::abort();
+  }
+}
 static void TestImplicitTextureSamples() {
   std::vector<uint32_t> module{0x07230203u,0x10000u,0,32,0};
   assert(!OnlyImplicitTextureSamples(module));
