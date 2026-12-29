@@ -19,7 +19,7 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT zero_xbox_gate_test_status EQUAL 0)
     message(FATAL_ERROR "Zero-Xbox acceptance gate regression failed")
 endif()
-set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)
+set(HULK_XEX_SDK_REV 9b911a192d12af2507334ff6eadf89c6a604a56f)
 option(HULK_XEX_BUILD_CERTIFIED "Build a fully certified direct XEX runtime only after all ABI/gameplay gates pass" OFF)
 option(HULK_XEX_BUILD_RUNTIME "Build the standalone direct XEXRecomp NativePC runtime" OFF)
 if(HULK_XEX_BUILD_CERTIFIED AND HULK_XEX_BUILD_RUNTIME)
