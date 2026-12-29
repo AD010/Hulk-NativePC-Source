@@ -419,17 +419,22 @@ enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
     WorkerContextBuildRejected
 };
 
+// Result of one USA worker-task switch iteration. NoOperation maps the PPC
+// zero return value: the worker loop re-enters its selector dispatch at
+// 0x82530A28; it is not terminal completion. The owner must preserve that
+// retry behavior and keep scheduler publication/lifetime outside this adapter.
 enum class NativeHavokCpuTaskDispatchStatus : std::uint8_t {
     Processed,
     NoOperation,
     Rejected
 };
 
-// Host entry for the USA worker's 15-way task switch at 0x82530990.
-// Subtype 1 calls BUILD_ACCUMULATORS (0x8253B5B0); subtype 7 calls the exact
-// record-array helper reached by callback 0x8253AA70 (0x829161F0).
+// Host entry for one iteration of the USA worker's 15-way task switch at
+// 0x82530990. Subtype 1 calls BUILD_ACCUMULATORS (0x8253B5B0); subtype 7 calls
+// the exact record-array helper reached by callback 0x8253AA70 (0x829161F0).
 // The caller supplies the source worker/task context created by the worker
-// prologue (0x8253DD20). Outer scheduler publication remains with the queue owner.
+// prologue (0x8253DD20). This adapter does not own the outer worker retry loop,
+// scheduler publication, or worker lifetime.
 class NativeHavokCpuTaskDispatcher final {
 public:
     explicit NativeHavokCpuTaskDispatcher(
