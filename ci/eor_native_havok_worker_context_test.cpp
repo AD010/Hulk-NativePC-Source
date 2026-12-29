@@ -68,6 +68,12 @@ void TestPrepareAndDispatchBuiltContext() {
     alignas(16) std::array<std::byte,0x70> source{};
     std::array<std::byte,0x34> task_header{};
     std::array<std::byte,0x80> job{};
+    // Match the original PPC fixture exactly so the full-context hash checks
+    // the same source bytes and untouched destination padding.
+    destination.fill(std::byte{0xA5});
+    worker.fill(std::byte{0x35});
+    for(std::size_t i=0;i<source.size();++i)
+        source[i]=std::byte((i*13u+0x53u)&0xFFu);
     Put32(worker,0x6C,S);
     PutF(worker,0x2AC,1.25f); PutF(worker,0x2BC,2.5f);
     PutF(worker,0x2B0,3.75f); PutF(worker,0x2C0,4.5f);
