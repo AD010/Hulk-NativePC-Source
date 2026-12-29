@@ -106,7 +106,7 @@ void TestOwnedImage(bool xbox) {
         assert(root->extent_verified&&root->serialized_size==0x30u);
         assert(root->original_finish);
         assert(root->original_finish->disposition==
-               NativeHavokFinishDisposition::VerifiedSimple);
+               NativeHavokFinishDisposition::OriginalSimpleContractVerified);
         assert(root->original_finish->writes_shape_tag&&
                root->original_finish->shape_tag==6u);
         assert(image.RootExtentVerified()&&image.RootSerializedSize()==0x30u);
@@ -136,7 +136,8 @@ void TestOriginalFinishMetadataCatalog() {
         const auto* found=FindNativeHavokOriginalFinishMetadata(
             entry.name,entry.signature);
         assert(found==&entry);
-        if(entry.disposition==NativeHavokFinishDisposition::VerifiedSimple)
+        assert(FindNativeHavokSerializedClass(entry.name,entry.signature));
+        if(entry.disposition==NativeHavokFinishDisposition::OriginalSimpleContractVerified)
             ++verified;
         else
             ++pending;
@@ -146,7 +147,7 @@ void TestOriginalFinishMetadataCatalog() {
     const auto* cylinder=FindNativeHavokOriginalFinishMetadata(
         "hkpCylinderShape",0x3E463C3Au);
     assert(cylinder&&cylinder->disposition==
-           NativeHavokFinishDisposition::ComplexPending);
+           NativeHavokFinishDisposition::OriginalComplexContractPending);
     const auto* ragdoll=FindNativeHavokOriginalFinishMetadata(
         "hkpRagdollConstraintData",0x802F9DFDu);
     assert(ragdoll&&ragdoll->writes_ragdoll_finish_flag);
@@ -166,6 +167,7 @@ void TestUnknownSignatureStaysOpaque() {
     const auto* root=image.FindObject({1,8});
     assert(root&&root->class_signature==0x01020304u);
     assert(!root->extent_verified&&image.RootSerializedSize()==0u);
+    assert(!root->original_finish);
     bool rejected=false;
     try{(void)image.ObjectData({1,8});}
     catch(const std::invalid_argument&){rejected=true;}

@@ -40,11 +40,11 @@ inline const NativeHavokSerializedClass* FindNativeHavokSerializedClass(
 }
 // Recovered from USA checkpoint #226. These are semantic descriptions of
 // the ORIGINAL serialized finish routine, never host vtables or native
-// constructor callbacks. ComplexPending classes must not be exposed as
+// constructor callbacks. OriginalComplexContractPending classes must not be exposed as
 // solver-ready objects.
 enum class NativeHavokFinishDisposition : std::uint8_t {
-    VerifiedSimple,
-    ComplexPending,
+    OriginalSimpleContractVerified,
+    OriginalComplexContractPending,
 };
 struct NativeHavokOriginalFinishMetadata {
     std::string_view name;
@@ -60,24 +60,24 @@ struct NativeHavokOriginalFinishMetadata {
 };
 inline constexpr std::array<NativeHavokOriginalFinishMetadata,18>
 kNativeHavokOriginalFinishMetadata{{
-    {"hkpBoxShape",0x3444D2D5u,NativeHavokFinishDisposition::VerifiedSimple,true,6u,0u,false,0u,0u},
-    {"hkpCapsuleShape",0xDD0B1FD3u,NativeHavokFinishDisposition::VerifiedSimple,true,7u,0u,false,0u,0u},
-    {"hkpConstraintInstance",0x2033B565u,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
-    {"hkpConvexTransformShape",0x99DA124Bu,NativeHavokFinishDisposition::VerifiedSimple,true,14u,20u,false,0u,0u},
-    {"hkpConvexTranslateShape",0x5B8BC234u,NativeHavokFinishDisposition::VerifiedSimple,true,13u,20u,false,0u,0u},
-    {"hkpConvexVerticesShape",0xF65B406Au,NativeHavokFinishDisposition::VerifiedSimple,true,8u,0u,false,0u,0u},
-    {"hkpCylinderShape",0x3E463C3Au,NativeHavokFinishDisposition::ComplexPending,false,0u,0u,false,0u,0u},
-    {"hkpLimitedHingeConstraintData",0xD3AFEE7Au,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
-    {"hkpMoppBvTreeShape",0xDBBA3C29u,NativeHavokFinishDisposition::ComplexPending,false,0u,0u,false,0u,0u},
-    {"hkpMoppCode",0xBD097996u,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
-    {"hkpPhysicsData",0xC2A461E4u,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
-    {"hkpPhysicsSystem",0x1B58F0EFu,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
-    {"hkpRagdollConstraintData",0x802F9DFDu,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,true,0x116u,0x38u},
-    {"hkpRigidBody",0x3224DE76u,NativeHavokFinishDisposition::ComplexPending,false,0u,0u,false,0u,0u},
-    {"hkpSimpleMeshShape",0x9040D7BAu,NativeHavokFinishDisposition::VerifiedSimple,true,20u,16u,false,0u,0u},
-    {"hkpSphereShape",0x0795D9FAu,NativeHavokFinishDisposition::VerifiedSimple,true,3u,0u,false,0u,0u},
-    {"hkpStorageExtendedMeshShape",0x60233CA1u,NativeHavokFinishDisposition::ComplexPending,false,0u,0u,false,0u,0u},
-    {"hkpStorageExtendedMeshShapeMeshSubpartStorage",0x3B2F0B51u,NativeHavokFinishDisposition::VerifiedSimple,false,0u,0u,false,0u,0u},
+    {"hkpBoxShape",0x3444D2D5u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,6u,0u,false,0u,0u},
+    {"hkpCapsuleShape",0xDD0B1FD3u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,7u,0u,false,0u,0u},
+    {"hkpConstraintInstance",0x2033B565u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
+    {"hkpConvexTransformShape",0x99DA124Bu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,14u,20u,false,0u,0u},
+    {"hkpConvexTranslateShape",0x5B8BC234u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,13u,20u,false,0u,0u},
+    {"hkpConvexVerticesShape",0xF65B406Au,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,8u,0u,false,0u,0u},
+    {"hkpCylinderShape",0x3E463C3Au,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
+    {"hkpLimitedHingeConstraintData",0xD3AFEE7Au,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
+    {"hkpMoppBvTreeShape",0xDBBA3C29u,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
+    {"hkpMoppCode",0xBD097996u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
+    {"hkpPhysicsData",0xC2A461E4u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
+    {"hkpPhysicsSystem",0x1B58F0EFu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
+    {"hkpRagdollConstraintData",0x802F9DFDu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,true,0x116u,0x38u},
+    {"hkpRigidBody",0x3224DE76u,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
+    {"hkpSimpleMeshShape",0x9040D7BAu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,20u,16u,false,0u,0u},
+    {"hkpSphereShape",0x0795D9FAu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,3u,0u,false,0u,0u},
+    {"hkpStorageExtendedMeshShape",0x60233CA1u,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
+    {"hkpStorageExtendedMeshShapeMeshSubpartStorage",0x3B2F0B51u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
 }};
 inline const NativeHavokOriginalFinishMetadata* FindNativeHavokOriginalFinishMetadata(
     std::string_view name,std::uint32_t signature) noexcept {
