@@ -89,6 +89,7 @@ public:
     RegisterValue r8{};
     RegisterValue r9{};
     RegisterValue r10{};
+    RegisterValue r11{};
     RegisterValue r13{};
     RegisterValue r19{};
     RegisterValue r23{};
@@ -118,6 +119,7 @@ public:
         r8.u64 = source_->r[8];
         r9.u64 = source_->r[9];
         r10.u64 = source_->r[10];
+        r11.u64 = source_->r[11];
         r13.u64 = source_->r[13];
         r19.u64 = source_->r[19];
         r23.u64 = source_->r[23];
@@ -142,6 +144,7 @@ public:
         source_->r[8] = r8.u64;
         source_->r[9] = r9.u64;
         source_->r[10] = r10.u64;
+        source_->r[11] = r11.u64;
         source_->r[13] = r13.u64;
         source_->r[19] = r19.u64;
         source_->r[23] = r23.u64;
