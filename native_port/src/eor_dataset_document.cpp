@@ -7,6 +7,22 @@
 
 namespace hulk::eor::dataset {
 
+namespace {
+std::string FoldAsciiGroupName(std::string_view value) {
+  if (value.empty())
+    throw std::invalid_argument("Dataset document group name is empty");
+  std::string folded;
+  folded.reserve(value.size());
+  for (const unsigned char c : value) {
+    if (c < 0x20u || c > 0x7eu)
+      throw std::invalid_argument("Dataset document group name is not printable ASCII");
+    folded.push_back(static_cast<char>(
+        c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c));
+  }
+  return folded;
+}
+}  // namespace
+
 std::span<const std::byte> OwnedDatasetDocument::BodyBytes(
     const Record& record) const {
   const auto offset = record.body_offset;
@@ -32,24 +48,36 @@ OwnedDatasetDocument OwnDatasetDocument(
 void ValidateDatasetDocumentAgainstIndexGroups(
     const OwnedDatasetDocument& document,
     const std::map<std::string, std::vector<::hulk::eor::Resource>>& index_groups) {
+  // Dataset group identifiers are ASCII case-insensitive. The USA index
+  // preserves authored capitalization (for example "WaveBanks"), while
+  // DATASETS bodies may store the same identifier in lowercase ("wavebanks").
+  std::map<std::string, const std::vector<::hulk::eor::Resource>*> folded_index;
+  for (const auto& [name, records] : index_groups) {
+    const auto folded = FoldAsciiGroupName(name);
+    if (!folded_index.emplace(folded, &records).second)
+      throw std::invalid_argument(
+          "Authenticated USA index contains case-ambiguous group names");
+  }
+
   for (const auto& group : document.groups) {
-    const auto indexed_group = index_groups.find(group.name);
-    if (indexed_group == index_groups.end())
+    const auto indexed_group = folded_index.find(FoldAsciiGroupName(group.name));
+    if (indexed_group == folded_index.end())
       throw std::invalid_argument(
           "Dataset document group is absent from the authenticated USA index");
+    const auto& indexed_records = *indexed_group->second;
     for (const auto& record : group.records) {
       const auto first = std::lower_bound(
-          indexed_group->second.begin(), indexed_group->second.end(),
+          indexed_records.begin(), indexed_records.end(),
           record.resource_id,
           [](const ::hulk::eor::Resource& candidate, std::uint32_t hash) {
             return candidate.hash < hash;
           });
-      if (first == indexed_group->second.end() ||
+      if (first == indexed_records.end() ||
           first->hash != record.resource_id)
         throw std::invalid_argument(
             "Dataset document resource ID is absent from its authenticated USA group");
       const auto duplicate = std::next(first);
-      if (duplicate != indexed_group->second.end() &&
+      if (duplicate != indexed_records.end() &&
           duplicate->hash == record.resource_id)
         throw std::invalid_argument(
             "Authenticated USA index has an ambiguous resource ID within a group");

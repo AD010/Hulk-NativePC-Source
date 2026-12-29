@@ -63,6 +63,19 @@ int main() {
   index_groups["QuickDatas"].push_back({0x87654321u, 0x2000u, 2u, 0u});
   ValidateDatasetDocumentAgainstIndexGroups(parsed, index_groups);
 
+  auto mixed_case_index = index_groups;
+  mixed_case_index.clear();
+  mixed_case_index["objects"].push_back({0x12345678u, 0x1000u, 3u, 0u});
+  mixed_case_index["quickdatas"].push_back({0x87654321u, 0x2000u, 2u, 0u});
+  ValidateDatasetDocumentAgainstIndexGroups(parsed, mixed_case_index);
+
+  auto ambiguous_group_names = index_groups;
+  ambiguous_group_names["OBJECTS"] = index_groups["Objects"];
+  bool ambiguous_group_rejected = false;
+  try { ValidateDatasetDocumentAgainstIndexGroups(parsed, ambiguous_group_names); }
+  catch (const std::invalid_argument&) { ambiguous_group_rejected = true; }
+  Check(ambiguous_group_rejected);
+
   auto missing_group = index_groups;
   missing_group.erase("QuickDatas");
   bool missing_group_rejected = false;

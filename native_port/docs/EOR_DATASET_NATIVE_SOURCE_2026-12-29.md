@@ -55,7 +55,10 @@ USA `INDEX.IND`. Before `ReadParsedDatasetResource()` returns an owned
 document, the native runtime validates every parsed group/resource pair
 against that table:
 
-- the named group must exist in the authenticated USA index;
+- the named group must exist in the authenticated USA index; matching
+  uses ASCII case folding because embedded names such as `wavebanks` are
+  lowercase while the index may store `WaveBanks`; case-fold collisions in
+  the authenticated index are rejected as ambiguous;
 - the embedded resource hash must occur exactly once in that group;
 - the embedded body size must equal the indexed resource extent;
 - the body span must remain inside the owned decoded group stream.
