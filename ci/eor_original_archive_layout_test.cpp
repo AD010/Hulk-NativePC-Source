@@ -46,7 +46,7 @@ int main(){
   Check(VerifiedFlatDataDirectory(flat_root,approve).empty());
   put(root/"Data"/"INDEX.IND");put(root/"Data"/"WAVEBANK.ARC");
   put(root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND");put(root/"DATA"/"XENON"/"WAVEBANK.ARC");
-  put(root/"Assets"/"INDEX.IND");put(root/"index(2).ind");
+  put(root/"Assets"/"INDEX.IND");put(root/"index(2).ind");put(root/"index(3).ind");
   auto choices=OriginalArchiveLocations(root);
   Check(!choices.empty()&&choices.front()==OriginalArchiveLocation{root/"Data"/"INDEX.IND",root/"Data"});
   Check(OriginalWaveArchive(choices.front())==root/"Data"/"WAVEBANK.ARC");
@@ -62,6 +62,7 @@ int main(){
   const auto has=[&](fs::path i,fs::path d){return std::find(choices.begin(),choices.end(),OriginalArchiveLocation{i,d})!=choices.end();};
   Check(has(root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND",root/"DATA"/"XENON"));
   Check(has(root/"index(2).ind",root/"DATA"/"XENON"));
+  Check(has(root/"index(3).ind",root/"DATA"/"XENON"));
   Check(!has(root/"Data"/"INDEX.IND",root/"Assets"));
   Check(!has(root/"Data"/"INDEX.IND",root/"DATA"/"XENON"));
   Check(OriginalWaveArchive({root/"DATA"/"XENON"/"USENGLISH"/"INDEX.IND",root/"DATA"/"XENON"/"USENGLISH"})==root/"DATA"/"XENON"/"WAVEBANK.ARC");

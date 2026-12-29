@@ -30,7 +30,7 @@ inline std::vector<OriginalArchiveLocation> OriginalArchiveLocations(const std::
   };
   const auto family=[&](const std::filesystem::path& base){
     const std::array dirs{base,base/"USENGLISH",base/"UKENGLISH"};
-    for(const auto& dir:dirs)for(auto name:{"INDEX.IND","indexXBOX360.ind","index(1).ind","index(2).ind"}) {
+    for(const auto& dir:dirs)for(auto name:{"INDEX.IND","indexXBOX360.ind","index(1).ind","index(2).ind","index(3).ind"}) {
       add(dir/name,dir);
       if(dir!=base)add(dir/name,base);
       else {add(dir/name,base/"USENGLISH");add(dir/name,base/"UKENGLISH");}
@@ -45,7 +45,7 @@ inline std::vector<OriginalArchiveLocation> OriginalArchiveLocations(const std::
   for(const auto& base:legacy)family(base);
   family(root);
   // Historical detached root index beside the game executable.
-  for(auto name:{"INDEX.IND","indexXBOX360.ind","index(1).ind","index(2).ind"})
+  for(auto name:{"INDEX.IND","indexXBOX360.ind","index(1).ind","index(2).ind","index(3).ind"})
     for(const auto& base:legacy){add(root/name,base);add(root/name,base/"USENGLISH");add(root/name,base/"UKENGLISH");}
   return result;
 }

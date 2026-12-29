@@ -44,7 +44,7 @@ class NativeOriginalArcGameRuntime final {
   [[nodiscard]] std::size_t ModelCount() const noexcept;
   [[nodiscard]] std::size_t TextureCount() const noexcept;
   [[nodiscard]] std::size_t StreamTextureCount() const noexcept;
-  // Exact packed bytes from the SHA-pinned USA DATASETS.ARC family.
+  // Exact indexed bytes from the DATASETS.ARC family selected with a SHA-pinned USA IND.
   // This does not claim to decompress or semantically decode Dataset bodies.
   std::size_t DatasetResourceCount() const noexcept;
   [[nodiscard]] std::vector<std::byte> ReadPackedDatasetResource(std::uint32_t resource_hash) const;
