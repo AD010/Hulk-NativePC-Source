@@ -6,6 +6,7 @@
 // worker, Vulkan mesh buffers and immutable original-texture SRVs; it does
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
+#include "eor_dataset_deflate.h"
 #include "eor_native_archive_source.h"
 #include "eor_original_model_upload.h"
 
@@ -48,6 +49,10 @@ class NativeOriginalArcGameRuntime final {
   // This does not claim to decompress or semantically decode Dataset bodies.
   std::size_t DatasetResourceCount() const noexcept;
   [[nodiscard]] std::vector<std::byte> ReadPackedDatasetResource(std::uint32_t resource_hash) const;
+  // Native bounded DEFLATE/ZIP decoding from the same authenticated USA ARC.
+  [[nodiscard]] dataset::DecodedDatasetResource ReadDecodedDatasetResource(
+      std::uint32_t resource_hash,
+      const dataset::DatasetResourceLimits& limits = {}) const;
 
   // Hashes must come from a separate authenticated native world/scene owner.
   // This API does not enumerate a world from arbitrary archive candidates.

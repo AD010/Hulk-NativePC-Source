@@ -187,6 +187,15 @@ std::vector<std::byte> NativeOriginalArcGameRuntime::ReadPackedDatasetResource(
   return state_->dataset_archive->ReadPackedResource(resource_hash);
 }
 
+dataset::DecodedDatasetResource
+NativeOriginalArcGameRuntime::ReadDecodedDatasetResource(
+    std::uint32_t resource_hash,
+    const dataset::DatasetResourceLimits& limits) const {
+  if(!state_ || state_->stopped || !state_->dataset_archive)
+    throw std::logic_error("Original USA Dataset archive is unavailable or the runtime is shut down");
+  return state_->dataset_archive->ReadDecodedResource(resource_hash, limits);
+}
+
 void NativeOriginalArcGameRuntime::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!state_ || state_->stopped || !state_->world_stream)

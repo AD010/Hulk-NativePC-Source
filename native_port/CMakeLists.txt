@@ -218,6 +218,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_path.cpp
     src/native_pc_save_format.cpp
     src/native_pc_achievement_store.cpp
+    src/eor_dataset_deflate.cpp
     src/eor_dataset_group_codec.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -984,6 +985,7 @@ if(HULK_NATIVE_CORE_ONLY)
         native_pc_options_store_test
         native_game_data_root_store_test
         eor_dataset_group_codec_test
+        eor_dataset_deflate_test
         eor_native_audio_pcm_test
         eor_native_wave_cache_test
         eor_native_wave_job_test

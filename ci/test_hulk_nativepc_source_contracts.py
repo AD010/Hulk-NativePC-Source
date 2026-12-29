@@ -444,6 +444,8 @@ class NativePcSourceContractTests(unittest.TestCase):
         native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
         self.assertIn("src/eor_dataset_group_codec.cpp", native_core)
         self.assertIn("eor_dataset_group_codec_test", cmake)
+        self.assertIn("src/eor_dataset_deflate.cpp", native_core)
+        self.assertIn("eor_dataset_deflate_test", cmake)
 
         header = (ROOT / "native_port/src/eor_dataset_group_codec.h").read_text(encoding="utf-8")
         source = (ROOT / "native_port/src/eor_dataset_group_codec.cpp").read_text(encoding="utf-8")
@@ -470,8 +472,11 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn('location.directory / "DATASETS.ARC"', archive_cpp)
         self.assertIn("ArchiveCoversIndexedGroup(group->second, resolved_archive)", archive_cpp)
         self.assertIn("ReadPackedResource", archive_h + archive_cpp)
+        self.assertIn("DecodeDatasetResource", archive_cpp)
+        self.assertIn("ReadDecodedResource", archive_h + archive_cpp)
         self.assertIn("DatasetResourceCount()", runtime_h)
         self.assertIn("ReadPackedDatasetResource", runtime_h)
+        self.assertIn("ReadDecodedDatasetResource", runtime_h + runtime_cpp)
         self.assertIn("OriginalDatasetArchive::OpenFromArchiveDirectory(", runtime_cpp)
         self.assertIn("found->models.parent_path()", runtime_cpp)
         self.assertIn("location.directory", archive_cpp)

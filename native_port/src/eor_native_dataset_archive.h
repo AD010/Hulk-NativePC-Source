@@ -4,6 +4,7 @@
 // indexed resource payload bytes and intentionally does not interpret their
 // class-specific serialization or the nested compressed-stream format.
 #include "eor_archive.h"
+#include "eor_dataset_deflate.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +50,12 @@ class OriginalDatasetArchive final {
   // compressed; callers must use a verified decoder before parsing its body.
   [[nodiscard]] std::vector<std::byte> ReadPackedResource(
       std::uint32_t resource_id) const;
+  // Bounded native decoding of the original envelope and its raw/ZIP blocks.
+  // Named-group framing can then be checked with ParseDatasetGroups(); bodies
+  // intentionally remain opaque until each class schema is proven.
+  [[nodiscard]] DecodedDatasetResource ReadDecodedResource(
+      std::uint32_t resource_id,
+      const DatasetResourceLimits& limits = {}) const;
 
  private:
   OriginalDatasetArchive(std::filesystem::path archive_path,
