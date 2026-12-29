@@ -1,5 +1,14 @@
 # Current NativePC repository state — 2026-12-29
 
+## Verified Linux source-only checkpoint — 2026-12-29 (current main)
+
+- Public `main` revision: `32505c18ad2ea8705f49a78fe59e8b8129a50a83`. GitHub Actions Native Havok core run [#89 / 52608395254](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52608395254) completed successfully on this exact SHA.
+- GCC and Clang each built the full `HULK_NATIVE_CORE_ONLY=ON` source graph and passed **71/71 CTests**. The Python source/Windows source-gate contract job passed. GCC ASan/UBSan passed **4/4** selected worker-context, solver-export, BruceBreakable QuickData and job-queue regressions.
+- The CTest set includes the integrated BruceBreakable QuickData decoder, USA Dataset/archive validation, native audio, Vulkan/asset contracts and bounded Havok CPU components. This is Linux source-only core validation; it does not configure or build the Win32/Vulkan host graph.
+- The associated `hulk-free-windows.yml` push record #1414 had no jobs. The Windows workflow is manual-dispatch-only, so #1414 is not a failed Windows compilation and does not validate the current revision.
+- The last actual hosted Windows build remains run #1402 / `52398599053` on `48409e741ebf9f8190cd9b48ef7d999012549276`: source gate 11/11, resource export 4/4, NativePC host/Havok/archive runtime 18/18. It is host-only and creates no game executable.
+- No `incredible_hulk.exe`, standalone WinMain/game loop, independent native scene-to-Draw producer, authentic gameplay Present, complete Havok world/worker pipeline, or playable release package is established by run #89.
+
 ## Verified Windows host checkpoint — 2026-12-28
 
 - Run #1402 / GitHub Actions run `52398599053` completed successfully for source revision `48409e741ebf9f8190cd9b48ef7d999012549276`.

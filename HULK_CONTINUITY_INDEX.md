@@ -1,4 +1,15 @@
-## Current NativePC checkpoint — 2026-12-28
+## Current NativePC checkpoint — 2026-12-29 (post source-only CI #89)
+
+- Canonical writable branch remains `main`; current public source tip is `32505c18ad2ea8705f49a78fe59e8b8129a50a83`. The only branch returned by the current repository branch listing is `main`. The latest commit removes a duplicated orphan tail from `ci/test_hulk_nativepc_zero_xbox_workflow.py`; no task branch, worktree, or parallel source line was created.
+- Native Havok core run [#89 / 52608395254](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52608395254) passed on this exact SHA: GCC **71/71 CTests**, Clang **71/71 CTests**, Python source/Windows source-gate contracts passed, GCC ASan/UBSan **4/4**.
+- This is `HULK_NATIVE_CORE_ONLY=ON` Linux validation. The push record #1414 for the manual-only Windows workflow had no jobs and is not a Windows build. The last actual hosted Windows success remains #1402 on revision `48409e741ebf9f8190cd9b48ef7d999012549276`; it produced a host-validation ZIP, not a game EXE.
+- The USA original IND/ARC runtime, bounded Dataset identity gate, 818-record BruceBreakable QuickData decoder, GAMMA metadata importer/crosswalk and bounded Havok components are present in `main`. GAMMA's 240,991 rows remain metadata/crosswalk evidence, not reconstructed game logic. The raw Kimi ZIP `Kimi_Agent_Полная переработка Hulk NativePC.zip` was not found in the currently accessible conversation files or Library; do not claim its original archive was unpacked in this session.
+- Private `AD010/hulk-cloud` is separate. Its latest verified private commit is `63cacd14e91bcf54811c102a487730c50016862f`, correcting the CP352 JobPop queue publisher/PData ownership labels and adding PData-owner checks. The saved USA mapped image and PData were SHA-verified; CP352/CP353 table, callsite, function-range and instruction pins passed. No original XEX was re-extracted.
+- The Library's cumulative CP241 checkpoint belongs to the separate matching/decompilation track. It contains bounded guest-layout heap/pool work, not a complete native Win64 Havok engine. Do not merge it wholesale into `native_port/`.
+- Product blockers remain: standalone `incredible_hulk.exe`/WinMain and lifecycle, complete native gameplay/task/world simulation, an independent source-owned scene/Draw producer, authentic gameplay Vulkan Present, end-to-end UI/input/audio/save, final PE/dependency audit and real gameplay acceptance.
+- `pc2008_mod/` and the private PC2008 bridge remain separate and untouched.
+
+## Previous NativePC checkpoint — 2026-12-28
 
 - Canonical writable branch remains `main`. Current NativePC source tip: `fca60395644711c00c5cb9109ae09e24a4a18323`; original IND/ARC integration checkpoint: `4569cf80038a709a27babd440ef9e9626e95e09c`. No task branch or worktree was created.
 - History consolidation commit `023e409f4279628404cb3445826dcab9141718ed` has the previous `main` plus every one of the 33 non-main branch tips that existed in the repository at consolidation time as parents. All those branch histories, including unique research commits, are reachable from `main`; no branch history was discarded. The previous `nativepc/zero-xbox-pc-gpu-cutover` ref is not present in the current branch list.
