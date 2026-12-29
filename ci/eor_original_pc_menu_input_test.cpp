@@ -1,4 +1,5 @@
 #include "../native_port/src/eor_original_committed_state.h"
+#include "../native_port/src/launcher/native_input_map.h"
 #include "../native_port/src/eor_original_pc_menu.h"
 #include "../native_port/src/eor_native_menu_geometry.h"
 #include "../native_port/src/eor_frontend_pointer_navigation.h"
