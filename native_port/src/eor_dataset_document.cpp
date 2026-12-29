@@ -1,6 +1,7 @@
 #include "eor_dataset_document.h"
 
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
