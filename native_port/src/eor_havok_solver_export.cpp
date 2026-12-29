@@ -296,22 +296,22 @@ NativeHavokSolverExportStatus NativeHavokSolverExportJob::Process(
 
                 float velocity[3]{};
                 for(std::size_t lane=0;lane<3u;++lane) {
-                    const float scratch_a=ReadBeFloat(acc_a,0x40u+lane*4u);
-                    const float scratch_b=ReadBeFloat(acc_b,0x40u+lane*4u);
-                    const float angular_a=ReadBeFloat(jacobian,0x10u+lane*4u);
-                    const float angular_b=ReadBeFloat(jacobian,0x20u+lane*4u);
-                    const float linear_a=ReadBeFloat(acc_a,0x50u+lane*4u);
-                    const float linear_b=ReadBeFloat(acc_b,0x50u+lane*4u);
+                    const float linear_a=ReadBeFloat(acc_a,0x40u+lane*4u);
+                    const float linear_b=ReadBeFloat(acc_b,0x40u+lane*4u);
+                    const float angular_a=ReadBeFloat(acc_a,0x50u+lane*4u);
+                    const float angular_b=ReadBeFloat(acc_b,0x50u+lane*4u);
+                    const float jacobian_angular_a=
+                        ReadBeFloat(jacobian,0x10u+lane*4u);
+                    const float jacobian_angular_b=
+                        ReadBeFloat(jacobian,0x20u+lane*4u);
                     const float row_linear=ReadBeFloat(jacobian,lane*4u);
                     const float linear_difference=RoundedAdd(linear_a,-linear_b);
                     const float angular_product_b=
-                        RoundedMultiply(linear_b,angular_b);
-                    const float angular_velocity=
-                        RoundedFma(linear_a,angular_a,angular_product_b);
+                        RoundedMultiply(angular_b,jacobian_angular_b);
+                    const float angular_velocity=RoundedFma(
+                        angular_a,jacobian_angular_a,angular_product_b);
                     velocity[lane]=RoundedFma(
                         linear_difference,row_linear,angular_velocity);
-                    (void)scratch_a;
-                    (void)scratch_b;
                 }
 
                 const float impulse=ReadBeFloat(temp_bytes,0u);
@@ -323,6 +323,9 @@ NativeHavokSolverExportStatus NativeHavokSolverExportJob::Process(
                     velocity_sum,steps_dt);
                 const float internal=RoundedAdd(rhs,-scaled_velocity);
                 pending.push_back({result_address,impulse,internal});
+                if(!AddAddress(stream.results,stream.result_stride,0u,
+                               stream.results))
+                    return fail(Error::AddressWrap);
             }
 
             if(!AddAddress(temp_cursor,4u,0u,temp_cursor) ||
@@ -341,8 +344,7 @@ NativeHavokSolverExportStatus NativeHavokSolverExportJob::Process(
             WriteBeFloat(result,0u,write.impulse);
             WriteBeFloat(result,4u,write.internal);
         }
-        WriteBe32(std::span<std::byte>(
-            address_space_.ResolveLocked(schema_address,4u)),0u,0u);
+        WriteBe32(initial_header,0u,0u);
         return Status::Processed;
     } catch(...) {
         last_error_.store(Error::UnmappedSchemaStream,
