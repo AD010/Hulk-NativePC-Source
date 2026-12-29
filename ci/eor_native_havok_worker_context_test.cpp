@@ -102,6 +102,22 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==2u);
     assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+
+    // The original worker permits this body-free switch case even when
+    // its context allocation failed and the context address is zero.
+    assert(dispatcher.Process(0u,skipped_job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastTaskSubtype()==2u);
+
+    // Neighboring worker bodies still require a valid prepared context.
+    auto missing_context_task=job;
+    Put16(missing_context_task,0u,3u);
+    assert(dispatcher.Process(0u,missing_context_task)==
+           NativeHavokCpuTaskDispatchStatus::Rejected);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::NullTaskContext);
+    assert(dispatcher.LastTaskSubtype()==3u);
+    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
 }
 
 }
