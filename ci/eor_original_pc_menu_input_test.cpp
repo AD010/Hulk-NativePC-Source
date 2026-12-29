@@ -1,13 +1,83 @@
 #include "../native_port/src/eor_original_committed_state.h"
 #include "../native_port/src/eor_original_pc_menu.h"
+#include "../native_port/src/eor_native_menu_geometry.h"
 #include "../native_port/src/eor_original_frontend_exit.h"
 #include "../native_port/src/eor_original_notification.h"
 #include "../native_port/src/native_resize_request.h"
 #include "eor_pc_menu_row_text_test.h"
 #include <cstdlib>
 #include <map>
+#include <limits>
 using namespace hulk::eor::ui;
 static void Check(bool b){if(!b)std::abort();}
+
+static void CheckNativeUiPointerHitTesting(){
+  using namespace hulk::eor::ui;
+  const std::array<std::optional<UiRowAnchor>,5> visible{{
+    UiRowAnchor{0.10f,0.40f,0.20f},
+    std::nullopt,
+    UiRowAnchor{0.10f,0.40f,0.40f},
+    UiRowAnchor{0.10f,0.40f,0.60f},
+    UiRowAnchor{0.10f,0.40f,0.80f}
+  }};
+  const auto regions=BuildVisibleFrontendHitRegions(visible);
+  Check(regions.has_value());
+  Check((*regions)[1].left==0.0f && (*regions)[1].right==0.0f);
+  Check(HitNativeUiRows(*regions,{0.25f,0.20f})==0u);
+  Check(!HitNativeUiRows(*regions,{0.25f,0.30f})==false);
+  Check(HitNativeUiRows(*regions,{0.25f,0.30f})==2u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.40f})==2u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.50f})==3u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.60f})==3u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.70f})==4u);
+  Check(HitNativeUiRows(*regions,{0.25f,0.80f})==4u);
+  Check(!HitNativeUiRows(*regions,{0.25f,0.90f}));
+  Check(!HitNativeUiRows(*regions,{0.40f,0.40f}));
+  Check(!HitNativeUiRows(*regions,{std::numeric_limits<float>::quiet_NaN(),0.4f}));
+
+  const std::array<std::optional<UiRowAnchor>,5> full{{
+    UiRowAnchor{0.10f,0.40f,0.16f},
+    UiRowAnchor{0.10f,0.40f,0.32f},
+    UiRowAnchor{0.10f,0.40f,0.48f},
+    UiRowAnchor{0.10f,0.40f,0.64f},
+    UiRowAnchor{0.10f,0.40f,0.80f}
+  }};
+  const auto all=BuildVisibleFrontendHitRegions(full);
+  Check(all.has_value());
+  for(size_t i=0;i<all->size();++i) {
+    const auto hit=HitNativeUiRows(*all,{0.25f,full[i]->center_y});
+    Check(hit && *hit==i);
+  }
+
+  const std::array<UiRowAnchor,3> overlapping{{
+    {0.10f,0.60f,0.25f},
+    {0.30f,0.80f,0.25f},
+    {0.10f,0.60f,0.75f}
+  }};
+  const auto ambiguous=BuildNativeUiHitRegions(overlapping);
+  Check(!ambiguous);
+  const std::array<UiRowAnchor,3> inverted{{
+    {0.10f,0.60f,0.60f},
+    {0.10f,0.60f,0.40f},
+    {0.10f,0.60f,0.80f}
+  }};
+  Check(!BuildNativeUiHitRegions(inverted));
+  const std::array<UiRowAnchor,3> clipped{{
+    {0.10f,0.60f,0.20f},
+    {-0.01f,0.60f,0.50f},
+    {0.10f,0.60f,0.80f}
+  }};
+  Check(!BuildNativeUiHitRegions(clipped));
+
+  const auto normalized=NormalizeNativeUiPointer(150.0,225.0,100.0,200.0,200.0,100.0);
+  Check(normalized && std::abs(normalized->x-0.25f)<0.00001f &&
+        std::abs(normalized->y-0.25f)<0.00001f);
+  Check(!NormalizeNativeUiPointer(99.0,225.0,100.0,200.0,200.0,100.0));
+  Check(!NormalizeNativeUiPointer(300.0,225.0,100.0,200.0,200.0,100.0));
+  Check(!NormalizeNativeUiPointer(150.0,300.0,100.0,200.0,200.0,100.0));
+  Check(!NormalizeNativeUiPointer(150.0,225.0,100.0,200.0,0.0,100.0));
+  Check(!NormalizeNativeUiPointer(150.0,225.0,100.0,200.0,200.0,0.0));
+}
 // Synthetic identity fixture only: original code pins are not bypassed.
 static void CheckNativeOwnerWitness(){
   std::map<uint32_t,uint8_t> memory;
@@ -139,6 +209,7 @@ static void CheckNotificationOwnershipAndResponse(){
       }
 }
 int main(){
+  CheckNativeUiPointerHitTesting();
   TestNativePcRowText();
   CheckNotificationOwnershipAndResponse();
   {
