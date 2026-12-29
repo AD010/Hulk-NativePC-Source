@@ -410,7 +410,7 @@ jobs:
           $gameXex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
           $eorPack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
           $pcUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowTransitionalXexGuest *> $log
+          & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowTransitionalXexGuest *> $log
           $exitCode = $LASTEXITCODE
           if (Test-Path -LiteralPath $log -PathType Leaf) {
             $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|CMAKE-OUTPUT|CMAKE-POWERSHELL|TEST|DIRECT-STAGE|XEXRECOMP-QA)\]' | Select-Object -Last 120)
