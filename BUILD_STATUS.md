@@ -2,7 +2,7 @@
 
 ## Verified Linux source-only checkpoint — 2026-12-29 (current main)
 
-- Public `main` revision: `32505c18ad2ea8705f49a78fe59e8b8129a50a83`. GitHub Actions Native Havok core run [#89 / 52608395254](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52608395254) completed successfully on this exact SHA.
+- Latest NativePC source-code revision validated: `32505c18ad2ea8705f49a78fe59e8b8129a50a83`. GitHub Actions Native Havok core run [#89 / 52608395254](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/52608395254) completed successfully on this exact SHA. The later `fc4e093d7599b972baa1457ea3a19bc65804948b` commit only synchronized documentation; it changed no source or test code.
 - GCC and Clang each built the full `HULK_NATIVE_CORE_ONLY=ON` source graph and passed **71/71 CTests**. The Python source/Windows source-gate contract job passed. GCC ASan/UBSan passed **4/4** selected worker-context, solver-export, BruceBreakable QuickData and job-queue regressions.
 - The CTest set includes the integrated BruceBreakable QuickData decoder, USA Dataset/archive validation, native audio, Vulkan/asset contracts and bounded Havok CPU components. This is Linux source-only core validation; it does not configure or build the Win32/Vulkan host graph.
 - The associated `hulk-free-windows.yml` push record #1414 had no jobs. The Windows workflow is manual-dispatch-only, so #1414 is not a failed Windows compilation and does not validate the current revision.
