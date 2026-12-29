@@ -221,6 +221,7 @@ add_library(hulk_native_core STATIC
     src/eor_dataset_deflate.cpp
     src/eor_dataset_document.cpp
     src/eor_havok_dataset_entry.cpp
+    src/eor_havok_dataset_ingest.cpp
     src/eor_dataset_group_codec.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

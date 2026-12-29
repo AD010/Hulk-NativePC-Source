@@ -7,18 +7,16 @@
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
-#include "eor_havok_dataset_entry.h"
+#include "eor_havok_dataset_ingest.h"
 #include "eor_havok_native_packfile_image.h"
 #include "eor_native_archive_source.h"
 #include "eor_original_model_upload.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
@@ -28,14 +26,7 @@ namespace hulk::eor::world {
 
 class NativeWorldStream;
 
-struct NativeDatasetHavokImage final {
-  havok::DatasetPackfileKind kind = havok::DatasetPackfileKind::Havok;
-  std::string resource_name;
-  std::array<std::uint16_t, 3> version_chain{};
-  bool has_allocated_packfile_flag = false;
-  bool allocated_packfile = false;
-  havok::NativeHavokPackfileImage image;
-};
+using NativeDatasetHavokImage = havok::NativeDatasetHavokImage;
 
 // Pure source-index predicate. Only resource hashes already present in the
 // authenticated Models group are accepted as runtime world-model requests.

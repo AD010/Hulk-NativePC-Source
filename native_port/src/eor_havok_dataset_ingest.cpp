@@ -1,0 +1,54 @@
+#include "eor_havok_dataset_ingest.h"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+namespace hulk::eor::havok {
+
+NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
+    const dataset::OwnedDatasetDocument& document,
+    std::uint32_t embedded_resource_hash,
+    DatasetPackfileKind kind,
+    NativeHavokStore& store,
+    const DatasetPackfileLimits& envelope_limits) {
+    if (kind != DatasetPackfileKind::Havok &&
+        kind != DatasetPackfileKind::HavokMopp)
+        throw std::invalid_argument("Unsupported original USA Havok group kind");
+    if (!embedded_resource_hash)
+        throw std::invalid_argument("Embedded Havok resource ID must be nonzero");
+
+    const std::string_view group_name = kind == DatasetPackfileKind::Havok
+        ? "Havoks" : "HavokMopps";
+    const auto group = std::find_if(
+        document.groups.begin(), document.groups.end(),
+        [&](const dataset::Group& candidate) {
+            return candidate.name == group_name;
+        });
+    if (group == document.groups.end())
+        throw std::out_of_range("Requested Havok group is absent from this Dataset resource");
+    const auto record = std::find_if(
+        group->records.begin(), group->records.end(),
+        [&](const dataset::Record& candidate) {
+            return candidate.resource_id == embedded_resource_hash;
+        });
+    if (record == group->records.end())
+        throw std::out_of_range("Embedded Havok resource ID is absent from the selected group");
+
+    auto envelope = DecodeDatasetPackfileEnvelope(
+        document.BodyBytes(*record), kind, envelope_limits);
+    auto image = store.Load(
+        envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
+
+    NativeDatasetHavokImage result;
+    result.kind = envelope.kind;
+    result.resource_name = std::move(envelope.resource_name);
+    result.version_chain = envelope.version_chain;
+    result.has_allocated_packfile_flag = envelope.has_allocated_packfile_flag;
+    result.allocated_packfile = envelope.allocated_packfile;
+    result.image = std::move(image);
+    return result;
+}
+
+} // namespace hulk::eor::havok
