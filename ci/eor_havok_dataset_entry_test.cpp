@@ -289,7 +289,7 @@ int main() {
         auto mopp_image = LoadDatasetHavokImageFromDocument(
             mopp_document, mopp_hash, DatasetPackfileKind::HavokMopp, store);
         assert(mopp_image.kind == DatasetPackfileKind::HavokMopp);
-        assert(mopp_image.resource_name == "synthetic_mopp_owner");
+        assert(mopp_image.resource_name == "MOPP_FIXTURE");
         assert(!mopp_image.has_allocated_packfile_flag);
         assert(!mopp_image.allocated_packfile);
         assert(mopp_image.image.RootType() == "hkpRigidBody");
