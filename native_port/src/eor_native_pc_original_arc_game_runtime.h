@@ -14,8 +14,10 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
+namespace hulk::eor::dataset { class OriginalDatasetArchive; }
 
 namespace hulk::eor::world {
 
@@ -42,6 +44,10 @@ class NativeOriginalArcGameRuntime final {
   [[nodiscard]] std::size_t ModelCount() const noexcept;
   [[nodiscard]] std::size_t TextureCount() const noexcept;
   [[nodiscard]] std::size_t StreamTextureCount() const noexcept;
+  // Exact packed bytes from the SHA-pinned USA DATASETS.ARC family.
+  // This does not claim to decompress or semantically decode Dataset bodies.
+  std::size_t DatasetResourceCount() const noexcept;
+  [[nodiscard]] std::vector<std::byte> ReadPackedDatasetResource(std::uint32_t resource_hash) const;
 
   // Hashes must come from a separate authenticated native world/scene owner.
   // This API does not enumerate a world from arbitrary archive candidates.

@@ -218,6 +218,7 @@ add_library(hulk_native_core STATIC
     src/native_pc_save_path.cpp
     src/native_pc_save_format.cpp
     src/native_pc_achievement_store.cpp
+    src/eor_dataset_group_codec.cpp
 )
 target_include_directories(hulk_native_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # The recovered Havok helper contains explicit PowerPC FP contracts:
@@ -393,7 +394,8 @@ function(hulk_add_eor_native_pc_archive_source_target)
         src/eor_original_texture_mip_ranges.cpp
         src/eor_original_texture_gpu_layout.cpp
         src/eor_xenos_texture_mips.cpp
-        src/eor_native_pc_original_texture_source.cpp)
+        src/eor_native_pc_original_texture_source.cpp
+        src/eor_native_dataset_archive.cpp)
     target_include_directories(hulk_eor_native_pc_archive_source PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_archive_source PUBLIC
@@ -981,6 +983,7 @@ if(HULK_NATIVE_CORE_ONLY)
         native_pc_save_migration_test
         native_pc_options_store_test
         native_game_data_root_store_test
+        eor_dataset_group_codec_test
         eor_native_audio_pcm_test
         eor_native_wave_cache_test
         eor_native_wave_job_test

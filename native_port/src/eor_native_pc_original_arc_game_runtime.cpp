@@ -5,6 +5,7 @@
 #include "RefCntAutoPtr.hpp"
 #include "eor_diligent_mesh_buffers.h"
 #include "eor_native_world_stream.h"
+#include "eor_native_dataset_archive.h"
 
 #include <stdexcept>
 #include <system_error>
@@ -38,6 +39,7 @@ struct NativeOriginalArcGameRuntime::State {
   std::filesystem::path root;
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
+  std::unique_ptr<dataset::OriginalDatasetArchive> dataset_archive;
   std::shared_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
   std::unique_ptr<gpu::DiligentOriginalArchiveTextureResidency> texture_residency;
   std::unique_ptr<NativeWorldStream> world_stream;
@@ -79,6 +81,12 @@ struct NativeOriginalArcGameRuntime::State {
        !ArchiveCoversIndexedGroup(streams->second,found->streams))
       throw std::runtime_error(
           "Original USA IND/ARC family failed complete model/texture/stream coverage");
+
+    // Dataset resources are part of the same canonical USA game-data family.
+    // Resolve their own full-USA index and ARC together; do not reuse a
+    // graphics-only alternate index or borrow an ARC from another directory.
+    dataset_archive=std::make_unique<dataset::OriginalDatasetArchive>(
+        dataset::OriginalDatasetArchive::OpenFromRoot(root));
 
     // Retain the immutable, authenticated model-hash domain. Runtime scene
     // producers must not enqueue unindexed candidates into the I/O worker.
@@ -164,6 +172,18 @@ std::size_t NativeOriginalArcGameRuntime::TextureCount() const noexcept {
 
 std::size_t NativeOriginalArcGameRuntime::StreamTextureCount() const noexcept {
   return state_?state_->stream_texture_count:0u;
+}
+
+std::size_t NativeOriginalArcGameRuntime::DatasetResourceCount() const noexcept {
+  return state_ && state_->dataset_archive
+      ?state_->dataset_archive->ResourceCount():0u;
+}
+
+std::vector<std::byte> NativeOriginalArcGameRuntime::ReadPackedDatasetResource(
+    std::uint32_t resource_hash) const {
+  if(!state_ || state_->stopped || !state_->dataset_archive)
+    throw std::logic_error("Original USA Dataset archive is unavailable or the runtime is shut down");
+  return state_->dataset_archive->ReadPackedResource(resource_hash);
 }
 
 void NativeOriginalArcGameRuntime::RequestWorldModels(

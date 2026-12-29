@@ -433,6 +433,42 @@ class NativePcSourceContractTests(unittest.TestCase):
         self.assertIn("uint64_t gamma_components_per_slot", lowerer)
         self.assertIn("handled!=gamma_components_per_slot", lowerer)
 
+    def test_native_dataset_group_codec_preserves_opaque_bodies_and_source_order(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        native_core = cmake.split("add_library(hulk_native_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertIn("src/eor_dataset_group_codec.cpp", native_core)
+        self.assertIn("eor_dataset_group_codec_test", cmake)
+
+        header = (ROOT / "native_port/src/eor_dataset_group_codec.h").read_text(encoding="utf-8")
+        source = (ROOT / "native_port/src/eor_dataset_group_codec.cpp").read_text(encoding="utf-8")
+        self.assertIn("Record bodies remain opaque byte ranges", header)
+        self.assertIn("group_stream begins at the first NUL-terminated group name", header)
+        self.assertIn("duplicate resource ID within group", source)
+        self.assertIn("record body exceeds remaining payload", source)
+        self.assertIn("output.insert(output.end(), body.begin(), body.end())", source)
+        self.assertNotIn("std::byteswap", source)
+
+    def test_native_dataset_archive_is_pinned_and_owned_by_original_arc_runtime(self):
+        cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
+        archive_source = cmake.split(
+            "function(hulk_add_eor_native_pc_archive_source_target)", 1
+        )[1].split("endfunction()", 1)[0]
+        self.assertIn("src/eor_native_dataset_archive.cpp", archive_source)
+
+        archive_h = (ROOT / "native_port/src/eor_native_dataset_archive.h").read_text(encoding="utf-8")
+        archive_cpp = (ROOT / "native_port/src/eor_native_dataset_archive.cpp").read_text(encoding="utf-8")
+        runtime_h = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.h").read_text(encoding="utf-8")
+        runtime_cpp = (ROOT / "native_port/src/eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
+        self.assertIn("kUsaDatasetResourceCount = 1114u", archive_h)
+        self.assertIn("Index::LoadPinnedUsa(index_path)", archive_cpp)
+        self.assertIn('location.directory / "DATASETS.ARC"', archive_cpp)
+        self.assertIn("ArchiveCoversIndexedGroup(group->second, resolved_archive)", archive_cpp)
+        self.assertIn("ReadPackedResource", archive_h + archive_cpp)
+        self.assertIn("DatasetResourceCount()", runtime_h)
+        self.assertIn("ReadPackedDatasetResource", runtime_h)
+        self.assertIn("OriginalDatasetArchive::OpenFromRoot(root)", runtime_cpp)
+        self.assertNotIn("pc2008_mod", archive_h + archive_cpp + runtime_h + runtime_cpp)
+
     def test_native_havok_packfile_core_is_independent_of_index_arc_reader(self):
         cmake = (ROOT / "native_port/CMakeLists.txt").read_text(encoding="utf-8")
         header = (ROOT / "native_port/src/eor_havok_packfile.h").read_text(encoding="utf-8")
