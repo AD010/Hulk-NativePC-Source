@@ -193,7 +193,8 @@ int main() {
       if(op==80 && lowered[i+2]==13u)constructed=true;
     }
     assert(imported && boolean && constructed && lowered[3]>source[3]);
-    Bad([&]{(void)LowerOriginalCubeGamma(source,2u);});
+    // Component G of declared slot 0 is valid; slot 1 is absent and must fail.
+    Bad([&]{(void)LowerOriginalCubeGamma(source,uint64_t{1}<<4u);});
     assert(LowerOriginalCubeGamma(source,0u)==source);
     auto query=source;
     // Same authenticated sampled image, but the result is a LOD query.
