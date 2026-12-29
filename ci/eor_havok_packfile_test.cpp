@@ -9,6 +9,16 @@ void Put32(std::vector<std::byte>& b,size_t p,uint32_t v,bool be) {
   for(unsigned i=0;i<4;++i)
     b.at(p+i)=std::byte((v>>(8*(be?3-i:i)))&0xffu);
 }
+std::uint32_t ResourceHash(std::string_view name) {
+  std::uint32_t crc=0xffffffffu;
+  for(unsigned char value:name) {
+    if(value>='a'&&value<='z')value=static_cast<unsigned char>(value-'a'+'A');
+    crc^=value;
+    for(unsigned bit=0;bit<8;++bit)
+      crc=(crc>>1u)^((crc&1u)?0xedb88320u:0u);
+  }
+  return crc^0xffffffffu;
+}
 std::vector<std::byte> Fixture(bool xbox,uint32_t hash=0xAABBAA11u) {
   std::vector<std::byte> b(400);
   const size_t m=xbox?29:34;
@@ -156,7 +166,7 @@ int main() {
   }
   for(bool xbox:{false,true}) {
     const auto platform=xbox?Platform::Xbox360:Platform::PC;
-    const auto hash=hulk::eor::ResourceHash("MOPP_FIXTURE");
+    const auto hash=ResourceHash("MOPP_FIXTURE");
     const auto fixture=MoppFixture(xbox,hash);
     const auto result=DecodeOriginalMopp(fixture,hash,platform);
     assert(result.roots[2]==(ObjectRef{1,576}) && result.instructions.size()==13);
