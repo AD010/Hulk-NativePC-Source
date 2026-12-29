@@ -166,7 +166,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("\\n  native_host:",workflow)
         self.assertNotIn("\\n  pc2008_asi:",workflow)
         self.assertNotIn("inputs.target",workflow)
-        self.assertNotIn("B:\\\\hulk-nativepc-zero-xbox",workflow)
+        self.assertNotIn("B:\\hulk-nativepc-zero-xbox",workflow)
         self.assertNotIn("Package zero-Xbox host outputs",workflow)
         self.assertNotIn("--output-on-failure",workflow)
         self.assertTrue(workflow.rstrip().endswith("else { Write-Host '[HULK/XEXRECOMP-QA] Raw diagnostic log saved only in private hulk-cloud.' }"))
