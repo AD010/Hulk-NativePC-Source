@@ -121,6 +121,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
           python ci/test_crosswalk_gamma_decomp.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
+          python ci/test_verify_gamma_stub_targets.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
           python ci/import_gamma_decomp_archive.py $archive
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
           python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
