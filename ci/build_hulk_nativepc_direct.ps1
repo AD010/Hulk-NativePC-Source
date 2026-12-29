@@ -66,6 +66,74 @@ function ConvertTo-WindowsProcessArgument {
     return $quoted.ToString()
 }
 
+function Invoke-CapturedNativeProcess {
+    param(
+        [Parameter(Mandatory=$true)][string]$Executable,
+        [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory=$true)][string]$WorkingDirectory
+    )
+
+    $application = Get-Command $Executable -CommandType Application -ErrorAction Stop |
+        Select-Object -First 1
+    $executablePath = [string]$application.Path
+    if ([string]::IsNullOrWhiteSpace($executablePath) -or
+        -not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+        throw ("Native executable did not resolve to an existing file: " + $Executable)
+    }
+    if ([string]::IsNullOrWhiteSpace($WorkingDirectory) -or
+        -not (Test-Path -LiteralPath $WorkingDirectory -PathType Container)) {
+        throw ("Native process working directory is missing: " + $WorkingDirectory)
+    }
+
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $executablePath
+    $startInfo.WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $encodedArguments = foreach ($argument in $Arguments) {
+        ConvertTo-WindowsProcessArgument -Value ([string]$argument)
+    }
+    $startInfo.Arguments = $encodedArguments -join ' '
+
+    $process = [System.Diagnostics.Process]::new()
+    try {
+        $process.StartInfo = $startInfo
+        if (-not $process.Start()) {
+            throw ("Unable to start native process: " + $Executable)
+        }
+
+        # Start both readers before waiting. This prevents either redirected
+        # pipe from filling while the child is still writing to the other.
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $output = [System.Collections.Generic.List[string]]::new()
+        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stdout, '\r?\n')) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) {
+                [void]$output.Add('[stdout] ' + $line)
+            }
+        }
+        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stderr, '\r?\n')) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) {
+                [void]$output.Add('[stderr] ' + $line)
+            }
+        }
+
+        return [pscustomobject]@{
+            ExitCode = [int]$process.ExitCode
+            Output = $output.ToArray()
+            Stdout = [string]$stdout
+            Stderr = [string]$stderr
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
 function Invoke-Checked {
     param(
         [Parameter(Mandatory=$true)][string]$Executable,
@@ -80,20 +148,13 @@ function Invoke-Checked {
         } | Select-Object -First 4)
         Write-Host ("[HULK/DIRECT-STAGE] command-start executable=" + $Executable +
             " args=" + ($stageArgs -join ' '))
-        # Python unittest and several compilers write normal progress/result
-        # text to stderr. With the script-wide Stop preference, PowerShell can
-        # otherwise terminate while materializing that native stderr stream,
-        # before we inspect the process exit code. Temporarily continue only
-        # inside this native-process capture; restore the caller policy before
-        # handling the captured result.
-        $savedErrorActionPreference = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            $output = @(& $Executable @Arguments 2>&1)
-            $code = $LASTEXITCODE
-        } finally {
-            $ErrorActionPreference = $savedErrorActionPreference
-        }
+
+        # Do not invoke native stderr through PowerShell's error stream. The
+        # builder is also called from Windows PowerShell 5.1, where stderr
+        # records can interrupt array capture before $LASTEXITCODE is read.
+        $captured = Invoke-CapturedNativeProcess -Executable $Executable -Arguments $Arguments -WorkingDirectory (Get-Location).Path
+        $code = [int]$captured.ExitCode
+        $output = @($captured.Output)
         if ($code -ne 0) {
             Write-Host ("[HULK/DIRECT-STAGE] command-failed executable=" +
                 $Executable + " exit=" + $code + " output-lines=" + $output.Count)
@@ -132,18 +193,9 @@ function Invoke-CheckedWithSafeDiagnostics {
     Push-Location -LiteralPath $WorkingDirectory
     try {
         Write-Host ("RUN: " + $Executable + " " + ($Arguments -join ' '))
-        # stderr is part of a successful native tool's output as well
-        # (MSVC/Clang warnings and CTest diagnostics). Keep PowerShell's
-        # Stop preference from converting that stream into a terminating
-        # error before the native exit code has been captured.
-        $savedErrorActionPreference = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            $output = @(& $Executable @Arguments 2>&1)
-            $code = $LASTEXITCODE
-        } finally {
-            $ErrorActionPreference = $savedErrorActionPreference
-        }
+        $captured = Invoke-CapturedNativeProcess -Executable $Executable -Arguments $Arguments -WorkingDirectory (Get-Location).Path
+        $code = [int]$captured.ExitCode
+        $output = @($captured.Output)
         if ($code -ne 0) {
             $reported = 0
             foreach ($item in $output) {
