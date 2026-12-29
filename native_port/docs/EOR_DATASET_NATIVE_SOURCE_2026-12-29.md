@@ -77,8 +77,20 @@ mismatched extents.
 An independent exact-byte census of the recovered USA archive compared all
 71,952 embedded records against their indexed group records: zero missing
 groups, zero missing IDs, zero size mismatches and zero out-of-range bodies.
-This validates resource identity and framing; it does not parse arbitrary
-class-specific bodies or turn their contents into live native objects.
+This validates resource identity and framing; it does not make arbitrary
+class-specific bodies into live native objects.
+
+A separately recovered and tested class-specific decoder now handles six
+USA BruceBreakable QuickData classes (`Data`, `Stage`, `Particle`,
+`AlignedParticle`, `Pickups`, and `BreakForce`). It authenticates the
+outer `QuickDatas` resource ID and exact indexed size, checks the
+class-fixup/string graph, validates declared nested resource links, and
+returns typed read-only values through
+`NativeOriginalArcGameRuntime::ReadBruceBreakableQuickDatas()`.
+All 818 unique source records and 2,567 embedded group occurrences were
+cross-checked byte-for-byte against the same `QUICKDAT.ARC` resources.
+See `EOR_BRUCE_BREAKABLE_QUICKDATA_2026-12-29.md` for the exact layout
+and corpus evidence. This does not instantiate breakables or create a scene.
 
 ## Mode-2 reference-only resources
 
@@ -115,9 +127,11 @@ binding -> owned record/body views`.
 
 The following are not yet established by this decoder:
 
-- class-specific schemas for the bodies in `Objects`, `QuickDatas`,
-  `QDMetadatas`, `Models`, `Animations`, `Skeletons`, `PclEffects`,
-  `Sounds`, `ShaderEffects` and other non-Havok groups;
+- the generic class factory and schemas for `Objects`, the remaining
+  non-BruceBreakable `QuickDatas` classes, `Models`, `Animations`,
+  `Skeletons`, `PclEffects`, `Sounds`, `ShaderEffects` and other
+  non-Havok groups. The six BruceBreakable QuickData classes listed above
+  are now decoded but remain read-only values;
 - native construction and lifecycle of Havok virtual objects from the
   validated serialized packfile identities; envelope/fixup inspection is not
   a live `hkpWorld` or solver;
