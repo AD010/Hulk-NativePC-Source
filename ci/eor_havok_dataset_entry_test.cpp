@@ -282,7 +282,7 @@ int main() {
     (void)store.Collect();
     assert(store.GetStatistics().segment_count == 0u);
 
-    constexpr std::uint32_t mopp_hash = HashResourceName("MOPP_FIXTURE");
+    const std::uint32_t mopp_hash = HashResourceName("MOPP_FIXTURE");
     const auto mopp_body = MakeMoppBody();
     auto mopp_document = MakeDataset("HavokMopps", mopp_hash, mopp_body);
     {
