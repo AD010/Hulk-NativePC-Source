@@ -117,3 +117,34 @@ This reverse-engineering checkpoint does not make the current NativePC executabl
 Private evidence: `AD010/hulk-cloud/main/research/2026-12-24/usa_segment_allocator_decommit_325/STATIC_REVIEW.md` and `result.json`. The bounded interpreter executed six allocation scenarios and three decommit scenarios against the authenticated loaded image. It exercised the original `0x824D34B8` resolver/coalescer before `0x824D4598`; the latter receives a 16-byte-unit count. Baseline allocation returned `0x50000050`, with a block extent of `0x27FB` units. Successful decommit covered `0x50010000` for `0x10000` bytes. The injected failure case did not mark any page range decommitted, and a larger commit floor produced a `0x20000` decommit.
 
 This closes only the earlier gap about the fixture bypassing the higher-level resolver. It does not establish every manager constructor state, every slot/sentinel, indirect callback routing, concurrency, all NTSTATUS paths, Windows x64 behavior, or installation into NativePC. This remains bounded PPC evidence, not a native game-runtime implementation.
+
+
+## CP283–CP285: full owner lifecycle and corrected USA heap address class — 2026-12-22
+
+The earlier function map covered the segment provider and decommit helpers but did not include the complete caller-owned manager lifecycle. Private owner-replay checkpoints CP283–CP285 extend the evidence to the manager constructor and user-block allocate/free entries. They are based on the same authenticated USA XEX/mapped/loaded-image hashes listed above; no private image or game asset is copied into this repository.
+
+### Constructor and user-block ABI
+
+| Loaded USA VA | Source role | Confirmed entry contract / behavior |
+|---|---|---|
+| `0x824D4900` | Segment-manager constructor | Called by `0x824D29B8` at `0x824D2A5C`; arguments: `r3=2`, `r4=0`, `r5=0x00100000`, `r6=0x1000`, `r7=0`, `r8` points to a 0x30-byte configuration block. |
+| `0x824D5798` | User-block allocation | `r3=manager`, `r4=flags`, `r5=requested bytes`; validates the 31-bit request domain, normalizes zero to one, applies manager alignment values at `+0x50/+0x54`, and uses 16-byte size units. |
+| `0x824D6168` | User-block free | `r3=manager`, `r4=flags`, `r5=user pointer`; null is accepted. Ordinary allocations derive the block header at `user-0x10` before descriptor coalescing and bin/list insertion. |
+
+The manager owns 128 intrusive small-bin sentinels beginning at `manager+0x180`, with four bitmap words at `manager+0x160..+0x16C`. The small-bin path covers sizes through `0x7F` 16-byte units (2,032 bytes); a returned user pointer is 16 bytes after its block header. Larger blocks use the sorted free-range path and can request 64-KiB commit/decommit operations. Special header flags can release a separately reserved range with `MEM_RELEASE`; they must not be treated as ordinary coalescing frees.
+
+For ordinary small free, the source derives the bin from the 16-byte-unit extent, clears/sets the corresponding bitmap bit, and links the header through the bin's circular list. Large ranges are placed in the sorted large-range sentinel/list. The function calls the source descriptor split/coalescer `0x824D34B8` before the bin/list route; decommit is conditional and uses `0x824D4598`. The allocator and free entry both participate in the manager's critical-section lifecycle. The private replay models the kernel critical-section and NT VM boundaries; it is not evidence of a native Windows implementation.
+
+### CP284/CP285 owner replay results
+
+CP284 executed the original constructor, user allocation and user free entries with the original segment allocator, descriptor split/coalescing, free-range fallback and decommit routines. CP285 corrected the initial synthetic reserve address: CP284's `0xA1000000` fixture is in the Xbox physical-memory view and is not the canonical result for the title's null-base `X_MEM_HEAP` reserve. The corrected owner replay uses the Xbox virtual-heap address class `0x40000000..0x7EFFFFFF`, with 64-KiB reserve/commit granularity. This is still a modeled NT import boundary, not a Windows address guarantee.
+
+The corrected CP285 replay passed six deterministic scenarios: three basic allocate/free sizes; 30 boundary sizes; five simultaneously held 0xE000-byte allocations; injected first-decommit failure and source fallback; second-commit failure with another reservation; and combined second/third commit failures with one allocation returning null. All successful allocations were subsequently freed, and the replay reported zero PPC memory faults. Two additional stress traces passed: 384 sequential allocate/free pairs across size/boundary values, and 96 simultaneously held mixed-size allocations. The 384-pair trace returned manager free units to 3,992; the 96-block trace ended at 28,538 units after segment growth, which is an observed retained-capacity state rather than a leak conclusion.
+
+CP325 remains a separate bounded six-allocation/three-decommit fixture for the segment helper path with synthetic base `0x50000000`. Its 16-byte extent units and resolver-to-decommit result are useful corroborating evidence, but its synthetic base must not be mixed with CP285's corrected owner-path address class.
+
+### Remaining native port work
+
+These checkpoints establish bounded guest behavior for constructor, selected user allocate/free paths, reserve/commit/decommit and critical-section bookkeeping under a modeled single-thread runtime. They do **not** supply a complete Win64 implementation of this EoR manager. The direct or indirect owner dispatch into `0x824D5798` remains unresolved; the private audit found no direct `BL` or loaded literal pointer to that entry, so it must not be called unused. All manager flags/alignment modes, unusual block flags, fragmentation cases and concurrent interleavings are not proven. Real Windows `VirtualAlloc/VirtualFree` parity and integration replacing live guest memory-service callsites are outstanding.
+
+Do not substitute `NativeHeap`, `NativeHavokBackend`, `eor_allocator_pool_core.h` or the separate `eor_original_vm_*` subsystem for this manager. Their recovered source roles/layouts differ. No segment-manager code is considered ported to NativePC until a native x64 implementation has source-matched allocation/free tests, Windows VM-provider coverage, and a verified native owner/call-site replacement.
