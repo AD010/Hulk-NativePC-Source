@@ -1279,16 +1279,17 @@ NativeHavokCpuTaskDispatcher::PrepareAndProcess(
     if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes)
         return Process(0u,job_record);
 
-    // Selector 2 never enters a worker body: the original switch leaves r30
-    // at zero and retries at 0x82530A28. It must bypass context construction,
-    // including the allocation-failure path where r31 is null.
-    if(ReadBe16(job_record,0u)==2u)
-        return Process(0u,job_record);
-
+    const std::uint16_t subtype=ReadBe16(job_record,0u);
+    // The original worker calls 0x8253DD20 before reading the selector. Keep
+    // that side effect when the context can be built; if allocation/build
+    // fails, the worker still reaches the body-free fallback for selector 2
+    // and every out-of-range selector (>14), with r31 equal to zero.
     const auto built=context_builder_.Build(
         destination_context_address,worker_context_address,
         parent_context_address,job_context_address);
     if(built!=NativeHavokWorkerTaskContextStatus::Built) {
+        if(subtype==2u || subtype>14u)
+            return Process(0u,job_record);
         last_error_.store(Error::WorkerContextBuildRejected,
                           std::memory_order_relaxed);
         last_task_subtype_.store(0xFFFFu,std::memory_order_relaxed);
@@ -1329,11 +1330,11 @@ NativeHavokCpuTaskDispatchStatus NativeHavokCpuTaskDispatcher::Process(
     }
     const std::uint16_t subtype=ReadBe16(job_record,0u);
     last_task_subtype_.store(subtype,std::memory_order_relaxed);
-    if(subtype==2u) {
-        // USA table index 2 targets 0x82530BD8 without calling a task body.
-        // The worker's r30 remains zero, so 0x82530BD8 branches back to the
-        // selector load at 0x82530A28. Report one retry iteration; this is
-        // not a terminal completion and does not require a prepared context.
+    if(subtype==2u || subtype>14u) {
+        // USA selector 2 has no direct task body, and selectors >14 fail
+        // the unsigned range check at 0x82530A2C. Both enter 0x82530BD8
+        // with r30 still zero and return to the selector load at 0x82530A28.
+        // Report one body-free retry iteration; this is not task completion.
         return Status::NoOperation;
     }
     if(!task_context_address) {
