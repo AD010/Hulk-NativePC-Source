@@ -1794,8 +1794,24 @@ void TestCp367BuildAccumulatorsJob() {
           hulk::eor::havok::NativeHavokCpuTaskDispatchError::None);
     Check(task_dispatcher.LastTaskSubtype()==1u);
 
+    // USA worker switch subtype 2 branches directly to common completion;
+    // it is a deliberate task-body no-op, not an unsupported selector.
+    auto no_op_task=job;
+    PutBe16(no_op_task.data,0u,2u);
+    const auto no_op_accumulators_before=accumulator_bytes;
+    const auto no_op_entity_before=entity1;
+    Check(task_dispatcher.Process(worker_context,
+          std::span<const std::byte>(no_op_task.data))==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchStatus::NoOperation);
+    Check(task_dispatcher.LastError()==
+          hulk::eor::havok::NativeHavokCpuTaskDispatchError::None);
+    Check(task_dispatcher.LastTaskSubtype()==2u);
+    Check(accumulator_bytes==no_op_accumulators_before);
+    Check(entity1==no_op_entity_before);
+
+    // Neighboring selector 3 is not in the recovered native task subset.
     auto unsupported_task=job;
-    PutBe16(unsupported_task.data,0u,2u);
+    PutBe16(unsupported_task.data,0u,3u);
     const auto unsupported_accumulators_before=accumulator_bytes;
     const auto unsupported_entity_before=entity1;
     Check(task_dispatcher.Process(worker_context,
