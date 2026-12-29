@@ -33,27 +33,21 @@ ANALYSIS_NEW = """void Analysis::AddImports() {
 }"""
 
 DISPATCH_GLOBAL_OLD = """uint32_t g_image_hi = 0;
-#ifdef _WIN32"""
+// the recompiled code's tables, exported by the game code DLL"""
 DISPATCH_GLOBAL_NEW = """uint32_t g_image_hi = 0;
 std::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;
-#ifdef _WIN32"""
+// the recompiled code's tables, exported by the game code DLL"""
 
-DISPATCH_MAPPING_OLD = """    g_table.assign((g_hi - g_lo) / 4, nullptr);
-    size_t n = 0;
-    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {
-        if (InCode(m->guest)) g_table[(m->guest - g_lo) / 4] = m->host;
-#ifdef _WIN32"""
+DISPATCH_TABLE_INIT_OLD = "    g_table.assign((g_hi - g_lo) / 4, nullptr);"
+DISPATCH_TABLE_INIT_NEW = """    g_table.assign((g_hi - g_lo) / 4, nullptr);
+    g_external_import_thunks.clear();"""
 
-DISPATCH_MAPPING_NEW = """    g_table.assign((g_hi - g_lo) / 4, nullptr);
-    g_external_import_thunks.clear();
-    size_t n = 0;
-    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {
-        if (InCode(m->guest)) {
+DISPATCH_MAPPING_OLD = "        if (InTitle(m->guest)) g_table[(m->guest - g_lo) / 4] = m->host;"
+DISPATCH_MAPPING_NEW = """        if (InTitle(m->guest)) {
             g_table[(m->guest - g_lo) / 4] = m->host;
         } else if (m->guest >= g_image_lo && m->guest < g_image_hi && !(m->guest & 3u)) {
             // XEX function-import thunks are 16-byte records in the loaded image,
-            // often outside the .pdata-backed .text interval. They still need a
-            // callable PPC entry because title code may hold their guest VA.
+            // commonly outside the .pdata-backed executable interval.
             if (!m->host || !g_external_import_thunks.emplace(m->guest, m->host).second) {
                 LOGE("dispatch: invalid or duplicate external import thunk %08X", m->guest);
                 std::abort();
@@ -61,20 +55,22 @@ DISPATCH_MAPPING_NEW = """    g_table.assign((g_hi - g_lo) / 4, nullptr);
         } else {
             LOGE("dispatch: generated function %08X is outside both code and image", m->guest);
             std::abort();
-        }
-#ifdef _WIN32"""
+        }"""
 
 DISPATCH_FIND_OLD = """PPCFunc* Find(uint32_t guest) {
-    if (!InCode(guest) || (guest & 3)) return nullptr;
-    return g_table[(guest - g_lo) / 4];
+    if (guest & 3) return nullptr;
+    if (InTitle(guest)) return g_table[(guest - g_lo) / 4];
+    const Module* m = ModuleAt(guest);
+    return m ? m->table[(guest - m->lo) / 4] : nullptr;
 }"""
 
 DISPATCH_FIND_NEW = """PPCFunc* Find(uint32_t guest) {
     if (guest & 3u) return nullptr;
     const auto external = g_external_import_thunks.find(guest);
     if (external != g_external_import_thunks.end()) return external->second;
-    if (!InCode(guest)) return nullptr;
-    return g_table[(guest - g_lo) / 4];
+    if (InTitle(guest)) return g_table[(guest - g_lo) / 4];
+    const Module* m = ModuleAt(guest);
+    return m ? m->table[(guest - m->lo) / 4] : nullptr;
 }"""
 
 
@@ -110,12 +106,16 @@ def patch_dispatch(source: str) -> str:
         if all(token in source for token in required):
             return source
         raise ValueError("A partial or conflicting dispatch.cpp import-thunk patch exists")
-    source = replace_once(source, DISPATCH_GLOBAL_OLD, DISPATCH_GLOBAL_NEW, "dispatch.cpp import map")
+    if "#include <unordered_map>" not in source:
+        raise ValueError("Current dispatch.cpp must include unordered_map for external thunk indexing")
+    source = replace_once(source, DISPATCH_GLOBAL_OLD, DISPATCH_GLOBAL_NEW,
+                          "dispatch.cpp external import map")
+    source = replace_once(source, DISPATCH_TABLE_INIT_OLD, DISPATCH_TABLE_INIT_NEW,
+                          "dispatch.cpp external import map initialization")
     source = replace_once(source, DISPATCH_MAPPING_OLD, DISPATCH_MAPPING_NEW,
                           "dispatch.cpp external import registration")
     return replace_once(source, DISPATCH_FIND_OLD, DISPATCH_FIND_NEW,
-                         "dispatch.cpp external import lookup")
-
+                        "dispatch.cpp external import lookup")
 
 def self_test() -> None:
     analysis = patch_analysis(ANALYSIS_OLD)
@@ -123,12 +123,16 @@ def self_test() -> None:
     assert "im.record < lo_ || im.record >= hi_" not in analysis
     assert patch_analysis(analysis) == analysis
 
-    dispatch = DISPATCH_GLOBAL_OLD + "\n" + DISPATCH_MAPPING_OLD + "\n" + DISPATCH_FIND_OLD
+    dispatch = "\n".join((
+        DISPATCH_GLOBAL_OLD,
+        DISPATCH_TABLE_INIT_OLD,
+        "    size_t n = 0;\n    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {\n" + DISPATCH_MAPPING_OLD,
+        DISPATCH_FIND_OLD,
+    ))
     dispatch = patch_dispatch(dispatch)
     assert "g_external_import_thunks.emplace(m->guest, m->host)" in dispatch
-    assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (!InCode(guest)) return nullptr;")
+    assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (InTitle(guest))")
     assert patch_dispatch(dispatch) == dispatch
-
 
 def patch_sdk(root: Path) -> None:
     analysis_path = root / "tools" / "recomp" / "analysis.cpp"
