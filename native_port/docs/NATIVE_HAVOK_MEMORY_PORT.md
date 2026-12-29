@@ -127,6 +127,29 @@ store. It does not apply virtual-class finish routines to native host objects,
 construct C++ `hkpRigidBody` instances, bind collision agents, or execute a
 Havok solver.
 
+## Original Havok finish metadata boundary — 2026-12-29
+
+The exact name/signature table now carries the checkpoint #226 finish
+classification beside each typed serialized identity. Fourteen entries have
+verified simple finish metadata (shape tag, optional secondary-member offset,
+and the ragdoll finish-byte contract); four remain explicitly complex and
+pending: `hkpCylinderShape`, `hkpMoppBvTreeShape`, `hkpRigidBody`, and
+`hkpStorageExtendedMeshShape`.
+
+`NativeHavokObjectIdentity::original_finish` is a pointer to immutable
+catalog metadata. It is not a function pointer and does not write guest
+vtable constants or mutate serialized bytes. Secondary offsets are stored
+without their original guest vtable values. A verified simple finish contract
+is still only a description of original guest serialization semantics: no
+native C++ `hkp` object, constructor, cleanup, collision agent or solver
+instance is created. Complex classes stay pending and must remain gated from
+solver use.
+
+Checkpoint #226's full corpus result remains guest-buffer differential
+evidence: 7,888 records, 69,990 virtual references, 41,664 simple finishes
+and 28,326 unresolved complex finishes. These counts must not be presented
+as complete native Havok physics support.
+
 ## Native-owned serialized packfile snapshots
 
 `NativeHavokStore` and `NativeHavokPackfileImage` extend the host-memory foundation without pretending to instantiate `hkpRigidBody` or other Havok classes. The store validates the original PC/Xbox360 envelope, all local/global/virtual fixups and the root virtual-class witness using the existing source parser, then copies the unchanged serialized bytes into `NativeHeap`.

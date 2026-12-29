@@ -104,6 +104,11 @@ void TestOwnedImage(bool xbox) {
         assert(root&&root->type_name=="hkpBoxShape");
         assert(root->class_signature==0x3444D2D5u);
         assert(root->extent_verified&&root->serialized_size==0x30u);
+        assert(root->original_finish);
+        assert(root->original_finish->disposition==
+               NativeHavokFinishDisposition::VerifiedSimple);
+        assert(root->original_finish->writes_shape_tag&&
+               root->original_finish->shape_tag==6u);
         assert(image.RootExtentVerified()&&image.RootSerializedSize()==0x30u);
         const auto owned=image.SerializedBytes();
         assert(owned.size()==source.size());
@@ -123,6 +128,35 @@ void TestOwnedImage(bool xbox) {
     assert(stats.live_allocations==0u&&stats.active_chunk_bytes==0u);
     assert(store.Collect()==stats.reserved_bytes);
     assert(store.GetStatistics().segment_count==0u);
+}
+void TestOriginalFinishMetadataCatalog() {
+    std::size_t verified=0u;
+    std::size_t pending=0u;
+    for(const auto& entry:kNativeHavokOriginalFinishMetadata) {
+        const auto* found=FindNativeHavokOriginalFinishMetadata(
+            entry.name,entry.signature);
+        assert(found==&entry);
+        if(entry.disposition==NativeHavokFinishDisposition::VerifiedSimple)
+            ++verified;
+        else
+            ++pending;
+    }
+    assert(kNativeHavokOriginalFinishMetadata.size()==18u);
+    assert(verified==14u&&pending==4u);
+    const auto* cylinder=FindNativeHavokOriginalFinishMetadata(
+        "hkpCylinderShape",0x3E463C3Au);
+    assert(cylinder&&cylinder->disposition==
+           NativeHavokFinishDisposition::ComplexPending);
+    const auto* ragdoll=FindNativeHavokOriginalFinishMetadata(
+        "hkpRagdollConstraintData",0x802F9DFDu);
+    assert(ragdoll&&ragdoll->writes_ragdoll_finish_flag);
+    assert(ragdoll->ragdoll_flag_offset==0x116u);
+    assert(ragdoll->ragdoll_finished_value==0x38u);
+    const auto* convex=FindNativeHavokOriginalFinishMetadata(
+        "hkpConvexTransformShape",0x99DA124Bu);
+    assert(convex&&convex->secondary_member_offset==20u);
+    assert(!FindNativeHavokOriginalFinishMetadata(
+        "hkpBoxShape",0x01020304u));
 }
 void TestUnknownSignatureStaysOpaque() {
     NativeHavokStore store;
@@ -148,6 +182,7 @@ void TestRejectedInputDoesNotLeak() {
 }
 }
 int main() {
+    RunCase("original-finish-metadata", [] { TestOriginalFinishMetadataCatalog(); });
     RunCase("owned-pc", [] { TestOwnedImage(false); });
     RunCase("owned-xbox", [] { TestOwnedImage(true); });
     RunCase("unknown-signature", [] { TestUnknownSignatureStaysOpaque(); });

@@ -145,6 +145,8 @@ NativeHavokPackfileImage NativeHavokStore::Load(
         object.serialized=reference;
         object.type_name=type;
         object.class_signature=class_signature(owner->second);
+        object.original_finish=FindNativeHavokOriginalFinishMetadata(
+            object.type_name,object.class_signature);
         if(const auto* descriptor=FindNativeHavokSerializedClass(
                object.type_name,object.class_signature)) {
             if(reference.section>=header.sections)

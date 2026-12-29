@@ -16,6 +16,7 @@ struct NativeHavokObjectIdentity {
     std::uint32_t class_signature=0;
     std::uint32_t serialized_size=0;
     bool extent_verified=false;
+    const NativeHavokOriginalFinishMetadata* original_finish=nullptr;
 };
 // Owns an immutable original Havok 5.1 image in the native x64 heap.
 // Object/fixup identities remain section-relative values. This is not a C++
