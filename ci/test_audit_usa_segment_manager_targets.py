@@ -11,7 +11,7 @@ from audit_usa_segment_manager_targets import (
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,
     verify_expected_non_bl_instructions,verify_eor_heap_entry_specs,
-    mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    mapped_text,reconstruct_loaded_image,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -64,6 +64,27 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(len(text),0x100)
         self.assertEqual(struct.unpack_from(">I",text,0)[0],(18<<26)|0x20|1)
         self.assertEqual(struct.unpack_from(">I",text,0x20)[0],0x4E800020)
+
+    def test_loaded_pe_image_copies_raw_sections_to_virtual_addresses(self):
+        source=pe_fixture()
+        base,loaded,loaded_sha=reconstruct_loaded_image(source)
+        self.assertEqual(base,BASE)
+        self.assertEqual(len(loaded),0x3000)
+        self.assertEqual(loaded_sha,hashlib.sha256(loaded).hexdigest())
+        self.assertEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
+                         source[0x400:0x400+0x100])
+        self.assertEqual(loaded[PDATA_RVA:PDATA_RVA+0x80],
+                         source[0x800:0x800+0x80])
+        self.assertEqual(loaded[0x400:0x500],bytes(0x100))
+        self.assertNotEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
+                            source[TEXT_RVA:TEXT_RVA+0x100])
+
+    def test_loaded_pe_image_rejects_overlapping_virtual_sections(self):
+        image=bytearray(pe_fixture())
+        second=0x80+4+20+0xE0+40
+        struct.pack_into("<I",image,second+12,TEXT_RVA+0x80)
+        with self.assertRaisesRegex(ValueError,"overlapping loaded PE sections"):
+            reconstruct_loaded_image(bytes(image))
 
     def test_embedded_pdata_decode_and_csv_parity(self):
         rows,va,raw,used=parse_embedded_pdata(pe_fixture())
