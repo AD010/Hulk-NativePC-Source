@@ -10,6 +10,7 @@ import argparse, csv, hashlib, json, struct
 from pathlib import Path
 
 USA_MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+USA_LOADED_IMAGE_SHA256 = "26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05"
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
 IMAGE_BASE = 0x82000000
 MACHINE = 0x01F2
@@ -195,8 +196,52 @@ def mapped_sections(image: bytes):
     return base,size,result
 
 
+def reconstruct_loaded_image(image: bytes):
+    """Rebuild loaded PE memory from on-disk raw section offsets.
+
+    mapped_text() must read bytes at PointerToRawData. A guest interpreter,
+    however, indexes code by VA - ImageBase and therefore needs sections copied
+    to VirtualAddress first. This helper does that reconstruction explicitly.
+    """
+    base,size,sections=mapped_sections(image)
+    pe=u32(image,0x3c)
+    coff=pe+4
+    optional=coff+20
+    headers_size=u32(image,optional+60)
+    if headers_size<optional or headers_size>len(image) or headers_size>size:
+        raise ValueError("invalid PE SizeOfHeaders")
+    table=optional+u16(image,coff+16)
+    count=u16(image,coff+2)
+    if table+count*40>headers_size:
+        raise ValueError("PE section table exceeds SizeOfHeaders")
+    loaded=bytearray(size)
+    loaded[:headers_size]=image[:headers_size]
+    spans=[]
+    for name,(_,data,record) in sections.items():
+        start=record["rva"]
+        extent=record["size"]
+        end=start+extent
+        if start<headers_size or end>size:
+            raise ValueError(f"loaded PE section exceeds image/header bounds: {name}")
+        spans.append((start,end,name))
+        if data:
+            loaded[start:start+len(data)]=data
+    spans.sort()
+    for previous,current in zip(spans,spans[1:]):
+        if current[0]<previous[1]:
+            raise ValueError(f"overlapping loaded PE sections: {previous[2]} / {current[2]}")
+    result=bytes(loaded)
+    loaded_sha=digest(result)
+    if digest(image)==USA_MAPPED_SHA256 and loaded_sha!=USA_LOADED_IMAGE_SHA256:
+        raise ValueError("USA loaded-image reconstruction SHA-256 mismatch")
+    return base,result,loaded_sha
+
+
 def mapped_text(image: bytes):
     base,size,sections=mapped_sections(image)
+    loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
+    if loaded_base!=base or len(loaded_image)!=size:
+        raise ValueError("loaded PE image geometry differs from raw PE headers")
     text_va,text,_=sections[".text"]
     return base,size,text,text_va
 
@@ -553,6 +598,8 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     return {
         "schema":"hulk_usa_segment_manager_pdata_audit_v2",
         "mapped_image_sha256":image_sha,
+        "loaded_image_sha256":loaded_image_sha,
+        "loaded_image_bytes":len(loaded_image),
         "pdata_source":pdata_source,
         "pdata_csv_sha256":csv_sha,
         "embedded_pdata_section_sha256":digest(pdata_section),
