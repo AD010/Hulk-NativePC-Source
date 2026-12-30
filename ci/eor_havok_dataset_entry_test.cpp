@@ -434,8 +434,8 @@ int main() {
         assert(plan->vertex_a_bits == vertex_a && plan->vertex_b_bits == vertex_b);
         assert(plan->perpendicular1_bits == perpendicular1);
         assert(plan->perpendicular2_bits == perpendicular2);
-        assert(plan->finish_global_coefficient_bits == 0xBC23D480u);
-        assert(cylinder_finish_state.CoefficientBits() == 0xBC23D480u);
+        assert(plan->finish_global_coefficient_bits == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
+        assert(cylinder_finish_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     }
     {
         auto repeated = LoadDatasetHavokImageFromDocument(
@@ -445,13 +445,13 @@ int main() {
         const auto* plan = std::get_if<HkpCylinderShapeSidecarPlan>(
             &repeated.object_sidecar_plans.front());
         assert(plan);
-        assert(plan->finish_global_coefficient_bits == 0xBC23D480u);
-        assert(cylinder_finish_state.CoefficientBits() == 0xBC23D480u);
+        assert(plan->finish_global_coefficient_bits == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
+        assert(cylinder_finish_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     }
 
-    // One valid cylinder first mutates the staged copy of the source static.
-    // A later same-name object with an unrecognized class signature rejects
-    // the complete packfile. The caller's state and store must both roll back.
+    // A valid cylinder creates a snapshot-only plan and does not advance
+    // the finish-global. A later object with an unrecognized class signature
+    // rejects the whole packfile and leaves caller state/store unchanged.
     NativeHavokCylinderFinishState transactional_state;
     const auto mixed_mopp_envelope = MakeMoppPackfile(mopp_hash, true);
     constexpr std::size_t mixed_packfile_offset =

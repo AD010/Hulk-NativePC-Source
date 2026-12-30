@@ -48,7 +48,7 @@ void RigidBodyMotionSidecarIsAnExactExtentPlan() {
     ThrowsInvalid([&]{(void)BuildHkpRigidBodySidecarPlan(
         {1u,0x100u},"hkpRigidBody",0x3224DE76u,0x1ffu,false,bytes);});
 }
-void CylinderMembersAndPersistentGlobalStateArePortable() {
+void CylinderMembersAndSnapshotDoNotDispatchFinish() {
     static_assert(std::is_trivially_copyable_v<HkpCylinderShapeSidecarPlan>);
     std::array<std::byte,0x60> bytes{};
     PutBe32(bytes,0u,0x8204AC2Cu); // ignored guest vtable witness
@@ -73,9 +73,16 @@ void CylinderMembersAndPersistentGlobalStateArePortable() {
     assert(plan.base_radius_factor_bits==0x3E800000u);
     assert(plan.vertex_a_bits==a&&plan.vertex_b_bits==b);
     assert(plan.perpendicular1_bits==p1&&plan.perpendicular2_bits==p2);
-    // 101 original binary32 increments of 0.01 produce this exact value.
+    // Building a sidecar is snapshot-only: it must not run the unresolved
+    // hkpCylinderShape callback or mutate the shared source global.
+    assert(state.CoefficientBits()==NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
+    assert(plan.finish_global_coefficient_bits==
+           NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
+
+    // Independently compare the recovered scalar helper's binary32 path.
+    // This explicit call is not part of Dataset/sidecar construction.
+    assert(state.ApplyOriginalCylinderFinish());
     assert(state.CoefficientBits()==0xBC23D480u);
-    assert(plan.finish_global_coefficient_bits==0xBC23D480u);
     const auto repeated=BuildHkpCylinderShapeSidecarPlan(
         {1u,0x400u},"hkpCylinderShape",0x3E463C3Au,0x60u,true,bytes,state);
     assert(repeated.finish_global_coefficient_bits==0xBC23D480u);
@@ -101,6 +108,6 @@ void CylinderGlobalStateHonoursOriginalComparison() {
 }
 int main() {
     RigidBodyMotionSidecarIsAnExactExtentPlan();
-    CylinderMembersAndPersistentGlobalStateArePortable();
+    CylinderMembersAndSnapshotDoNotDispatchFinish();
     CylinderGlobalStateHonoursOriginalComparison();
 }

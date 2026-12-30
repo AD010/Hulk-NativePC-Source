@@ -83,8 +83,8 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
 
     def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
         loaded=bytearray(0x40)
-        struct.pack_into(">I",loaded,0x10,0x82004048)
-        self.assertEqual(read_loaded_u32be(bytes(loaded),BASE,BASE+0x10),0x82004048)
+        struct.pack_into(">I",loaded,0x10,0xBF800000)
+        self.assertEqual(read_loaded_u32be(bytes(loaded),BASE,BASE+0x10),0xBF800000)
         with self.assertRaisesRegex(ValueError,"outside"):
             read_loaded_u32be(bytes(loaded),BASE,BASE+0x40)
 

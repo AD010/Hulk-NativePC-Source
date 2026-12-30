@@ -13,7 +13,7 @@ from pathlib import Path
 USA_MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
 USA_MAPPED_SIZE = 21_594_112
 USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
-USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0x82004048
+USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
 IMAGE_BASE = 0x82000000
 MACHINE = 0x01F2
@@ -432,8 +432,8 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
     base,size,sections=mapped_sections(image)
     loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
-    if loaded_base!=base or len(loaded_image)!=size:
-        raise ValueError("loaded PE image geometry differs from raw PE headers")
+    if loaded_base!=base or len(loaded_image)!=len(image) or loaded_image_sha!=image_sha:
+        raise ValueError("restored RVA-mapped USA image identity/length changed")
     cylinder_initial_bits=None
     if base<=USA_CYLINDER_FINISH_GLOBAL_VA<=base+size-4:
         cylinder_initial_bits=read_loaded_u32be(

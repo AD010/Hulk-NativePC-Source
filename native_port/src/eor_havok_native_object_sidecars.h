@@ -52,20 +52,21 @@ struct HkpCylinderShapeSidecarPlan final {
     std::array<std::uint32_t,4> perpendicular1_bits{};
     std::array<std::uint32_t,4> perpendicular2_bits{};
 
-    // Snapshot of the shared finish-global coefficient after the source rule.
-    // The raw-USA PE maps the initial VA 0x82E28F90 word to 0x82004048.
-    std::uint32_t finish_global_coefficient_bits = 0x82004048u;
+    // Snapshot of the independently tracked source global at plan construction.
+    // The restored RVA-mapped USA image contains -1.0f at VA 0x82E28F90.
+    // Dynamic finish callback ownership is unresolved; construction never mutates it.
+    std::uint32_t finish_global_coefficient_bits = 0xBF800000u;
 };
 
 using NativeHavokObjectSidecarPlan =
     std::variant<HkpRigidBodySidecarPlan,HkpCylinderShapeSidecarPlan>;
 
-// Initial bytes at loaded USA VA 0x82E28F90 are 0x82004048
-// (a negative subnormal float), not -1.0f. The source compares this word
-// against +0.0f and lazily recalculates it; the helper path yields 0xBC23D480.
+// The restored RVA-mapped USA image contains 0xBF800000 (-1.0f) at
+// VA 0x82E28F90. A separate scalar lazy-init helper is modeled below, but
+// its dynamic callback ownership for hkpCylinderShape is not yet proven.
 class NativeHavokCylinderFinishState final {
 public:
-    static constexpr std::uint32_t kOriginalStaticInitialBits = 0x82004048u;
+    static constexpr std::uint32_t kOriginalStaticInitialBits = 0xBF800000u;
 
     constexpr NativeHavokCylinderFinishState() noexcept = default;
     explicit constexpr NativeHavokCylinderFinishState(
@@ -76,8 +77,9 @@ public:
         return coefficient_bits_;
     }
 
-    // Reproduce the original scalar loop's binary32 rounding boundaries.
-    // Returns true when the source '< 0.0f' branch was taken.
+    // Independently reproduce the recovered scalar helper's binary32 loop.
+    // This explicit model is not linked to a proven hkpCylinderShape callback;
+    // sidecar construction must never invoke it automatically.
     bool ApplyOriginalCylinderFinish() noexcept {
         const float coefficient = std::bit_cast<float>(coefficient_bits_);
         if (!(coefficient < 0.0f)) return false;
@@ -159,7 +161,9 @@ inline std::array<std::uint32_t,4> ReadBeVector4(
     plan.vertex_b_bits = ReadBeVector4(serialized,0x30u);
     plan.perpendicular1_bits = ReadBeVector4(serialized,0x40u);
     plan.perpendicular2_bits = ReadBeVector4(serialized,0x50u);
-    (void)finish_state.ApplyOriginalCylinderFinish();
+    // Snapshot only. The generic finish thunk's vtable/context callback
+    // ownership remains unresolved; reading this serialized cylinder must not
+    // advance the shared source finish-global state.
     plan.finish_global_coefficient_bits = finish_state.CoefficientBits();
     return plan;
 }
