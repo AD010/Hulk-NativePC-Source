@@ -266,6 +266,11 @@ try {
         (Join-Path $NativeHavokSource 'eor_havok_native_job_queue.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_finish_dispatch.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_native_job_pop_dispatch.cpp'),
+        # These two owners are part of hulk_native_core and are referenced by
+        # the real queue/pop dispatcher; the standalone regression must link
+        # the same source closure as the production core.
+        (Join-Path $NativeHavokSource 'eor_havok_native_dynamic_job_batch.cpp'),
+        (Join-Path $NativeHavokSource 'eor_havok_solver_export.cpp'),
         (Join-Path $NativeHavokSource 'eor_havok_motion_accumulator.cpp'),
         '-o',$NativeHavokQueueExe
     )

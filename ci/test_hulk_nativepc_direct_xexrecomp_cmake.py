@@ -41,6 +41,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("Static USA guest build unexpectedly emitted an incredible_hulk.dll sidecar.",builder)
         self.assertIn("eor_havok_native_finish_dispatch.cpp",builder)
         self.assertIn("eor_havok_native_job_pop_dispatch.cpp",builder)
+        self.assertIn("eor_havok_native_dynamic_job_batch.cpp",builder)
+        self.assertIn("eor_havok_solver_export.cpp",builder)
         self.assertIn("eor_havok_motion_accumulator.cpp",builder)
 
     def test_package_supports_required_split_game_code_dll_conditionally(self):
