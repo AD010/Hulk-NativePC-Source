@@ -66,28 +66,44 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_main_triggers_match_the_unified_nativepc_workflow(self):
+    def test_current_main_triggers_match_the_native_host_workflow(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
         header, jobs = workflow.split("jobs:", 1)
         self.assertIn("workflow_dispatch:", header)
         self.assertIn("push:", header)
         self.assertIn("branches: [main]", header)
-        self.assertNotIn("    inputs:", header)
+        self.assertIn("'ci/**'", header)
+        self.assertIn("'native_port/**'", header)
+        self.assertIn("inputs:", header)
+        self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("pc2008", workflow.casefold())
-        self.assertNotIn("inputs.target", workflow)
         self.assertEqual(
-            re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "native_havok_compiler_regressions", "native_havok_gcc_sanitizers", "native_recomp_candidate"],
+            re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M),
+            ["native_host", "native_recomp_candidate"],
         )
+        host = jobs.split("  native_host:", 1)[1].split(
+            "  native_recomp_candidate:", 1
+        )[0]
         candidate = jobs.split("  native_recomp_candidate:", 1)[1]
-        host = jobs.split("  native_recomp_candidate:", 1)[0]
-        self.assertIn("github.event_name == 'push'", candidate)
-        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertIn("needs.native_host.result == 'success'", candidate)
-        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
-        self.assertIn("Hulk-XEXRecomp-USA-QA-", candidate)
+        self.assertIn("github.event_name == 'push'", host)
+        self.assertIn("inputs.target == 'native_host'", host)
         self.assertNotIn("default.xex", host)
         self.assertNotIn("AllowTransitionalXexGuest", host)
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
+        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
+        self.assertNotIn("needs.native_host", candidate)
+
+    def test_dataset_sidecars_are_built_and_run_by_native_host(self):
+        workflow = gate.WORKFLOW.read_text(encoding="utf-8")
+        host = workflow.split("  native_host:", 1)[1].split(
+            "  native_recomp_candidate:", 1
+        )[0]
+        self.assertIn("eor_havok_dataset_entry_test", host)
+        self.assertIn("eor_havok_native_object_sidecars_test", host)
+        self.assertIn("eor_havok_native_object_sidecars", host)
+        self.assertIn("ctest --test-dir $sourceBuild", host)
 
     def test_invalid_layout_fails_closed(self):
         source = fixture()
