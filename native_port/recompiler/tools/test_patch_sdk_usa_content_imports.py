@@ -48,7 +48,7 @@ class ContentImportPatchTests(unittest.TestCase):
         patch_sdk(root)
         path = root / "runtime/xam/content.cpp"
         source = path.read_text(encoding="utf-8")
-        source_no_comments = re.sub(r"/\\*.*?\\*/|//[^\\n]*", "", source, flags=re.S)
+        source_no_comments = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
         self.assertEqual(source_no_comments.count(MARKER), 1)
         self.assertEqual(source_no_comments.count("XAM_EXPORT(0x260, XamContentSetThumbnail)"), 1)
 
