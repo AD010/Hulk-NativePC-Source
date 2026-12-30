@@ -29,7 +29,7 @@ This repository contains two separate Windows game workstreams plus their revers
 | `pc2008_mod/` | Separate original-PC x86/D3D9 bridge, its profiles, source, tests, tools and delivery docs. |
 | `ci/` | Shared source gates, regression tests/fixtures, import/package audits, reverse-engineering utilities and private build orchestration. See [ci/README.md](ci/README.md). |
 | `tools/` | Repository-level inspection and engineering utilities. |
-| `.github/workflows/` | The existing single Windows workflow; do not add duplicate build workflows. |
+| `.github/workflows/` | The NativePC Windows validation workflow and the separate original PC2008 bridge workflow. |
 
 The CI folder is intentionally kept at its existing paths for now: the workflow, CMake projects, build scripts and Python test imports reference these files directly. Its contents are now indexed in `ci/README.md`; a mass move without a complete path migration and source-preflight pass would break the build.
 
@@ -47,8 +47,8 @@ Those entry counts are a historical snapshot, not current tree counts. Much of `
 - The current source still does not provide a complete standalone native game: the active EoR bridge retains XDK-captured Draw provenance; native WinMain/game lifecycle, full gameplay simulation, independent scene/Draw production and authentic gameplay Present remain open. This source integration is not a playable build.
 - No new Windows build, local preflight, EXE/ZIP creation or game launch was run on this revision. Earlier Actions results apply only to their own older source SHAs.
 - GitHub currently lists 34 refs total (main plus 33 historical refs) and no open PRs. Every historical tip is already in main's ancestry. The available GitHub connection cannot issue ref deletions; physical removal remains outstanding through the repository Branches page. No local Git installation is required.
-- The Windows workflow remains manual-dispatch-only; do not restore push-triggered builds or add another workflow.
-- The workflow exposes only `native_host` (zero-Xbox Win64/Vulkan host/resource/CPU validation; no game EXE/ZIP) and `pc2008_asi` (separate x86/D3D9 bridge). The old `xbox_nativepc` PPC/ReXGlue job is retired.
+- The NativePC Windows workflow runs only the zero-Xbox `native_host` job on source pushes to `main` when CI or `native_port/` sources change. Manual dispatch also exposes `native_recomp_candidate`, a separate transitional XEXRecomp/PPC/XDK QA job; it is not the final native runtime.
+- The original PC2008 x86/D3D9 bridge remains in `.github/workflows/hulk-pc2008-bridge.yml` and is not part of the NativePC workflow.
 - `pc2008_mod/` and the private PC2008 bridge were not changed.
 
 ### Earlier direct-runtime evidence — 2026-12-21
