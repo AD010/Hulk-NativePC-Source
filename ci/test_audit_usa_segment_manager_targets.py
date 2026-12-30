@@ -24,7 +24,7 @@ def pe_fixture():
     image[:2]=b"MZ"
     struct.pack_into("<I",image,0x3c,0x80)
     pe=0x80
-    image[pe:pe+4]=b"PE\\0\\0"
+    image[pe:pe+4]=b"PE\0\0"
     coff=pe+4
     struct.pack_into("<HHIIIHH",image,coff,0x01F2,2,0,0,0,0xE0,0x102)
     opt=coff+20
@@ -33,12 +33,12 @@ def pe_fixture():
     struct.pack_into("<I",image,opt+56,len(image))
     struct.pack_into("<I",image,opt+60,0x400)
     sec=opt+0xE0
-    image[sec:sec+8]=b".text\\0\\0\\0"
+    image[sec:sec+8]=b".text\0\0\0"
     TEXT_RAW=0x400
     PDATA_RAW=0x800
     struct.pack_into("<IIII",image,sec+8,0x100,TEXT_RVA,0x100,TEXT_RAW)
     sec+=40
-    image[sec:sec+8]=b".pdata\\0\\0"
+    image[sec:sec+8]=b".pdata\0\0"
     struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
 
     pc=BASE+TEXT_RVA
