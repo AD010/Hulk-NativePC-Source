@@ -324,6 +324,10 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             (0x8276A1A4,0x824D6168),(0x828B8E80,0x824D6168)))
         self.assertEqual(by_role["segment_decommit_candidate"]["callers"],(
             (0x824D62D8,0x824D4598),(0x824D658C,0x824D4598)))
+        self.assertIn((0x824D4370,0x3B600040,"li r27,0x40 (64 segment slots)"),
+                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
+        self.assertNotIn((0x824D436C,0x3B600040,"li r27,0x40 (64 segment slots)"),
+                         EOR_HEAP_SUPPORT_INSTRUCTIONS)
         self.assertIn((0x824D438C,0x395E0018,"addi r10,r30,0x18"),
                       EOR_HEAP_SUPPORT_INSTRUCTIONS)
         self.assertIn((0x824D4390,0x554A103A,"slwi r10,r10,2"),
