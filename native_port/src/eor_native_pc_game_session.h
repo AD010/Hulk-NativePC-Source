@@ -1,0 +1,88 @@
+#pragma once
+
+// Canonical zero-Xbox NativePC runtime composition.
+// Owns the original USA IND/ARC game-data runtime and the matching complete
+// ShaderEffects AOT/reflection/sampler package on one Vulkan device generation.
+// It does not substitute guest Draw capture for a native scene producer.
+#include "eor_native_pc_original_arc_game_runtime.h"
+#include "eor_native_pc_aot_shader_package.h"
+
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <cstdint>
+
+namespace Diligent { struct IRenderDevice; struct IDeviceContext; struct IShader; }
+
+namespace hulk::eor::world {
+
+class NativePcGameSession final {
+ public:
+  // game_data_root must resolve one authenticated USA INDEX.IND/MODELS.ARC/
+  // TEXTURES.ARC/TEXSTREAMS.ARC family. shader_pack_root must contain the
+  // complete matching HEORSPV1/HEORMAT2/HEORREF1/HEORSMP1 source package.
+  // Both runtimes attach to the same physical Vulkan device/context.
+  NativePcGameSession(const std::filesystem::path& game_data_root,
+                      const std::filesystem::path& shader_pack_root,
+                      Diligent::IRenderDevice* device,
+                      Diligent::IDeviceContext* immediate_context);
+  NativePcGameSession(const NativePcGameSession&)=delete;
+  NativePcGameSession& operator=(const NativePcGameSession&)=delete;
+  NativePcGameSession(NativePcGameSession&&)=delete;
+  NativePcGameSession& operator=(NativePcGameSession&&)=delete;
+  ~NativePcGameSession() noexcept;
+
+  [[nodiscard]] bool UsesOriginalArcSource() const noexcept;
+  [[nodiscard]] const std::filesystem::path& GameDataRoot() const noexcept;
+  [[nodiscard]] const source::GraphicsArchivePaths& Archives() const noexcept;
+  [[nodiscard]] std::size_t ModelCount() const noexcept;
+  [[nodiscard]] std::size_t TextureCount() const noexcept;
+  [[nodiscard]] std::size_t StreamTextureCount() const noexcept;
+  [[nodiscard]] std::size_t DatasetResourceCount() const noexcept;
+  [[nodiscard]] std::size_t ShaderCount() const noexcept;
+  [[nodiscard]] std::size_t EffectCount() const noexcept;
+
+  // Native world owner calls these with hashes from its recovered scene state.
+  // Requests are checked against the authenticated USA Models index before
+  // entering the asynchronous archive worker.
+  void RequestWorldModels(std::span<const std::uint32_t> original_hashes,
+                          bool current_frame=false);
+  [[nodiscard]] bool TickSourceVerifiedModels();
+  [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
+  ResidentModel(std::uint32_t original_hash) const;
+
+  // Original texture residency is keyed by the original indexed USA texture
+  // identity. Surface candidate extraction intentionally does not claim that
+  // a candidate is a shader sampler binding.
+  [[nodiscard]] textures::OriginalTextureBatch
+  LoadSurfaceTextureCandidates(std::uint32_t original_model_hash) const;
+  [[nodiscard]] std::shared_ptr<const gpu::UploadedEorTexture>
+  AcquireTexture(std::uint32_t original_texture_hash,
+      gpu::OriginalTextureColorSpace source_proven_color_space,
+      gpu::OriginalTextureViewKind source_proven_view=
+          gpu::OriginalTextureViewKind::Native2D);
+
+  // Source SHA + stage are the only shader identities admitted to this bank.
+  [[nodiscard]] Diligent::IShader* AcquireShader(
+      const aot::Digest& original_source_sha256,aot::Stage stage);
+  [[nodiscard]] bool HasEffectPassCandidate(
+      std::uint32_t effect_hash,std::uint32_t pass_index,
+      const aot::Digest& vertex,const aot::Digest& pixel) const noexcept;
+  [[nodiscard]] const aot::ReflectedShader* FindShaderReflection(
+      const aot::Digest& source,aot::Stage stage) const noexcept;
+  [[nodiscard]] const std::vector<aot::OriginalXdkShaderSampler>*
+  FindSamplerDeclarations(const aot::Digest& source,aot::Stage stage) const noexcept;
+
+  [[nodiscard]] Diligent::IRenderDevice* Device() const noexcept;
+  [[nodiscard]] Diligent::IDeviceContext* ImmediateContext() const noexcept;
+
+  // Stop model I/O, drain the immediate Vulkan context, then release original
+  // texture residency and AOT modules in dependency order. Idempotent.
+  void ShutdownAfterGpuCompletion() noexcept;
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
+} // namespace hulk::eor::world

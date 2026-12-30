@@ -1,0 +1,187 @@
+#include "eor_native_pc_game_session.h"
+
+#include "DeviceContext.h"
+#include "RenderDevice.h"
+#include "RefCntAutoPtr.hpp"
+
+#include <array>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+
+namespace hulk::eor::world {
+namespace {
+std::filesystem::path ResolveSourceFile(
+    const std::filesystem::path& root,const char* canonical,const char* archived) {
+  if(root.empty())throw std::invalid_argument("NativePC shader package root is empty");
+  std::error_code ec;
+  const auto preferred=root/canonical;
+  if(std::filesystem::is_regular_file(preferred,ec)&&!ec)return preferred;
+  ec.clear();
+  const auto alternate=root/archived;
+  if(std::filesystem::is_regular_file(alternate,ec)&&!ec)return alternate;
+  throw std::runtime_error(
+      std::string("NativePC original shader package is missing both ")+
+      canonical+" and "+archived);
+}
+}
+
+struct NativePcGameSession::State {
+  Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
+  Diligent::RefCntAutoPtr<Diligent::IDeviceContext> immediate_context;
+  std::unique_ptr<NativeOriginalArcGameRuntime> archives;
+  std::unique_ptr<NativePcAotShaderPackage> shaders;
+  bool stopped=false;
+
+  State(const std::filesystem::path& game_root,
+        const std::filesystem::path& shader_root,
+        Diligent::IRenderDevice* render_device,
+        Diligent::IDeviceContext* render_context)
+      :device(render_device),immediate_context(render_context) {
+    if(!render_device ||
+       render_device->GetDeviceInfo().Type!=Diligent::RENDER_DEVICE_TYPE_VULKAN ||
+       !render_context)
+      throw std::invalid_argument(
+          "NativePC game session requires one live Vulkan device and immediate context");
+
+    // Authenticate the complete retail USA archive family and create its
+    // native model/texture/Havok readers on the render owner before admitting
+    // any source model request.
+    archives=std::make_unique<NativeOriginalArcGameRuntime>(
+        game_root,device.RawPtr(),immediate_context.RawPtr());
+
+    const auto bank=ResolveSourceFile(shader_root,
+        "hulk_shader_bank.bin","HEORSPV1.bin");
+    const auto effects=ResolveSourceFile(shader_root,
+        "hulk_effect_ledger.bin","HEORMAT2.bin");
+    const auto reflection=ResolveSourceFile(shader_root,
+        "hulk_shader_reflection.bin","HEORREF1.bin");
+    const auto samplers=ResolveSourceFile(shader_root,
+        "hulk_sampler_bank.bin","HEORSMP1.bin");
+
+    // Constructor cross-checks every source pair against all four complete
+    // banks. Attach only after that succeeds, to this exact device generation.
+    shaders=std::make_unique<NativePcAotShaderPackage>(
+        bank,effects,reflection,samplers);
+    shaders->AttachVulkanDevice(device.RawPtr());
+  }
+
+  void Shutdown() noexcept {
+    if(stopped)return;
+    stopped=true;
+    // Original archive runtime waits for this same immediate context before
+    // releasing uploaded model buffers and original texture SRVs.
+    if(archives)archives->ShutdownAfterGpuCompletion();
+    archives.reset();
+    // Shader modules are released only after archive/device work is retired.
+    if(shaders)shaders->ClearAfterGpuCompletion();
+    shaders.reset();
+    immediate_context.Release();
+    device.Release();
+  }
+};
+
+NativePcGameSession::NativePcGameSession(
+    const std::filesystem::path& game_root,
+    const std::filesystem::path& shader_root,
+    Diligent::IRenderDevice* device,
+    Diligent::IDeviceContext* immediate_context)
+    :state_(std::make_unique<State>(game_root,shader_root,device,immediate_context)) {}
+
+NativePcGameSession::~NativePcGameSession() noexcept {
+  ShutdownAfterGpuCompletion();
+}
+
+bool NativePcGameSession::UsesOriginalArcSource() const noexcept {
+  return state_&&!state_->stopped&&bool(state_->archives);
+}
+const std::filesystem::path& NativePcGameSession::GameDataRoot() const noexcept {
+  static const std::filesystem::path empty;
+  return UsesOriginalArcSource()?state_->archives->GameDataRoot():empty;
+}
+const source::GraphicsArchivePaths& NativePcGameSession::Archives() const noexcept {
+  static const source::GraphicsArchivePaths empty;
+  return UsesOriginalArcSource()?state_->archives->Archives():empty;
+}
+std::size_t NativePcGameSession::ModelCount() const noexcept {
+  return UsesOriginalArcSource()?state_->archives->ModelCount():0u;
+}
+std::size_t NativePcGameSession::TextureCount() const noexcept {
+  return UsesOriginalArcSource()?state_->archives->TextureCount():0u;
+}
+std::size_t NativePcGameSession::StreamTextureCount() const noexcept {
+  return UsesOriginalArcSource()?state_->archives->StreamTextureCount():0u;
+}
+std::size_t NativePcGameSession::DatasetResourceCount() const noexcept {
+  return UsesOriginalArcSource()?state_->archives->DatasetResourceCount():0u;
+}
+std::size_t NativePcGameSession::ShaderCount() const noexcept {
+  return state_&&!state_->stopped&&state_->shaders?state_->shaders->ShaderCount():0u;
+}
+std::size_t NativePcGameSession::EffectCount() const noexcept {
+  return state_&&!state_->stopped&&state_->shaders?state_->shaders->EffectCount():0u;
+}
+
+void NativePcGameSession::RequestWorldModels(
+    std::span<const std::uint32_t> hashes,bool current_frame) {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC game session is shut down");
+  state_->archives->RequestWorldModels(hashes,current_frame);
+}
+bool NativePcGameSession::TickSourceVerifiedModels() {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC game session is shut down");
+  return state_->archives->TickSourceVerifiedModels();
+}
+std::shared_ptr<const model::UploadedOriginalModel>
+NativePcGameSession::ResidentModel(std::uint32_t hash) const {
+  if(!UsesOriginalArcSource())return {};
+  return state_->archives->ResidentModel(hash);
+}
+textures::OriginalTextureBatch
+NativePcGameSession::LoadSurfaceTextureCandidates(std::uint32_t hash) const {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC game session is shut down");
+  return state_->archives->LoadSurfaceTextureCandidates(hash);
+}
+std::shared_ptr<const gpu::UploadedEorTexture>
+NativePcGameSession::AcquireTexture(
+    std::uint32_t hash,gpu::OriginalTextureColorSpace color_space,
+    gpu::OriginalTextureViewKind view) {
+  if(!UsesOriginalArcSource()||!state_->archives)
+    throw std::logic_error("NativePC original texture runtime is shut down");
+  return state_->archives->AcquireTexture(hash,color_space,view);
+}
+Diligent::IShader* NativePcGameSession::AcquireShader(
+    const aot::Digest& digest,aot::Stage stage) {
+  if(state_==nullptr||state_->stopped||!state_->shaders)
+    throw std::logic_error("NativePC original AOT shader package is shut down");
+  return state_->shaders->GetOrCreate(digest,stage);
+}
+bool NativePcGameSession::HasEffectPassCandidate(
+    std::uint32_t effect,std::uint32_t pass,
+    const aot::Digest& vertex,const aot::Digest& pixel) const noexcept {
+  return state_&&!state_->stopped&&state_->shaders&&
+      state_->shaders->HasEffectPassCandidate(effect,pass,vertex,pixel);
+}
+const aot::ReflectedShader* NativePcGameSession::FindShaderReflection(
+    const aot::Digest& digest,aot::Stage stage) const noexcept {
+  return state_&&!state_->stopped&&state_->shaders?
+      state_->shaders->FindOriginalReflection(digest,stage):nullptr;
+}
+const std::vector<aot::OriginalXdkShaderSampler>*
+NativePcGameSession::FindSamplerDeclarations(
+    const aot::Digest& digest,aot::Stage stage) const noexcept {
+  return state_&&!state_->stopped&&state_->shaders?
+      state_->shaders->FindOriginalXdkSamplerDeclarations(digest,stage):nullptr;
+}
+Diligent::IRenderDevice* NativePcGameSession::Device() const noexcept {
+  return state_&&!state_->stopped?state_->device.RawPtr():nullptr;
+}
+Diligent::IDeviceContext* NativePcGameSession::ImmediateContext() const noexcept {
+  return state_&&!state_->stopped?state_->immediate_context.RawPtr():nullptr;
+}
+void NativePcGameSession::ShutdownAfterGpuCompletion() noexcept {
+  if(state_)state_->Shutdown();
+}
+} // namespace hulk::eor::world

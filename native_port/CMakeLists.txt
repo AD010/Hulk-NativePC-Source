@@ -571,8 +571,10 @@ function(hulk_add_eor_native_pc_gpu_target)
     if(NOT TARGET hulk_eor_native_pc_resources)
         hulk_add_eor_native_pc_resources_target()
     endif()
-    # Runtime GPU resources consume normalized HPK data only. The USA
-    # IND/ARC reader belongs to offline conversion and source-research tests.
+    # One native game-session target owns the canonical original USA
+    # INDEX.IND/ARC model+texture runtime and the complete AOT/effect/reflection/
+    # sampler source package. HPK/DDS remains an optional cache provider.
+    hulk_add_eor_native_pc_archive_runtime_target()
     hulk_add_eor_native_mesh_upload_backend_target()
     add_library(hulk_eor_native_pc_gpu STATIC
         src/eor_diligent_pc_texture.cpp
@@ -581,10 +583,12 @@ function(hulk_add_eor_native_pc_gpu_target)
         src/eor_diligent_spirv_shaders.cpp
         src/eor_native_pc_game_data.cpp
         src/eor_native_pc_aot_shader_package.cpp
-        src/eor_native_pc_game_runtime.cpp)
+        src/eor_native_pc_game_runtime.cpp
+        src/eor_native_pc_game_session.cpp)
     target_include_directories(hulk_eor_native_pc_gpu PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_gpu PUBLIC
+        hulk_eor_native_pc_archive_runtime
         hulk_eor_native_mesh_upload_backend
         hulk_eor_native_pc_resources hulk_native_core
         Diligent-GraphicsEngineVkInterface Diligent-Common

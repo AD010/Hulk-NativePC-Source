@@ -1,7 +1,10 @@
 #include "../native_port/src/eor_native_pc_game_runtime.h"
+#include "../native_port/src/eor_native_pc_game_session.h"
 
 #include <filesystem>
 #include <memory>
+#include <span>
+#include <cstdint>
 #include <vector>
 
 namespace {
@@ -37,7 +40,32 @@ using ShutdownMethod=void (NativePcGameRuntime::*)() noexcept;
 ShutdownMethod volatile g_shutdown=&NativePcGameRuntime::ShutdownAfterGpuCompletion;
 }
 
+// The canonical source path is composed into one NativePC session:
+// original USA ARC runtime + the complete AOT/effect/reflection/sampler bank.
+// Taking these addresses forces the real composition object and its transitive
+// archive/Vulkan dependencies into the same native link graph.
+using SessionFactory = NativePcGameSession* (*)(
+    const std::filesystem::path&,const std::filesystem::path&,
+    Diligent::IRenderDevice*,Diligent::IDeviceContext*);
+NativePcGameSession* ConstructSession(
+    const std::filesystem::path& game_root,const std::filesystem::path& shader_root,
+    Diligent::IRenderDevice* device,Diligent::IDeviceContext* context) {
+  return new NativePcGameSession(game_root,shader_root,device,context);
+}
+void DestroySession(NativePcGameSession* session) { delete session; }
+SessionFactory volatile g_session_construct=&ConstructSession;
+void (*volatile g_session_destroy)(NativePcGameSession*)=&DestroySession;
+using SessionRequest=void (NativePcGameSession::*)(
+    std::span<const std::uint32_t>,bool);
+SessionRequest volatile g_session_request=&NativePcGameSession::RequestWorldModels;
+using SessionTick=bool (NativePcGameSession::*)();
+SessionTick volatile g_session_tick=&NativePcGameSession::TickSourceVerifiedModels;
+using SessionShutdown=void (NativePcGameSession::*)() noexcept;
+SessionShutdown volatile g_session_shutdown=&NativePcGameSession::ShutdownAfterGpuCompletion;
+
 int main() {
   return (!g_construct || !g_destroy || !g_tick || !g_source_tick ||
-          !g_texture_count || !g_shutdown) ? 1 : 0;
+          !g_texture_count || !g_shutdown || !g_session_construct ||
+          !g_session_destroy || !g_session_request || !g_session_tick ||
+          !g_session_shutdown) ? 1 : 0;
 }
