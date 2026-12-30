@@ -252,4 +252,3 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertNotEqual(bad[1]["instruction_word"],bad[1]["expected_instruction_word"])
 
 if __name__=="__main__": unittest.main(verbosity=2)
-if __name__=="__main__": unittest.main(verbosity=2)
