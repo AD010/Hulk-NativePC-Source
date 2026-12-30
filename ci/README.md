@@ -6,10 +6,12 @@ It is not a second game source tree.
 
 ## Active workflow
 
-There is exactly one Windows Actions workflow:
+The NativePC Windows Actions workflow is:
 `.github/workflows/hulk-free-windows.yml`.
 
-It is manual-dispatch-only and exposes three independent targets:
+It runs `native_host` automatically on source pushes to `main` when
+`.github/workflows/hulk-free-windows.yml`, `ci/**`, or `native_port/**` changes.
+Manual dispatch offers two independent targets:
 
 - `native_host`: zero-Xbox Win64 validation. It runs the source gate,
   executable/archive policy regressions and focused C++ tests, builds the
@@ -17,9 +19,6 @@ It is manual-dispatch-only and exposes three independent targets:
   libraries, then runs their CPU tests. It does not download or execute a
   USA XEX, produce `incredible_hulk.exe`, build a game ZIP, or publish a
   NativePC release.
-- `pc2008_asi`: the separate original Windows x86/D3D9 ASI bridge. Its
-  candidate files and optional private shader-bank check remain isolated from
-  NativePC.
 - `native_recomp_candidate`: an explicit interim gameplay-test candidate
   using direct pinned Xbox360XEXRecomp (not ReXGlue) with the existing
   NativePort EoR Vulkan host. It embeds/executes USA PPC code and Xbox
@@ -27,9 +26,9 @@ It is manual-dispatch-only and exposes three independent targets:
   `AD010/hulk-cloud` and declares `zero_xbox_compatible=false` and
   `gameplay_certified=false`. It is not the final independent Win64 port.
 
-There are no push/PR build triggers and no second workflow. The XEXRecomp
-candidate remains opt-in and does not change the `native_host` zero-Xbox
-build or its fail-closed executable gate.
+There is no pull-request trigger. A source push selects only `native_host`;
+`native_recomp_candidate` is manual-only. The original PC2008 x86/D3D9 bridge
+runs separately in `.github/workflows/hulk-pc2008-bridge.yml`.
 
 ## NativePC source gate
 
