@@ -536,6 +536,8 @@ def patch_cmake(source: str) -> str:
         required = (
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
             "-march=x86-64",
+            "-mssse3",
+            "-msse4.1",
             "-mno-avx",
             "-mno-avx2",
             "-mllvm;-inline-threshold=500",
