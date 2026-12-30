@@ -125,6 +125,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
           if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
+          python ci/test_audit_usa_havok_worker_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
           python ci/import_gamma_decomp_archive.py $archive
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
           python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
@@ -143,6 +145,13 @@ jobs:
           $verified = Get-Content -LiteralPath $stubReport -Raw | ConvertFrom-Json
           $stub = $verified.stub_verification
           Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+          $usaWorkerAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
+          python ci/audit_usa_havok_worker_dispatch.py --mapped-image $mapped --output $usaWorkerAudit
+          if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop, task-body and queue-completion instruction audit failed.' }
+          $workerAudit = Get-Content -LiteralPath $usaWorkerAudit -Raw | ConvertFrom-Json
+          if ($workerAudit.verification.all_checks_passed -ne $true -or $workerAudit.tasks.Count -ne 14 -or $workerAudit.subtype_2.executor -ne $null) { throw 'USA Havok worker dispatch evidence is incomplete or subtype-2 no-executor semantics changed.' }
+          if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) { throw 'USA Havok worker audit must remain evidence-only until native integration and gameplay are independently tested.' }
+          Write-Host ("[HULK/HAVOK-WORKER] 15 dispatch slots; 14 task bodies; subtype 2 has no direct executor; FinishJob/JobPop callbacks remain separate.")
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
