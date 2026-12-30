@@ -53,6 +53,22 @@ Aggregate crosswalk: **6 program-bearing shared effects, 8 PC PS programs with 8
 4. Do not count the 226 Xbox-only effects as PC game requirements. A cross-platform effect-name intersection is not a completeness metric.
 5. The private SM3 bank workflow remains a separate candidate-generation/staging path. Its current reports explicitly keep `runtime_verified=false` and `installation_approved=false`; this crosswalk does not change those gates.
 
+## Later experimental translation frontier — Advance499 (2026-12-10)
+
+The later private Advance498/499 shader handoff supersedes the early 614-container-only snapshot for conversion progress, while leaving the original-source crosswalk above valid. Its final experimental bank reports:
+
+| Stage | Accepted | Source total | Remaining |
+|---|---:|---:|---:|
+| Xenos VS lowering | 2,574 | 2,597 | 23 |
+| Xenos PS lowering | 1,800 | 2,597 | 797 |
+| VS/PS interface-screened pairs | 1,788 | 2,597 | 809 |
+
+Advance499 added bounded predicated VS lowering (11 structurally lowered; five passed preliminary screening, one survived independent 128-trial screening) and KILLGT PS lowering (10 admitted programs, with 1,280 finite software comparisons and 30 negative mutations). Existing accepted mappings were preserved byte-for-byte in the saved replay. The 23 remaining VS and 797 remaining PS still have unresolved numerical, control-flow, output, declaration, temporary, or instruction-budget failures; see the private handoff's first-failure census before selecting another lowering.
+
+The experimental ARC/IND stage reached 60 effects after appending DistantWater, OceanTrail, Rope and Ocean. Original x86 loader/codec readback round-tripped 60/60 effects; the group inputs were synthetic and Direct3D COM calls were intercepted. Four role-based render-state calls still need verification, group2 is unresolved, and FlatShadow/GroundFogPlane/Distortion/VolumePointLightOutside still need source-correct RenderPixelOffset generation. ToneMap has zero passes and is not counted as converted.
+
+**None of these numbers is a retail or GPU-validated result.** Advance499 did not modify the active Advance485 ARC/IND/ASI pins; there was no D3D9 device test, 9800 GT test, Windows game run, ASI update, installation approval, or gameplay image comparison. Keep original PC SM2.0 bytecode as the low-end compatibility baseline and keep generated Xenos-to-SM3 candidates isolated until real source material, render-state, sampler/filter, shader execution and visual readback are verified. Do not use the 2,574/2,597 and 1,800/2,597 counts as proof that a complete D3D9 renderer or complete PC effect bank exists.
+
 ## Validation
 
 The synthetic tests cover: PC/Xbox index byte order, 8-byte versus 12-byte ARC timestamps, bounded D3D9 program scanning, strict Xenos CTAB acceptance/rejection, platform-only records, and a shared empty effect. The test is included in the existing PC2008 bridge test discovery (`python -m unittest discover -s pc2008_mod/bridge/tests -p 'test_*.py' -v`).
