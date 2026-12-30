@@ -8,6 +8,7 @@
 #include "eor_native_dataset_archive.h"
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
@@ -55,7 +56,7 @@ struct NativeOriginalArcGameRuntime::State {
   std::size_t texture_count=0;
   std::size_t stream_texture_count=0;
   std::unordered_set<std::uint32_t> indexed_model_hashes;
-  bool stopped=false;
+  std::atomic<bool> stopped{false};
 
   State(const std::filesystem::path& selected_root,
         Diligent::IRenderDevice* vulkan_device,
@@ -137,13 +138,18 @@ struct NativeOriginalArcGameRuntime::State {
   }
 
   void Shutdown() noexcept {
-    if(stopped)return;
-    stopped=true;
+    {
+      // Dataset ingestion and teardown share this lock: the source cylinder
+      // finish coefficient and NativeHavokStore must outlive every in-flight
+      // LoadDatasetHavokImageFromDocument call.
+      std::lock_guard finish_lock(havok_finish_mutex);
+      if(stopped.exchange(true,std::memory_order_acq_rel))return;
+      havok_store.reset();
+    }
     // IRenderDevice::IdleGPU() does not flush an immediate context. The
     // context-level wait submits outstanding work and waits for its completion.
     try {if(immediate_context)immediate_context->WaitForIdle();} catch(...) {}
     world_stream.reset();
-    havok_store.reset();
     if(texture_residency)texture_residency->Clear();
     texture_residency.reset();
     mesh_upload.reset();
@@ -261,6 +267,9 @@ NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
   // loads. Serialize this stateful stage while leaving archive decoding above
   // free to run concurrently.
   std::lock_guard finish_lock(state_->havok_finish_mutex);
+  if(state_->stopped.load(std::memory_order_acquire) || !state_->havok_store)
+    throw std::logic_error(
+        "Original USA Dataset/Havok runtime shut down during resource decoding");
   return havok::LoadDatasetHavokImageFromDocument(
       document, embedded_resource_hash, kind, *state_->havok_store,
       state_->havok_cylinder_finish_state, envelope_limits);
