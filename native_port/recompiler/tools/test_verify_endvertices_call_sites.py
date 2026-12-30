@@ -88,13 +88,33 @@ def make_pe_file_image() -> bytes:
 
 
 class EndVerticesFileImageTests(unittest.TestCase):
+    def test_multiple_signature_matches_are_reported_inconclusive(self):
+        damaged = bytearray(self.image)
+        second = 0x82678000
+        second_offset = pe_file_offset(second - EXPECTED_IMAGE_BASE)
+        signature = struct.pack(">III", *HELPER_WORDS)
+        damaged[second_offset:second_offset + len(signature)] = signature
+        report = verify_image(bytes(damaged), expected_sha256=None)
+        self.assertEqual(report["status"], "INCONCLUSIVE")
+        self.assertEqual(report["candidate_count"], 2)
+        self.assertIsNone(report["helper"])
+        self.assertEqual(
+            [row["va"] for row in report["candidates"]],
+            [f"0x{HELPER:08X}", f"0x{second:08X}"],
+        )
+
+
     def setUp(self):
         self.image = make_pe_file_image()
 
     def test_uses_pointer_to_raw_data_not_rva_as_file_offset(self):
         self.assertNotEqual(TEXT_RAW, TEXT_RVA)
         self.assertNotEqual(PDATA_RAW, PDATA_RVA)
-        report = verify_image(self.image, expected_sha256=None)
+        report = verify_image(
+            self.image,
+            expected_sha256=None,
+            expected_callsites=EXPECTED_CALLSITES,
+        )
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["source_layout"],
                          "decrypted_pe_file_image_pointer_to_raw_data")
@@ -109,14 +129,16 @@ class EndVerticesFileImageTests(unittest.TestCase):
     def test_rejects_wrong_helper_instruction_words(self):
         damaged = bytearray(self.image)
         put_be32(damaged, pe_file_offset(HELPER - EXPECTED_IMAGE_BASE), 0x60000000)
-        with self.assertRaisesRegex(ValueError, "helper bytes mismatch"):
-            verify_image(bytes(damaged), expected_sha256=None)
+        report = verify_image(bytes(damaged), expected_sha256=None)
+        self.assertEqual(report["status"], "UNMAPPED")
+        self.assertEqual(report["candidate_count"], 0)
 
     def test_rejects_missing_direct_bl_to_helper(self):
         damaged = bytearray(self.image)
         put_be32(damaged, pe_file_offset(0x82676340 - EXPECTED_IMAGE_BASE), 0x60000000)
         with self.assertRaisesRegex(ValueError, "direct-BL call-site mismatch"):
-            verify_image(bytes(damaged), expected_sha256=None)
+            verify_image(bytes(damaged), expected_sha256=None,
+                         expected_callsites=EXPECTED_CALLSITES)
 
     def test_rejects_an_extra_direct_bl_to_helper(self):
         damaged = bytearray(self.image)
@@ -125,20 +147,23 @@ class EndVerticesFileImageTests(unittest.TestCase):
         put_be32(damaged, pe_file_offset(extra_call - EXPECTED_IMAGE_BASE),
                  0x48000001 | (displacement & 0x03FFFFFC))
         with self.assertRaisesRegex(ValueError, "direct-BL call-site mismatch"):
-            verify_image(bytes(damaged), expected_sha256=None)
+            verify_image(bytes(damaged), expected_sha256=None,
+                         expected_callsites=EXPECTED_CALLSITES)
 
     def test_rejects_wrong_post_call_instruction(self):
         damaged = bytearray(self.image)
         post = EXPECTED_CALLSITES[0x82676340]["post"]
         put_be32(damaged, pe_file_offset(post - EXPECTED_IMAGE_BASE), 0x60000000)
         with self.assertRaisesRegex(ValueError, "post-call instruction mismatch"):
-            verify_image(bytes(damaged), expected_sha256=None)
+            verify_image(bytes(damaged), expected_sha256=None,
+                         expected_callsites=EXPECTED_CALLSITES)
 
     def test_rejects_wrong_caller_pdata_length(self):
         damaged = bytearray(self.image)
         put_be32(damaged, PDATA_RAW + 4, 15 << 8)
-        with self.assertRaisesRegex(ValueError, "caller .pdata length mismatch"):
-            verify_image(bytes(damaged), expected_sha256=None)
+        with self.assertRaisesRegex(ValueError, "caller .pdata mismatch"):
+            verify_image(bytes(damaged), expected_sha256=None,
+                         expected_callsites=EXPECTED_CALLSITES)
 
     def test_rejects_unpinned_file_image_in_production_mode(self):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
