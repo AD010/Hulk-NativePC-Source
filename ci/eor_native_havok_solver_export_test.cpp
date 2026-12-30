@@ -113,7 +113,6 @@ void TestPpcSolverExportFixture() {
     const auto status=dispatcher.PrepareAndProcess(
         D,W,P,1u,std::span<const std::byte>(fixture.job));
     assert(status==NativeHavokCpuTaskDispatchStatus::Processed);
-    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==10u);
