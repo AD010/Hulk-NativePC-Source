@@ -212,5 +212,33 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
 
 
+    def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
+        direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")
+        parent=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
+        builder=BUILDER.read_text(encoding="utf-8")
+
+        # The active Windows builder configures the separate TGP482 project,
+        # pins its exact revision, and selects the direct XEXRecomp runtime.
+        self.assertIn("Join-Path $RepoRoot 'native_port/recompiler'",builder)
+        self.assertIn("'-S',$XexProject",builder)
+        self.assertIn("set(HULK_XEX_SDK_REV 9b911a192d12af2507334ff6eadf89c6a604a56f)",direct)
+        self.assertIn("GIT_REPOSITORY https://github.com/TGP482/Xbox360XEXRecomp.git",direct)
+        self.assertIn("GIT_TAG ${HULK_XEX_SDK_REV}",direct)
+        self.assertIn("set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL",direct)
+        self.assertIn('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."',direct)
+
+        # The parent project's direct Vulkan-only branch returns before the
+        # guarded legacy ReXGlue executable section is even evaluated.
+        direct_branch=parent.index("if(HULK_NATIVE_EOR_VULKAN_ONLY)")
+        legacy_guard=parent.index("option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME",direct_branch)
+        direct_return=parent.index("return()",direct_branch,legacy_guard)
+        legacy_include=parent.index("include(generated/rexglue.cmake)",legacy_guard)
+        self.assertLess(direct_branch,direct_return)
+        self.assertLess(direct_return,legacy_guard)
+        self.assertLess(legacy_guard,legacy_include)
+        self.assertIn("if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)",parent[legacy_guard:legacy_include])
+        self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
+
+
 if __name__=="__main__":
     unittest.main(verbosity=2)
