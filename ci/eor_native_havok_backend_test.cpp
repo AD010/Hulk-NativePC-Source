@@ -2,9 +2,7 @@
 #include "eor_havok_native_packfile_image.h"
 
 #include <algorithm>
-
 #include <array>
-#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
