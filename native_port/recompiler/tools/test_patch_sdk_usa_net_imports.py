@@ -51,9 +51,9 @@ XAM_EXPORT(0x4B, NetDll_XNetGetEthernetLinkStatus) { return 8; }
 
 
 def declarations(source: str) -> list[tuple[int, str]]:
-    source = re.sub(r"/\\*.*?\\*/|//[^\\n]*", "", source, flags=re.S)
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
     return [(int(a, 0), n) for a, n in re.findall(
-        r"\\bXAM_EXPORT\\s*\\(\\s*(0x[0-9a-f]+|\\d+)\\s*,\\s*([A-Za-z_]\\w*)",
+        r"\bXAM_EXPORT\s*\(\s*(0x[0-9a-f]+|\d+)\s*,\s*([A-Za-z_]\w*)",
         source, re.I)]
 
 
