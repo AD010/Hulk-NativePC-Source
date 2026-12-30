@@ -149,9 +149,11 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 4) { throw 'USA UP buffer-helper PPC BL edges differ from the authenticated instruction words.' }
+          if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 1) { throw 'USA UP helper direct-BL instruction differs from the authenticated USA bytes.' }
+          if ($pdata.verified_up_helper_non_bl_instructions_all_match -ne $true -or $pdata.verified_up_helper_non_bl_instructions.Count -ne 3) { throw 'USA UP helper non-call instruction words differ from the authenticated USA bytes.' }
           $edgeTargets = ($pdata.verified_up_helper_bl_edges | ForEach-Object { $_.callsite + '->' + $_.decoded_target }) -join ','
-          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; UP helper owner=" + $up.pdata_owner + "; direct callers=" + $up.direct_bl_callers.Count + "; verified helper edges=" + $edgeTargets)
+          $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
+          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; UP helper owner=" + $up.pdata_owner + "; direct callers=" + $up.direct_bl_callers.Count + "; verified BL=" + $edgeTargets + "; verified non-BL=" + $nonCallSites)
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 
