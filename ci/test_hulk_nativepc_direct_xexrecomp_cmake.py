@@ -162,9 +162,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
     def test_windows_release_is_one_manual_job_and_pc2008_stays_separate(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",workflow)
-        self.assertIn("jobs:\\n  native_recomp_candidate:",workflow)
-        self.assertNotIn("\\n  native_host:",workflow)
-        self.assertNotIn("\\n  pc2008_asi:",workflow)
+        self.assertIn("jobs:\n  native_recomp_candidate:",workflow)
+        self.assertNotIn("\n  native_host:",workflow)
+        self.assertNotIn("\n  pc2008_asi:",workflow)
         self.assertNotIn("inputs.target",workflow)
         self.assertNotIn("B:\\hulk-nativepc-zero-xbox",workflow)
         self.assertNotIn("Package zero-Xbox host outputs",workflow)
