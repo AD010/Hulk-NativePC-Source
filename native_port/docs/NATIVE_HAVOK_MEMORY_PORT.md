@@ -309,12 +309,56 @@ guest pointers, or PPC callbacks. Callback adapters carry explicit native
 context and a read-only dynamic-data view; they are not implementations of
 the title's original callback code.
 
-This is the generic queue core only. The two callbacks installed by the USA
-`hkpMultiThreadedSimulation` constructor at loaded VAs `0x8254D868` and
-`0x8254DF88` are interior PPC targets and have not been ported. The 15
-task handlers, native worker entry points, source world/job producers, and
-live native world integration remain separate requirements. Compiling this
-core does not certify gameplay physics.
+This is the generic host queue core, not the live game scheduler. The
+USA callback targets are no longer wholly unimplemented: bounded native
+translations now exist for the recovered JobPop selectors 0, 1, 4, 7, 8, 9,
+10, 11, 12 and 13, and for FinishJob completion tags 1..13. The unsupported
+JobPop selectors 2, 3, 5 and 6 remain fail-closed. These are adapters over an
+explicit caller-owned address space; they are not yet registered by a native
+simulation/world owner or driven by a native worker thread.
+
+### USA CPU worker-loop evidence — CP335/CP340
+
+The SHA-pinned mapped-USA audit identifies a separate worker loop at
+`0x82530990..0x82530C30` (672 bytes,
+`b89660da490b4515d3d11e0b5ad017d2387a1e4dbaf895e51591d75faade19cd`).
+It derives the queue from owner + `0x180`, acquires records through
+`0x828E7EF8`, obtains the current `hkThreadMemory` owner from the PPC TLS
+slot, builds the per-job context through `0x8253DD20`, and dispatches the
+16-bit subtype through a 15-entry inline table at `0x82530A4C`. The table
+contains branch stubs, not function pointers.
+
+Fourteen subtype values have direct CPU task-body targets: 0, 1, 3..14.
+Subtype 2 deliberately has no direct executor in this switch and returns to
+the next queue acquisition. The USA function extents and full SHA-256 values,
+the 15 table entries, the 14 direct BL targets, and the common completion
+helper `0x828E77E0..0x828E7B80` are now pinned by
+`ci/audit_usa_havok_worker_dispatch.py`; its regression tests are in
+`ci/test_audit_usa_havok_worker_dispatch.py`, and the manual Windows audit
+runs against the mapped USA image. The worker switch is distinct from the
+JobPop and FinishJob callback tables.
+
+Native code currently includes a bounded `ExecuteBuildAccumulatorJob`
+translation used by the subtype-1 task family and a partial
+`NativeHavokSolverExportJob` translation for the subtype-10 export path.
+These do not complete the full task bodies or their 74 direct callees. The
+remaining task handlers, native OS worker entry/exit, worker-pool ownership,
+live producer registration, world/solver/agent state, and end-to-end task
+completion are not integrated. The exact version-family semantic labels
+are crosswalk names, not symbols embedded in the USA image.
+
+The independent worker-memory callback at `0x829770B8` is separately
+represented by `NativeHavokWorkerJobMemoryScope`. Its source ordering now
+allocates the 32-byte row-3 sidecar before the class-1 worker stack; its
+scratch helper reuses only an exact nonzero size, replaces on any other
+nonzero size (including shrink), and frees both allocations on zero. The
+memory tests cover shrink, growth, zero-release and reacquire. This callback
+has not been proven to be the OS thread entrypoint for the `0x82530990`
+worker loop; do not connect them without the dynamic owner/dispatch proof.
+
+The mapped-image audit is an instruction-identity check, not a native worker
+runtime or gameplay test. Compiling the queue, callback adapters, context
+builder and memory scope does not certify Havok simulation or gameplay physics.
 
 
 ### Job-pop callback mutability correction
