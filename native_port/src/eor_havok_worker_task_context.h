@@ -13,10 +13,10 @@ namespace hulk::eor::havok {
 class NativeHavokWorkerTaskContextBuilder;
 
 enum class NativeHavokWorkerTaskContextError : std::uint8_t {
-    None, InvalidWorkerSelector, NullDestination, NullWorkerContext, AddressWrap,
-    UnalignedDestination, UnmappedDestination, UnmappedWorkerContext,
-    NullSourceContext, UnalignedSourceContext, SourceAddressMismatch,
-    UnmappedSourceContext, FloatingPointEnvironmentFailure,
+    None, NullDestination, NullWorkerContext, AddressWrap, UnalignedDestination,
+    UnmappedDestination, UnmappedWorkerContext, NullSourceContext,
+    UnalignedSourceContext, SourceAddressMismatch, UnmappedSourceContext,
+    FloatingPointEnvironmentFailure, InvalidWorkerSelector,
 };
 enum class NativeHavokWorkerTaskContextStatus : std::uint8_t { Built, Rejected };
 
