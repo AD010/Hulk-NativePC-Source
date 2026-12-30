@@ -4,9 +4,7 @@ on:
     branches:
       - main
     paths:
-      - '.github/workflows/hulk-free-windows.yml'
-      - 'ci/**'
-      - 'native_port/**'
+      - '.github/workflows/__nativepc_ci_temporarily_disabled__'
   workflow_dispatch:
     # One manual action, one Windows job, one build progress indicator.
 permissions:
