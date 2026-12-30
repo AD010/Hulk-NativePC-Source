@@ -1,4 +1,5 @@
 #include "../src/sdk/hulk_6534_indexed_up.h"
+#include "../../src/eor_engine_index_allocation.h"
 #include <array>
 #include <atomic>
 #include <cassert>

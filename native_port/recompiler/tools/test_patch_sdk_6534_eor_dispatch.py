@@ -158,9 +158,10 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertIn("EngineIndexRangeFits", BOUND_INDEX_NEW)
 
         self.assertIn("if (!Snapshot(dev, d, room, bytes, stride, p.draw)) return 0;", BEGIN_UP_OLD)
-        self.assertNotIn("gpu::g_calls.Add", BEGIN_UP_OLD)
-        self.assertIn("gpu::g_calls.Add", BEGIN_UP_NEW)
-        self.assertIn("NoteLeftOut(dev, d)", BEGIN_UP_NEW)
+        self.assertNotIn("gpu::g_calls", BEGIN_UP_OLD)
+        self.assertNotIn("gpu::g_calls", BEGIN_UP_NEW)
+        self.assertNotIn("NoteLeftOut", BEGIN_UP_NEW)
+        self.assertIn("if (!Snapshot(dev, d, room, plan->vertex_bytes, a[6], p.draw)) return 0;", BEGIN_UP_NEW)
 
         self.assertIn("g_backend->PassSignals()", WAIT_OLD)
         self.assertIn("HulkWatchdogRange", WAIT_NEW)
