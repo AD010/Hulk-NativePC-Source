@@ -1423,6 +1423,12 @@ int main() {
   bad_draw_abi.calls[1].kind=Kind::DrawVerticesUP;
   bad_draw_abi.commands[5].kind=CommandKind::DrawVerticesUP;
   assert(!ValidateOriginalCommandTimeline(bad_draw_abi));
+  // Indexed-UP has a separate capture ID but is still observe-only until
+  // its USA source ABI, index byte order and vertex range are independently proven.
+  bad_draw_abi=full_timeline;
+  bad_draw_abi.calls[0].kind=Kind::DrawIndexedVerticesUP;
+  bad_draw_abi.commands[3].kind=CommandKind::DrawIndexedVerticesUP;
+  assert(!ValidateOriginalCommandTimeline(bad_draw_abi));
   auto no_color_snapshot=full_timeline;
   no_color_snapshot.commands[2].captured_clear.reset();
   assert(!ValidateOriginalCommandTimeline(no_color_snapshot));
