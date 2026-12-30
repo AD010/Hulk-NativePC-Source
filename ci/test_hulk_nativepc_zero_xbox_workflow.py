@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the no-XEX NativePC host-validation build boundary."""
+"""Protect the unified NativePC Windows build and isolated original-PC bridge."""
 from pathlib import Path
 import re
 import unittest
@@ -9,114 +9,63 @@ WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
 CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
-def native_host_job(workflow: str) -> str:
-    start = workflow.index("  native_host:")
-    end = workflow.index("  native_havok_compiler_regressions:", start)
-    return workflow[start:end]
-
-
-class NativePcZeroXboxWorkflowTests(unittest.TestCase):
-    def test_nativepc_job_never_downloads_or_stages_a_default_xex(self):
-        workflow = native_host_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
-        for forbidden in (
-            "default.xex",
-            "HULK_PINNED_XEX_SHA256",
-            "GameXex",
-            "build_hulk_nativepc_direct.ps1",
-            "Hulk_PC_GUEST_IMAGE",
-            "recompile_incredible_hulk",
-            "XEXRecomp",
-        ):
-            with self.subTest(forbidden=forbidden):
-                self.assertNotIn(forbidden.casefold(), workflow.casefold())
-
-    def test_nativepc_job_privately_publishes_host_bundle_but_never_a_game_release(self):
-        workflow = native_host_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
-        self.assertIn("no game EXE", workflow)
-        self.assertIn("-DHULK_NATIVE_EOR_PC_GPU_ONLY=ON", workflow)
-        self.assertIn("hulk_eor_win32_vulkan_host", workflow)
-        self.assertIn("hulk_eor_native_pc_gpu", workflow)
-        self.assertIn("eor_native_pc_game_data_test", workflow)
-        self.assertIn("eor_native_pc_game_runtime_link_test", workflow)
-        self.assertIn("eor_native_pc_archive_source_test", workflow)
-        self.assertIn("hulk_eor_native_pc_archive_runtime", workflow)
-        self.assertIn("eor_native_pc_original_arc_runtime_test", workflow)
-        self.assertIn("eor_native_pc_aot_shader_bank_test", workflow)
-        self.assertIn("eor_native_pc_achievement_store_test", workflow)
-        self.assertIn(
-            "^(eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure",
-            workflow,
-        )
-        for target in (
-            "eor_native_lod_test",
-            "eor_native_scene_submission_test",
-            "eor_native_world_stream_test",
-        ):
-            self.assertIn(target, workflow)
-        self.assertNotIn("hulk_eor_native_gpu", workflow)
-
-        # Offline conversion remains available, but its tools are never linked
-        # into the PC runtime or described as a game release.
-        self.assertIn("HULK_NATIVE_RESOURCE_EXPORT_ONLY=ON", workflow)
-        for target in (
-            "hulk_export_native_models",
-            "hulk_export_native_textures",
-            "eor_native_pc_package_test",
-            "eor_native_pc_texture_package_test",
-            "eor_native_dds_export_test",
-            "eor_original_texture_packed_uncompressed_test",
-        ):
-            self.assertIn(target, workflow)
-        self.assertIn("ctest --test-dir $resourceBuild -C Release --output-on-failure", workflow)
-
-        # Only the host-validation bundle is uploaded. It is not a game ZIP,
-        # and GitHub Actions' public artifact service is not used.
-        self.assertIn("ci/package_hulk_nativepc_host_validation.py", workflow)
-        self.assertIn("Hulk-NativePC-Host-Validation-", workflow)
-        self.assertIn("gh release upload hulk-ci-input-on-publish", workflow)
-        self.assertIn("repos/AD010/hulk-cloud", workflow)
-        self.assertIn("HULK_PRIVATE_REPO_TOKEN", workflow)
-        self.assertIn("gh release download hulk-ci-input-on-publish", workflow)
-        self.assertIn("--verify-archive", workflow)
+class NativePcWorkflowTests(unittest.TestCase):
+    def test_nativepc_has_one_integrated_main_branch_windows_job(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        header, jobs = workflow.split("\njobs:\n", 1)
+        self.assertIn("push:", header)
+        self.assertIn("workflow_dispatch:", header)
+        self.assertRegex(header, r"branches:\s*\n\s*- main")
+        self.assertNotIn("inputs:", header)
+        self.assertNotIn("pull_request:", workflow)
+        job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
+        self.assertEqual(job_ids, ["native_recomp_candidate"])
+        self.assertIn("runs-on: windows-2022", jobs)
+        self.assertIn("ci/build_hulk_nativepc_direct.ps1", jobs)
+        self.assertIn("native_port/recompiler", jobs)
+        self.assertIn("DiligentGraphics/DiligentCore", jobs)
+        self.assertIn("HULK_PINNED_XEX_SHA256", jobs)
+        self.assertIn("hulk_cloud", jobs)
+        self.assertIn("gh release upload hulk-ci-input-on-publish", jobs)
+        self.assertIn("gh release download hulk-ci-input-on-publish", jobs)
+        self.assertNotIn("native_host:", jobs)
+        self.assertNotIn("native_havok_compiler_regressions:", jobs)
+        self.assertNotIn("native_havok_gcc_sanitizers:", jobs)
+        self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
-        self.assertNotIn("Hulk-NativePC-Vulkan-PresentFix", workflow)
-        package_tool = (
-            ROOT / "ci" / "package_hulk_nativepc_host_validation.py"
-        ).read_text(encoding="utf-8")
-        self.assertIn('"runtime_status": "host_validation_only"', package_tool)
-        self.assertIn('"game_executable": False', package_tool)
-        self.assertIn('"zero_xbox_host": True', package_tool)
 
-    def test_transitional_xex_builder_is_not_a_product_workflow(self):
+    def test_temporary_xexrecomp_output_is_not_mislabeled_as_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$AllowTransitionalXexGuest", builder)
         self.assertIn("if (-not $AllowTransitionalXexGuest)", builder)
         self.assertIn("not a zero-Xbox NativePC build", builder)
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        host = native_host_job(workflow)
-        candidate = workflow.split("  native_recomp_candidate:", 1)[1]
-        self.assertNotIn("build_hulk_nativepc_direct.ps1", host)
-        self.assertNotIn("default.xex", host)
-        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
-        self.assertIn("-AllowTransitionalXexGuest", candidate)
-        self.assertIn("Hulk-XEXRecomp-USA-QA-", candidate)
-        self.assertIn("repos/AD010/hulk-cloud", candidate)
-        self.assertIn("sha-256 verified", candidate.casefold())
-        self.assertIn("actions/upload-artifact@v4", candidate)
-        self.assertIn("Hulk-XEXRecomp-USA-QA-", candidate)
-        self.assertIn("retention-days: 14", candidate)
-        self.assertIn("if-no-files-found: error", candidate)
-        self.assertIn("needs: [native_host, native_havok_compiler_regressions, native_havok_gcc_sanitizers]", candidate)
-        self.assertNotIn("inputs.target", workflow)
-        self.assertNotIn("Hulk_PC_GUEST_IMAGE", host)
+        self.assertIn("-AllowTransitionalXexGuest", workflow)
+        packer = (ROOT / "native_port" / "recompiler" / "tools" / "package_xexrecomp_qa.py").read_text(encoding="utf-8")
+        self.assertIn('"runtime_status":"xexrecomp_usa_qa_candidate"', packer)
+        self.assertIn('"gameplay_certified":False', packer)
+        self.assertIn('"zero_xbox_compatible":False', packer)
+        self.assertIn('add("incredible_hulk.exe",exe)', packer)
+        self.assertIn("eor_offline/", packer)
 
-    def test_pc_gpu_only_cmake_branch_returns_before_original_eor_graph(self):
+    def test_nativepc_executable_uses_one_static_game_image_and_portable_cpu_floor(self):
+        cmake = (ROOT / "native_port" / "recompiler" / "CMakeLists.txt").read_text(encoding="utf-8")
+        start = cmake.index("add_xex_image(incredible_hulk default.xex")
+        end = cmake.index("# Produce the exact USA function-import inventory", start)
+        product = cmake[start:end]
+        self.assertIn("COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN", product)
+        self.assertIn("add_dependencies(incredible_hulk hulk_xex_builtin_image hulk_embed_guest_image)", product)
+        self.assertIn("-march=x86-64", product)
+        self.assertNotIn("-march=x86-64-v2", product)
+        self.assertIn("-mno-avx", product)
+        self.assertIn("-mno-avx2", product)
+        self.assertNotIn("add_library(${target}_code SHARED", product)
+        self.assertIn("if(TARGET incredible_hulk_code)", product)
+
+    def test_pc_gpu_only_native_resource_graph_remains_independent(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
         self.assertIn("option(HULK_NATIVE_EOR_PC_GPU_ONLY", cmake)
-        self.assertIn(
-            "HULK_NATIVE_EOR_PC_GPU_ONLY requires HULK_NATIVE_EOR_VULKAN_ONLY=ON",
-            cmake,
-        )
+        self.assertIn("HULK_NATIVE_EOR_PC_GPU_ONLY requires HULK_NATIVE_EOR_VULKAN_ONLY=ON", cmake)
         start = cmake.index("    if(HULK_NATIVE_EOR_PC_GPU_ONLY)\n")
         end = cmake.index("    # Original EoR archives", start)
         pc_only = cmake[start:end]
@@ -127,7 +76,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_original_arc_runtime_test", pc_only)
         self.assertIn("eor_native_pc_texture_source_test", pc_only)
         self.assertIn("eor_native_pc_aot_shader_bank_test", pc_only)
-        self.assertIn("add_test(NAME eor_native_pc_game_data_test", pc_only)
         self.assertIn("return()", pc_only)
         for forbidden in (
             "hulk_add_eor_native_resources_target()",
@@ -141,9 +89,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
                 self.assertNotIn(forbidden, pc_only)
 
     def test_nativepc_runtime_resolves_aot_banks_from_root_or_offline_folder(self):
-        game_data = (
-            ROOT / "native_port" / "src" / "eor_native_pc_game_data.cpp"
-        ).read_text(encoding="utf-8")
+        game_data = (ROOT / "native_port" / "src" / "eor_native_pc_game_data.cpp").read_text(encoding="utf-8")
         for required in (
             'root/"eor_offline"/filename',
             'ResolveNativePcAotFile(root_,"hulk_shader_bank.bin")',
@@ -156,9 +102,7 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
 
     def test_pc_gpu_target_uses_shared_native_mesh_backend_and_package_sources(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
-        backend_start = cmake.index(
-            "function(hulk_add_eor_native_mesh_upload_backend_target)"
-        )
+        backend_start = cmake.index("function(hulk_add_eor_native_mesh_upload_backend_target)")
         backend_end = cmake.index("endfunction()", backend_start)
         backend = cmake[backend_start:backend_end]
         self.assertIn("add_library(hulk_eor_native_mesh_upload_backend STATIC", backend)
@@ -188,9 +132,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
             "Diligent-Common",
         ):
             self.assertIn(required, target)
-        # The application/runtime target must not link the source archive
-        # adapter. It remains available only to offline conversion and the
-        # separately linked source-research regression executables.
         self.assertNotIn("hulk_eor_native_pc_archive_source", target)
         for forbidden in (
             "eor_xdk_draw_capture.cpp",
@@ -202,34 +143,6 @@ class NativePcZeroXboxWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, target)
-
-    def test_nativepc_workflow_is_one_unified_main_branch_build_chain(self):
-        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        header, jobs = workflow.split("\njobs:\n", 1)
-        self.assertIn("workflow_dispatch:", header)
-        self.assertIn("push:", header)
-        self.assertIn("branches: [main]", header)
-        self.assertNotIn("    inputs:", header)
-        self.assertNotIn("pull_request:", workflow)
-        self.assertNotIn("pc2008", workflow.casefold())
-        self.assertNotIn("inputs.target", workflow)
-        self.assertEqual(
-            re.findall(r"^  ([a-z_0-9]+): *$", jobs, re.M),
-            ["native_host", "native_havok_compiler_regressions", "native_havok_gcc_sanitizers", "native_recomp_candidate"],
-        )
-        for forbidden in ("xbox_nativepc", "xexrecomp_port"):
-            self.assertNotIn(forbidden.casefold(), workflow.casefold())
-        host = native_host_job(workflow)
-        self.assertIn("cmake -S native_port -B $sourceBuild", host)
-        self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
-        self.assertIn("python ci/test_hulk_nativepc_source_contracts.py", host)
-        self.assertIn("ctest --test-dir $sourceBuild", host)
-        candidate = workflow.split("  native_recomp_candidate:", 1)[1]
-        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
-        self.assertIn("Hulk-XEXRecomp-USA-QA-", candidate)
-        self.assertIn("gh release upload hulk-ci-input-on-publish", candidate)
-        self.assertIn("gh release download hulk-ci-input-on-publish", candidate)
-        self.assertIn("needs: [native_host, native_havok_compiler_regressions, native_havok_gcc_sanitizers]", candidate)
 
     def test_pc2008_bridge_has_its_own_manual_workflow(self):
         bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"

@@ -90,6 +90,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake CPU-floor/package contract regression failed' }
+          python ci/test_hulk_nativepc_zero_xbox_workflow.py
+          if ($LASTEXITCODE -ne 0) { throw 'Unified NativePC workflow/CMake graph regression failed' }
           & pwsh.exe -NoProfile -File 'ci/test_hulk_native_process_capture.ps1'
           if ($LASTEXITCODE -ne 0) { throw 'Windows native process stdout/stderr capture regression failed' }
           python native_port/recompiler/tools/test_zero_xbox_gate.py
@@ -254,7 +256,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Private PC UI bank failed its exact fingerprint check' }
           Write-Host '[HULK/XEXRECOMP-QA] Authenticated EoR and PC UI banks ready.'
 
-      - name: Build direct XEXRecomp executable and existing NativePort EoR Vulkan host
+      - name: Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host
         id: build_candidate
         shell: pwsh
         run: |
