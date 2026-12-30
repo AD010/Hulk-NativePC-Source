@@ -60,7 +60,7 @@ class SourceCompatibilityTests(unittest.TestCase):
     def test_source_hashes_must_match_before_instruction_comparison(self):
         mismatch=source_image_compatibility({
             "gamma_source_xex_sha256":"0d99a3df3d4947d2af0c85971e9ffe894fc4aa96d115c41c8b3226f139a8d5ad",
-            "pinned_nativepc_xex_sha256":"346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b9ffee320630b11f0",
+            "pinned_nativepc_xex_sha256":"346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0",
         })
         self.assertFalse(mismatch["compatible"])
         self.assertFalse(mismatch["instruction_comparison_permitted"])
