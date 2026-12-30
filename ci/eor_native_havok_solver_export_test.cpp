@@ -15,7 +15,6 @@ constexpr std::uint32_t G=0x20000000u;
 constexpr std::uint32_t D=G+0x1000u;
 constexpr std::uint32_t W=G+0x3000u;
 constexpr std::uint32_t P=G+0x5000u;
-constexpr std::uint32_t J=G+0x6000u;
 constexpr std::uint32_t S=G+0x8000u;
 constexpr std::uint32_t TASK=G+0xA000u;
 constexpr std::uint32_t ACC=G+0xB000u;
@@ -112,8 +111,10 @@ void TestPpcSolverExportFixture() {
     assert(std::fesetround(FE_UPWARD)==0);
 
     const auto status=dispatcher.PrepareAndProcess(
-        D,W,P,J,std::span<const std::byte>(fixture.job));
+        D,W,P,1u,std::span<const std::byte>(fixture.job));
     assert(status==NativeHavokCpuTaskDispatchStatus::Processed);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==10u);
     assert(dispatcher.LastSolverExportError()==NativeHavokSolverExportError::None);
