@@ -124,7 +124,7 @@ This closes only the earlier gap about the fixture bypassing the higher-level re
 The previous CP283–CP285 owner-map correction in this document was itself based on the wrong PE layout. It treated the restored mapped.bin as a raw on-disk PE and copied section bytes from PointerToRawData to RVA. That reconstruction is invalid for this artifact. ci/restore_usa_mapped_image.py decrypts/decompresses the XEX basic blocks into an image already laid out at RVAs. The trusted input is:
 
 - Original USA XEX SHA-256: 346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0.
-- Restored mapped image SHA-256: aeb9ff9e6a16f5867b69c0b910?.
+- Restored mapped image SHA-256: aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29.
 - Restored mapped image size: 21,594,112 bytes.
 - PE ImageBase: 0x82000000; SizeOfImage: 0x0140E200.
 - For disassembly, section bytes are read at mapped_image[RVA:RVA+VirtualSize]; PointerToRawData is metadata for the original PE layout and is not the source offset of restored .text bytes.
