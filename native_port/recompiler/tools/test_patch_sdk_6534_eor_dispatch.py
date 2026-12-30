@@ -166,11 +166,14 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertIn("HulkWatchdogRange", WAIT_NEW)
 
         self.assertIn("R32(object + (vertex ? kVsCode : kPsCode))", SHADER_KNOWN_OLD)
-        self.assertIn("SameObject(it->second, object, vertex)", SHADER_KNOWN_NEW)
+        self.assertIn("it->second.code == R32(uint32_t(field))", SHADER_KNOWN_NEW)
         self.assertIn("it->second.code == code", SHADER_CACHE_OLD)
         self.assertNotIn("SameObject(it->second, object, vertex)", SHADER_CACHE_OLD)
-        self.assertIn("SameObject(it->second, object, vertex)", SHADER_CACHE_NEW)
-        self.assertIn("HulkShaderRange(container_field, 36)", SHADER_KNOWN_NEW)
+        self.assertNotIn("SameObject", SHADER_CACHE_NEW)
+        self.assertNotIn("BoundShader", SHADER_CACHE_NEW)
+        self.assertNotIn("e.bound", SHADER_CACHE_NEW)
+        self.assertIn("it->second.code == code", SHADER_CACHE_NEW)
+        self.assertIn("HulkShaderRange(field, 4)", SHADER_KNOWN_NEW)
 
         self.assertIn("Backend()->Present(front)", SWAP_OLD)
         self.assertIn("GUEST_ORIG(D3DDevice_Swap)(ctx, base);", SWAP_NEW)
