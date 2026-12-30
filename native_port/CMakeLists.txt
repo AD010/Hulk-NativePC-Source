@@ -770,6 +770,9 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
         if(BUILD_TESTING)
             enable_testing()
             foreach(_native_test IN ITEMS
+                eor_havok_packfile_test
+                eor_havok_dataset_entry_test
+                eor_havok_native_object_sidecars_test
                 eor_native_havok_heap_test
                 eor_native_havok_backend_test
                 eor_native_havok_packfile_image_test
