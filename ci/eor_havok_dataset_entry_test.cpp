@@ -469,7 +469,7 @@ int main() {
             mixed_havok_document, mopp_hash, DatasetPackfileKind::Havok,
             store, transactional_state);
     });
-    assert(transactional_state.CoefficientBits() == 0xBF800000u);
+    assert(transactional_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     assert(store.GetStatistics().live_allocations == 0u);
     (void)store.Collect();
     assert(store.GetStatistics().segment_count == 0u);
