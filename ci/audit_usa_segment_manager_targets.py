@@ -31,13 +31,17 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# Exact instruction-level edges observed in the authenticated mapped USA .text.
-# These guards catch accidental changes in disassembly interpretation.
+# Exact instruction-level evidence from the authenticated mapped USA .text.
+# DE90 contains one direct BL: its first instruction branches to an interior
+# instruction in 0x82891C38..0x82891ED4. The other pinned sites are data/address
+# construction instructions, not calls; keep them in a separate negative guard.
 UP_EXPECTED_BL_EDGES = (
-    (0x8288DE90,0x8288DE94,0x827377D8),
-    (0x8288DE90,0x8288DED4,0x8288D950),
-    (0x8288DE90,0x8288DEF0,0x82737FD0),
-    (0x8288DE90,0x8288DF1C,0x82737FD0),
+    (0x8288DE90,0x8288DE90,0x82891E28),
+)
+UP_EXPECTED_NON_BL_INSTRUCTIONS = (
+    (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
+    (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
+    (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
 )
 # Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
 # return-address/caller-owner pairs below are verified against mapped PPC BL
@@ -281,6 +285,32 @@ def verify_expected_bl_edges(rows,text,text_va,expected=UP_EXPECTED_BL_EDGES):
     return results
 
 
+def verify_expected_non_bl_instructions(rows,text,text_va,
+                                        expected=UP_EXPECTED_NON_BL_INSTRUCTIONS):
+    """Verify exact in-function instruction words which must not be misread as BLs."""
+    results=[]
+    for owner_start,address,expected_word,description in expected:
+        caller=owner(rows,address)
+        offset=address-text_va
+        word=(struct.unpack_from(">I",text,offset)[0]
+              if 0<=offset<=len(text)-4 and not (offset&3) else None)
+        branch=decode_i_form_branch(word,address) if word is not None else None
+        results.append({
+            "function_owner":f"0x{owner_start:08X}",
+            "address":f"0x{address:08X}",
+            "instruction_word":None if word is None else f"0x{word:08X}",
+            "expected_instruction_word":f"0x{expected_word:08X}",
+            "expected_disassembly":description,
+            "decoded_direct_branch_target":None if branch is None else f"0x{branch[0]:08X}",
+            "decoded_direct_branch_link":None if branch is None else branch[1],
+            "caller_pdata_owner":None if caller is None else
+                f"0x{caller['address']:08X}..0x{caller['end']:08X}",
+            "verified":bool(caller and caller["address"]==owner_start and
+                            word==expected_word and branch is None),
+        })
+    return results
+
+
 def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
           expected_pdata=USA_PDATA_SHA256):
     image_sha=digest(image)
@@ -367,6 +397,9 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "verified_up_helper_bl_edges":verify_expected_bl_edges(rows,text,text_va),
         "verified_up_helper_bl_edges_all_match":all(
             x["verified"] for x in verify_expected_bl_edges(rows,text,text_va)),
+        "verified_up_helper_non_bl_instructions":verify_expected_non_bl_instructions(rows,text,text_va),
+        "verified_up_helper_non_bl_instructions_all_match":all(
+            x["verified"] for x in verify_expected_non_bl_instructions(rows,text,text_va)),
         "confirmed_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
         "xdk_kind_coverage":{
             "enum":{str(k):v for k,v in XDK_KIND_ENUM.items()},
