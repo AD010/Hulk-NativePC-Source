@@ -170,7 +170,7 @@ jobs:
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] No standalone game executable or playable game ZIP is produced by this target.'
   native_recomp_candidate:
     name: Windows Release - XEXRecomp + EoR Vulkan candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'))
     runs-on: windows-2022
     timeout-minutes: 330
     env:
