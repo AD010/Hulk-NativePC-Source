@@ -21,7 +21,7 @@ public:
         std::uint32_t destination_context_address,
         std::uint32_t worker_context_address,
         std::uint32_t parent_context_address,
-        std::uint32_t job_context_address) noexcept;
+        std::uint32_t worker_selector) noexcept;
     [[nodiscard]] NativeHavokWorkerTaskContextError LastError() const noexcept {
         return last_error_.load(std::memory_order_relaxed);
     }
@@ -413,6 +413,7 @@ private:
 enum class NativeHavokCpuTaskDispatchError : std::uint8_t {
     None,
     InvalidJobRecord,
+    InvalidWorkerSelector,
     NullTaskContext,
     UnsupportedTaskSubtype,
     BuildAccumulatorsRejected,
