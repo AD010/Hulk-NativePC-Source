@@ -239,6 +239,18 @@ def audit_xdk_entry_specs(rows,text,text_va,specs=XDK_ENTRY_SPECS):
     return output
 
 
+def direct_bl_caller_owner_evidence(rows,callers):
+    result=[]
+    for callsite in callers:
+        row=owner(rows,callsite)
+        result.append({
+            "callsite":f"0x{callsite:08X}",
+            "caller_owner":None if row is None else
+                f"0x{row['address']:08X}..0x{row['end']:08X}",
+        })
+    return result
+
+
 def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
           expected_pdata=USA_PDATA_SHA256):
     image_sha=digest(image)
@@ -299,6 +311,11 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
             "pdata_owner":None if row is None else f"0x{row['address']:08X}..0x{row['end']:08X}",
             "entry_instruction_word":None if word is None else f"0x{word:08X}",
             "direct_bl_callers":[f"0x{x:08X}" for x in callers.get(va,[])],
+            "direct_bl_caller_owners":direct_bl_caller_owner_evidence(
+                rows,callers.get(va,[])),
+            "direct_bl_caller_owner_count":len({
+                row["address"] for row in (owner(rows,x) for x in callers.get(va,[]))
+                if row is not None}),
             "direct_bl_targets":outgoing,
         }
 
