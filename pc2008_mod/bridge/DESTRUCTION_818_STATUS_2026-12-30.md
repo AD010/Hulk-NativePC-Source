@@ -39,14 +39,19 @@ The candidate and independent binding audit both explicitly report:
 
 Therefore 413/818 is **not** a claim of 413 playable destruction cases. It is a bounded dependency/source reconstruction result. Material projection, source effect identity, owner banks, QuickData references, Havok bytes, and runtime execution remain separate proof layers.
 
+## Later isolated Hulkbuster candidate (supersedes the old 0dca625c TODO)
+
+A later private checkpoint contains an isolated candidate for the former `0dca625c` frontier item. It maps source model `0dca625c` to candidate alias `77546f51`, and remaps four stage QDs to that model plus skeleton alias `9916f278`. The four QD records are 336 bytes each in `HQDDEL1.bin`; bank SHA-256 is `84b62d8870c8115c64e0b4000ef339458597c57bb6ddcc28722390329a8156cb`. Their typed fields are pinned at QD offsets 188 (model), 116 (skeleton), and 136 (animation). QD IDs: `310d77d0`, `7cc5d6db`, `f9118df6`, `fa51a475`.
+
+The matching model candidate has 3 meshes, 6,175 vertices and 18,138 indices; its source-to-candidate payload hashes are preserved in the private report. It has 6 retail UV1 layout witnesses (6,005 vertices), palette lengths 31/31/2 and required texture `5a61c73a`. The saved model report explicitly labels the result `legacy_projection_only=true` and `rig_verified=false`.
+
+A separate real-level staging pass produced four candidate archive outputs (`179fbec6`, `b6f0bcb8`, `bd709c6d`, `ccde4300`) and reports seven QD copies plus inserted resources: 4 Skeletons, 5 Havoks, 6 Models and 5 Animations. Their output SHA-256 values now have a public, metadata-only verifier at `pc2008_mod/bridge/tools/audit_hulkbuster_candidate.py`; synthetic regression tests are in `pc2008_mod/bridge/tests/test_audit_hulkbuster_candidate.py`. On the saved private files the verifier passed all four QD payloads, all four level-file hashes and the candidate model hash. The 13 synthetic verifier tests also passed locally.
+
+**This does not increment the 413 closure count.** The QD and level reports state `latest_archive_integrated=false` and `runtime_verified=false`; the model report states `rig_verified=false`, `runtime_verified=false` and `legacy_projection_only=true`. The level candidate still carries `popup_legacy_flag=true`. These are verified isolated artifacts, not installed resource archives or confirmed in-game breakage. Keep this candidate separate from the 413/818 counters until the native archive/index composition, exact Havok/MOPP/skeleton ownership and live rig lifetime are independently proven, followed by original-game execution.
+
 ## Next frontier from the saved report
 
-The saved model-authority frontier ranks:
-- `0dca625c` — last missing model authority for four chains;
-- `60cd3ae6` and `dabaec09` — two chains each;
-- the remaining listed candidates — one chain each.
-
-Start with `0dca625c` only after checking its exact source model record, native projection, surfaces/materials, QuickData references, Havok owner/MOPP and every affected chain. Do not append an alias merely because the model hash appears in a candidate list. Require exact source identity, bounded record extents, no index collision, round-trip index/ARC reconstruction, unchanged prior bytes, and independent model/Havok/QuickData comparisons before advancing the closure count.
+The historical 413 frontier ranked `0dca625c` as the last missing model authority for four chains, with `60cd3ae6` and `dabaec09` affecting two chains each. The former now has an isolated model/QD/level candidate described above, but is **not closed** because its rig and latest-archive/runtime gates remain false. Re-audit the four affected chains against this candidate first; do not count them closed from the owner alias or QD delta alone. Then continue with `dabaec09` and the remaining frontier only after checking exact source model records, surface/material classes, QuickData, Havok/MOPP and skeleton rig ownership. Require bounded record extents, no index collision, round-trip index/ARC reconstruction, unchanged prior bytes and independent source/native comparisons before advancing the closure count.
 
 ## Reproducibility and source separation
 
