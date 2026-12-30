@@ -242,66 +242,94 @@ def verify_image(
     expected_sha256: str | None = PINNED_SHA256,
     expected_callsites: dict[int, dict] | None = None,
 ) -> dict:
-    """Discover the helper and its actual callers; optional map pins test fixtures."""
+    """Report EndVertices-like leaves without inventing a unique guest API identity.
+
+    Production mode discovers every executable-section match and its direct BL
+    callers. A single byte signature is not, by itself, proof of an XDK API.
+    Strict PASS is reserved for fixtures/known maps supplied explicitly through
+    expected_callsites.
+    """
     actual_sha = hashlib.sha256(data).hexdigest()
     if expected_sha256 is not None and actual_sha != expected_sha256:
         raise ValueError(f"restored USA PE SHA-256 mismatch: {actual_sha}")
 
     pe = parse_pe_file_image(data)
-    candidates = discover_helper(data, pe)
-    if len(candidates) != 1:
-        raise ValueError(
-            "EndVertices helper signature must be unique in executable PE bytes; "
-            f"found {[f'0x{x:08X}' for x in candidates]}"
-        )
-    helper = candidates[0]
-    helper_words = tuple(
-        u32be(read_va(data, pe, helper + index * 4, 4), 0)
-        for index in range(len(HELPER_WORDS))
-    )
-    if helper_words != HELPER_WORDS:
-        raise ValueError("EndVertices helper bytes changed after signature discovery")
-
     entries = function_entries(data, pe)
-    helper_owner = owner_for_pc(entries, helper)
-    if helper_owner is not None:
-        raise ValueError(
-            "EndVertices leaf unexpectedly has a .pdata owner: "
-            f"0x{helper_owner[0]:08X}+{helper_owner[1]} words"
+    candidates = discover_helper(data, pe)
+    candidate_reports = []
+    all_call_sites = []
+
+    for helper in candidates:
+        helper_words = tuple(
+            u32be(read_va(data, pe, helper + index * 4, 4), 0)
+            for index in range(len(HELPER_WORDS))
         )
+        helper_owner = owner_for_pc(entries, helper)
+        callers = direct_callers(data, pe, helper)
+        call_sites = []
+        for call in callers:
+            caller_owner = owner_for_pc(entries, call)
+            post_word = u32be(read_va(data, pe, call + 4, 4), 0)
+            row = {
+                "bl": f"0x{call:08X}",
+                "instruction_word": f"0x{u32be(read_va(data, pe, call, 4), 0):08X}",
+                "target": f"0x{helper:08X}",
+                "caller": None if caller_owner is None else f"0x{caller_owner[0]:08X}",
+                "caller_words": None if caller_owner is None else caller_owner[1],
+                "caller_end": None if caller_owner is None else
+                    f"0x{caller_owner[0] + caller_owner[1] * 4:08X}",
+                "hook_before_instruction": f"0x{call + 4:08X}",
+                "post_instruction": f"0x{post_word:08X}",
+            }
+            call_sites.append(row)
+            all_call_sites.append(row.copy())
 
-    calls = direct_callers(data, pe, helper)
-    if not calls:
-        raise ValueError(f"EndVertices helper at 0x{helper:08X} has no direct BL callers")
-
-    call_sites = []
-    for call in calls:
-        owner = owner_for_pc(entries, call)
-        if owner is None:
-            raise ValueError(f"EndVertices callsite 0x{call:08X} has no .pdata owner")
-        begin, words = owner
-        post_word = u32be(read_va(data, pe, call + 4, 4), 0)
-        if expected_callsites is not None:
-            expected = expected_callsites.get(call)
-            if expected is None:
-                raise ValueError(
-                    f"unexpected direct-BL callsite 0x{call:08X}; "
-                    f"expected {[hex(x) for x in sorted(expected_callsites)]}"
-                )
-            if begin != expected["caller"] or words != expected["words"]:
-                raise ValueError(f"caller .pdata mismatch at 0x{begin:08X}")
-            if call + 4 != expected["post"] or post_word != expected["post_word"]:
-                raise ValueError(f"post-call instruction mismatch at 0x{call + 4:08X}")
-        call_sites.append({
-            "bl": f"0x{call:08X}",
-            "instruction_word": f"0x{u32be(read_va(data, pe, call, 4), 0):08X}",
-            "target": f"0x{helper:08X}",
-            "caller": f"0x{begin:08X}",
-            "caller_words": words,
-            "caller_end": f"0x{begin + words * 4:08X}",
-            "hook_before_instruction": f"0x{call + 4:08X}",
-            "post_instruction": f"0x{post_word:08X}",
+        candidate_reports.append({
+            "va": f"0x{helper:08X}",
+            "words": [f"0x{x:08X}" for x in helper_words],
+            "pdata_owner": None if helper_owner is None else {
+                "start": f"0x{helper_owner[0]:08X}",
+                "end": f"0x{helper_owner[0] + helper_owner[1] * 4:08X}",
+                "words": helper_owner[1],
+            },
+            "direct_bl_callers": len(callers),
+            "call_sites": call_sites,
         })
+
+    if expected_callsites is not None:
+        if len(candidates) != 1:
+            raise ValueError(
+                "strict EndVertices fixture expected one helper signature; "
+                f"found {[f'0x{x:08X}' for x in candidates]}"
+            )
+        helper = candidates[0]
+        helper_owner = owner_for_pc(entries, helper)
+        if helper_owner is not None:
+            raise ValueError("strict EndVertices helper unexpectedly has a .pdata owner")
+        actual_calls = sorted(call["bl"] for call in all_call_sites)
+        expected_calls = [f"0x{x:08X}" for x in sorted(expected_callsites)]
+        if actual_calls != expected_calls:
+            raise ValueError(
+                f"direct-BL call-site mismatch: actual={actual_calls}, expected={expected_calls}"
+            )
+        for call in all_call_sites:
+            pc = int(call["bl"], 16)
+            expected = expected_callsites[pc]
+            if call["caller"] != f"0x{expected['caller']:08X}" or call["caller_words"] != expected["words"]:
+                raise ValueError(f"caller .pdata mismatch at 0x{pc:08X}")
+            if call["hook_before_instruction"] != f"0x{expected['post']:08X}" or call["post_instruction"] != f"0x{expected['post_word']:08X}":
+                raise ValueError(f"post-call instruction mismatch at 0x{pc + 4:08X}")
+        status = "PASS"
+    elif not candidates:
+        status = "UNMAPPED"
+    elif len(candidates) != 1:
+        status = "INCONCLUSIVE"
+    elif not all_call_sites:
+        status = "INCONCLUSIVE"
+    else:
+        # This only certifies a unique byte pattern and a call graph candidate;
+        # it does not prove the method's ABI or ownership.
+        status = "CANDIDATE"
 
     executable = [
         {
@@ -313,8 +341,9 @@ def verify_image(
         }
         for section in executable_sections(pe)
     ]
+    helper = candidate_reports[0] if len(candidate_reports) == 1 else None
     return {
-        "status": "PASS",
+        "status": status,
         "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
         "input_sha256": actual_sha,
         "image_base": f"0x{pe['image_base']:08X}",
@@ -323,12 +352,12 @@ def verify_image(
         "pdata_rva": f"0x{pe['pdata_rva']:X}",
         "pdata_size": f"0x{pe['pdata_size']:X}",
         "executable_sections": executable,
-        "helper": {
-            "va": f"0x{helper:08X}",
-            "words": [f"0x{x:08X}" for x in helper_words],
-            "pdata_entry": False,
-        },
-        "call_sites": call_sites,
+        "signature_words": [f"0x{x:08X}" for x in HELPER_WORDS],
+        "candidate_count": len(candidate_reports),
+        "candidates": candidate_reports,
+        "helper": helper,
+        "call_sites": all_call_sites,
+        "identity_proven": status == "PASS",
     }
 
 def verify(path: Path) -> dict:
