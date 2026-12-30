@@ -12,6 +12,18 @@
 
 namespace hulk::eor::havok {
 
+namespace native_havok_backend_detail {
+// Source 0x828EE970 orders pool pages by the heap allocation stored in each
+// page descriptor, not by the address of the host-side PoolPage wrapper.
+template <typename Page>
+[[nodiscard]] inline bool PageStorageAddressLess(
+    const Page& lhs,const Page& rhs) noexcept {
+    return reinterpret_cast<std::uintptr_t>(lhs.heap_storage) <
+           reinterpret_cast<std::uintptr_t>(rhs.heap_storage);
+}
+} // namespace native_havok_backend_detail
+
+
 // Native x64 Havok 5.1 small-object backend.
 // The source pool-class/stride rules are retained, but every runtime link is
 // a host pointer and every page is owned by NativeHeap. No guest address map,

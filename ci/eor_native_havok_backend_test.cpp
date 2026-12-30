@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstddef>
@@ -17,6 +18,26 @@
 using hulk::eor::havok::NativeHavokBackend;
 
 namespace {
+void TestRecycleSortUsesHeapPageAddresses() {
+    struct FakePage { void* heap_storage = nullptr; };
+    std::array<FakePage,3> pages{};
+    std::array<std::byte,3> storage{};
+    pages[0].heap_storage=&storage[2];
+    pages[1].heap_storage=&storage[0];
+    pages[2].heap_storage=&storage[1];
+    std::array<FakePage*,3> order{&pages[0],&pages[1],&pages[2]};
+    std::sort(order.begin(),order.end(),
+        [](const FakePage* lhs,const FakePage* rhs) {
+            return hulk::eor::havok::native_havok_backend_detail::
+                PageStorageAddressLess(*lhs,*rhs);
+        });
+    // Wrapper addresses are in order 0,1,2; source heap-page addresses
+    // deliberately map them to 2,0,1. The source comparator must yield 1,2,0.
+    assert(order[0]==&pages[1]);
+    assert(order[1]==&pages[2]);
+    assert(order[2]==&pages[0]);
+}
+
 void TestPoolSlotAndStrideAliases() {
     assert(NativeHavokBackend::PoolSlotFor(0u) == 0u);
     assert(NativeHavokBackend::PoolSlotFor(1u) == 1u);
@@ -286,6 +307,7 @@ void TestConcurrentPoolAndLargeAllocations() {
 }
 
 int main() {
+    TestRecycleSortUsesHeapPageAddresses();
     TestPoolSlotAndStrideAliases();
     TestFreeValidationAndReset();
     TestSparePageRecycleAndReuse();
