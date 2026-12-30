@@ -710,9 +710,12 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_usa_import_surface.py"
             "${SDK}" "${HULK_USA_IMPORT_MAPPING}"
             --json "${HULK_USA_IMPORT_AUDIT_JSON}"
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_usa_guest_thread_entries.py"
+            "${HULK_USA_IMPORT_MAPPING}"
         DEPENDS recompile_incredible_hulk
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Auditing generated USA function imports against SDK HLE exports"
+        COMMENT "Auditing USA HLE imports and guest thread entrypoint mappings"
         VERBATIM)
     add_dependencies(incredible_hulk hulk_usa_import_surface_audit)
     # The SDK-created ${target}_code DLL already links against ${target};
