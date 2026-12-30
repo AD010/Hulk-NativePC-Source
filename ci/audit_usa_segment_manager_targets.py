@@ -101,6 +101,14 @@ def u32(data: bytes, off: int) -> int:
     if off < 0 or off+4 > len(data): raise ValueError("truncated PE32 field")
     return struct.unpack_from("<I",data,off)[0]
 
+def read_loaded_u32be(image: bytes, image_base: int, address: int) -> int:
+    """Read one big-endian word by VA from an already RVA-mapped PE image."""
+    offset=address-image_base
+    if offset<0 or offset>len(image)-4:
+        raise ValueError(f"loaded-image address outside mapped image: 0x{address:08X}")
+    return struct.unpack_from(">I",image,offset)[0]
+
+
 def mapped_sections(image: bytes):
     """Read sections from the authenticated XEX-restored mapped image.
 
