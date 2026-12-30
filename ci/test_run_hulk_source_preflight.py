@@ -66,7 +66,7 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_main_triggers_match_the_native_host_workflow(self):
+    def test_current_main_triggers_keep_host_manual_and_candidate_automatic(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
         header, jobs = workflow.split("jobs:", 1)
         self.assertIn("workflow_dispatch:", header)
@@ -85,7 +85,8 @@ class SourceGateTests(unittest.TestCase):
             "  native_recomp_candidate:", 1
         )[0]
         candidate = jobs.split("  native_recomp_candidate:", 1)[1]
-        self.assertIn("github.event_name == 'push'", host)
+        self.assertIn("github.event_name == 'workflow_dispatch'", host)
+        self.assertNotIn("github.event_name == 'push'", host)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertNotIn("default.xex", host)
         self.assertNotIn("AllowTransitionalXexGuest", host)
