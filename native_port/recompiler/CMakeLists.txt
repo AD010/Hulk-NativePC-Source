@@ -570,6 +570,48 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT usa_xam_backport_status EQUAL 0)
     message(FATAL_ERROR "USA XAM import backport/registration regression failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_net_imports.py"
+    RESULT_VARIABLE usa_net_fixture_status)
+if(NOT usa_net_fixture_status EQUAL 0)
+    message(FATAL_ERROR "USA XAM Winsock/XNet import fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_usa_net_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_net_patch_status)
+if(NOT usa_net_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XAM Winsock/XNet imports patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_net_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_net_sdk_test_status)
+if(NOT usa_net_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XAM Winsock/XNet SDK registration regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_content_imports.py"
+    RESULT_VARIABLE usa_content_fixture_status)
+if(NOT usa_content_fixture_status EQUAL 0)
+    message(FATAL_ERROR "USA XAM content import fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_usa_content_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_content_patch_status)
+if(NOT usa_content_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned USA XAM content-thumbnail imports patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_usa_content_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_content_sdk_test_status)
+if(NOT usa_content_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XAM content-thumbnail SDK registration regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_audit_usa_import_records.py"
+    RESULT_VARIABLE usa_import_record_fixture_status)
+if(NOT usa_import_record_fixture_status EQUAL 0)
+    message(FATAL_ERROR "HULKPC01 USA function/variable import audit fixture failed")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 # NativePC translates Xenos shader code on the CPU and renders through its
 # independent Vulkan host. Never compile/link the legacy DXC/D3D compiler
@@ -751,6 +793,17 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_guest_image_format.h"
         VERBATIM)
     add_custom_target(hulk_xex_builtin_image DEPENDS "${HULK_XEX_BUILTIN_IMAGE}")
+    set(HULK_USA_IMPORT_RECORD_AUDIT_JSON "${CMAKE_CURRENT_BINARY_DIR}/usa-import-record-audit.json")
+    add_custom_target(hulk_usa_import_record_audit
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/audit_usa_import_records.py"
+            "${SDK}" "${HULK_XEX_BUILTIN_IMAGE}"
+            --expected-sha1 "${HULK_XEX_BUILD_SHA1}"
+            --json "${HULK_USA_IMPORT_RECORD_AUDIT_JSON}"
+        DEPENDS hulk_xex_builtin_image
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Auditing serialized USA XEX function and variable import records"
+        VERBATIM)
     # Do not assume a generated .rc source was retained in the final PE.
     # Write the authenticated guest image through the Win32 resource API after
     # linking, then reopen the exact EXE and decode it before the target passes.
@@ -765,7 +818,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_include_directories(incredible_hulk PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
-    add_dependencies(incredible_hulk hulk_xex_builtin_image hulk_embed_guest_image)
+    add_dependencies(incredible_hulk hulk_xex_builtin_image hulk_embed_guest_image hulk_usa_import_record_audit)
     add_custom_command(TARGET incredible_hulk POST_BUILD
         COMMAND "$<TARGET_FILE:hulk_embed_guest_image>"
             "$<TARGET_FILE:incredible_hulk>"
