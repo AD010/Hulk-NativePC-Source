@@ -91,7 +91,7 @@ class SourceGateTests(unittest.TestCase):
         self.assertNotIn("AllowTransitionalXexGuest", host)
         self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
         self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
-        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertIn("github.event_name == 'push'", candidate)
         self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
         self.assertNotIn("needs.native_host", candidate)
 
