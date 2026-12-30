@@ -13,16 +13,16 @@ EXPECTED = {
 }
 
 TABLE = re.compile(
-    r"const\\s+PPCFuncMapping\\s+PPCFuncMappings\\[\\]\\s*=\\s*\\{(.*?)"
-    r"^\\s*\\{0\\s*,\\s*nullptr\\s*\\},",
+    r"const\s+PPCFuncMapping\s+PPCFuncMappings\[\]\s*=\s*\{(.*?)"
+    r"^\s*\{0\s*,\s*nullptr\s*\},",
     re.MULTILINE | re.DOTALL,
 )
 ROW = re.compile(
-    r"\\{\\s*0x([0-9a-fA-F]{8})u\\s*,\\s*([A-Za-z_]\\w*)"
-    r"\\s*,\\s*__imp__([A-Za-z_]\\w*)\\s*\\}"
+    r"\{\s*0x([0-9a-fA-F]{8})u\s*,\s*([A-Za-z_]\w*)"
+    r"\s*,\s*__imp__([A-Za-z_]\w*)\s*\}"
 )
-CODE_BASE = re.compile(r"const\\s+uint32_t\\s+PPCCodeBase\\s*=\\s*0x([0-9a-fA-F]+)u")
-CODE_END = re.compile(r"const\\s+uint32_t\\s+PPCCodeEnd\\s*=\\s*0x([0-9a-fA-F]+)u")
+CODE_BASE = re.compile(r"const\s+uint32_t\s+PPCCodeBase\s*=\s*0x([0-9a-fA-F]+)u")
+CODE_END = re.compile(r"const\s+uint32_t\s+PPCCodeEnd\s*=\s*0x([0-9a-fA-F]+)u")
 
 
 def fail(message: str) -> int:
