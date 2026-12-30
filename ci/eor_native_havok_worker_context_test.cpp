@@ -8,7 +8,8 @@
 #include <span>
 using namespace hulk::eor::havok;
 namespace {
-constexpr std::uint32_t G=0x10000000u,D=G+0x1000u,W=G+0x3000u,P=G+0x5000u,J=G+0x6000u,S=G+0x8000u;
+constexpr std::uint32_t G=0x10000000u,D=G+0x1000u,W=G+0x3000u,P=G+0x5000u,S=G+0x8000u;
+constexpr std::uint32_t kWorkerSelector=1u;
 void Put32(std::span<std::byte>b,std::size_t o,std::uint32_t v){b[o]=std::byte(v>>24u);b[o+1]=std::byte(v>>16u);b[o+2]=std::byte(v>>8u);b[o+3]=std::byte(v);}
 void PutF(std::span<std::byte>b,std::size_t o,float v){Put32(b,o,std::bit_cast<std::uint32_t>(v));}
 std::uint64_t Fnv(std::span<const std::byte>b){std::uint64_t h=0xCBF29CE484222325ull;for(auto v:b){h^=std::to_integer<std::uint8_t>(v);h*=0x100000001B3ull;}return h;}
@@ -17,9 +18,10 @@ void TestPpc8253DD20(){
  d.fill(std::byte{0xA5});w.fill(std::byte{0x35});for(std::size_t i=0;i<s.size();++i)s[i]=std::byte((i*13u+0x53u)&0xFFu);
  Put32(w,0x6C,S);PutF(w,0x2AC,1.25f);PutF(w,0x2BC,2.5f);PutF(w,0x2B0,3.75f);PutF(w,0x2C0,4.5f);PutF(w,0x1A4,5.25f);PutF(w,0x1A8,6.5f);PutF(w,0x1F4,7.75f);PutF(w,0x1FC,8.125f);Put32(w,0x198,0x11223344u);Put32(w,0x19C,0xAABBCCDDu);
  NativeHavokCompletionAddressSpace as;as.Register(D,d);as.Register(W,w);as.Register(S,s);NativeHavokWorkerTaskContextBuilder b(as);
- assert(b.Build(D,W,P,J)==NativeHavokWorkerTaskContextStatus::Built);assert(b.LastError()==NativeHavokWorkerTaskContextError::None);
+ assert(b.Build(D,W,P,kWorkerSelector)==NativeHavokWorkerTaskContextStatus::Built);assert(b.LastError()==NativeHavokWorkerTaskContextError::None);
  // Full block compared against the original USA PPC 0x8253DD20 execution (86 instructions).
- assert(Fnv(d)==0x2BEFC5033D486F14ull);
+ assert(d[8]==std::byte{0}&&d[9]==std::byte{0}&&d[10]==std::byte{0}&&d[11]==std::byte{1});
+ assert(Fnv(d)==0x71FDF21C2842C8E7ull);
  assert(w[0x6C]==std::byte{0x10}&&w[0x6D]==std::byte{0}&&w[0x6E]==std::byte{0x80}&&w[0x6F]==std::byte{0});
 
  // The worker-context PPC fmuls must use FE_TONEAREST even when the host
@@ -86,18 +88,23 @@ void TestPrepareAndDispatchBuiltContext() {
     address_space.Register(D,destination); address_space.Register(W,worker);
     address_space.Register(S,source); address_space.Register(H,task_header);
     NativeHavokCpuTaskDispatcher dispatcher(address_space);
-    assert(dispatcher.PrepareAndProcess(D,W,P,J,job)==
+    const auto untouched_destination=destination;
+    assert(dispatcher.PrepareAndProcess(D,W,P,2u,job)==
+           NativeHavokCpuTaskDispatchStatus::Rejected);
+    assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::InvalidWorkerSelector);
+    assert(destination==untouched_destination);
+    assert(dispatcher.PrepareAndProcess(D,W,P,kWorkerSelector,job)==
            NativeHavokCpuTaskDispatchStatus::NoOperation);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==1u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+    assert(Fnv(destination)==0x71FDF21C2842C8E7ull);
 
     // Worker-switch index 2 has no task-body call. The context prologue
     // still runs first when its worker memory is available.
     auto skipped_job=job;
     Put16(skipped_job,0u,2u);
-    assert(dispatcher.PrepareAndProcess(D,W,P,J,skipped_job)==
+    assert(dispatcher.PrepareAndProcess(D,W,P,kWorkerSelector,skipped_job)==
            NativeHavokCpuTaskDispatchStatus::NoOperation);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==2u);
@@ -124,7 +131,7 @@ void TestPrepareAndDispatchBuiltContext() {
     // Unsigned selectors above 14 share the exact same fallback at 0x82530BD8.
     auto out_of_range_job=job;
     Put16(out_of_range_job,0u,15u);
-    assert(dispatcher.PrepareAndProcess(D,W,P,J,out_of_range_job)==
+    assert(dispatcher.PrepareAndProcess(D,W,P,kWorkerSelector,out_of_range_job)==
            NativeHavokCpuTaskDispatchStatus::NoOperation);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==15u);
