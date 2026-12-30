@@ -63,7 +63,7 @@ void TestPpc8253DD20(){
  NativeHavokCompletionAddressSpace rounding_space;
  rounding_space.Register(D,rd);rounding_space.Register(W,rw);rounding_space.Register(S,rs);
  NativeHavokWorkerTaskContextBuilder rounding_builder(rounding_space);
- assert(rounding_builder.Build(D,W,P,J)==NativeHavokWorkerTaskContextStatus::Built);
+ assert(rounding_builder.Build(D,W,P,kWorkerSelector)==NativeHavokWorkerTaskContextStatus::Built);
  const auto actual_product=(std::uint32_t(std::to_integer<std::uint8_t>(rd[0x84]))<<24u)|
      (std::uint32_t(std::to_integer<std::uint8_t>(rd[0x85]))<<16u)|
      (std::uint32_t(std::to_integer<std::uint8_t>(rd[0x86]))<<8u)|
@@ -76,9 +76,9 @@ void TestRejectBeforePublish(){
  alignas(16)std::array<std::byte,0xC8>d{};alignas(16)std::array<std::byte,0x2C4>w{};alignas(16)std::array<std::byte,0x70>s{};
  d.fill(std::byte{0xD7});w.fill(std::byte{0x35});Put32(w,0x6C,S);const auto before=d;
  NativeHavokCompletionAddressSpace as;as.Register(D,d);as.Register(W,w);as.Register(S,s);NativeHavokWorkerTaskContextBuilder b(as);as.Unregister(S);
- assert(b.Build(D,W,P,J)==NativeHavokWorkerTaskContextStatus::Rejected);
+ assert(b.Build(D,W,P,kWorkerSelector)==NativeHavokWorkerTaskContextStatus::Rejected);
  assert(b.LastError()==NativeHavokWorkerTaskContextError::UnmappedSourceContext);assert(d==before);
- assert(b.Build(0xFFFFFF80u,W,P,J)==NativeHavokWorkerTaskContextStatus::Rejected);
+ assert(b.Build(0xFFFFFF80u,W,P,kWorkerSelector)==NativeHavokWorkerTaskContextStatus::Rejected);
  assert(b.LastError()==NativeHavokWorkerTaskContextError::AddressWrap);assert(d==before);
 }
 
