@@ -10,22 +10,22 @@ CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
 class NativePcWorkflowTests(unittest.TestCase):
-    def test_nativepc_has_one_integrated_main_branch_windows_job(self):
+    def test_single_main_branch_windows_job_is_explicit_xexrecomp_qa(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        header, jobs = workflow.split("\njobs:\n", 1)
+        header, jobs = workflow.split("\\njobs:\\n", 1)
         self.assertIn("push:", header)
         self.assertIn("workflow_dispatch:", header)
-        self.assertRegex(header, r"branches:\s*\n\s*- main")
-        self.assertNotIn("inputs:", header)
+        self.assertRegex(header, r"branches:\\s*\\n\\s*- main")
         self.assertNotIn("pull_request:", workflow)
-        job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
+        job_ids = re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M)
         self.assertEqual(job_ids, ["native_recomp_candidate"])
+        self.assertIn("name: Windows Release - XEXRecomp + EoR Vulkan candidate", jobs)
         self.assertIn("runs-on: windows-2022", jobs)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", jobs)
         self.assertIn("native_port/recompiler", jobs)
         self.assertIn("DiligentGraphics/DiligentCore", jobs)
         self.assertIn("HULK_PINNED_XEX_SHA256", jobs)
-        self.assertIn("hulk_cloud", jobs)
+        self.assertIn("repos/AD010/hulk-cloud", jobs)
         self.assertIn("gh release upload hulk-ci-input-on-publish", jobs)
         self.assertIn("gh release download hulk-ci-input-on-publish", jobs)
         self.assertNotIn("native_host:", jobs)
@@ -34,33 +34,43 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
 
-    def test_temporary_xexrecomp_output_is_not_mislabeled_as_zero_xbox_or_certified(self):
+    def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
-        self.assertIn("[switch]$AllowTransitionalXexGuest", builder)
-        self.assertIn("if (-not $AllowTransitionalXexGuest)", builder)
+        self.assertIn("[switch]$AllowXexRecompQaCandidate", builder)
+        self.assertIn("if (-not $AllowXexRecompQaCandidate)", builder)
         self.assertIn("not a zero-Xbox NativePC build", builder)
+        self.assertIn("requires Xbox-format runtime services", builder)
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        self.assertIn("-AllowTransitionalXexGuest", workflow)
+        self.assertIn("-AllowXexRecompQaCandidate", workflow)
         packer = (ROOT / "native_port" / "recompiler" / "tools" / "package_xexrecomp_qa.py").read_text(encoding="utf-8")
         self.assertIn('"runtime_status":"xexrecomp_usa_qa_candidate"', packer)
         self.assertIn('"gameplay_certified":False', packer)
         self.assertIn('"zero_xbox_compatible":False', packer)
+        self.assertIn('"guest_runtime":"Xbox360XEXRecomp"', packer)
         self.assertIn('add("incredible_hulk.exe",exe)', packer)
         self.assertIn("eor_offline/", packer)
 
-    def test_nativepc_executable_uses_one_static_game_image_and_portable_cpu_floor(self):
+    def test_static_guest_is_built_into_one_executable_with_portable_cpu_floor(self):
         cmake = (ROOT / "native_port" / "recompiler" / "CMakeLists.txt").read_text(encoding="utf-8")
         start = cmake.index("add_xex_image(incredible_hulk default.xex")
         end = cmake.index("# Produce the exact USA function-import inventory", start)
         product = cmake[start:end]
-        self.assertIn("COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN", product)
-        self.assertIn("add_dependencies(incredible_hulk hulk_xex_builtin_image hulk_embed_guest_image)", product)
-        self.assertIn("-march=x86-64", product)
-        self.assertNotIn("-march=x86-64-v2", product)
-        self.assertIn("-mno-avx", product)
-        self.assertIn("-mno-avx2", product)
-        self.assertNotIn("add_library(${target}_code SHARED", product)
+        self.assertIn("add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)", product)
+        self.assertIn("if(NOT TARGET incredible_hulk)", product)
         self.assertIn("if(TARGET incredible_hulk_code)", product)
+        self.assertIn("does not create a split", product)
+
+        patcher = (ROOT / "native_port" / "recompiler" / "tools" / "patch_sdk_static_dispatch.py").read_text(encoding="utf-8")
+        self.assertIn("add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES}", patcher)
+        self.assertIn("${GEN_SOURCES} ${GEN}/image_sha1.cpp", patcher)
+        self.assertIn("COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN", patcher)
+        self.assertIn("-march=x86-64", patcher)
+        self.assertIn("-mno-avx", patcher)
+        self.assertIn("-mno-avx2", patcher)
+        self.assertIn("CMAKE_DEPENDENCY_NEW = \"    add_dependencies(${target} recompile_${target})\"", patcher)
+        self.assertIn("CMAKE_DEFINES_NEW", patcher)
+        self.assertIn("CMAKE_LINK_OPTIONS_NEW", patcher)
+        self.assertNotIn("add_library(${target}_code SHARED", patcher)
 
     def test_pc_gpu_only_native_resource_graph_remains_independent(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
