@@ -11,7 +11,7 @@ on:
       target:
         description: 'Zero-Xbox NativePC host validation or optional XEXRecomp gameplay QA'
         required: true
-        default: native_recomp_candidate
+        default: native_host
         type: choice
         options:
           - native_host
