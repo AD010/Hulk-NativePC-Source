@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only USA PPC PData/function-boundary and direct-BL audit.
 
-The mapped PE contains its own .pdata function-range records. An external,
-SHA-pinned PData CSV is optional and must exactly match the embedded records.
-The audit emits metadata only; it never writes game bytes.
+The restored XEX image is already laid out at PE RVAs. The embedded .pdata
+function-range records are read at their RVA, never at PointerToRawData. An
+external SHA-pinned PData CSV is optional and must exactly match the embedded
+records. The audit emits metadata only; it never writes game bytes.
 """
 from __future__ import annotations
 import argparse, csv, hashlib, json, struct
@@ -34,8 +35,9 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# The exact on-disk PE section bytes are addressed through PointerToRawData.
-# Within DE90's PData interval, the authenticated USA .text contains one BL:
+# The restored XEX image stores .text/.pdata at their RVAs, not at the PE's
+# original PointerToRawData offsets. Within DE90's PData interval, the
+# authenticated USA .text contains one BL:
 #   DE90 (0x48003F99) -> 82891E28, an interior instruction in owner 82891C38.
 # The three previously misclassified sites are ordinary ADDI/LI instructions.
 UP_EXPECTED_BL_EDGES = (
