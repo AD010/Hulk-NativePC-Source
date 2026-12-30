@@ -22,6 +22,7 @@ constexpr std::uint32_t SCHEMAS=G+0xC000u;
 constexpr std::uint32_t TEMP=G+0xD000u;
 constexpr std::uint32_t RESULTS=G+0xE000u;
 constexpr std::uint32_t CONSTRAINT=G+0xF000u;
+constexpr std::uint32_t kWorkerSelector=1u;
 
 void Put16(std::span<std::byte> bytes,std::size_t offset,std::uint16_t value) {
     bytes[offset]=std::byte((value>>8u)&0xFFu);
@@ -111,7 +112,7 @@ void TestPpcSolverExportFixture() {
     assert(std::fesetround(FE_UPWARD)==0);
 
     const auto status=dispatcher.PrepareAndProcess(
-        D,W,P,1u,std::span<const std::byte>(fixture.job));
+        D,W,P,kWorkerSelector,std::span<const std::byte>(fixture.job));
     assert(status==NativeHavokCpuTaskDispatchStatus::Processed);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
@@ -131,7 +132,7 @@ void TestPpcSolverExportFixture() {
 void TestUnsupportedSchemaFailsBeforeWrites() {
     Fixture fixture;
     NativeHavokCpuTaskDispatcher dispatcher(fixture.address_space);
-    assert(dispatcher.PrepareAndProcess(D,W,P,J,fixture.job)==
+    assert(dispatcher.PrepareAndProcess(D,W,P,kWorkerSelector,fixture.job)==
            NativeHavokCpuTaskDispatchStatus::Processed);
 
     fixture.results.fill(std::byte{0xCD});
