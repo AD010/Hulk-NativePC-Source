@@ -448,7 +448,7 @@ public:
         std::uint32_t destination_context_address,
         std::uint32_t worker_context_address,
         std::uint32_t parent_context_address,
-        std::uint32_t job_context_address,
+        std::uint32_t worker_selector,
         std::span<const std::byte> job_record) noexcept;
 
     [[nodiscard]] NativeHavokWorkerTaskContextError LastContextBuildError() const noexcept {
