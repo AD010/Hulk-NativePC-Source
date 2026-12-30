@@ -51,9 +51,8 @@ function Invoke-Checked {
         Write-Host ("[HULK/DIRECT-STAGE] command-start executable=" + $Executable +
             " args=" + ($stageArgs -join ' '))
 
-        # Do not invoke native stderr through PowerShell's error stream. The
-        # builder is also called from Windows PowerShell 5.1, where stderr
-        # records can interrupt array capture before $LASTEXITCODE is read.
+        # Do not invoke native stderr through PowerShell's error stream. In Windows PowerShell 5.1,
+        # stderr records can interrupt array capture before $LASTEXITCODE is read.
         $captured = Invoke-CapturedNativeProcess -Executable $Executable -Arguments $Arguments -WorkingDirectory (Get-Location).Path
         $code = [int]$captured.ExitCode
         $output = @($captured.Output)
