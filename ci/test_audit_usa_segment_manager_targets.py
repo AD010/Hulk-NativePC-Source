@@ -362,16 +362,20 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         spec=((address,0x4E800020,address-0x10,address+0x10),)
         result=verify_eor_disputed_address_ownership(rows,bytes(text),base,spec)
         self.assertTrue(result["all_observations_verified"])
+        self.assertTrue(result["addresses"][0]["matches_historical_expectation"])
+        self.assertEqual(result["historical_match_count"],1)
         self.assertEqual(result["semantic_role_assignment"],"none")
         self.assertEqual(result["addresses"][0]["pdata_owner"],
                          f"0x{address-0x10:08X}..0x{address+0x10:08X}")
         changed=bytearray(text)
         struct.pack_into(">I",changed,0x20,0x7D8802A6)
         rejected=verify_eor_disputed_address_ownership(rows,bytes(changed),base,spec)
-        self.assertFalse(rejected["all_observations_verified"])
+        self.assertTrue(rejected["all_observations_verified"])
+        self.assertFalse(rejected["addresses"][0]["matches_historical_expectation"])
         wrong_owner=verify_eor_disputed_address_ownership(
             rows,bytes(text),base,((address,0x4E800020,address-8,address+0x10),))
-        self.assertFalse(wrong_owner["all_observations_verified"])
+        self.assertTrue(wrong_owner["all_observations_verified"])
+        self.assertFalse(wrong_owner["addresses"][0]["matches_historical_expectation"])
 
 
 if __name__=="__main__": unittest.main(verbosity=2)

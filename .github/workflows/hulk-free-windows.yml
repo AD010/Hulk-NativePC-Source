@@ -365,26 +365,26 @@ jobs:
           $d950Callers = @($d950.direct_bl_callers)
           Write-Host ("[HULK/USA-PDATA] D950 observed incoming direct-BL callsites=" + ($d950Callers -join ','))
           $heap = $pdata.eor_disputed_address_ownership
-          if (-not $heap -or $heap.all_observations_verified -ne $true -or
-              $heap.addresses.Count -ne 15 -or $heap.semantic_role_assignment -ne 'none') {
-            throw 'USA disputed EoR address byte/PData ownership audit failed.'
+          if (-not $heap -or $heap.addresses.Count -ne 15 -or
+              $heap.semantic_role_assignment -ne 'none') {
+            throw 'USA disputed-address observation set is incomplete or assigned semantic roles.'
           }
-          $expectedAddressWords = @(
-            @{ address='0x824D4358'; word='0x3B7BFFF8'; owner='0x824D42B8..0x824D437C' },
-            @{ address='0x824D4598'; word='0x91230008'; owner=$null },
-            @{ address='0x824D4900'; word='0x83DF0008'; owner='0x824D48D0..0x824D4934' },
-            @{ address='0x824D5798'; word='0x4E800020'; owner=$null },
-            @{ address='0x824D6168'; word='0x917F0000'; owner='0x824D6140..0x824D61A0' }
-          )
-          foreach ($expected in $expectedAddressWords) {
-            $actual = @($heap.addresses | Where-Object { $_.address -eq $expected.address })
-            if ($actual.Count -ne 1 -or $actual[0].instruction_word -ne $expected.word -or
-                $actual[0].pdata_owner -ne $expected.owner -or $actual[0].verified -ne $true) {
-              throw ("USA disputed EoR address differs from restored RVA image: " + $expected.address)
-            }
+          $unreadable = @($heap.addresses | Where-Object { -not $_.instruction_word })
+          if ($unreadable.Count -ne 0 -or $heap.all_observations_verified -ne $true) {
+            throw 'USA disputed-address audit could not read every loaded-image instruction word.'
           }
-          Write-Host ("[HULK/USA-HEAP] verified historical address words/PData owners=" +
-            $heap.addresses.Count + "; no allocator ABI/function role inferred.")
+          $historicalMatches = @($heap.addresses | Where-Object {
+            $_.matches_historical_expectation -eq $true
+          }).Count
+          Write-Host ("[HULK/USA-ADDRESS-MAP] observations=" + $heap.addresses.Count +
+            "; historical matches=" + $historicalMatches +
+            "; historical CP283/284 expectations are diagnostic only; no allocator roles inferred.")
+          foreach ($observation in $heap.addresses) {
+            Write-Host ("[HULK/USA-ADDRESS] address=" + $observation.address +
+              "; word=" + $observation.instruction_word +
+              "; pdata-owner=" + $observation.pdata_owner +
+              "; historical-match=" + $observation.matches_historical_expectation)
+          }
           $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
           $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
           Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; exact UP BL edges=" + $upBlReport.Count + "; all outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950Callers.Count + "; non-BL assertions=" + $pdata.verified_up_helper_non_bl_instructions.Count)

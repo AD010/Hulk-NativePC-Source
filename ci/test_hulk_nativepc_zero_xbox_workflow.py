@@ -15,24 +15,21 @@ class NativePcWorkflowTests(unittest.TestCase):
         audit = (ROOT / "ci" / "audit_usa_segment_manager_targets.py").read_text(encoding="utf-8")
         for marker in (
             "$heap = $pdata.eor_disputed_address_ownership",
-            "$heap.all_observations_verified -ne $true",
             "$heap.addresses.Count -ne 15",
             "$heap.semantic_role_assignment -ne 'none'",
-            "[HULK/USA-HEAP]",
+            "$unreadable.Count -ne 0",
+            "$heap.all_observations_verified -ne $true",
+            "$_.matches_historical_expectation",
+            "[HULK/USA-ADDRESS-MAP]",
+            "[HULK/USA-ADDRESS]",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, workflow)
         self.assertIn('"semantic_role_assignment":"none"', audit)
-        for address, word in (
-            ("0x824D4358","0x3B7BFFF8"),
-            ("0x824D4598","0x91230008"),
-            ("0x824D4900","0x83DF0008"),
-            ("0x824D5798","0x4E800020"),
-            ("0x824D6168","0x917F0000"),
-        ):
-            with self.subTest(address=address):
-                self.assertIn("address='"+address+"'", workflow)
-                self.assertIn("word='"+word+"'", workflow)
+        self.assertNotIn("$heap.all_observations_verified -ne $true",workflow)
+        self.assertNotIn("$expectedAddressWords",workflow)
+        self.assertIn("matches_historical_expectation",audit)
+        self.assertIn('"historical_match_count"',audit)
 
     def test_main_pushes_run_xexrecomp_candidate_and_keep_host_manual(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")

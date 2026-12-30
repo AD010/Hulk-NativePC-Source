@@ -36,9 +36,10 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# The restored XEX image stores .text/.pdata at their RVAs, not at the PE's
-# original PointerToRawData offsets. Within DE90's PData interval, the
-# authenticated USA .text contains one BL:
+# The restore output is a decrypted PE file image. mapped_text() reads .text
+# from PointerToRawData, while reconstruct_loaded_image() separately copies
+# its raw bytes to VirtualAddress RVAs. Within DE90's PData interval, the
+# authenticated loaded USA .text contains one BL:
 #   DE90 (0x48003F99) -> 82891E28, an interior instruction in owner 82891C38.
 # The three previously misclassified sites are ordinary ADDI/LI instructions.
 UP_EXPECTED_BL_EDGES = (
@@ -49,9 +50,11 @@ UP_EXPECTED_NON_BL_INSTRUCTIONS = (
     (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
     (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
 )
-# The addresses below were used in an earlier CP283/CP284 owner map.
-# This audit records only their exact word and containing PData interval from
-# the restored RVA-mapped image. No allocator role or ABI is inferred.
+# The addresses below were used in an earlier CP283/CP284 owner map. Their
+# expected words/owners are retained as HISTORICAL comparison hints only;
+# those claims were derived while PE file offsets and loaded RVAs were confused.
+# The audit always records the actual loaded-image word/PData owner separately.
+# No historical match is required and no allocator role or ABI is inferred.
 EOR_DISPUTED_ADDRESS_SPECS = (
     (0x824D2EC8,0x2B0B0000,0x824D2EA8,0x824D2F78),
     (0x824D30B0,0x4E800421,0x824D3088,0x824D30C4),
@@ -427,24 +430,31 @@ def verify_eor_disputed_address_ownership(
         row=owner(rows,address)
         actual_owner=(row["address"],row["end"]) if row is not None else None
         expected_owner=(expected_owner_start,expected_owner_end) if expected_owner_start is not None else None
+        matches_historical=(word==expected_word and actual_owner==expected_owner)
         results.append({
             "address":f"0x{address:08X}",
             "instruction_word":None if word is None else f"0x{word:08X}",
-            "expected_instruction_word":f"0x{expected_word:08X}",
-            "instruction_matches":word==expected_word,
+            "historical_expected_instruction_word":f"0x{expected_word:08X}",
+            "instruction_matches_historical":word==expected_word,
             "pdata_owner":None if row is None else
                 f"0x{row['address']:08X}..0x{row['end']:08X}",
             "pdata_exact_start":row is not None and row["address"]==address,
-            "expected_pdata_owner":None if expected_owner is None else
+            "historical_expected_pdata_owner":None if expected_owner is None else
                 f"0x{expected_owner[0]:08X}..0x{expected_owner[1]:08X}",
-            "owner_matches":actual_owner==expected_owner,
-            "verified":word==expected_word and actual_owner==expected_owner,
+            "owner_matches_historical":actual_owner==expected_owner,
+            # "verified" means the actual instruction word was readable.
+            # It does not mean a retired historical CP283/284 expectation matched.
+            "verified":word is not None,
+            "matches_historical_expectation":matches_historical,
         })
+    historical_match_count=sum(1 for x in results if x["matches_historical_expectation"])
     return {
         "addresses":results,
         "all_observations_verified":all(x["verified"] for x in results),
+        "historical_match_count":historical_match_count,
+        "all_historical_expectations_match":historical_match_count==len(results),
         "semantic_role_assignment":"none",
-        "boundary":"Instruction bytes and PData ownership only. These observations do not identify an allocator entry, indirect owner, ABI, or live call chain.",
+        "boundary":"Current instruction words and actual PData owners are observations only. Retired CP283/284 expected words/owners are diagnostic comparison hints; no allocator entry, indirect owner, ABI, or live call chain is inferred.",
     }
 
 
