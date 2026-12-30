@@ -5,8 +5,8 @@ import struct
 import unittest
 
 from audit_usa_segment_manager_targets import (
-    audit,audit_xdk_entry_specs,decode_bl,mapped_text,owner,
-    parse_embedded_pdata,parse_pdata,scan_bl,
+    REPORTED_LABELS,audit,audit_xdk_entry_specs,decode_bl,
+    mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -145,6 +145,22 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         entries={x["kind_name"]:x for x in report["confirmed_xdk_entry_graph"]}
         self.assertEqual(entries["EndVertices"]["address"],"0x8288D8F8")
         self.assertNotIn("DrawVerticesUP",entries)
+
+    def test_cp283_disputed_addresses_are_explicitly_audited(self):
+        self.assertTrue({
+            0x824D5790,0x824D5798,0x824D57A0,
+            0x824D6160,0x824D6168,0x824D76C8,
+        }.issubset(set(REPORTED_LABELS)))
+        base=BASE+TEXT_RVA
+        rows=[
+            {"address":base+0x80,"end":base+0x98,"prolog_words":0,"flags":1,"classification":"ordinary"},
+            {"address":base+0xC0,"end":base+0x120,"prolog_words":5,"flags":1,"classification":"ordinary"},
+            {"address":base+0x140,"end":base+0x1C0,"prolog_words":3,"flags":1,"classification":"ordinary"},
+        ]
+        self.assertEqual(owner(rows,base+0x90)["address"],base+0x80)
+        self.assertIsNone(owner(rows,base+0x98))
+        self.assertEqual(owner(rows,base+0xD0)["address"],base+0xC0)
+        self.assertEqual(owner(rows,base+0x150)["address"],base+0x140)
 
 
 if __name__=="__main__": unittest.main(verbosity=2)
