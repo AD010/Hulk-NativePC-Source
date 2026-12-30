@@ -488,8 +488,13 @@ std::size_t NativeHavokBackend::RecycleEmptyPages() noexcept {
         std::sort(pool.active_pages.begin(), pool.active_pages.end(),
             [](const std::unique_ptr<PoolPage>& lhs,
                const std::unique_ptr<PoolPage>& rhs) {
-                return reinterpret_cast<std::uintptr_t>(lhs.get()) <
-                       reinterpret_cast<std::uintptr_t>(rhs.get());
+                // USA 0x828EE970 sorts the active heap-page addresses held
+                // in the source page list. PoolPage itself is only a native
+                // bookkeeping object: its host allocation address is unrelated
+                // to the original ordering key. Compare the actual allocation
+                // returned by NativeHeap, which owns the page storage.
+                return reinterpret_cast<std::uintptr_t>(lhs->heap_storage) <
+                       reinterpret_cast<std::uintptr_t>(rhs->heap_storage);
             });
         PoolPage* old_current = pool.current_page;
         if (old_current) {
