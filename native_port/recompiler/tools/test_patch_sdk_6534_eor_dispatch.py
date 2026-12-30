@@ -4,6 +4,8 @@ from pathlib import Path
 
 from patch_sdk_6534 import (
     patch,
+    blob_hash,
+    BLOB,
 
     EOR_DISPATCH_PAIRS,
     EOR_DISPATCH_ENTRY_PREVIOUS,
@@ -23,6 +25,17 @@ SDK_ROOT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else None
 
 
 class EorHleDispatchTests(unittest.TestCase):
+    def test_blob_hash_matches_git_blob_object_hash(self):
+        self.assertEqual(
+            blob_hash(""),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        )
+        self.assertEqual(
+            blob_hash("abc"),
+            "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f",
+        )
+        self.assertRegex(BLOB, r"^[0-9a-f]{40}$")
+
     def test_exact_usa_hle_handlers_are_dispatched(self):
         source = "\n\n".join(before for before, _ in EOR_DISPATCH_PAIRS)
         patched = patch_eor_dispatch(source)
