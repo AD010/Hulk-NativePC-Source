@@ -26,7 +26,7 @@ class NativePcWorkflowTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, workflow)
         self.assertIn('"semantic_role_assignment":"none"', audit)
-        self.assertNotIn("$heap.all_observations_verified -ne $true",workflow)
+        self.assertIn("$heap.all_observations_verified -ne $true",workflow)
         self.assertNotIn("$expectedAddressWords",workflow)
         self.assertIn("matches_historical_expectation",audit)
         self.assertIn('"historical_match_count"',audit)
