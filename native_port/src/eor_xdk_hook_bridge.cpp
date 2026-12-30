@@ -3802,7 +3802,7 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
   if(replay && ((!may_recover_inline_owner && !OriginalGeometryWrapperHasValidParent(draw)) ||
       (kind==Kind::DrawIndexedVertices && !DecodeOriginalIndexedXdkCall(draw)) ||
       (kind==Kind::DrawVertices && !DecodeOriginalVerticesXdkCall(draw)) ||
-      kind==Kind::DrawVerticesUP))
+      kind==Kind::DrawVerticesUP || kind==Kind::DrawIndexedVerticesUP))
     g_frame_shader_complete.store(false,std::memory_order_relaxed);
   const bool verified_draw_program=draw.observed_vs_matrices && HasOriginalDrawProgram(draw);
   const bool capture_heavy=diagnostic_mesh ||
@@ -4389,6 +4389,9 @@ int32_t CaptureOriginalXexSourceCall(
       case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES:
         CapturePpcDrawWithContext(Kind::DrawIndexedVertices,function,context,base);
         break;
+      case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP:
+        CapturePpcDrawWithContext(Kind::DrawIndexedVerticesUP,function,context,base);
+        break;
       case HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP:
         CapturePpcDrawWithContext(Kind::DrawVerticesUP,function,context,base);
         break;
@@ -4578,7 +4581,8 @@ void FinishOriginalPresent() {
       case Kind::EndVertices:
       case Kind::DrawVertices: ++verts; break;
       case Kind::DrawIndexedVertices: ++indexed; break;
-      case Kind::DrawVerticesUP: ++up; break;
+      case Kind::DrawVerticesUP:
+      case Kind::DrawIndexedVerticesUP: ++up; break;
       }
     }
     REXLOG_INFO("[HULK/EOR-XDK-PROVENANCE] frame={} real PPC: "

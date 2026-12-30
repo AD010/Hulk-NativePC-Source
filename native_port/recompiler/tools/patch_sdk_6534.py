@@ -181,10 +181,15 @@ DRAW_VERTICES_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     DRAW_VERTICES_OLD, "D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES")
 BOUND_INDEX_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     BOUND_INDEX_NEW, "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
+DRAW_UP_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
+    DRAW_UP_NEW, "D3DDevice_DrawIndexedVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP")
 VERT_DRAW_EOR_ENTRY_PREVIOUS = _with_eor_source_dispatch_at_entry(
     VERT_DRAW_NEW, "D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP")
 BOUND_INDEX_EOR_NEW = _with_eor_source_dispatch(
     BOUND_INDEX_NEW, "    Draw(a[0], d);\n", "D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES")
+DRAW_UP_EOR_NEW = _with_eor_source_dispatch(
+    DRAW_UP_NEW, "    Draw(a[0], d, p->vertex_address, p->room.vertex_bytes, a[8]);\n",
+    "D3DDevice_DrawIndexedVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP")
 VERT_DRAW_EOR_NEW = _with_eor_source_dispatch(
     VERT_DRAW_NEW, "    Draw(a[0], d, a[3], *bytes, a[4]);\n", "D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP")
 CLEAR_F_OLD = "HLE_FUNC(D3DDevice_ClearF) {\n    gpu::Rect rect{};\n    if (a[2]) rect = ReadRect(a[2]);\n    ClearBound(a[0], a[1], a[3], float(a.Float(0)), a[5], a[2] ? &rect : nullptr);\n    return 0;\n}"
@@ -320,6 +325,7 @@ PPC_FUNC(GUEST(D3DDevice_Swap)) {
 EOR_DISPATCH_ENTRY_PREVIOUS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_EOR_ENTRY_PREVIOUS),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_ENTRY_PREVIOUS),
+    (DRAW_UP_NEW, DRAW_UP_EOR_ENTRY_PREVIOUS),
     (VERT_DRAW_NEW, VERT_DRAW_EOR_ENTRY_PREVIOUS),
     (CLEAR_F_OLD, CLEAR_F_ENTRY_PREVIOUS),
     (RESOLVE_OLD, RESOLVE_ENTRY_PREVIOUS),
@@ -327,6 +333,7 @@ EOR_DISPATCH_ENTRY_PREVIOUS = (
 EOR_DISPATCH_PAIRS = (
     (DRAW_VERTICES_OLD, DRAW_VERTICES_NEW),
     (BOUND_INDEX_NEW, BOUND_INDEX_EOR_NEW),
+    (DRAW_UP_NEW, DRAW_UP_EOR_NEW),
     (VERT_DRAW_NEW, VERT_DRAW_EOR_NEW),
     (CLEAR_F_OLD, CLEAR_F_NEW),
     (RESOLVE_OLD, RESOLVE_NEW),
@@ -347,6 +354,7 @@ def unpatch_eor_dispatch(source):
     handlers = (
         ("D3DDevice_DrawVertices", "HULK_XEX_D3DDEVICE_DRAW_VERTICES"),
         ("D3DDevice_DrawIndexedVertices", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES"),
+        ("D3DDevice_DrawIndexedVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP"),
         ("D3DDevice_DrawVerticesUP", "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP"),
         ("D3DDevice_ClearF", "HULK_XEX_D3DDEVICE_CLEAR_F"),
         ("D3DDevice_Resolve", "HULK_XEX_D3DDEVICE_RESOLVE"),

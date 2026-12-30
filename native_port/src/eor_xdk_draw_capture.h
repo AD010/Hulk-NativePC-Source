@@ -27,7 +27,10 @@
 #include <tuple>
 
 namespace hulk::eor::xdk {
-enum class Kind : uint8_t { DrawVertices, DrawIndexedVertices, DrawVerticesUP, EndVertices };
+enum class Kind : uint8_t {
+  DrawVertices, DrawIndexedVertices, DrawVerticesUP, EndVertices,
+  DrawIndexedVerticesUP
+};
 // These six bl instructions were observed in the PRIVATE AOT corpus from
 // SHA-pinned USA default.xex (98,726 generated PPC function definitions).
 // r3..r6 / r3..r7 are independently verified source XDK method arguments.
@@ -59,7 +62,8 @@ inline constexpr uint32_t ProvenUsaXdkDirectBlCaller(
 enum class CommandKind : uint8_t {
   DrawVertices, DrawIndexedVertices, DrawVerticesUP,
   SetRenderTarget, SetDepthStencilSurface,
-  ClearF, Resolve, BeginTiling, EndTiling, Present, EndVertices
+  ClearF, Resolve, BeginTiling, EndTiling, Present, EndVertices,
+  DrawIndexedVerticesUP
 };
 // The original SetRenderTarget ABI uses r4 for the slot and r5 for
 // the surface pointer. In a native RT0-only graph, explicit unbinding of

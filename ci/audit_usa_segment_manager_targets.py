@@ -62,6 +62,7 @@ XDK_KIND_ENUM = {
     1:"DrawIndexedVertices",
     2:"DrawVerticesUP",
     3:"EndVertices",
+    4:"DrawIndexedVerticesUP",
 }
 
 def digest(data: bytes) -> str:

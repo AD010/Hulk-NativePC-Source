@@ -725,7 +725,9 @@ namespace {
 bool DrawKind(CommandKind kind) noexcept {
   return kind==CommandKind::DrawVertices ||
          kind==CommandKind::DrawIndexedVertices ||
-         kind==CommandKind::DrawVerticesUP || kind==CommandKind::EndVertices;
+         kind==CommandKind::DrawVerticesUP ||
+         kind==CommandKind::DrawIndexedVerticesUP ||
+         kind==CommandKind::EndVertices;
 }
 std::optional<CommandKind> ConvertDraw(Kind kind) noexcept {
   switch(kind) {
@@ -733,6 +735,7 @@ std::optional<CommandKind> ConvertDraw(Kind kind) noexcept {
     case Kind::DrawIndexedVertices:return CommandKind::DrawIndexedVertices;
     case Kind::EndVertices:return CommandKind::EndVertices;
     case Kind::DrawVerticesUP:return CommandKind::DrawVerticesUP;
+    case Kind::DrawIndexedVerticesUP:return CommandKind::DrawIndexedVerticesUP;
   }
   return std::nullopt;
 }
@@ -851,7 +854,8 @@ bool ValidateOriginalTimelineImpl(const Frame& frame,bool open) noexcept {
           !DecodeOriginalVerticesXdkCall(original)) ||
          (original.kind==Kind::EndVertices && !DecodeOriginalFontVertices(original) &&
           !DecodeOriginalRuntimeInlineVertices(original)) ||
-         original.kind==Kind::DrawVerticesUP)
+         (original.kind==Kind::DrawVerticesUP ||
+          original.kind==Kind::DrawIndexedVerticesUP))
         return false;
     } else if(event.function!=KnownUsaCommandAddress(event.kind) ||
               event.draw_ordinal!=UINT32_MAX ||

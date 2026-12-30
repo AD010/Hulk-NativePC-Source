@@ -75,12 +75,16 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertIn("mem::Base()", after)
 
     def test_gpu_dispatch_does_not_bypass_guest_argument_validation(self):
-        by_id = {next(token for token in ("DRAW_VERTICES_UP", "DRAW_INDEXED_VERTICES", "DRAW_VERTICES", "CLEAR_F", "RESOLVE") if token in after): after
+        by_id = {next(token for token in ("DRAW_INDEXED_VERTICES_UP", "DRAW_VERTICES_UP", "DRAW_INDEXED_VERTICES", "DRAW_VERTICES", "CLEAR_F", "RESOLVE") if token in after): after
                  for _, after in EOR_DISPATCH_PAIRS}
         self.assertLess(by_id["DRAW_INDEXED_VERTICES"].index("HulkShaderRange(begin"),
                         by_id["DRAW_INDEXED_VERTICES"].index("DispatchSourceCall("))
         self.assertLess(by_id["DRAW_VERTICES_UP"].index("ValidVertexRange"),
                         by_id["DRAW_VERTICES_UP"].index("DispatchSourceCall("))
+        self.assertLess(by_id["DRAW_INDEXED_VERTICES_UP"].index("PlanIndexedUp"),
+                        by_id["DRAW_INDEXED_VERTICES_UP"].index("DispatchSourceCall("))
+        self.assertLess(by_id["DRAW_INDEXED_VERTICES_UP"].index("ReadEngineIndex"),
+                        by_id["DRAW_INDEXED_VERTICES_UP"].index("DispatchSourceCall("))
         self.assertLess(by_id["CLEAR_F"].index("ReadRect"),
                         by_id["CLEAR_F"].index("DispatchSourceCall("))
         self.assertLess(by_id["RESOLVE"].index("c.stencil"),
@@ -109,6 +113,7 @@ class EorHleDispatchTests(unittest.TestCase):
         expected = (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
             "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES",
+            "HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP",
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP",
             "HULK_XEX_D3DDEVICE_CLEAR_F",
             "HULK_XEX_D3DDEVICE_RESOLVE",
