@@ -65,7 +65,7 @@ void CylinderMembersAndPersistentGlobalStateArePortable() {
         PutBe32(bytes,0x50u+i*4u,p2[i]);
     }
     NativeHavokCylinderFinishState state;
-    assert(state.CoefficientBits()==0xBF800000u);
+    assert(state.CoefficientBits()==NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     const auto plan=BuildHkpCylinderShapeSidecarPlan(
         {1u,0x400u},"hkpCylinderShape",0x3E463C3Au,0x60u,true,bytes,state);
     assert(plan.source_object==(ObjectRef{1u,0x400u}));
