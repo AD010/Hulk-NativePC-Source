@@ -1,21 +1,176 @@
-name: Hulk NativePC - Windows Release
+name: Hulk NativePC - Windows Host Validation and XEXRecomp QA
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - '.github/workflows/__nativepc_ci_temporarily_disabled__'
+      - '.github/workflows/hulk-free-windows.yml'
+      - 'ci/**'
+      - 'native_port/**'
   workflow_dispatch:
-    # One manual action, one Windows job, one build progress indicator.
+    inputs:
+      target:
+        description: 'Zero-Xbox NativePC host validation or optional XEXRecomp gameplay QA'
+        required: true
+        default: native_host
+        type: choice
+        options:
+          - native_host
+          - native_recomp_candidate
 permissions:
   contents: read
 concurrency:
-  group: hulk-nativepc-windows-release
+  group: hulk-nativepc-windows
   cancel-in-progress: false
 jobs:
+  native_host:
+    name: Win64 Vulkan host and native CPU validation (no game EXE)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'))
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure MSVC and clang-cl
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Validate NativePC source and build entrypoint
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','python','subst')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing required NativePC source-gate tool: $tool" }
+          }
+          python ci/test_hulk_nativepc_zero_xbox_workflow.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
+          python ci/test_hulk_nativepc_source_contracts.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC architecture/source-contract regression failed.' }
+          python ci/test_package_hulk_nativepc_host_validation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Private NativePC host-validation ZIP regression failed.' }
+          python native_port/recompiler/tools/test_zero_xbox_gate.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC executable/archive safety-gate regression failed.' }
+          python ci/test_hulk_verify_usa_original_shader_effects.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA ShaderEffects source-contract regression failed.' }
+          python ci/test_run_hulk_source_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical source-gate regression failed.' }
+          python ci/test_main_branch_policy.py
+          if ($LASTEXITCODE -ne 0) { throw 'Single-main branch policy regression failed.' }
+          python ci/test_import_gamma_decomp_archive.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
+          python ci/test_crosswalk_gamma_decomp.py
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA address crosswalk regression failed.' }
+          python ci/test_verify_gamma_stub_targets.py
+          if ($LASTEXITCODE -ne 0) { throw 'Mapped USA PPC jump-stub verification regression failed.' }
+          $sourceBuild = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-source-preflight'
+          cmake -S native_port -B $sourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_CORE_ONLY=ON
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC source-gate CMake configure failed.' }
+          cmake --build $sourceBuild --target native_pc_save_format_test native_pc_save_migration_test native_pc_options_store_test native_game_data_root_store_test eor_dataset_group_codec_test eor_dataset_deflate_test eor_dataset_document_test eor_bruce_breakable_quickdata_test eor_dataset_reference_list_test eor_havok_dataset_entry_test eor_havok_native_object_sidecars_test eor_havok_packfile_test eor_original_archive_layout_test eor_original_pc_menu_input_test eor_native_present_contract_test eor_native_startup_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_thread_memory_test eor_native_havok_worker_context_test eor_native_havok_job_queue_test --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Focused NativePC C++ source-gate tests failed to compile.' }
+          ctest --test-dir $sourceBuild -C Release -R '^(native_pc_save_format|native_pc_save_migration|native_pc_options_store|native_game_data_root_store|eor_dataset_group_codec|eor_dataset_deflate|eor_dataset_document|eor_bruce_breakable_quickdata|eor_dataset_reference_list|eor_havok_dataset_entry|eor_havok_native_object_sidecars|eor_havok_packfile|eor_original_archive_layout|eor_original_pc_menu_input|eor_native_present_contract|eor_native_startup|eor_native_havok_(heap|backend|packfile_image|scheduler|thread_memory|worker_context|job_queue))_test$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Focused NativePC C++ source-gate regressions failed.' }
+          Write-Host '[HULK/SOURCE-GATE] Python source contracts and focused native C++ tests passed.'
+      - name: Checkout pinned standalone DiligentCore
+        uses: actions/checkout@v4
+        with:
+          repository: DiligentGraphics/DiligentCore
+          ref: 074060cfd1db73064d7a18cf40df86af6531520c
+          path: dcore
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure isolated Win32 Vulkan and NativePC resource graphs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          subst R: $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot map short NativePC source drive.' }
+          subst B: $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot map short NativePC build drive.' }
+          # Compile converter and test fixtures only. Private game packages
+          # are neither extracted nor regenerated in this job.
+          $resourceBuild = 'B:\hulk-nativepc-resource-export'
+          cmake -S R:\native_port -B $resourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_RESOURCE_EXPORT_ONLY=ON
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC resource-converter CMake configure failed.' }
+          cmake --build $resourceBuild --target hulk_export_native_models hulk_export_native_textures eor_native_pc_package_test eor_native_pc_texture_package_test eor_native_dds_export_test eor_original_texture_packed_uncompressed_test --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC resource converter/package regression targets failed to build.' }
+          ctest --test-dir $resourceBuild -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC HPK/DDS package regressions failed.' }
+          Write-Host '[HULK/NATIVEPC-ASSETS] converter binaries and synthetic HPK/DDS regressions passed; no private game archive was exported.'
+          cmake -S R:\native_port -B B:\hulk-nativepc-zero-xbox -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_EOR_VULKAN_ONLY=ON -DHULK_NATIVE_EOR_PC_GPU_ONLY=ON -DBUILD_TESTING=ON -DDILIGENT_NO_GLSLANG=ON -DDILIGENT_NO_HLSL=ON -DSPIRV_CROSS_ENABLE_GLSL=OFF -DHULK_NATIVE_DILIGENT_SOURCE_DIR=R:\dcore
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox host-only Vulkan CMake configure failed.' }
+      - name: Compile native Vulkan host, package GPU path and CPU regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_mesh_upload_backend hulk_eor_native_pc_gpu eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_worker_context_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test eor_native_pc_game_data_test eor_native_pc_game_runtime_link_test hulk_eor_native_pc_archive_runtime eor_native_pc_archive_source_test eor_native_pc_texture_source_test eor_native_pc_original_arc_runtime_test eor_bruce_breakable_quickdata_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, package-GPU path or CPU regression build failed.' }
+      - name: Run NativePC host and CPU regression suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan-host/CPU regression suite failed.' }
+      - name: Package zero-Xbox host outputs as a private validation ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceTree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $sourceTree -notmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve exact source tree for private host bundle.' }
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $name = "Hulk-NativePC-Host-Validation-$shortSha-$env:GITHUB_RUN_ID.zip"
+          $zip = Join-Path $env:RUNNER_TEMP $name
+          python ci/package_hulk_nativepc_host_validation.py --native-build B:\hulk-nativepc-zero-xbox --resource-build B:\hulk-nativepc-resource-export --output $zip --revision $env:GITHUB_SHA --source-tree $sourceTree
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Private host-validation ZIP creation or manifest verification failed.' }
+          $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "HULK_NATIVEPC_HOST_ZIP=$zip" >> $env:GITHUB_ENV
+          "HULK_NATIVEPC_HOST_ZIP_NAME=$name" >> $env:GITHUB_ENV
+          "HULK_NATIVEPC_HOST_ZIP_SHA256=$digest" >> $env:GITHUB_ENV
+          Write-Host "[HULK/NATIVEPC-PRIVATE-BUNDLE] Created host-validation ZIP SHA-256: $digest"
+
+      - name: Publish host-validation ZIP only to private hulk-cloud and verify download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private Hulk cloud upload token is unavailable.' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to publish host bundle outside the private hulk-cloud repository.' }
+          $zip = $env:HULK_NATIVEPC_HOST_ZIP
+          $name = $env:HULK_NATIVEPC_HOST_ZIP_NAME
+          if (-not $zip -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Private host-validation ZIP is missing.' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source tree before private host bundle publication.' }
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private host-validation ZIP upload failed.' }
+          $verify = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-host-bundle-download'
+          New-Item -ItemType Directory -Force -Path $verify | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $verify
+          if ($LASTEXITCODE -ne 0) { throw 'Uploaded private host-validation ZIP could not be downloaded again.' }
+          $downloaded = Join-Path $verify $name
+          $digest = (Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:HULK_NATIVEPC_HOST_ZIP_SHA256) { throw 'Private host-validation ZIP SHA-256 changed after upload/download.' }
+          python ci/package_hulk_nativepc_host_validation.py --native-build B:\hulk-nativepc-zero-xbox --resource-build B:\hulk-nativepc-resource-export --output $downloaded --revision $env:GITHUB_SHA --source-tree $tree --verify-archive
+          if ($LASTEXITCODE -ne 0) { throw 'Downloaded private host-validation ZIP failed manifest/inventory/hash verification.' }
+          Write-Host "[HULK/NATIVEPC-PRIVATE-BUNDLE] Verified private asset: $name"
+          Write-Host "[HULK/NATIVEPC-PRIVATE-BUNDLE] SHA-256: $digest"
+          Write-Host '[HULK/NATIVEPC-PRIVATE-BUNDLE] Private hulk-cloud only; not a playable game release.'
+
+      - name: Report exact build boundary
+        shell: pwsh
+        run: |
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] Win64/Vulkan host libraries, package-GPU libraries and CPU tests compiled and passed.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] A SHA-verified host-validation ZIP was stored only in private AD010/hulk-cloud.'
+          Write-Host '[HULK/NATIVEPC-ZERO-XBOX] No standalone game executable or playable game ZIP is produced by this target.'
   native_recomp_candidate:
     name: Windows Release - XEXRecomp + EoR Vulkan candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
