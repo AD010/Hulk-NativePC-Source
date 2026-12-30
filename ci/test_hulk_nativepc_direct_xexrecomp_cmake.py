@@ -225,7 +225,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         # pins its exact revision, and selects the direct XEXRecomp runtime.
         self.assertIn("Join-Path $RepoRoot 'native_port/recompiler'",builder)
         self.assertIn("'-S',$XexProject",builder)
-        self.assertIn("set(HULK_XEX_SDK_REV 9b911a192d12af2507334ff6eadf89c6a604a56f)",direct)
+        self.assertIn("set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)",direct)
         self.assertIn("GIT_REPOSITORY https://github.com/TGP482/Xbox360XEXRecomp.git",direct)
         self.assertIn("GIT_TAG ${HULK_XEX_SDK_REV}",direct)
         self.assertIn("set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL",direct)
