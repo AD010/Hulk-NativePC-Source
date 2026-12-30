@@ -11,7 +11,7 @@ from audit_usa_segment_manager_targets import (
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,
     verify_expected_non_bl_instructions,verify_eor_heap_entry_specs,
-    mapped_text,reconstruct_loaded_image,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    mapped_text,reconstruct_loaded_image,read_loaded_u32be,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -79,6 +79,13 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertNotEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
                             source[TEXT_RVA:TEXT_RVA+0x100])
 
+    def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
+        loaded=bytearray(0x40)
+        struct.pack_into(">I",loaded,0x10,0x82004048)
+        self.assertEqual(read_loaded_u32be(bytes(loaded),BASE,BASE+0x10),0x82004048)
+        with self.assertRaisesRegex(ValueError,"outside"):
+            read_loaded_u32be(bytes(loaded),BASE,BASE+0x40)
+
     def test_loaded_pe_image_rejects_overlapping_virtual_sections(self):
         image=bytearray(pe_fixture())
         second=0x80+4+20+0xE0+40
@@ -131,6 +138,8 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(result["pdata_function_count"],2)
         self.assertTrue(any("function-boundary metadata" in x for x in result["scope"]))
         self.assertEqual(result["pdata_source"],"mapped PE .pdata + SHA-pinned external CSV parity")
+        self.assertIsNone(result["cylinder_finish_global_initial_bits"])
+        self.assertEqual(result["cylinder_finish_global_va"],"0x82E28F90")
 
     def test_embedded_only_report_works_without_external_pdata(self):
         image=pe_fixture()
@@ -138,6 +147,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(result["pdata_source"],"mapped PE .pdata")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertIsNone(result["pdata_csv_sha256"])
+        self.assertEqual(result["cylinder_finish_global_initial_bits"],None)
 
     def test_xdk_entry_kind_and_direct_caller_are_instruction_verified(self):
         base=BASE+TEXT_RVA
