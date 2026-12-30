@@ -89,6 +89,22 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT sdk_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk XDK 6534 source patch rejected")
 endif()
+# The pinned VMX implementation used SSSE3/SSE4.1 builtins even though the
+# direct Windows candidate deliberately promises only the x86-64/SSE2 floor.
+# Rewrite the exact pinned upstream header to scalar-equivalent operations;
+# the patch rejects any SDK source that is not the reviewed immutable blob.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_vm_intrinsics.py" "${SDK}"
+    RESULT_VARIABLE vmx_compat_patch_status)
+if(NOT vmx_compat_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEXRecomp VMX x86-64/SSE2 compatibility patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_vm_intrinsics.py" "${SDK}"
+    RESULT_VARIABLE vmx_compat_test_status)
+if(NOT vmx_compat_test_status EQUAL 0)
+    message(FATAL_ERROR "Pinned XEXRecomp VMX compatibility regression failed")
+endif()
 # Map the Windows host's digital desktop output to a supported USA XAVPACK.
 # The original USA startup explicitly rejects AVPACK=1; the SDK default was
 # incorrectly set to 1 and caused the title to call XamLoaderTerminateTitle.
@@ -926,6 +942,26 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         list(APPEND HULK_XEX_ABI_TEST_TARGETS ${_target})
     endforeach()
     add_custom_target(hulk_xex_abi_tests DEPENDS ${HULK_XEX_ABI_TEST_TARGETS})
+
+    # Compile and execute the actual pinned SDK VMX helpers with SSSE3 and
+    # SSE4.1 explicitly disabled. This guards both buildability and the
+    # operation semantics used by generated PPC guest code.
+    add_executable(hulk_xex_vmx_sse2_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/vmx_sse2_test.cpp")
+    set_target_properties(hulk_xex_vmx_sse2_test PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF)
+    target_include_directories(hulk_xex_vmx_sse2_test PRIVATE "${SDK}/runtime")
+    if(MSVC)
+        target_compile_options(hulk_xex_vmx_sse2_test PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(hulk_xex_vmx_sse2_test PRIVATE -UNDEBUG)
+    endif()
+    target_compile_options(hulk_xex_vmx_sse2_test PRIVATE
+        -mno-ssse3 -mno-sse4.1 -mno-avx -mno-avx2)
+    add_test(NAME hulk_xex_vmx_sse2_test COMMAND hulk_xex_vmx_sse2_test)
+    add_dependencies(hulk_xex_abi_tests hulk_xex_vmx_sse2_test)
 
     add_executable(hulk_xex_image_format_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/xex_image_format_test.cpp"
