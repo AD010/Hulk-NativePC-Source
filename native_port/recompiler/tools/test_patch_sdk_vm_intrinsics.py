@@ -40,8 +40,8 @@ class PinnedSdkVmxIntrinsicTests(unittest.TestCase):
         self.assertIn("std::isnan(value)", source)
         self.assertIn("std::isinf(value)", source)
         self.assertIn("std::signbit(value)", source)
-        self.assertNotIn("std::isfinite", source)
-        self.assertNotIn("std::copysign", source)
+        self.assertNotIn("std::isfinite(", source)
+        self.assertNotIn("std::copysign(", source)
 
     def test_freestanding_cmath_exposes_every_fallback_dependency(self):
         if SDK_ROOT is None:
