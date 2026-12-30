@@ -38,6 +38,15 @@ DISPATCH_GLOBAL_NEW = """uint32_t g_image_hi = 0;
 std::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;
 // the recompiled code's tables, exported by the game code DLL"""
 
+# The pinned USA SDK has the older InCode() dispatcher with one title table.
+# After the NativePC static-image patch, image bounds precede the _WIN32 DLL
+# declarations rather than the newer upstream export comment.
+DISPATCH_STATIC_GLOBAL_OLD = """uint32_t g_image_hi = 0;
+#ifdef _WIN32"""
+DISPATCH_STATIC_GLOBAL_NEW = """uint32_t g_image_hi = 0;
+std::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;
+#ifdef _WIN32"""
+
 DISPATCH_TABLE_INIT_OLD = "    g_table.assign((g_hi - g_lo) / 4, nullptr);"
 DISPATCH_TABLE_INIT_NEW = """    g_table.assign((g_hi - g_lo) / 4, nullptr);
     g_external_import_thunks.clear();"""
@@ -48,6 +57,21 @@ DISPATCH_MAPPING_NEW = """        if (InTitle(m->guest)) {
         } else if (m->guest >= g_image_lo && m->guest < g_image_hi && !(m->guest & 3u)) {
             // XEX function-import thunks are 16-byte records in the loaded image,
             // commonly outside the .pdata-backed executable interval.
+            if (!m->host || !g_external_import_thunks.emplace(m->guest, m->host).second) {
+                LOGE("dispatch: invalid or duplicate external import thunk %08X", m->guest);
+                std::abort();
+            }
+        } else {
+            LOGE("dispatch: generated function %08X is outside both code and image", m->guest);
+            std::abort();
+        }"""
+
+DISPATCH_MAPPING_CODE_OLD = "        if (InCode(m->guest)) g_table[(m->guest - g_lo) / 4] = m->host;"
+DISPATCH_MAPPING_CODE_NEW = """        if (InCode(m->guest)) {
+            g_table[(m->guest - g_lo) / 4] = m->host;
+        } else if (m->guest >= g_image_lo && m->guest < g_image_hi && !(m->guest & 3u)) {
+            // The pinned USA SDK stores import records in .xidata, outside
+            // the .pdata-backed code interval. Retain exact guest addresses.
             if (!m->host || !g_external_import_thunks.emplace(m->guest, m->host).second) {
                 LOGE("dispatch: invalid or duplicate external import thunk %08X", m->guest);
                 std::abort();
@@ -71,6 +95,18 @@ DISPATCH_FIND_NEW = """PPCFunc* Find(uint32_t guest) {
     if (InTitle(guest)) return g_table[(guest - g_lo) / 4];
     const Module* m = ModuleAt(guest);
     return m ? m->table[(guest - m->lo) / 4] : nullptr;
+}"""
+
+DISPATCH_FIND_CODE_OLD = """PPCFunc* Find(uint32_t guest) {
+    if (!InCode(guest) || (guest & 3)) return nullptr;
+    return g_table[(guest - g_lo) / 4];
+}"""
+DISPATCH_FIND_CODE_NEW = """PPCFunc* Find(uint32_t guest) {
+    if (guest & 3u) return nullptr;
+    const auto external = g_external_import_thunks.find(guest);
+    if (external != g_external_import_thunks.end()) return external->second;
+    if (InCode(guest)) return g_table[(guest - g_lo) / 4];
+    return nullptr;
 }"""
 
 
@@ -109,25 +145,33 @@ def patch_dispatch(source: str) -> str:
     if "#include <unordered_map>" not in source:
         raise ValueError("Current dispatch.cpp must include unordered_map for external thunk indexing")
 
-    # The static-image patcher can rewrite the comment and DLL-loader block
-    # immediately after g_image_hi. Anchor on the declaration itself, not on
-    # a comment that is not part of the C++ ABI or object layout.
-    image_hi_decl = "uint32_t g_image_hi = 0;"
+    # Select the real dispatcher ABI: pinned USA uses InCode() and one table;
+    # newer upstream uses InTitle() and module lookup.
     if source.count(DISPATCH_GLOBAL_OLD) == 1:
         source = replace_once(source, DISPATCH_GLOBAL_OLD, DISPATCH_GLOBAL_NEW,
-                              "dispatch.cpp external import map")
+                              "dispatch.cpp modern external import map")
+    elif source.count(DISPATCH_STATIC_GLOBAL_OLD) == 1:
+        source = replace_once(source, DISPATCH_STATIC_GLOBAL_OLD, DISPATCH_STATIC_GLOBAL_NEW,
+                              "dispatch.cpp pinned static external import map")
     else:
-        source = replace_once(
-            source, image_hi_decl,
-            image_hi_decl + "\nstd::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;",
-            "dispatch.cpp external import map after static-image normalization")
+        raise ValueError(
+            "dispatch.cpp external import map: no supported global anchor "
+            f"(modern={source.count(DISPATCH_GLOBAL_OLD)}, pinned={source.count(DISPATCH_STATIC_GLOBAL_OLD)})"
+        )
 
     source = replace_once(source, DISPATCH_TABLE_INIT_OLD, DISPATCH_TABLE_INIT_NEW,
                           "dispatch.cpp external import map initialization")
-    source = replace_once(source, DISPATCH_MAPPING_OLD, DISPATCH_MAPPING_NEW,
-                          "dispatch.cpp external import registration")
-    return replace_once(source, DISPATCH_FIND_OLD, DISPATCH_FIND_NEW,
-                        "dispatch.cpp external import lookup")
+    if source.count(DISPATCH_MAPPING_OLD) == 1:
+        source = replace_once(source, DISPATCH_MAPPING_OLD, DISPATCH_MAPPING_NEW,
+                              "dispatch.cpp modern external import registration")
+    else:
+        source = replace_once(source, DISPATCH_MAPPING_CODE_OLD, DISPATCH_MAPPING_CODE_NEW,
+                              "dispatch.cpp pinned InCode external import registration")
+    if source.count(DISPATCH_FIND_OLD) == 1:
+        return replace_once(source, DISPATCH_FIND_OLD, DISPATCH_FIND_NEW,
+                            "dispatch.cpp modern external import lookup")
+    return replace_once(source, DISPATCH_FIND_CODE_OLD, DISPATCH_FIND_CODE_NEW,
+                        "dispatch.cpp pinned InCode external import lookup")
 
 def self_test() -> None:
     analysis = patch_analysis(ANALYSIS_OLD)
@@ -135,29 +179,31 @@ def self_test() -> None:
     assert "im.record < lo_ || im.record >= hi_" not in analysis
     assert patch_analysis(analysis) == analysis
 
-    dispatch_base = "#include <unordered_map>\n" + "\n".join((
+    # Exercise the pinned USA ABI after static-image normalization:
+    # external .xidata thunks are dispatched by exact guest VA outside InCode().
+    pinned_base = "#include <unordered_map>\n" + "\n".join((
+        DISPATCH_STATIC_GLOBAL_OLD,
+        DISPATCH_TABLE_INIT_OLD,
+        "    size_t n = 0;\n    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {\n" + DISPATCH_MAPPING_CODE_OLD,
+        DISPATCH_FIND_CODE_OLD,
+    ))
+    pinned = patch_dispatch(pinned_base)
+    assert "g_external_import_thunks.emplace(m->guest, m->host)" in pinned
+    assert pinned.index("g_external_import_thunks;") < pinned.index("#ifdef _WIN32")
+    assert pinned.index("g_external_import_thunks.find(guest)") < pinned.index("if (InCode(guest))")
+    assert patch_dispatch(pinned) == pinned
+
+    # Keep support for the newer module-aware upstream source shape too.
+    modern_base = "#include <unordered_map>\n" + "\n".join((
         DISPATCH_GLOBAL_OLD,
         DISPATCH_TABLE_INIT_OLD,
         "    size_t n = 0;\n    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {\n" + DISPATCH_MAPPING_OLD,
         DISPATCH_FIND_OLD,
     ))
-    dispatch = patch_dispatch(dispatch_base)
-    assert "g_external_import_thunks.emplace(m->guest, m->host)" in dispatch
-    assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (InTitle(guest))")
-    assert patch_dispatch(dispatch) == dispatch
-
-    # The NativePC static-dispatch patch inserts image bounds but may replace
-    # the adjacent upstream comment. Import-thunk registration must anchor on
-    # the actual image-bound declaration and remain idempotent for that shape.
-    static_dispatch = dispatch_base.replace(
-        DISPATCH_GLOBAL_OLD,
-        "uint32_t g_image_lo = 0;\nuint32_t g_image_hi = 0;\n"
-        "const PPCResumePoint* g_resume_points = nullptr;",
-        1,
-    )
-    static_patched = patch_dispatch(static_dispatch)
-    assert "g_external_import_thunks.emplace(m->guest, m->host)" in static_patched
-    assert patch_dispatch(static_patched) == static_patched
+    modern = patch_dispatch(modern_base)
+    assert "g_external_import_thunks.emplace(m->guest, m->host)" in modern
+    assert modern.index("g_external_import_thunks.find(guest)") < modern.index("if (InTitle(guest))")
+    assert patch_dispatch(modern) == modern
 
 def patch_sdk(root: Path) -> None:
     analysis_path = root / "tools" / "recomp" / "analysis.cpp"
