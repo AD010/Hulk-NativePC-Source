@@ -134,5 +134,17 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertFalse(result[0]["all_direct_callers_verified"])
         self.assertFalse(result[0]["direct_bl_callers"][0]["verified"])
 
+    def test_draw_vertices_up_kind_is_not_alias_of_end_vertices(self):
+        image=pe_fixture()
+        report=audit(image,None,hashlib.sha256(image).hexdigest(),None)
+        coverage=report["xdk_kind_coverage"]
+        self.assertEqual(coverage["enum"]["2"],"DrawVerticesUP")
+        self.assertEqual(coverage["enum"]["3"],"EndVertices")
+        self.assertEqual(coverage["verified_direct_bl_entry_kinds"],[0,1,3])
+        self.assertEqual(coverage["not_yet_mapped_to_a_verified_direct_bl_entry"],[2])
+        entries={x["kind_name"]:x for x in report["confirmed_xdk_entry_graph"]}
+        self.assertEqual(entries["EndVertices"]["address"],"0x8288D8F8")
+        self.assertNotIn("DrawVerticesUP",entries)
+
 
 if __name__=="__main__": unittest.main(verbosity=2)
