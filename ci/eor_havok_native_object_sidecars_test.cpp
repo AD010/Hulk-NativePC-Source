@@ -106,9 +106,37 @@ void CylinderGlobalStateHonoursOriginalComparison() {
     assert(negative_infinity.ApplyOriginalCylinderFinish());
     assert(negative_infinity.CoefficientBits()==0xBC23D480u);
 }
+
+void SphereSidecarRequiresExactCataloguedFinishContract() {
+    static_assert(std::is_trivially_copyable_v<HkpSphereShapeSidecarPlan>);
+    std::array<std::byte,0x20> bytes{};
+    // The serialized image retains only opaque source bytes; no host vptr is created.
+    PutBe32(bytes,0u,0x820498D4u);
+    PutBe32(bytes,0x10u,0x80000000u); // negative zero, preserved as bits
+    const auto plan=BuildHkpSphereShapeSidecarPlan(
+        {1u,0x800u},"hkpSphereShape",0x0795D9FAu,0x20u,true,bytes);
+    assert(plan.source_object==(ObjectRef{1u,0x800u}));
+    assert(plan.class_signature==0x0795D9FAu&&plan.serialized_extent==0x20u);
+    assert(plan.source_finish_shape_tag==3u);
+    assert(plan.serialized_word_10_bits==0x80000000u);
+
+    PutBe32(bytes,0x10u,0x7FC12345u); // preserve a noncanonical NaN payload
+    const auto payload=BuildHkpSphereShapeSidecarPlan(
+        {1u,0x820u},"hkpSphereShape",0x0795D9FAu,0x20u,true,bytes);
+    assert(payload.serialized_word_10_bits==0x7FC12345u);
+
+    ThrowsInvalid([&]{(void)BuildHkpSphereShapeSidecarPlan(
+        {1u,0x800u},"hkpSphereShape",0x0795D9FAu,0x1Fu,false,bytes);});
+    ThrowsInvalid([&]{(void)BuildHkpSphereShapeSidecarPlan(
+        {1u,0x800u},"hkpSphereShape",0x0795D9FBu,0x20u,true,bytes);});
+    ThrowsInvalid([&]{(void)BuildHkpSphereShapeSidecarPlan(
+        {1u,0x800u},"hkpBoxShape",0x0795D9FAu,0x20u,true,bytes);});
+}
+
 }
 int main() {
     RigidBodyMotionSidecarIsAnExactExtentPlan();
     CylinderMembersAndSnapshotDoNotDispatchFinish();
     CylinderGlobalStateHonoursOriginalComparison();
+    SphereSidecarRequiresExactCataloguedFinishContract();
 }

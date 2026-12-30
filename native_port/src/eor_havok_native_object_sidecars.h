@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eor_havok_type_refs.h"
+#include "eor_havok_native_class_catalog.h"
 
 #include <array>
 #include <bit>
@@ -36,6 +37,16 @@ struct HkpRigidBodySidecarPlan final {
     std::optional<HkpRigidBodyMotionStorageVariant> motion_storage_variant{};
 };
 
+// Source-proven hkpSphereShape finish data. Keep the serialized word opaque:
+// the USA initializer writes FPR1 to +0x10, but this plan is not a host hk object.
+struct HkpSphereShapeSidecarPlan final {
+    ObjectRef source_object{}; // section + byte offset, never a guest pointer
+    std::uint32_t class_signature = 0x0795D9FAu;
+    std::uint32_t serialized_extent = 0x20u;
+    std::uint32_t source_finish_shape_tag = 3u;
+    std::uint32_t serialized_word_10_bits = 0;
+};
+
 struct HkpCylinderShapeSidecarPlan final {
     ObjectRef source_object{}; // section + byte offset, not a guest address
     std::uint32_t class_signature = 0x3E463C3Au;
@@ -59,7 +70,8 @@ struct HkpCylinderShapeSidecarPlan final {
 };
 
 using NativeHavokObjectSidecarPlan =
-    std::variant<HkpRigidBodySidecarPlan,HkpCylinderShapeSidecarPlan>;
+    std::variant<HkpRigidBodySidecarPlan,HkpCylinderShapeSidecarPlan,
+                 HkpSphereShapeSidecarPlan>;
 
 // The authenticated USA loaded PE image contains 0x82004048 at VA 0x82E28F90
 // (negative subnormal). A separate scalar lazy-init helper is modeled below,
@@ -141,6 +153,28 @@ inline std::array<std::uint32_t,4> ReadBeVector4(
     if (plan.source_motion_selector >= 2u && plan.source_motion_selector <= 9u)
         plan.motion_storage_variant =
             static_cast<HkpRigidBodyMotionStorageVariant>(plan.source_motion_selector);
+    return plan;
+}
+
+[[nodiscard]] inline HkpSphereShapeSidecarPlan BuildHkpSphereShapeSidecarPlan(
+    ObjectRef source_object,std::string_view type_name,
+    std::uint32_t class_signature,std::uint32_t serialized_size,
+    bool extent_verified,std::span<const std::byte> serialized) {
+    using namespace native_object_sidecar_detail;
+    const auto* descriptor=FindNativeHavokSerializedClass(type_name,class_signature);
+    const auto* finish=FindNativeHavokOriginalFinishMetadata(type_name,class_signature);
+    if (type_name != "hkpSphereShape" || class_signature != 0x0795D9FAu ||
+        !extent_verified || serialized_size != 0x20u || serialized.size() != 0x20u ||
+        !descriptor || descriptor->serialized_size != 0x20u || !finish ||
+        finish->disposition != NativeHavokFinishDisposition::OriginalSimpleContractVerified ||
+        !finish->writes_shape_tag || finish->shape_tag != 3u)
+        throw std::invalid_argument("Havok sphere sidecar requires the exact verified USA finish contract");
+    HkpSphereShapeSidecarPlan plan{};
+    plan.source_object = source_object;
+    plan.source_finish_shape_tag = finish->shape_tag;
+    // This is the raw serialized word at the source initializer's +0x10
+    // scalar slot. Preserve its IEEE-754 bits; do not turn it into a host float.
+    plan.serialized_word_10_bits = ReadBe32(serialized,0x10u);
     return plan;
 }
 
