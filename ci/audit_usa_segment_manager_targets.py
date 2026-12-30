@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Read-only USA PPC PData/function-boundary and direct-BL audit.
 
-Requires owner-local mapped USA PE and PData as inputs. Emits metadata only;
-never writes game bytes or uses address labels as semantic evidence.
+The mapped PE contains its own .pdata function-range records. An external,
+SHA-pinned PData CSV is optional and must exactly match the embedded records.
+The audit emits metadata only; it never writes game bytes.
 """
 from __future__ import annotations
 import argparse, csv, hashlib, json, struct
@@ -22,6 +23,12 @@ WATCHED_STARTS = (
     0x824D45B0,0x824D48D0,0x824D4938,0x824D5B28,0x824D6140,
     0x824D61B8,0x824D6220,0x824D6548,0x824D65E0,
 )
+# Bounded UP/command-buffer candidate functions; these are investigation
+# targets, not asserted public XDK API names.
+UP_WATCHED_STARTS = (
+    0x826763C8,0x8288D458,0x8288D908,0x8288D950,
+    0x8288DE90,0x8288DF30,0x8288E318,
+)
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -34,10 +41,10 @@ def u32(data: bytes, off: int) -> int:
     if off < 0 or off+4 > len(data): raise ValueError("truncated PE32 field")
     return struct.unpack_from("<I",data,off)[0]
 
-def mapped_text(image: bytes):
+def mapped_sections(image: bytes):
     if len(image)<0x40 or image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=u32(image,0x3c)
-    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\0\0":
+    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\\0\\0":
         raise ValueError("invalid PE signature/offset")
     coff=pe+4
     machine,count=u16(image,coff),u16(image,coff+2)
@@ -50,19 +57,62 @@ def mapped_text(image: bytes):
     base,size=u32(image,opt+28),u32(image,opt+56)
     if base!=IMAGE_BASE or not 0<size<=len(image): raise ValueError("unexpected image base/size")
     table=opt+optional
-    found=None
+    sections={}
     for i in range(count):
         at=table+40*i
-        if at+40>len(image): raise ValueError("truncated section table")
-        if image[at:at+8].split(b"\0",1)[0]==b".text":
-            va,extent=struct.unpack_from("<II",image,at+8)
-            found=(va,extent); break
-    if found is None: raise ValueError("missing .text")
-    rva,extent=found
-    if not rva or not extent or rva+extent>size: raise ValueError("invalid .text extent")
-    text=image[rva:rva+extent]
-    if len(text)!=extent: raise ValueError("truncated mapped .text")
-    return base,size,text,base+rva
+        if at+40>len(image): raise ValueError("truncated PE section table")
+        name=image[at:at+8].split(b"\\0",1)[0].decode("ascii","strict")
+        virtual_size,rva,raw_size,raw_ptr=struct.unpack_from("<IIII",image,at+8)
+        extent=virtual_size or raw_size
+        if not rva or not extent or rva+extent>size: raise ValueError(f"invalid mapped section extent: {name}")
+        if name in sections: raise ValueError(f"duplicate section: {name}")
+        sections[name]={"rva":rva,"size":extent}
+    for required in (".text",".pdata"):
+        if required not in sections: raise ValueError(f"missing PE {required} section")
+    result={}
+    for name,record in sections.items():
+        rva,extent=record["rva"],record["size"]
+        data=image[rva:rva+extent]
+        if len(data)!=extent: raise ValueError(f"truncated mapped section: {name}")
+        result[name]=(base+rva,data,record)
+    return base,size,result
+
+
+def mapped_text(image: bytes):
+    base,size,sections=mapped_sections(image)
+    text_va,text,_=sections[".text"]
+    return base,size,text,text_va
+
+
+def parse_embedded_pdata(image: bytes):
+    """Decode USA .pdata entries: BE start VA, packed length/prolog/flags."""
+    _,_,sections=mapped_sections(image)
+    pdata_va,raw,_=sections[".pdata"]
+    if len(raw)%8: raise ValueError("mapped .pdata is not an 8-byte record array")
+    rows=[]
+    used=0
+    for off in range(0,len(raw),8):
+        start,packed=struct.unpack_from(">II",raw,off)
+        if start==0 and packed==0:
+            if any(raw[off:]): raise ValueError("nonzero bytes after .pdata terminator")
+            break
+        if start==0 or packed==0 or start&3: raise ValueError(f"invalid .pdata record at RVA 0x{off:X}")
+        length_words=(packed>>8)&0x003fffff
+        prolog_words=packed&0xff
+        flags=packed>>30
+        if length_words==0 or prolog_words>length_words: raise ValueError(f"invalid .pdata size/prolog at RVA 0x{off:X}")
+        end=start+length_words*4
+        if end>0x100000000 or end<=start: raise ValueError("embedded .pdata extent overflow")
+        rows.append({"address":start,"end":end,"prolog_words":prolog_words,"flags":flags,
+                     "classification":"special_helper" if flags in (0,2) else "ordinary"})
+        used=off+8
+    if not rows: raise ValueError("mapped .pdata contains no records")
+    if used and any(raw[used:]): raise ValueError("unexpected .pdata trailing data")
+    rows.sort(key=lambda x:x["address"])
+    for a,b in zip(rows,rows[1:]):
+        if b["address"]<a["end"]: raise ValueError("overlapping embedded .pdata intervals")
+    return rows,pdata_va,raw,used
+
 
 def parse_pdata(raw: bytes, expected_sha: str|None=None):
     if expected_sha and digest(raw)!=expected_sha: raise ValueError("PData SHA-256 mismatch")
@@ -109,59 +159,110 @@ def scan_bl(text,text_va,targets):
         if target in wanted: out[target].append(text_va+off)
     return out
 
-def audit(image,pdata,expected_image=USA_MAPPED_SHA256,expected_pdata=USA_PDATA_SHA256):
-    image_sha,pdata_sha=digest(image),digest(pdata)
+def scan_bl_edges(text,text_va):
+    edges=[]
+    for off in range(0,len(text)&~3,4):
+        target=decode_bl(struct.unpack_from(">I",text,off)[0],text_va+off)
+        if target is not None: edges.append((text_va+off,target))
+    return edges
+
+
+def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
+          expected_pdata=USA_PDATA_SHA256):
+    image_sha=digest(image)
     if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
-    rows=parse_pdata(pdata,expected_pdata)
-    base,size,text,text_va=mapped_text(image)
-    labels=[]
+    base,size,sections=mapped_sections(image)
+    text_va,text,_=sections[".text"]
+    rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
+    embedded_records_sha=digest(pdata_section[:pdata_used])
+    csv_sha=None
+    pdata_source="mapped PE .pdata"
+    if pdata_csv is not None:
+        if expected_pdata and digest(pdata_csv)!=expected_pdata: raise ValueError("PData CSV SHA-256 mismatch")
+        csv_rows=parse_pdata(pdata_csv,None)
+        if csv_rows!=rows: raise ValueError("external PData CSV differs from embedded USA .pdata")
+        csv_sha=digest(pdata_csv)
+        pdata_source="mapped PE .pdata + SHA-pinned external CSV parity"
+
     starts={row["address"] for row in rows}
+    labels=[]
     for va in REPORTED_LABELS:
         row=owner(rows,va); off=va-text_va
-        word=struct.unpack_from(">I",text,off)[0] if 0<=off<=len(text)-4 and off%4==0 else None
+        word=struct.unpack_from(">I",text,off)[0] if 0<=off<=len(text)-4 and not (off&3) else None
         labels.append({
             "address":f"0x{va:08X}","is_pdata_start":va in starts,
             "pdata_owner":None if row is None else {
                 "start":f"0x{row['address']:08X}","end":f"0x{row['end']:08X}",
                 "prolog_words":row["prolog_words"],"classification":row["classification"]},
             "instruction_word":None if word is None else f"0x{word:08X}",
-            "instruction_is_blr":word==0x4E800020,
+            "instruction_is_blr":word==0x4e800020,
         })
-    calls=scan_bl(text,text_va,WATCHED_STARTS)
-    functions=[]
-    for va in WATCHED_STARTS:
+
+    edges=scan_bl_edges(text,text_va)
+    watched=(*WATCHED_STARTS,*UP_WATCHED_STARTS)
+    callers={va:[] for va in watched}
+    for pc,target in edges:
+        if target in callers: callers[target].append(pc)
+
+    def evidence(va):
         row=owner(rows,va)
-        functions.append({
-            "function_start":f"0x{va:08X}",
-            "pdata_exact_start":va in starts,
-            "pdata_end":None if row is None else f"0x{row['end']:08X}",
-            "direct_bl_callers":[f"0x{x:08X}" for x in calls[va]],
-        })
+        exact=row is not None and row["address"]==va
+        off=va-text_va
+        word=struct.unpack_from(">I",text,off)[0] if 0<=off<=len(text)-4 and not (off&3) else None
+        outgoing=[]
+        if exact:
+            for pc,target in edges:
+                if va<=pc<row["end"]:
+                    target_owner=owner(rows,target)
+                    outgoing.append({
+                        "callsite":f"0x{pc:08X}","target":f"0x{target:08X}",
+                        "target_pdata_owner":None if target_owner is None else
+                            f"0x{target_owner['address']:08X}..0x{target_owner['end']:08X}",
+                    })
+        return {
+            "function_start":f"0x{va:08X}","pdata_exact_start":exact,
+            "pdata_owner":None if row is None else f"0x{row['address']:08X}..0x{row['end']:08X}",
+            "entry_instruction_word":None if word is None else f"0x{word:08X}",
+            "direct_bl_callers":[f"0x{x:08X}" for x in callers.get(va,[])],
+            "direct_bl_targets":outgoing,
+        }
+
     return {
-        "schema":"hulk_usa_segment_manager_pdata_audit_v1",
-        "mapped_image_sha256":image_sha,"pdata_sha256":pdata_sha,
+        "schema":"hulk_usa_segment_manager_pdata_audit_v2",
+        "mapped_image_sha256":image_sha,
+        "pdata_source":pdata_source,
+        "pdata_csv_sha256":csv_sha,
+        "embedded_pdata_section_sha256":digest(pdata_section),
+        "embedded_pdata_records_sha256":embedded_records_sha,
+        "embedded_pdata_section_va":f"0x{pdata_va:08X}",
+        "embedded_pdata_used_bytes":pdata_used,
         "image_base":f"0x{base:08X}","size_of_image":f"0x{size:X}",
         "text_va":f"0x{text_va:08X}","text_bytes":len(text),
         "pdata_function_count":len(rows),
         "reported_address_classification":labels,
-        "watched_pdata_function_calls":functions,
+        "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
+        "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
         "scope":[
-            "PData ownership and direct BL callsites only.",
-            "No semantics are inferred from an address label alone.",
-            "Indirect bctrl routes, function pointers, ABI arguments and runtime reachability require separate proof.",
-            "This audit does not invalidate bounded instruction replay; it identifies entry-address/owner claims that need harness-source review.",
+            "PData ownership and direct PPC I-form BL edges only.",
+            "No semantic API names or argument names are inferred from these addresses.",
+            "Indirect bctrl routes, runtime object state, function-pointer initialization and ABI ownership remain unresolved.",
+            "A PData table entry is function-boundary metadata, not a callsite or proof of runtime reachability.",
         ],
     }
+
+
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mapped-image",type=Path,required=True)
-    ap.add_argument("--pdata",type=Path,required=True)
+    ap.add_argument("--pdata",type=Path,
+                    help="optional SHA-pinned owner-local PData CSV parity check")
     ap.add_argument("--output",type=Path)
     ap.add_argument("--allow-unpinned-inputs",action="store_true",
                     help="disable production SHA pins for synthetic fixtures only")
     args=ap.parse_args()
-    report=audit(args.mapped_image.read_bytes(),args.pdata.read_bytes(),
+    report=audit(args.mapped_image.read_bytes(),
+                 args.pdata.read_bytes() if args.pdata else None,
                  None if args.allow_unpinned_inputs else USA_MAPPED_SHA256,
                  None if args.allow_unpinned_inputs else USA_PDATA_SHA256)
     rendered=json.dumps(report,indent=2,sort_keys=True)+"\n"
