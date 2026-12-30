@@ -40,6 +40,12 @@ using ShutdownMethod=void (NativePcGameRuntime::*)() noexcept;
 ShutdownMethod volatile g_shutdown=&NativePcGameRuntime::ShutdownAfterGpuCompletion;
 }
 
+// Session declarations below intentionally live in global scope so their
+// function-pointer relocations are retained by the standalone link test.
+using hulk::eor::Resource;
+namespace dataset = hulk::eor::dataset;
+using namespace hulk::eor::world;
+
 // The canonical source path is composed into one NativePC session:
 // original USA ARC runtime + the complete AOT/effect/reflection/sampler bank.
 // Taking these addresses forces the real composition object and its transitive
