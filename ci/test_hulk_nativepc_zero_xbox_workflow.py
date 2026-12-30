@@ -21,27 +21,40 @@ class NativePcWorkflowTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, workflow)
 
-    def test_single_main_branch_windows_job_is_explicit_xexrecomp_qa(self):
+    def test_main_pushes_run_the_zero_xbox_host_and_keep_guest_qa_manual(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertIn("push:", header)
+        self.assertIn("branches: [main]", header)
+        self.assertIn("'ci/**'", header)
+        self.assertIn("'native_port/**'", header)
         self.assertIn("workflow_dispatch:", header)
-        self.assertRegex(header, r"branches:\s*\n\s*- main")
+        self.assertIn("default: native_host", header)
         self.assertNotIn("pull_request:", workflow)
-        job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
-        self.assertEqual(job_ids, ["native_recomp_candidate"])
-        self.assertIn("name: Windows Release - XEXRecomp + EoR Vulkan candidate", jobs)
-        self.assertIn("runs-on: windows-2022", jobs)
-        self.assertIn("ci/build_hulk_nativepc_direct.ps1", jobs)
-        self.assertIn("native_port/recompiler", jobs)
-        self.assertIn("DiligentGraphics/DiligentCore", jobs)
-        self.assertIn("HULK_PINNED_XEX_SHA256", jobs)
-        self.assertIn("repos/AD010/hulk-cloud", jobs)
-        self.assertIn("gh release upload hulk-ci-input-on-publish", jobs)
-        self.assertIn("gh release download hulk-ci-input-on-publish", jobs)
-        self.assertNotIn("native_host:", jobs)
-        self.assertNotIn("native_havok_compiler_regressions:", jobs)
-        self.assertNotIn("native_havok_gcc_sanitizers:", jobs)
+        job_ids = re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M)
+        self.assertEqual(job_ids, ["native_host", "native_recomp_candidate"])
+
+        host = jobs.split("  native_host:", 1)[1].split(
+            "  native_recomp_candidate:", 1
+        )[0]
+        candidate = jobs.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("github.event_name == 'push'", host)
+        self.assertIn("inputs.target == 'native_host'", host)
+        self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
+        self.assertIn("eor_havok_native_object_sidecars_test", host)
+        self.assertIn("eor_havok_native_object_sidecars", host)
+        self.assertNotIn("default.xex", host)
+        self.assertNotIn("AllowTransitionalXexGuest", host)
+
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
+        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
+        self.assertIn("DiligentGraphics/DiligentCore", candidate)
+        self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
+        self.assertIn("gh release upload hulk-ci-input-on-publish", candidate)
+        self.assertIn("gh release download hulk-ci-input-on-publish", candidate)
+        self.assertIn("default.xex", candidate)
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
 
