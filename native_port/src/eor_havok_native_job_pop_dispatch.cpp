@@ -160,6 +160,12 @@ NativeHavokWorkerTaskContextStatus NativeHavokWorkerTaskContextBuilder::Build(
     using Status=NativeHavokWorkerTaskContextStatus;
     constexpr std::uint64_t limit=std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
     last_error_.store(Error::None,std::memory_order_relaxed);
+    // USA caller 0x82530C78 normalizes *(r4) to exactly 0 or 1 before
+    // passing r4 through 0x82530990 into 0x8253DD20 (destination +0x08).
+    if(worker_selector>=2u){
+        last_error_.store(Error::InvalidWorkerSelector,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
     if(!destination_context_address){last_error_.store(Error::NullDestination,std::memory_order_relaxed);return Status::Rejected;}
     if(!worker_context_address){last_error_.store(Error::NullWorkerContext,std::memory_order_relaxed);return Status::Rejected;}
     if(std::uint64_t(destination_context_address)+NativeHavokWorkerTaskContext::kDestinationBytes>limit ||
