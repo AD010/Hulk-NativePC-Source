@@ -176,7 +176,8 @@ void Put32(std::vector<std::byte>& bytes, std::size_t offset,
             static_cast<std::byte>((value >> (8u * (3u - i))) & 0xffu);
 }
 
-std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
+std::vector<std::byte> MakeMoppPackfile(
+    std::uint32_t hash, bool valid_cylinder_then_invalid = false) {
     constexpr std::string_view name = "MOPP_FIXTURE";
     constexpr std::size_t marker = name.size() + 1u + 4u;
     constexpr std::uint32_t data = 1344u;
@@ -222,15 +223,24 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
     section(0u, "__classnames__", {208u,1136u,1136u,1136u,1136u,1136u,1136u});
     section(1u, "__data__", {data,local,global,virtuals,end,end,end});
     section(2u, "__types__", {data+end,0u,0u,0u,0u,0u,0u});
-    constexpr std::array<std::string_view, 5> types{
+    std::array<std::string_view, 5> types{
         "hkpRigidBody","hkpMoppBvTreeShape","hkpMoppCode",
         "hkpStorageExtendedMeshShape",
         "hkpStorageExtendedMeshShapeMeshSubpartStorage"};
     constexpr std::array<std::uint32_t, 5> name_offsets{446u,470u,500u,520u,560u};
     constexpr std::array<std::uint32_t, 5> root_offsets{0u,512u,576u,mesh,sub};
-    constexpr std::array<std::uint32_t, 5> signatures{
+    std::array<std::uint32_t, 5> signatures{
         0x3224DE76u, 0xDBBA3C29u, 0xBD097996u,
         0x60233CA1u, 0x3B2F0B51u};
+    if (valid_cylinder_then_invalid) {
+        // The object list is offset-ordered: a complete cylinder is planned
+        // first, then a same-name cylinder with a deliberately unknown
+        // class signature forces a failure after the staged finish changed.
+        types[3] = "hkpCylinderShape";
+        types[4] = "hkpCylinderShape";
+        signatures[3] = 0x3E463C3Au;
+        signatures[4] = 0x01020304u;
+    }
     for (std::size_t i = 0; i < types.size(); ++i) {
         put(marker + 208u + name_offsets[i] - 5u, signatures[i]);
         bytes[marker + 208u + name_offsets[i] - 1u] = std::byte{9};
@@ -262,6 +272,11 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
     }
     put(base + virtuals + 60u, 0xffffffffu);
     put(base + mesh + 0x54u, 1u); // USA hkpStorageExtendedMeshShape subpart count.
+    if (valid_cylinder_then_invalid) {
+        // Authenticated hkpCylinderShape fields, BE IEEE-754 payloads.
+        put(base + mesh + 0x14u, 0x3F800000u);
+        put(base + mesh + 0x18u, 0x3F800000u);
+    }
     put(base + 0x264u, 13u);
     put(base + 0x268u, 13u);
     for (std::size_t i = 0; i < 13u; ++i)
@@ -434,21 +449,30 @@ int main() {
         assert(cylinder_finish_state.CoefficientBits() == 0xBC23D480u);
     }
 
-    // A class-name/signature conflict is rejected and must not publish a
-    // partially changed source-global cylinder coefficient.
+    // One valid cylinder first mutates the staged copy of the source static.
+    // A later same-name object with an unrecognized class signature rejects
+    // the complete packfile. The caller's state and store must both roll back.
     NativeHavokCylinderFinishState transactional_state;
-    const auto invalid_cylinder_body = MakeHavokBody(MakeXboxPackfile(
-        "hkpCylinderShape", 0x01020304u, 0x60u));
-    auto invalid_cylinder_document = MakeDataset(
-        "Havoks", kPackfileKey, invalid_cylinder_body);
+    const auto mixed_mopp_envelope = MakeMoppPackfile(mopp_hash, true);
+    constexpr std::size_t mixed_packfile_offset =
+        std::string_view("MOPP_FIXTURE").size() + 1u + 4u;
+    assert(mixed_mopp_envelope.size() > mixed_packfile_offset);
+    const std::vector<std::byte> mixed_packfile(
+        mixed_mopp_envelope.begin() +
+            static_cast<std::ptrdiff_t>(mixed_packfile_offset),
+        mixed_mopp_envelope.end());
+    const auto mixed_havok_body = MakeHavokBody(mixed_packfile);
+    auto mixed_havok_document = MakeDataset(
+        "Havoks", mopp_hash, mixed_havok_body);
     MustThrow([&] {
         (void)LoadDatasetHavokImageFromDocument(
-            invalid_cylinder_document, kPackfileKey, DatasetPackfileKind::Havok,
+            mixed_havok_document, mopp_hash, DatasetPackfileKind::Havok,
             store, transactional_state);
     });
     assert(transactional_state.CoefficientBits() == 0xBF800000u);
     assert(store.GetStatistics().live_allocations == 0u);
     (void)store.Collect();
+    assert(store.GetStatistics().segment_count == 0u);
 
     auto wrong_group = MakeDataset("Models", kPackfileKey, body);
     MustThrow([&] {
