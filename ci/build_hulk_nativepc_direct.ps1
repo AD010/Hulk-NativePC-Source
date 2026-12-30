@@ -503,6 +503,7 @@ try {
         'eor_native_havok_packfile_image_test',
         'eor_native_havok_scheduler_test',
         'eor_native_havok_fixed_provider_test',
+        'eor_native_havok_worker_context_test',
         'eor_native_havok_job_queue_test',
         'eor_native_havok_thread_memory_test',
         'hulk_cloud_vulkan_pixel_test',
@@ -516,14 +517,14 @@ try {
     try {
         Invoke-CheckedWithSafeDiagnostics 'ctest' @(
             '--test-dir',$BuildDir,
-            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|thread_memory|job_queue)_test',
+            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|worker_context|thread_memory|job_queue)_test',
             '--output-on-failure'
         ) -FailureLabel 'Native Havok CTest regressions'
     } catch {
         Write-SafeNativeHavokCtestFailures
         throw
     }
-    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler, fixed-region provider and per-thread cache/stack-header regressions passed.'
+    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler, fixed-region provider, prepared worker-context ABI and per-thread cache/stack-header regressions passed.'
 
     $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
     if ($pixelCandidates.Count -ne 1) {
