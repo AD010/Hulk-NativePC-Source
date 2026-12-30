@@ -644,11 +644,14 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
         message(FATAL_ERROR "Static NativePC guest unexpectedly created a split incredible_hulk_code DLL target")
     endif()
     # Verify the exact patched upstream function that attaches generated
-    # freestanding PPC sources to the executable with the baseline x86-64/SSE2 floor.
+    # freestanding PPC sources to the executable with only the SIMD features
+    # used by the SDK's VMX lowering. Host/runtime objects retain x86-64 baseline.
     file(READ "${SDK}/cmake/XexRecomp.cmake" HULK_PATCHED_XEXRECOMP_CMAKE)
     foreach(_hulk_static_guest_marker IN ITEMS
         "COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN"
         "-march=x86-64"
+        "-mssse3"
+        "-msse4.1"
         "-mno-avx"
         "-mno-avx2"
         "\${GEN_SOURCES}"
@@ -662,7 +665,7 @@ if(HULK_XEX_BUILD_CERTIFIED OR HULK_XEX_BUILD_RUNTIME)
     if(NOT _hulk_split_guest_dll_position EQUAL -1)
         message(FATAL_ERROR "Pinned XEXRecomp still defines a split guest-code DLL")
     endif()
-    message(STATUS "USA PPC code is statically linked into incredible_hulk.exe; x86-64/SSE2 floor, AVX/AVX2 disabled")
+    message(STATUS "USA PPC code is statically linked into incredible_hulk.exe; guest VMX uses SSSE3/SSE4.1, AVX/AVX2 disabled")
 
     # Produce the exact USA function-import inventory from the generated PPCImports[]
     # table and cross-reference it against native SDK export declarations.

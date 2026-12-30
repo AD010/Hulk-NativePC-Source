@@ -500,8 +500,14 @@ class StaticDispatchPatchTests(unittest.TestCase):
         self.assertIn("-mllvm;-inline-threshold=500", source)
         self.assertIn("-march=x86-64", source)
         self.assertNotIn("-march=x86-64-v2", source)
+        # Xenon VMX lowering emits PSHUFB and DPPS; confine the required
+        # SSSE3/SSE4.1 flags to the generated guest translation units.
+        self.assertIn("-mssse3", source)
+        self.assertIn("-msse4.1", source)
         self.assertIn("-mno-avx", source)
         self.assertIn("-mno-avx2", source)
+        self.assertNotIn("-mavx", source)
+        self.assertNotIn("-mavx2", source)
         self.assertIn("list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX", source)
         self.assertIn('/runtime/gpu/.*\\.cpp$', source)
         self.assertIn('runtime/gpu/shader_object.cpp', source)
