@@ -31,6 +31,14 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
+# Exact instruction-level edges observed in the authenticated mapped USA .text.
+# These guards catch accidental changes in disassembly interpretation.
+UP_EXPECTED_BL_EDGES = (
+    (0x8288DE90,0x8288DE94,0x827377D8),
+    (0x8288DE90,0x8288DED4,0x8288D950),
+    (0x8288DE90,0x8288DEF0,0x82737FD0),
+    (0x8288DE90,0x8288DF1C,0x82737FD0),
+)
 # Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
 # return-address/caller-owner pairs below are verified against mapped PPC BL
 # instructions and the embedded USA .pdata table.
@@ -251,6 +259,28 @@ def direct_bl_caller_owner_evidence(rows,callers):
     return result
 
 
+def verify_expected_bl_edges(rows,text,text_va,expected=UP_EXPECTED_BL_EDGES):
+    results=[]
+    for owner_start,callsite,target_expected in expected:
+        caller=owner(rows,callsite)
+        offset=callsite-text_va
+        word=(struct.unpack_from(">I",text,offset)[0]
+              if 0<=offset<=len(text)-4 and not (offset&3) else None)
+        target=decode_bl(word,callsite) if word is not None else None
+        results.append({
+            "function_owner":f"0x{owner_start:08X}",
+            "callsite":f"0x{callsite:08X}",
+            "instruction_word":None if word is None else f"0x{word:08X}",
+            "decoded_target":None if target is None else f"0x{target:08X}",
+            "expected_target":f"0x{target_expected:08X}",
+            "caller_pdata_owner":None if caller is None else
+                f"0x{caller['address']:08X}..0x{caller['end']:08X}",
+            "verified":bool(caller and caller["address"]==owner_start and
+                            target==target_expected),
+        })
+    return results
+
+
 def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
           expected_pdata=USA_PDATA_SHA256):
     image_sha=digest(image)
@@ -334,6 +364,9 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "reported_address_classification":labels,
         "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
         "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
+        "verified_up_helper_bl_edges":verify_expected_bl_edges(rows,text,text_va),
+        "verified_up_helper_bl_edges_all_match":all(
+            x["verified"] for x in verify_expected_bl_edges(rows,text,text_va)),
         "confirmed_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
         "xdk_kind_coverage":{
             "enum":{str(k):v for k,v in XDK_KIND_ENUM.items()},
