@@ -154,6 +154,15 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(decode_i_form_branch(word,pc),(target,False))
         self.assertIsNone(decode_bl(word,pc))
 
+    def test_up_conflict_address_is_interior_not_pdata_entry(self):
+        self.assertIn(0x82891E28,REPORTED_LABELS)
+        self.assertIn(0x82891C38,UP_WATCHED_STARTS)
+        base=BASE+TEXT_RVA
+        rows=[{"address":0x82891C38,"end":0x82891ED4,
+               "prolog_words":4,"flags":1,"classification":"ordinary"}]
+        self.assertEqual(owner(rows,0x82891E28)["address"],0x82891C38)
+        self.assertIsNone(owner(rows,0x82891C38-4))
+
     def test_segment_manager_hash_insert_owner_is_watched(self):
         self.assertIn(0x824D76C8,WATCHED_STARTS)
         self.assertIn(0x824D57A0,REPORTED_LABELS)
