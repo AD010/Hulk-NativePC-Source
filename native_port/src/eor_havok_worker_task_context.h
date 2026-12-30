@@ -21,7 +21,8 @@ enum class NativeHavokWorkerTaskContextError : std::uint8_t {
 enum class NativeHavokWorkerTaskContextStatus : std::uint8_t { Built, Rejected };
 
 // Exact data-write contract of USA worker-context preparation at 0x8253DD20.
-// Guest addresses remain labels; memory is supplied by the address-space owner.
+// Destination +0/+4/+8 receive worker-context address, parent-context address,
+// and the normalized CPU-worker selector (0 or 1), respectively.
 class NativeHavokWorkerTaskContext final {
 public:
     static constexpr std::size_t kDestinationBytes=0xC8u;
@@ -36,7 +37,7 @@ private:
     [[nodiscard]] static NativeHavokWorkerTaskContextStatus BuildResolved(
         std::uint32_t destination_address,std::span<std::byte> destination,
         std::uint32_t worker_context_address,std::span<const std::byte> worker_context,
-        std::uint32_t parent_context_address,std::uint32_t job_context_address,
+        std::uint32_t parent_context_address,std::uint32_t worker_selector,
         std::uint32_t source_context_address,std::span<const std::byte> source_context,
         NativeHavokWorkerTaskContextError& error) noexcept {
         constexpr std::uint64_t limit=std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
@@ -96,7 +97,7 @@ private:
 
         write32(destination,0x00u,worker_context_address);
         write32(destination,0x04u,parent_context_address);
-        write32(destination,0x08u,job_context_address);
+        write32(destination,0x08u,worker_selector);
         // Five words, three aligned VMX blocks, two ld/std pairs, a byte,
         // and the final word. The gaps +0x14..+0x1F and +0x69..+0x6B stay owned.
         std::copy_n(source.begin(),0x14u,destination.begin()+0x10u);
