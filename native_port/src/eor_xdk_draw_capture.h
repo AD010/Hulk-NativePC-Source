@@ -120,8 +120,9 @@ struct RawCommand {
   uint32_t function=0, lr=0;
   std::array<uint32_t,8> gpr{};  // original r3..r10
   uint32_t draw_ordinal=UINT32_MAX; // populated only for Draw commands
-  // Preserve the ninth XDK DrawIndexedVerticesUP argument independently
-  // from the stable r3..r10 command ABI.
+  // Preserve the original PPC r11 snapshot independently from the stable
+  // r3..r10 command ABI. This is provenance only; it is not promoted to a
+  // vertex stride or other UP argument without an authenticated caller ABI.
   uint32_t source_r11=0;
   std::optional<OriginalXdkClearF> captured_clear{};
   std::optional<OriginalResolveRegion> captured_resolve{};
@@ -691,8 +692,8 @@ struct RawDraw {
   Kind kind{};
   uint32_t function = 0, lr = 0;
   std::array<uint32_t, 8> gpr{}; // r3..r10 from original USA PPC call.
-  // XDK DrawIndexedVerticesUP's ninth argument is r11 (vertex stride).
-  // Keep it separately so existing eight-register command ABI stays stable.
+  // Preserve the raw PPC r11 register for DrawIndexedVerticesUP analysis.
+  // Its semantic role (including any stride interpretation) remains unproven.
   uint32_t source_r11=0;
   // Read BEFORE the guest Draw mutates the XDK device shadow state.
   // A missing snapshot is not a verified camera or constant ABI.
