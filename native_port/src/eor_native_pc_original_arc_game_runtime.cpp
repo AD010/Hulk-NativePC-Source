@@ -259,7 +259,7 @@ NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
     const dataset::DatasetResourceLimits& resource_limits,
     const dataset::ParseLimits& parse_limits,
     const havok::DatasetPackfileLimits& envelope_limits) const {
-  if (!state_ || state_->stopped || !state_->dataset_archive || !state_->havok_store)
+  if (!state_ || state_->stopped || !state_->dataset_archive)
     throw std::logic_error("Original USA Dataset/Havok runtime is unavailable or shut down");
   auto document = ReadParsedDatasetResource(
       dataset_resource_hash, resource_limits, parse_limits);
