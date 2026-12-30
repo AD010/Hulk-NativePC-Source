@@ -62,12 +62,12 @@ function Invoke-Checked {
             # Compiler output can contain thousands of routine warnings before
             # the first hard error. Never stop after the first 50 matches: that
             # used to hide the actual CMake/Ninja failure behind clang-cl /MP noise.
-            $diagnosticPattern = '(?i)(Traceback \\(most recent call last\\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \\(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
-            $criticalPattern = '(?i)(Traceback \\(most recent call last\\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \\(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $diagnosticPattern = '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $criticalPattern = '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $diagnostics = @($output | ForEach-Object { [string]$_ } |
                 Where-Object { $_ -match $diagnosticPattern })
             $critical = @($diagnostics | Where-Object {
-                $_ -match $criticalPattern -and $_ -notmatch '(?i)\\bwarning\\b|\\bnote\\s*:'
+                $_ -match $criticalPattern -and $_ -notmatch '(?i)\bwarning\b|\bnote\s*:'
             })
             if ($critical.Count -gt 0) {
                 foreach ($line in ($critical | Select-Object -Last 80)) {
