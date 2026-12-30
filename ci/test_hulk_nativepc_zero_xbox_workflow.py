@@ -34,7 +34,7 @@ class NativePcWorkflowTests(unittest.TestCase):
                 self.assertIn("address='"+address+"'", workflow)
                 self.assertIn("word='"+word+"'", workflow)
 
-    def test_main_pushes_run_native_host_and_xexrecomp_game_candidate(self):
+    def test_main_pushes_run_xexrecomp_candidate_and_keep_host_manual(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertIn("push:", header)
@@ -51,7 +51,8 @@ class NativePcWorkflowTests(unittest.TestCase):
             "  native_recomp_candidate:", 1
         )[0]
         candidate = jobs.split("  native_recomp_candidate:", 1)[1]
-        self.assertIn("github.event_name == 'push'", host)
+        self.assertIn("github.event_name == 'workflow_dispatch'", host)
+        self.assertNotIn("github.event_name == 'push'", host)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
         self.assertIn("eor_havok_native_object_sidecars_test", host)
