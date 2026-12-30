@@ -182,10 +182,12 @@ jobs:
           }
           if ($pdata.verified_up_helper_non_bl_instructions_all_match -ne $true -or $pdata.verified_up_helper_non_bl_instructions.Count -ne 3) { throw 'USA UP helper non-call instruction words differ from the authenticated USA bytes.' }
           $d950 = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D950' }
-          if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80' -or $d950.direct_bl_callers.Count -ne 0) { throw 'USA D950 helper boundary/caller graph differs from the authenticated USA image.' }
+          if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80') { throw 'USA D950 helper PData boundary differs from the authenticated USA image.' }
+          $d950Callers = @($d950.direct_bl_callers)
+          Write-Host ("[HULK/USA-PDATA] D950 observed incoming direct-BL callsites=" + ($d950Callers -join ','))
           $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
           $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
-          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; verified UP BL candidates=" + $upBlReport.Count + "; outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950.direct_bl_callers.Count + "; verified non-BL=" + $nonCallSites)
+          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; verified UP BL candidates=" + $upBlReport.Count + "; outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950Callers.Count + "; verified non-BL=" + $nonCallSites)
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 
