@@ -218,10 +218,8 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(owner(rows,base+0x150)["address"],base+0x140)
 
 
-    def test_authenticated_up_helper_expectations_match_instruction_classification(self):
-        self.assertEqual(UP_EXPECTED_BL_EDGES,(
-            (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
-        ))
+    def test_authenticated_up_helper_expectations_keep_unresolved_callsites_unset(self):
+        self.assertEqual(UP_EXPECTED_BL_EDGES,())
         self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,(
             (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
             (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),

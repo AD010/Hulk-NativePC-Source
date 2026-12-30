@@ -36,9 +36,11 @@ UP_WATCHED_STARTS = (
 # The complete PData body is scanned separately; any additional BLs remain
 # explicit evidence and are not silently treated as contradictory to this
 # one expected callsite. The pinned ADDI/LI instructions remain a negative guard.
-UP_EXPECTED_BL_EDGES = (
-    (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
-)
+# No exact UP BL callsite has been source-confirmed yet. Keep the full
+# PData outgoing-edge inventory in the report; do not promote a function
+# entry address or a metadata candidate to an instruction-level fact.
+UP_EXPECTED_BL_EDGES = ()
+
 UP_EXPECTED_NON_BL_INSTRUCTIONS = (
     (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
     (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
