@@ -400,6 +400,7 @@ try {
         'eor_native_pc_game_runtime_link_test',
         'eor_native_pc_original_arc_runtime_test',
         'eor_native_pc_archive_source_test',
+        'eor_native_dataset_reference_resolver_test',
         'eor_native_pc_texture_source_test',
         'eor_native_scene_submission_test',
         'eor_native_world_stream_test'
@@ -408,7 +409,7 @@ try {
     Invoke-CheckedWithSafeDiagnostics 'cmake' (@('--build',$NativePcGraphBuildDir,'--target') + $nativePcTargets + @('--parallel','2')) -FailureLabel 'NativePC original-ARC session build'
     Invoke-CheckedWithSafeDiagnostics 'ctest' @(
         '--test-dir',$NativePcGraphBuildDir,
-        '-R','^(eor_native_pc_game_runtime_link_test|eor_native_pc_original_arc_runtime_test|eor_native_pc_archive_source_test|eor_native_pc_texture_source_test|eor_native_scene_submission_test|eor_native_world_stream_test)$',
+        '-R','^(eor_native_pc_game_runtime_link_test|eor_native_pc_original_arc_runtime_test|eor_native_pc_archive_source_test|eor_native_dataset_reference_resolver_test|eor_native_pc_texture_source_test|eor_native_scene_submission_test|eor_native_world_stream_test)$',
         '--output-on-failure'
     ) -FailureLabel 'NativePC original-ARC session CTest'
     Write-Host '[HULK/NATIVEPC-SESSION] canonical ARC runtime + AOT composition + source/archive/texture/stream/scene tests passed'

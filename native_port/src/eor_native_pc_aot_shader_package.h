@@ -53,6 +53,9 @@ public:
         FindOriginalXdkSamplerDeclarations(
             const aot::Digest& source,aot::Stage stage) const noexcept;
     [[nodiscard]] const aot::ShaderBank& Bank() const noexcept{return bank_;}
+    [[nodiscard]] const aot::EffectCatalog& Effects() const noexcept{return effects_;}
+    [[nodiscard]] const aot::ReflectionBank& Reflection() const noexcept{return reflection_;}
+    [[nodiscard]] const aot::OriginalXdkShaderSamplers& Samplers() const noexcept{return samplers_;}
 
     // Device attachment is explicit and must occur on the owning Vulkan
     // render thread after a native IRenderDevice exists.

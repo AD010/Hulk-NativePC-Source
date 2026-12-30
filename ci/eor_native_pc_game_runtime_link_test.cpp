@@ -63,9 +63,31 @@ SessionTick volatile g_session_tick=&NativePcGameSession::TickSourceVerifiedMode
 using SessionShutdown=void (NativePcGameSession::*)() noexcept;
 SessionShutdown volatile g_session_shutdown=&NativePcGameSession::ShutdownAfterGpuCompletion;
 
+using ArchiveRuntimeAccessor=NativeOriginalArcGameRuntime& (NativePcGameSession::*)();
+ArchiveRuntimeAccessor volatile g_session_archive_runtime=
+    &NativePcGameSession::OriginalArchiveRuntime;
+using AotPackageAccessor=NativePcAotShaderPackage& (NativePcGameSession::*)();
+AotPackageAccessor volatile g_session_aot_package=&NativePcGameSession::AotPackage;
+using DatasetGroupsAccessor=const std::map<std::string,std::vector<Resource>>&
+    (NativePcGameSession::*)() const;
+DatasetGroupsAccessor volatile g_session_dataset_groups=
+    &NativePcGameSession::DatasetIndexedGroups;
+using ResolvedDatasetRefs=dataset::ResolvedDatasetReferenceGraph
+    (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
+                            const dataset::DatasetReferenceLimits&) const;
+ResolvedDatasetRefs volatile g_session_resolved_dataset_refs=
+    &NativePcGameSession::ReadResolvedDatasetReferences;
+using BreakableQuickData=std::vector<dataset::BruceBreakableQuickData>
+    (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
+                            const dataset::ParseLimits&) const;
+BreakableQuickData volatile g_session_breakable_quickdata=
+    &NativePcGameSession::ReadBruceBreakableQuickDatas;
+
 int main() {
   return (!g_construct || !g_destroy || !g_tick || !g_source_tick ||
           !g_texture_count || !g_shutdown || !g_session_construct ||
           !g_session_destroy || !g_session_request || !g_session_tick ||
-          !g_session_shutdown) ? 1 : 0;
+          !g_session_shutdown || !g_session_archive_runtime ||
+          !g_session_aot_package || !g_session_dataset_groups ||
+          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata) ? 1 : 0;
 }

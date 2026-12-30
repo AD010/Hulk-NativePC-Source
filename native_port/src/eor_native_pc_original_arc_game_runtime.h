@@ -7,6 +7,7 @@
 // not implement scene generation, material-pass selection or Present.
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
+#include "eor_native_dataset_archive.h"
 #include "eor_bruce_breakable_quickdata.h"
 #include "eor_dataset_reference_list.h"
 #include "eor_havok_dataset_ingest.h"
@@ -22,7 +23,6 @@
 #include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
-namespace hulk::eor::dataset { class OriginalDatasetArchive; }
 
 namespace hulk::eor::world {
 
@@ -54,6 +54,10 @@ class NativeOriginalArcGameRuntime final {
   // Exact indexed bytes from the DATASETS.ARC family selected with a SHA-pinned USA IND.
   // This does not claim to decompress or semantically decode Dataset bodies.
   std::size_t DatasetResourceCount() const noexcept;
+  // Exact full-USA INDEX groups paired with this runtime's DATASETS.ARC.
+  // Borrowed map storage remains valid only until runtime shutdown.
+  [[nodiscard]] const std::map<std::string,std::vector<Resource>>&
+  DatasetIndexedGroups() const noexcept;
   [[nodiscard]] std::vector<std::byte> ReadPackedDatasetResource(std::uint32_t resource_hash) const;
   // Native bounded DEFLATE/ZIP decoding from the same authenticated USA ARC.
   [[nodiscard]] dataset::DecodedDatasetResource ReadDecodedDatasetResource(

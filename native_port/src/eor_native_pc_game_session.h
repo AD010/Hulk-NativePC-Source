@@ -6,6 +6,7 @@
 // It does not substitute guest Draw capture for a native scene producer.
 #include "eor_native_pc_original_arc_game_runtime.h"
 #include "eor_native_pc_aot_shader_package.h"
+#include "eor_native_dataset_reference_resolver.h"
 
 #include <filesystem>
 #include <memory>
@@ -41,6 +42,26 @@ class NativePcGameSession final {
   [[nodiscard]] std::size_t DatasetResourceCount() const noexcept;
   [[nodiscard]] std::size_t ShaderCount() const noexcept;
   [[nodiscard]] std::size_t EffectCount() const noexcept;
+  // Borrowed access to the session's single-owner archive and AOT subsystems.
+  // References become invalid after ShutdownAfterGpuCompletion().
+  [[nodiscard]] NativeOriginalArcGameRuntime& OriginalArchiveRuntime();
+  [[nodiscard]] const NativeOriginalArcGameRuntime& OriginalArchiveRuntime() const;
+  [[nodiscard]] NativePcAotShaderPackage& AotPackage();
+  [[nodiscard]] const NativePcAotShaderPackage& AotPackage() const;
+  [[nodiscard]] const aot::EffectCatalog& Effects() const;
+  [[nodiscard]] const aot::ReflectionBank& Reflection() const;
+  [[nodiscard]] const aot::OriginalXdkShaderSamplers& SamplerCatalog() const;
+  [[nodiscard]] const std::map<std::string,std::vector<Resource>>&
+  DatasetIndexedGroups() const;
+  [[nodiscard]] dataset::ResolvedDatasetReferenceGraph
+  ReadResolvedDatasetReferences(std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::DatasetReferenceLimits& reference_limits={}) const;
+  [[nodiscard]] std::vector<dataset::BruceBreakableQuickData>
+  ReadBruceBreakableQuickDatas(std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::ParseLimits& parse_limits={}) const;
+
 
   // Native world owner calls these with hashes from its recovered scene state.
   // Requests are checked against the authenticated USA Models index before

@@ -123,6 +123,57 @@ std::size_t NativePcGameSession::EffectCount() const noexcept {
   return state_&&!state_->stopped&&state_->shaders?state_->shaders->EffectCount():0u;
 }
 
+NativeOriginalArcGameRuntime& NativePcGameSession::OriginalArchiveRuntime() {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC runtime is unavailable or shut down");
+  return *state_->archives;
+}
+const NativeOriginalArcGameRuntime&
+NativePcGameSession::OriginalArchiveRuntime() const {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC runtime is unavailable or shut down");
+  return *state_->archives;
+}
+NativePcAotShaderPackage& NativePcGameSession::AotPackage() {
+  if(state_==nullptr||state_->stopped||!state_->shaders)
+    throw std::logic_error("NativePC AOT package is unavailable or shut down");
+  return *state_->shaders;
+}
+const NativePcAotShaderPackage& NativePcGameSession::AotPackage() const {
+  if(state_==nullptr||state_->stopped||!state_->shaders)
+    throw std::logic_error("NativePC AOT package is unavailable or shut down");
+  return *state_->shaders;
+}
+const aot::EffectCatalog& NativePcGameSession::Effects() const {
+  return AotPackage().Effects();
+}
+const aot::ReflectionBank& NativePcGameSession::Reflection() const {
+  return AotPackage().Reflection();
+}
+const aot::OriginalXdkShaderSamplers& NativePcGameSession::SamplerCatalog() const {
+  return AotPackage().Samplers();
+}
+const std::map<std::string,std::vector<Resource>>&
+NativePcGameSession::DatasetIndexedGroups() const {
+  return OriginalArchiveRuntime().DatasetIndexedGroups();
+}
+dataset::ResolvedDatasetReferenceGraph
+NativePcGameSession::ReadResolvedDatasetReferences(
+    std::uint32_t hash,const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::DatasetReferenceLimits& reference_limits) const {
+  const auto source=OriginalArchiveRuntime().ReadDatasetReferenceList(
+      hash,resource_limits,reference_limits);
+  return dataset::ResolveDatasetReferenceGraph(
+      source,OriginalArchiveRuntime().DatasetIndexedGroups());
+}
+std::vector<dataset::BruceBreakableQuickData>
+NativePcGameSession::ReadBruceBreakableQuickDatas(
+    std::uint32_t hash,const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits) const {
+  return OriginalArchiveRuntime().ReadBruceBreakableQuickDatas(
+      hash,resource_limits,parse_limits);
+}
+
 void NativePcGameSession::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!UsesOriginalArcSource())

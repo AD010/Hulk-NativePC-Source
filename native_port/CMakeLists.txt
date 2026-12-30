@@ -405,7 +405,8 @@ function(hulk_add_eor_native_pc_archive_source_target)
         src/eor_original_texture_gpu_layout.cpp
         src/eor_xenos_texture_mips.cpp
         src/eor_native_pc_original_texture_source.cpp
-        src/eor_native_dataset_archive.cpp)
+        src/eor_native_dataset_archive.cpp
+        src/eor_native_dataset_reference_resolver.cpp)
     target_include_directories(hulk_eor_native_pc_archive_source PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_native_pc_archive_source PUBLIC
@@ -832,6 +833,18 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 target_compile_options(eor_native_pc_archive_source_test PRIVATE -UNDEBUG)
             endif()
             add_test(NAME eor_native_pc_archive_source_test COMMAND eor_native_pc_archive_source_test)
+            add_executable(eor_native_dataset_reference_resolver_test
+                "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_dataset_reference_resolver_test.cpp")
+            target_link_libraries(eor_native_dataset_reference_resolver_test PRIVATE
+                hulk_eor_native_pc_archive_source)
+            hulk_enable_native_host_exceptions(eor_native_dataset_reference_resolver_test)
+            if(MSVC)
+                target_compile_options(eor_native_dataset_reference_resolver_test PRIVATE /UNDEBUG)
+            else()
+                target_compile_options(eor_native_dataset_reference_resolver_test PRIVATE -UNDEBUG)
+            endif()
+            add_test(NAME eor_native_dataset_reference_resolver_test
+                COMMAND eor_native_dataset_reference_resolver_test)
             add_executable(eor_native_pc_texture_source_test
                 "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_texture_source_test.cpp")
             target_link_libraries(eor_native_pc_texture_source_test PRIVATE

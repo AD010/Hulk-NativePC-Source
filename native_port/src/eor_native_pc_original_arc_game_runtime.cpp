@@ -196,6 +196,13 @@ std::size_t NativeOriginalArcGameRuntime::DatasetResourceCount() const noexcept 
       ?state_->dataset_archive->ResourceCount():0u;
 }
 
+const std::map<std::string,std::vector<Resource>>&
+NativeOriginalArcGameRuntime::DatasetIndexedGroups() const noexcept {
+  static const std::map<std::string,std::vector<Resource>> empty;
+  return state_ && !state_->stopped.load(std::memory_order_acquire) &&
+      state_->dataset_archive ? state_->dataset_archive->IndexedGroups() : empty;
+}
+
 std::vector<std::byte> NativeOriginalArcGameRuntime::ReadPackedDatasetResource(
     std::uint32_t resource_hash) const {
   if(!state_ || state_->stopped || !state_->dataset_archive)
