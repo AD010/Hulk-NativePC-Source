@@ -1,5 +1,12 @@
 name: Hulk NativePC - Windows Release
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/hulk-free-windows.yml'
+      - 'ci/**'
+      - 'native_port/**'
   workflow_dispatch:
     # One manual action, one Windows job, one build progress indicator.
 permissions:
@@ -10,7 +17,7 @@ concurrency:
 jobs:
   native_recomp_candidate:
     name: Windows Release - XEXRecomp + EoR Vulkan candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 330
     env:
