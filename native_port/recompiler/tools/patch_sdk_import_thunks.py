@@ -108,8 +108,20 @@ def patch_dispatch(source: str) -> str:
         raise ValueError("A partial or conflicting dispatch.cpp import-thunk patch exists")
     if "#include <unordered_map>" not in source:
         raise ValueError("Current dispatch.cpp must include unordered_map for external thunk indexing")
-    source = replace_once(source, DISPATCH_GLOBAL_OLD, DISPATCH_GLOBAL_NEW,
-                          "dispatch.cpp external import map")
+
+    # The static-image patcher can rewrite the comment and DLL-loader block
+    # immediately after g_image_hi. Anchor on the declaration itself, not on
+    # a comment that is not part of the C++ ABI or object layout.
+    image_hi_decl = "uint32_t g_image_hi = 0;"
+    if source.count(DISPATCH_GLOBAL_OLD) == 1:
+        source = replace_once(source, DISPATCH_GLOBAL_OLD, DISPATCH_GLOBAL_NEW,
+                              "dispatch.cpp external import map")
+    else:
+        source = replace_once(
+            source, image_hi_decl,
+            image_hi_decl + "\\nstd::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;",
+            "dispatch.cpp external import map after static-image normalization")
+
     source = replace_once(source, DISPATCH_TABLE_INIT_OLD, DISPATCH_TABLE_INIT_NEW,
                           "dispatch.cpp external import map initialization")
     source = replace_once(source, DISPATCH_MAPPING_OLD, DISPATCH_MAPPING_NEW,
@@ -133,6 +145,19 @@ def self_test() -> None:
     assert "g_external_import_thunks.emplace(m->guest, m->host)" in dispatch
     assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (InTitle(guest))")
     assert patch_dispatch(dispatch) == dispatch
+
+    # The NativePC static-dispatch patch inserts image bounds but may replace
+    # the adjacent upstream comment. Import-thunk registration must anchor on
+    # the actual image-bound declaration and remain idempotent for that shape.
+    static_dispatch = dispatch.replace(
+        DISPATCH_GLOBAL_OLD,
+        "uint32_t g_image_lo = 0;\\nuint32_t g_image_hi = 0;\\n"
+        "const PPCResumePoint* g_resume_points = nullptr;",
+        1,
+    )
+    static_patched = patch_dispatch(static_dispatch)
+    assert "g_external_import_thunks.emplace(m->guest, m->host)" in static_patched
+    assert patch_dispatch(static_patched) == static_patched
 
 def patch_sdk(root: Path) -> None:
     analysis_path = root / "tools" / "recomp" / "analysis.cpp"
