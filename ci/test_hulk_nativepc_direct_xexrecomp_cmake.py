@@ -23,7 +23,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("-march=x86-64-v2",block)
         self.assertIn("-mno-avx",block)
         self.assertIn("-mno-avx2",block)
-        self.assertNotIn("add_library(" + "$" + "{target}_code SHARED",block)
+        # The audit string is intentionally present inside string(FIND); only
+        # an actual CMake command declaring the split DLL is forbidden.
+        self.assertNotRegex(block, r"(?m)^\s*add_library\(\$\{target\}_code SHARED")
+        self.assertIn(r'string(FIND "${HULK_PATCHED_XEXRECOMP_CMAKE}" "add_library(\${target}_code SHARED"',block)
         self.assertNotIn("target_compile_options(incredible_hulk_code",block)
 
     def test_builder_builds_only_the_static_guest_executable(self):
