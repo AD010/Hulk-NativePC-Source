@@ -6,7 +6,8 @@ import unittest
 
 from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,audit,audit_xdk_entry_specs,decode_bl,
-    decode_i_form_branch,mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    decode_i_form_branch,direct_bl_caller_owner_evidence,mapped_text,owner,
+    parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -156,6 +157,19 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
     def test_segment_manager_hash_insert_owner_is_watched(self):
         self.assertIn(0x824D76C8,WATCHED_STARTS)
         self.assertIn(0x824D57A0,REPORTED_LABELS)
+
+    def test_direct_bl_callers_are_grouped_by_pdata_owner(self):
+        base=BASE+TEXT_RVA
+        rows=[
+            {"address":base,"end":base+0x20,"prolog_words":4,"flags":1,"classification":"ordinary"},
+            {"address":base+0x20,"end":base+0x40,"prolog_words":4,"flags":1,"classification":"ordinary"},
+        ]
+        result=direct_bl_caller_owner_evidence(rows,[base+4,base+8,base+0x24])
+        self.assertEqual([x["caller_owner"] for x in result],[
+            f"0x{base:08X}..0x{base+0x20:08X}",
+            f"0x{base:08X}..0x{base+0x20:08X}",
+            f"0x{base+0x20:08X}..0x{base+0x40:08X}",
+        ])
 
     def test_cp283_disputed_addresses_are_explicitly_audited(self):
         self.assertTrue({
