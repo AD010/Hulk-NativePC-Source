@@ -174,100 +174,162 @@ def read_va(data: bytes, pe: dict, va: int, size: int) -> bytes:
     return data[off:off + size]
 
 
-def verify_image(data: bytes, expected_sha256: str | None = PINNED_SHA256) -> dict:
+def function_entries(data: bytes, pe: dict) -> dict[int, int]:
+    """Read BE USA .pdata entries from the file-backed exception directory."""
+    offset = file_offset_for_rva(pe, pe["pdata_rva"], pe["pdata_size"])
+    entries: dict[int, int] = {}
+    for pos in range(offset, offset + pe["pdata_size"], 8):
+        begin = u32be(data, pos)
+        packed = u32be(data, pos + 4)
+        words = (packed >> 8) & 0x3FFFFF
+        if not words:
+            continue
+        if begin in entries:
+            raise ValueError(f"duplicate .pdata function entry at 0x{begin:08X}")
+        entries[begin] = words
+    return entries
+
+
+def owner_for_pc(entries: dict[int, int], address: int):
+    candidates = [
+        (begin, words) for begin, words in entries.items()
+        if begin <= address < begin + words * 4
+    ]
+    if len(candidates) > 1:
+        raise ValueError(f"overlapping .pdata owners at 0x{address:08X}")
+    return candidates[0] if candidates else None
+
+
+def executable_sections(pe: dict):
+    return [
+        section for section in pe["sections"]
+        if section["characteristics"] & IMAGE_SCN_MEM_EXECUTE
+        and section["file_size"] >= 4
+    ]
+
+
+def discover_helper(data: bytes, pe: dict) -> list[int]:
+    """Find the exact 3-instruction EndVertices leaf in executable file bytes."""
+    signature = b"".join(struct.pack(">I", word) for word in HELPER_WORDS)
+    matches = []
+    for section in executable_sections(pe):
+        raw = section["raw_pointer"]
+        size = section["file_size"]
+        for relative in range(0, size - len(signature) + 1, 4):
+            if data[raw + relative:raw + relative + len(signature)] == signature:
+                matches.append(pe["image_base"] + section["rva"] + relative)
+    return matches
+
+
+def direct_callers(data: bytes, pe: dict, target: int) -> list[int]:
+    """Scan file-backed executable sections for direct relative PPC I-form BLs."""
+    callers = []
+    for section in executable_sections(pe):
+        raw = section["raw_pointer"]
+        start = pe["image_base"] + section["rva"]
+        for relative in range(0, section["file_size"] - 3, 4):
+            word = u32be(data, raw + relative)
+            if (word >> 26) != 18 or not (word & 1) or (word & 2):
+                continue
+            pc = start + relative
+            if branch_target(pc, word) == target:
+                callers.append(pc)
+    return sorted(callers)
+
+
+def verify_image(
+    data: bytes,
+    expected_sha256: str | None = PINNED_SHA256,
+    expected_callsites: dict[int, dict] | None = None,
+) -> dict:
+    """Discover the helper and its actual callers; optional map pins test fixtures."""
     actual_sha = hashlib.sha256(data).hexdigest()
     if expected_sha256 is not None and actual_sha != expected_sha256:
         raise ValueError(f"restored USA PE SHA-256 mismatch: {actual_sha}")
 
     pe = parse_pe_file_image(data)
-    image_base = pe["image_base"]
-    helper_bytes = read_va(data, pe, HELPER, len(HELPER_WORDS) * 4)
-    helper_words = tuple(struct.unpack_from(">I", helper_bytes, index * 4)[0]
-                         for index in range(len(HELPER_WORDS)))
+    candidates = discover_helper(data, pe)
+    if len(candidates) != 1:
+        raise ValueError(
+            "EndVertices helper signature must be unique in executable PE bytes; "
+            f"found {[f'0x{x:08X}' for x in candidates]}"
+        )
+    helper = candidates[0]
+    helper_words = tuple(
+        u32be(read_va(data, pe, helper + index * 4, 4), 0)
+        for index in range(len(HELPER_WORDS))
+    )
     if helper_words != HELPER_WORDS:
-        raise ValueError(f"EndVertices helper bytes mismatch: {helper_words!r}")
+        raise ValueError("EndVertices helper bytes changed after signature discovery")
 
-    pdata_offset = file_offset_for_rva(pe, pe["pdata_rva"], pe["pdata_size"])
-    pdata_entries: dict[int, int] = {}
-    for offset in range(pdata_offset, pdata_offset + pe["pdata_size"], 8):
-        begin = u32be(data, offset)
-        packed = u32be(data, offset + 4)
-        words = (packed >> 8) & 0x3FFFFF
-        if words:
-            if begin in pdata_entries:
-                raise ValueError(f"duplicate .pdata function entry at 0x{begin:08X}")
-            pdata_entries[begin] = words
-    if HELPER in pdata_entries:
-        raise ValueError(f"EndVertices helper unexpectedly has a .pdata entry ({pdata_entries[HELPER]} words)")
+    entries = function_entries(data, pe)
+    helper_owner = owner_for_pc(entries, helper)
+    if helper_owner is not None:
+        raise ValueError(
+            "EndVertices leaf unexpectedly has a .pdata owner: "
+            f"0x{helper_owner[0]:08X}+{helper_owner[1]} words"
+        )
 
-    found_calls: list[int] = []
-    executable_sections = []
-    for section in pe["sections"]:
-        if not section["characteristics"] & IMAGE_SCN_MEM_EXECUTE:
-            continue
-        executable_sections.append({
+    calls = direct_callers(data, pe, helper)
+    if not calls:
+        raise ValueError(f"EndVertices helper at 0x{helper:08X} has no direct BL callers")
+
+    call_sites = []
+    for call in calls:
+        owner = owner_for_pc(entries, call)
+        if owner is None:
+            raise ValueError(f"EndVertices callsite 0x{call:08X} has no .pdata owner")
+        begin, words = owner
+        post_word = u32be(read_va(data, pe, call + 4, 4), 0)
+        if expected_callsites is not None:
+            expected = expected_callsites.get(call)
+            if expected is None:
+                raise ValueError(
+                    f"unexpected direct-BL callsite 0x{call:08X}; "
+                    f"expected {[hex(x) for x in sorted(expected_callsites)]}"
+                )
+            if begin != expected["caller"] or words != expected["words"]:
+                raise ValueError(f"caller .pdata mismatch at 0x{begin:08X}")
+            if call + 4 != expected["post"] or post_word != expected["post_word"]:
+                raise ValueError(f"post-call instruction mismatch at 0x{call + 4:08X}")
+        call_sites.append({
+            "bl": f"0x{call:08X}",
+            "instruction_word": f"0x{u32be(read_va(data, pe, call, 4), 0):08X}",
+            "target": f"0x{helper:08X}",
+            "caller": f"0x{begin:08X}",
+            "caller_words": words,
+            "caller_end": f"0x{begin + words * 4:08X}",
+            "hook_before_instruction": f"0x{call + 4:08X}",
+            "post_instruction": f"0x{post_word:08X}",
+        })
+
+    executable = [
+        {
             "name": section["name"],
             "rva": f"0x{section['rva']:X}",
             "virtual_size": f"0x{section['virtual_size']:X}",
             "raw_pointer": f"0x{section['raw_pointer']:X}",
             "file_size": f"0x{section['file_size']:X}",
-        })
-        if section["file_size"] < 4:
-            continue
-        start = section["rva"]
-        raw = section["raw_pointer"]
-        for relative in range(0, section["file_size"] - 3, 4):
-            word = u32be(data, raw + relative)
-            # Only direct, relative PPC BLs (opcode 18, LK=1, AA=0).
-            if (word >> 26) == 18 and (word & 1) and not (word & 2):
-                va = image_base + start + relative
-                if branch_target(va, word) == HELPER:
-                    found_calls.append(va)
-
-    actual_calls = sorted(found_calls)
-    expected_calls = sorted(EXPECTED_CALLSITES)
-    if actual_calls != expected_calls:
-        raise ValueError(f"EndVertices direct-BL call-site mismatch: {[hex(x) for x in actual_calls]}")
-
-    call_sites = []
-    for call in actual_calls:
-        expected = EXPECTED_CALLSITES[call]
-        caller = expected["caller"]
-        caller_words = pdata_entries.get(caller)
-        if caller_words != expected["words"]:
-            raise ValueError(f"caller .pdata length mismatch at 0x{caller:08X}")
-        if not caller <= call < caller + caller_words * 4:
-            raise ValueError(f"call 0x{call:08X} does not lie in its expected .pdata caller")
-        post_word = u32be(read_va(data, pe, expected["post"], 4), 0)
-        if post_word != expected["post_word"]:
-            raise ValueError(f"post-call instruction mismatch at 0x{expected['post']:08X}: 0x{post_word:08X}")
-        call_sites.append({
-            "bl": f"0x{call:08X}",
-            "target": f"0x{HELPER:08X}",
-            "caller": f"0x{caller:08X}",
-            "caller_words": caller_words,
-            "hook_before_instruction": f"0x{expected['post']:08X}",
-            "post_instruction": f"0x{post_word:08X}",
-        })
-
+        }
+        for section in executable_sections(pe)
+    ]
     return {
         "status": "PASS",
         "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
         "input_sha256": actual_sha,
-        "image_base": f"0x{image_base:08X}",
+        "image_base": f"0x{pe['image_base']:08X}",
         "image_size": f"0x{pe['size_of_image']:X}",
         "machine": f"0x{pe['machine']:04X}",
         "pdata_rva": f"0x{pe['pdata_rva']:X}",
         "pdata_size": f"0x{pe['pdata_size']:X}",
-        "executable_sections": executable_sections,
+        "executable_sections": executable,
         "helper": {
-            "va": f"0x{HELPER:08X}",
+            "va": f"0x{helper:08X}",
             "words": [f"0x{x:08X}" for x in helper_words],
             "pdata_entry": False,
         },
         "call_sites": call_sites,
     }
-
 
 def verify(path: Path) -> dict:
     return verify_image(path.read_bytes())
