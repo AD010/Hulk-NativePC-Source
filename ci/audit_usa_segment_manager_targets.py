@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Read-only USA PPC PData/function-boundary and direct-BL audit.
 
-The restored XEX image is already laid out at PE RVAs. The embedded .pdata
-function-range records are read at their RVA, never at PointerToRawData. An
-external SHA-pinned PData CSV is optional and must exactly match the embedded
-records. The audit emits metadata only; it never writes game bytes.
+The restored XEX payload is a decrypted PE file image: section bytes remain at
+PointerToRawData. Source instruction/PData audits read those file-backed bytes;
+a separate loaded-image reconstruction copies sections to their RVAs for
+absolute-VA globals. An optional SHA-pinned PData CSV must match embedded data.
 """
 from __future__ import annotations
 import argparse, csv, hashlib, json, struct
@@ -12,6 +12,7 @@ from pathlib import Path
 
 USA_MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
 USA_MAPPED_SIZE = 21_594_112
+USA_LOADED_IMAGE_SHA256 = "26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05"
 USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
 USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
@@ -110,14 +111,7 @@ def read_loaded_u32be(image: bytes, image_base: int, address: int) -> int:
 
 
 def mapped_sections(image: bytes):
-    """Read sections from the authenticated XEX-restored mapped image.
-
-    restore_usa_mapped_image.py decrypts/decompresses XEX basic blocks into
-    the PE image address layout. Code and PData are already stored at RVA
-    offsets (VA - ImageBase); PointerToRawData still describes the original
-    PE layout and can point at zero-filled space in this mapped artifact.
-    Never copy PointerToRawData bytes over the restored .text/.pdata ranges.
-    """
+    """Read PE file-backed sections via PointerToRawData, not their loaded RVAs."""
     if len(image)<0x40 or image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=u32(image,0x3c)
     if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\0\0":
@@ -131,8 +125,8 @@ def mapped_sections(image: bytes):
     if optional<96 or opt+optional>len(image) or u16(image,opt)!=0x10b:
         raise ValueError("invalid PE32 optional header")
     base,size=u32(image,opt+28),u32(image,opt+56)
-    if base!=IMAGE_BASE or not 0<size<=0xFFFFFFFF or size>len(image):
-        raise ValueError("unexpected image base/size or truncated mapped image")
+    if base!=IMAGE_BASE or not 0<size<=0xFFFFFFFF:
+        raise ValueError("unexpected image base/size")
     table=opt+optional
     sections={}
     for i in range(count):
@@ -141,52 +135,72 @@ def mapped_sections(image: bytes):
         name=image[at:at+8].split(b"\0",1)[0].decode("ascii","strict")
         virtual_size,rva,raw_size,raw_ptr=struct.unpack_from("<IIII",image,at+8)
         extent=virtual_size or raw_size
-        if not rva or not extent or rva+extent>size or rva+extent>len(image):
-            raise ValueError(f"invalid mapped PE virtual section extent: {name}")
+        if not rva or not extent or rva+extent>size:
+            raise ValueError(f"invalid PE virtual section extent: {name}")
         if name in sections: raise ValueError(f"duplicate section: {name}")
+        file_extent=min(extent,raw_size)
+        if file_extent and (not raw_ptr or raw_ptr>len(image) or
+                            file_extent>len(image)-raw_ptr):
+            raise ValueError(f"invalid PE raw section extent: {name}")
         sections[name]={"rva":rva,"size":extent,"raw_size":raw_size,
-                        "raw_ptr":raw_ptr,"mapped_size":extent}
+                        "raw_ptr":raw_ptr,"file_size":file_extent}
     for required in (".text",".pdata"):
         if required not in sections: raise ValueError(f"missing PE {required} section")
-    spans=sorted((record["rva"],record["rva"]+record["size"],name)
-                 for name,record in sections.items())
-    for previous,current in zip(spans,spans[1:]):
-        if current[0]<previous[1]:
-            raise ValueError(f"overlapping mapped PE sections: {previous[2]} / {current[2]}")
     result={}
     for name,record in sections.items():
-        section_start=record["rva"]
-        data=image[section_start:section_start+record["size"]]
-        if len(data)!=record["size"]:
-            raise ValueError(f"truncated mapped PE section: {name}")
-        result[name]=(base+section_start,data,record)
+        raw_ptr,file_extent=record["raw_ptr"],record["file_size"]
+        data=image[raw_ptr:raw_ptr+file_extent] if file_extent else b""
+        if len(data)!=file_extent: raise ValueError(f"truncated PE raw section: {name}")
+        result[name]=(base+record["rva"],data,record)
     return base,size,result
 
 
 def reconstruct_loaded_image(image: bytes):
-    """Validate and return the already RVA-mapped image produced from XEX.
+    """Rebuild loaded PE memory from on-disk raw section offsets.
 
-    The output of restore_usa_mapped_image.py is not an on-disk raw PE. It has
-    PE headers plus decrypted section bytes laid out at their RVAs. Preserve
-    the exact restored artifact length, including its trailing basic-block
-    region, rather than creating a second and incorrect raw-to-RVA copy.
+    mapped_text() must read bytes at PointerToRawData. A guest interpreter,
+    however, indexes code by VA - ImageBase and therefore needs sections copied
+    to VirtualAddress first. This helper does that reconstruction explicitly.
     """
     base,size,sections=mapped_sections(image)
-    image_sha=digest(image)
-    if image_sha==USA_MAPPED_SHA256 and len(image)!=USA_MAPPED_SIZE:
-        raise ValueError("authenticated mapped USA image size mismatch")
-    for required in (".text",".pdata"):
-        _,data,_=sections[required]
-        if not data:
-            raise ValueError(f"mapped USA section is empty: {required}")
-    return base,image,image_sha
+    pe=u32(image,0x3c)
+    coff=pe+4
+    optional=coff+20
+    headers_size=u32(image,optional+60)
+    if headers_size<optional or headers_size>len(image) or headers_size>size:
+        raise ValueError("invalid PE SizeOfHeaders")
+    table=optional+u16(image,coff+16)
+    count=u16(image,coff+2)
+    if table+count*40>headers_size:
+        raise ValueError("PE section table exceeds SizeOfHeaders")
+    loaded=bytearray(size)
+    loaded[:headers_size]=image[:headers_size]
+    spans=[]
+    for name,(_,data,record) in sections.items():
+        start=record["rva"]
+        extent=record["size"]
+        end=start+extent
+        if start<headers_size or end>size:
+            raise ValueError(f"loaded PE section exceeds image/header bounds: {name}")
+        spans.append((start,end,name))
+        if data:
+            loaded[start:start+len(data)]=data
+    spans.sort()
+    for previous,current in zip(spans,spans[1:]):
+        if current[0]<previous[1]:
+            raise ValueError(f"overlapping loaded PE sections: {previous[2]} / {current[2]}")
+    result=bytes(loaded)
+    loaded_sha=digest(result)
+    if digest(image)==USA_MAPPED_SHA256 and loaded_sha!=USA_LOADED_IMAGE_SHA256:
+        raise ValueError("USA loaded-image reconstruction SHA-256 mismatch")
+    return base,result,loaded_sha
 
 
 def mapped_text(image: bytes):
     base,size,sections=mapped_sections(image)
-    mapped_base,mapped_image,mapped_sha=reconstruct_loaded_image(image)
-    if mapped_base!=base or len(mapped_image)!=len(image):
-        raise ValueError("restored mapped PE geometry differs from its headers")
+    loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
+    if loaded_base!=base or len(loaded_image)!=size:
+        raise ValueError("loaded PE image geometry differs from raw PE headers")
     text_va,text,_=sections[".text"]
     return base,size,text,text_va
 
@@ -440,8 +454,10 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
     base,size,sections=mapped_sections(image)
     loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
-    if loaded_base!=base or len(loaded_image)!=len(image) or loaded_image_sha!=image_sha:
-        raise ValueError("restored RVA-mapped USA image identity/length changed")
+    if loaded_base!=base or len(loaded_image)!=size:
+        raise ValueError("restored PE loaded-image geometry differs from SizeOfImage")
+    if image_sha==USA_MAPPED_SHA256 and loaded_image_sha!=USA_LOADED_IMAGE_SHA256:
+        raise ValueError("authenticated USA loaded-image SHA-256 mismatch")
     cylinder_initial_bits=None
     if base<=USA_CYLINDER_FINISH_GLOBAL_VA<=base+size-4:
         cylinder_initial_bits=read_loaded_u32be(
@@ -452,13 +468,13 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
     embedded_records_sha=digest(pdata_section[:pdata_used])
     csv_sha=None
-    pdata_source="mapped PE .pdata"
+    pdata_source="restored PE .pdata"
     if pdata_csv is not None:
         if expected_pdata and digest(pdata_csv)!=expected_pdata: raise ValueError("PData CSV SHA-256 mismatch")
         csv_rows=parse_pdata(pdata_csv,None)
         if csv_rows!=rows: raise ValueError("external PData CSV differs from embedded USA .pdata")
         csv_sha=digest(pdata_csv)
-        pdata_source="mapped PE .pdata + SHA-pinned external CSV parity"
+        pdata_source="restored PE .pdata + SHA-pinned external CSV parity"
 
     starts={row["address"] for row in rows}
     labels=[]
@@ -512,9 +528,11 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         }
 
     return {
-        "schema":"hulk_usa_segment_manager_pdata_audit_v3",
-        "mapped_image_sha256":image_sha,
-        "mapped_image_bytes":len(image),
+        "schema":"hulk_usa_segment_manager_pdata_audit_v4",
+        "restored_pe_sha256":image_sha,
+        "restored_pe_bytes":len(image),
+        "mapped_image_sha256":loaded_image_sha,
+        "mapped_image_bytes":len(loaded_image),
         "text_section_sha256":digest(text),
         "cylinder_finish_global_va":f"0x{USA_CYLINDER_FINISH_GLOBAL_VA:08X}",
         "cylinder_finish_global_initial_bits":None if cylinder_initial_bits is None else f"0x{cylinder_initial_bits:08X}",

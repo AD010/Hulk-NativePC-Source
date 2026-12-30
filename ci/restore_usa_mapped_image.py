@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Restore the authenticated USA XEX to its mapped PE image for read-only audits.
+"""Restore the authenticated USA XEX payload to a decrypted PE file image.
 
-The output is a private, temporary build artifact. It is never committed or
-published. The routine validates both the input XEX digest and the exact
-mapped-image digest before returning bytes.
+The returned bytes are not yet section-mapped into loaded virtual memory:
+.text and .pdata remain at PointerToRawData. The USA audit separately rebuilds
+loaded memory by copying file-backed sections to their VirtualAddress RVAs.
+The output stays a private temporary artifact; no game bytes are modified.
 """
 from __future__ import annotations
 
@@ -97,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
         mapped = restore(source.read_bytes())
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(mapped)
+        print(f"restored_pe_size={len(mapped)}")
+        print(f"restored_pe_sha256={hashlib.sha256(mapped).hexdigest()}")
+        # Legacy aliases retained for existing diagnostic consumers.
         print(f"mapped_size={len(mapped)}")
         print(f"mapped_sha256={hashlib.sha256(mapped).hexdigest()}")
         return 0

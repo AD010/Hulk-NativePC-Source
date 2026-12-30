@@ -322,16 +322,20 @@ jobs:
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
-          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $pdata.mapped_image_bytes -ne 21594112 -or $pdata.size_of_image -ne '0x140E200') {
-            throw 'USA restored RVA-mapped image identity/size mismatch.'
+          if ($pdata.restored_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $pdata.restored_pe_bytes -ne 21594112 -or
+              $pdata.mapped_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
+              $pdata.mapped_image_bytes -ne 21029376 -or
+              $pdata.size_of_image -ne '0x140E200') {
+            throw 'USA restored PE identity / reconstructed loaded-image identity mismatch.'
           }
           if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0xBF800000') {
             throw 'USA cylinder finish global initial value differs from the verified loaded PE image.'
           }
-          Write-Host ("[HULK/USA-PE] restored RVA-mapped image SHA=" + $pdata.mapped_image_sha256 +
-            "; bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
-            "; .text RVA SHA=" + $pdata.text_section_sha256)
+          Write-Host ("[HULK/USA-PE] restored PE SHA=" + $pdata.restored_pe_sha256 +
+            "; raw bytes=" + $pdata.restored_pe_bytes + "; loaded-image SHA=" + $pdata.mapped_image_sha256 +
+            "; loaded bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
+            "; .text raw SHA=" + $pdata.text_section_sha256)
           Write-Host ("[HULK/USA-HAVOK] cylinder finish global VA=" + $pdata.cylinder_finish_global_va + "; initial bits=" + $pdata.cylinder_finish_global_initial_bits)
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
