@@ -28,7 +28,19 @@ class EorSourceCallRoleMapTests(unittest.TestCase):
         host = (ROOT / "native_port/recompiler/src/common/hulk_native_eor_host.cpp").read_text(encoding="utf-8")
         enum_body = re.search(r"enum class OriginalSourceCall\s*:\s*uint8_t\s*\{(.*?)\};", startup_header, re.S)
         self.assertIsNotNone(enum_body, "OriginalSourceCall enum disappeared")
-        enum_values = {x.strip() for x in enum_body.group(1).split(",") if x.strip()}
+        enum_members = [x.strip() for x in enum_body.group(1).split(",") if x.strip()]
+        enum_values = set(enum_members)
+        # Preserve the original bridge role numeric ABI; additions append.
+        self.assertEqual(
+            enum_members[:14],
+            [
+                "None", "DrawVertices", "DrawIndexedVertices", "DrawVerticesUP",
+                "EndVertices", "SetRenderTarget", "SetDepthStencilSurface",
+                "ClearF", "Resolve", "BeginTiling", "EndTiling", "Present",
+                "KickSegment", "NewSegment",
+            ],
+        )
+        self.assertEqual(enum_members[14:], ["DrawIndexedVerticesUP"])
         body = re.search(r"OriginalSourceCall CompiledSourceCall\(uint32_t guest\) noexcept\s*\{(.*?)\n\}", host, re.S)
         self.assertIsNotNone(body, "CompiledSourceCall mapping disappeared")
         for macro, role in ROLE_MAP.items():
