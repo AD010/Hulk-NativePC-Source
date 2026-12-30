@@ -112,7 +112,7 @@ EOR_HEAP_SUPPORT_INSTRUCTIONS = (
     (0x824D2A54,0x38800000,"li r4,0"),
     (0x824D2A58,0x38600002,"li r3,2"),
     (0x824D2A5C,0x48001EA5,"bl 0x824D4900"),
-    (0x824D436C,0x3B600040,"li r27,0x40 (64 segment slots)"),
+    (0x824D4370,0x3B600040,"li r27,0x40 (64 segment slots)"),
     (0x824D438C,0x395E0018,"addi r10,r30,0x18"),
     (0x824D4390,0x554A103A,"slwi r10,r10,2"),
     (0x824D4394,0x7C8AF82E,"lwzx r4,r10,r31"),
