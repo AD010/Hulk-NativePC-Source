@@ -1242,7 +1242,7 @@ int main() {
   RawDraw a{Kind::DrawIndexedVertices,0x8288E318u,0x8263BF50u,{3,4,5,6,7,8,9,10}};
   RawDraw b{Kind::DrawVertices,0x8288DF30u,0x8263BF54u,
             {4,5,6,7,8,9,10,11}};
-  a.source_r11=32u; // ninth XDK draw argument, preserved outside r3..r10
+  a.source_r11=32u; // raw r11 provenance, preserved outside r3..r10
   a.observed_vs_matrices=*matrix;
   a.observed_shader_constants=std::make_shared<OriginalShaderRegisters>(complete);
   {
