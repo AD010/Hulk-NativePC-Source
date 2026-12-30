@@ -11,6 +11,8 @@ from pathlib import Path
 
 USA_MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
 USA_LOADED_IMAGE_SHA256 = "26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05"
+USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
+USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0x82004048
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
 IMAGE_BASE = 0x82000000
 MACHINE = 0x01F2
@@ -235,6 +237,14 @@ def reconstruct_loaded_image(image: bytes):
     if digest(image)==USA_MAPPED_SHA256 and loaded_sha!=USA_LOADED_IMAGE_SHA256:
         raise ValueError("USA loaded-image reconstruction SHA-256 mismatch")
     return base,result,loaded_sha
+
+
+def read_loaded_u32be(loaded_image: bytes,image_base: int,va: int) -> int:
+    """Read a BE word from a reconstructed loaded-image VA."""
+    offset=va-image_base
+    if offset<0 or offset>len(loaded_image)-4:
+        raise ValueError("loaded-image VA is outside the mapped image")
+    return struct.unpack_from(">I",loaded_image,offset)[0]
 
 
 def mapped_text(image: bytes):
@@ -532,6 +542,15 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     image_sha=digest(image)
     if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
     base,size,sections=mapped_sections(image)
+    loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
+    if loaded_base!=base or len(loaded_image)!=size:
+        raise ValueError("loaded PE image geometry differs from raw PE headers")
+    cylinder_initial_bits=None
+    if base<=USA_CYLINDER_FINISH_GLOBAL_VA<=base+size-4:
+        cylinder_initial_bits=read_loaded_u32be(
+            loaded_image,base,USA_CYLINDER_FINISH_GLOBAL_VA)
+    if image_sha==USA_MAPPED_SHA256 and cylinder_initial_bits!=USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS:
+        raise ValueError("USA cylinder finish global initial word differs from the loaded PE")
     text_va,text,_=sections[".text"]
     rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
     embedded_records_sha=digest(pdata_section[:pdata_used])
@@ -600,6 +619,8 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "mapped_image_sha256":image_sha,
         "loaded_image_sha256":loaded_image_sha,
         "loaded_image_bytes":len(loaded_image),
+        "cylinder_finish_global_va":f"0x{USA_CYLINDER_FINISH_GLOBAL_VA:08X}",
+        "cylinder_finish_global_initial_bits":None if cylinder_initial_bits is None else f"0x{cylinder_initial_bits:08X}",
         "pdata_source":pdata_source,
         "pdata_csv_sha256":csv_sha,
         "embedded_pdata_section_sha256":digest(pdata_section),
