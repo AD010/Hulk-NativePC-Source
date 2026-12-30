@@ -5,8 +5,8 @@ import struct
 import unittest
 
 from audit_usa_segment_manager_targets import (
-    REPORTED_LABELS,audit,audit_xdk_entry_specs,decode_bl,
-    mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    REPORTED_LABELS,WATCHED_STARTS,audit,audit_xdk_entry_specs,decode_bl,
+    decode_i_form_branch,mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -145,6 +145,17 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         entries={x["kind_name"]:x for x in report["confirmed_xdk_entry_graph"]}
         self.assertEqual(entries["EndVertices"]["address"],"0x8288D8F8")
         self.assertNotIn("DrawVerticesUP",entries)
+
+    def test_non_link_trampoline_decodes_to_real_pdata_owner(self):
+        pc=BASE+TEXT_RVA+0x80
+        target=pc+0x1F28
+        word=(18<<26)|(0x1F28&0x03FFFFFC)
+        self.assertEqual(decode_i_form_branch(word,pc),(target,False))
+        self.assertIsNone(decode_bl(word,pc))
+
+    def test_segment_manager_hash_insert_owner_is_watched(self):
+        self.assertIn(0x824D76C8,WATCHED_STARTS)
+        self.assertIn(0x824D57A0,REPORTED_LABELS)
 
     def test_cp283_disputed_addresses_are_explicitly_audited(self):
         self.assertTrue({
