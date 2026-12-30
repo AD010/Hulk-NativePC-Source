@@ -29,6 +29,19 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,
 )
+# Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
+# return-address/caller-owner pairs below are verified against mapped PPC BL
+# instructions and the embedded USA .pdata table.
+XDK_ENTRY_SPECS = (
+    {"address":0x8288D8F8,"kind":3,"kind_name":"EndVertices",
+     "direct_callers":((0x82676344,0x82676328),)},
+    {"address":0x8288DF30,"kind":0,"kind_name":"DrawVertices",
+     "direct_callers":((0x82676430,0x82676400),)},
+    {"address":0x8288E318,"kind":1,"kind_name":"DrawIndexedVertices",
+     "direct_callers":((0x82640614,0x82640578),(0x8264164C,0x82641618),
+                       (0x8265B53C,0x8265B420),(0x82668184,0x826680B8),
+                       (0x8266899C,0x826688D0))},
+)
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -167,6 +180,49 @@ def scan_bl_edges(text,text_va):
     return edges
 
 
+def audit_xdk_entry_specs(rows,text,text_va,specs=XDK_ENTRY_SPECS):
+    """Verify XDK entry-kind claims against direct BL words and PData owners."""
+    output=[]
+    for spec in specs:
+        address=spec["address"]
+        row=owner(rows,address)
+        offset=address-text_va
+        entry_words=[]
+        if 0<=offset<=len(text)-12 and not (offset&3):
+            entry_words=[f"0x{struct.unpack_from('>I',text,offset+i*4)[0]:08X}"
+                         for i in range(3)]
+        callers=[]
+        for lr,expected_owner in spec["direct_callers"]:
+            pc=lr-4
+            pc_offset=pc-text_va
+            word=(struct.unpack_from('>I',text,pc_offset)[0]
+                  if 0<=pc_offset<=len(text)-4 and not (pc_offset&3) else None)
+            target=decode_bl(word,pc) if word is not None else None
+            caller=owner(rows,pc)
+            caller_start=caller["address"] if caller is not None else None
+            callers.append({
+                "return_address":f"0x{lr:08X}",
+                "callsite":f"0x{pc:08X}",
+                "instruction_word":None if word is None else f"0x{word:08X}",
+                "decoded_target":None if target is None else f"0x{target:08X}",
+                "caller_pdata_owner":None if caller is None else
+                    f"0x{caller['address']:08X}..0x{caller['end']:08X}",
+                "expected_caller_owner":f"0x{expected_owner:08X}",
+                "verified":target==address and caller_start==expected_owner,
+            })
+        output.append({
+            "address":f"0x{address:08X}",
+            "kind":spec["kind"],
+            "kind_name":spec["kind_name"],
+            "pdata_owner":None if row is None else
+                f"0x{row['address']:08X}..0x{row['end']:08X}",
+            "entry_instruction_words":entry_words,
+            "direct_bl_callers":callers,
+            "all_direct_callers_verified":bool(callers) and all(x["verified"] for x in callers),
+        })
+    return output
+
+
 def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
           expected_pdata=USA_PDATA_SHA256):
     image_sha=digest(image)
@@ -242,8 +298,10 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "reported_address_classification":labels,
         "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
         "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
+        "confirmed_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
         "scope":[
             "PData ownership and direct PPC I-form BL edges only.",
+            "XDK kind names follow the repository capture enum; caller links are checked against mapped BL instructions and PData owners.",
             "No semantic API names or argument names are inferred from these addresses.",
             "Indirect bctrl routes, runtime object state, function-pointer initialization and ABI ownership remain unresolved.",
             "A PData table entry is function-boundary metadata, not a callsite or proof of runtime reachability.",
