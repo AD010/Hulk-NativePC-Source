@@ -251,6 +251,12 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             {"address":0x8288D950,"end":0x8288DE80,"prolog_words":5,
              "flags":1,"classification":"ordinary"},
         ]
+        # owner() is a binary search over the validated, address-sorted PData
+        # records returned by parse_pdata()/parse_embedded_pdata(). Keep this
+        # synthetic fixture in the same canonical order; otherwise its test
+        # violates the production helper's precondition and can reject valid
+        # BL edges for reasons unrelated to instruction decoding.
+        rows.sort(key=lambda row: row["address"])
         verified=verify_expected_bl_edges(rows,bytes(text),text_va)
         self.assertEqual(len(verified),4)
         self.assertTrue(all(edge["verified"] for edge in verified))
