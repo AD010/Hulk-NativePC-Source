@@ -177,7 +177,7 @@ jobs:
           $upOutgoingBl = @($up.direct_bl_targets)
           Write-Host ("[HULK/USA-PDATA] UP BL candidate instructions=" + ($upBlReport | ConvertTo-Json -Depth 5 -Compress))
           Write-Host ("[HULK/USA-PDATA] UP function outgoing BL graph=" + ($upOutgoingBl | ConvertTo-Json -Depth 5 -Compress))
-          if ($pdata.verified_up_helper_bl_edges_all_match -ne $true) {
+          if ($upBlReport.Count -eq 0 -or $pdata.verified_up_helper_bl_edges_all_match -ne $true) {
             Write-Warning '[HULK/USA-PDATA] No complete instruction-level UP BL proof; all raw PData edges remain diagnostic only.'
           }
           if ($pdata.verified_up_helper_non_bl_instructions_all_match -ne $true -or $pdata.verified_up_helper_non_bl_instructions.Count -ne 3) { throw 'USA UP helper non-call instruction words differ from the authenticated USA bytes.' }

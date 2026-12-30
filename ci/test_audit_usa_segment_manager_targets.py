@@ -239,7 +239,9 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             {"address":0x82891C38,"end":0x82891ED4,"prolog_words":4,
              "flags":1,"classification":"ordinary"},
         ]
-        verified=verify_expected_bl_edges(rows,bytes(text),text_va)
+        verified=verify_expected_bl_edges(
+            rows,bytes(text),text_va,
+            ((callsite,callsite,target,0x82891C38),))
         self.assertEqual(len(verified),1)
         edge=verified[0]
         self.assertTrue(edge["verified"])
