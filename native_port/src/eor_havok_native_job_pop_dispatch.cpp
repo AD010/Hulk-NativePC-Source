@@ -155,7 +155,7 @@ NativeHavokWorkerTaskContextStatus NativeHavokWorkerTaskContextBuilder::Build(
     std::uint32_t destination_context_address,
     std::uint32_t worker_context_address,
     std::uint32_t parent_context_address,
-    std::uint32_t job_context_address) noexcept {
+    std::uint32_t worker_selector) noexcept {
     using Error=NativeHavokWorkerTaskContextError;
     using Status=NativeHavokWorkerTaskContextStatus;
     constexpr std::uint64_t limit=std::uint64_t((std::numeric_limits<std::uint32_t>::max)())+1u;
@@ -190,7 +190,7 @@ NativeHavokWorkerTaskContextStatus NativeHavokWorkerTaskContextBuilder::Build(
         Error error=Error::None;
         const auto status=NativeHavokWorkerTaskContext::BuildResolved(
             destination_context_address,destination,worker_context_address,worker_const,
-            parent_context_address,job_context_address,source_address,
+            parent_context_address,worker_selector,source_address,
             std::span<const std::byte>(source.data(),source.size()),error);
         last_error_.store(error,std::memory_order_relaxed);
         return status;
@@ -1271,7 +1271,7 @@ NativeHavokCpuTaskDispatcher::PrepareAndProcess(
     std::uint32_t destination_context_address,
     std::uint32_t worker_context_address,
     std::uint32_t parent_context_address,
-    std::uint32_t job_context_address,
+    std::uint32_t worker_selector,
     std::span<const std::byte> job_record) noexcept {
     using Status=NativeHavokCpuTaskDispatchStatus;
     using Error=NativeHavokCpuTaskDispatchError;
@@ -1279,14 +1279,19 @@ NativeHavokCpuTaskDispatcher::PrepareAndProcess(
     if(job_record.size()!=NativeHavokJobQueue::kJobEntryBytes)
         return Process(0u,job_record);
 
+    if(worker_selector>=NativeHavokJobQueue::kWorkerSelectorCount) {
+        last_error_.store(Error::InvalidWorkerSelector,std::memory_order_relaxed);
+        last_task_subtype_.store(0xFFFFu,std::memory_order_relaxed);
+        return Status::Rejected;
+    }
     const std::uint16_t subtype=ReadBe16(job_record,0u);
-    // The original worker calls 0x8253DD20 before reading the selector. Keep
+    // The original worker calls 0x8253DD20 before reading the task subtype. Keep
     // that side effect when the context can be built; if allocation/build
     // fails, the worker still reaches the body-free fallback for selector 2
     // and every out-of-range selector (>14), with r31 equal to zero.
     const auto built=context_builder_.Build(
         destination_context_address,worker_context_address,
-        parent_context_address,job_context_address);
+        parent_context_address,worker_selector);
     if(built!=NativeHavokWorkerTaskContextStatus::Built) {
         if(subtype==2u || subtype>14u)
             return Process(0u,job_record);
