@@ -122,6 +122,24 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
     assert(Fnv(destination)==0x71FDF21C2842C8E7ull);
 
+    // The dispatcher forwards the alternate normalized worker id unchanged.
+    constexpr std::uint32_t D0=D+0x100u;
+    alignas(16) std::array<std::byte,0xC8> destination0{};
+    destination0.fill(std::byte{0xA5});
+    NativeHavokCompletionAddressSpace address_space0;
+    address_space0.Register(D0,destination0);
+    address_space0.Register(W,worker);
+    address_space0.Register(S,source);
+    address_space0.Register(H,task_header);
+    NativeHavokCpuTaskDispatcher dispatcher0(address_space0);
+    assert(dispatcher0.PrepareAndProcess(D0,W,P,0u,job)==
+           NativeHavokCpuTaskDispatchStatus::NoOperation);
+    assert(dispatcher0.LastError()==NativeHavokCpuTaskDispatchError::None);
+    assert(dispatcher0.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
+    assert(destination0[8]==std::byte{0}&&destination0[9]==std::byte{0}&&
+           destination0[10]==std::byte{0}&&destination0[11]==std::byte{0});
+    assert(Fnv(destination0)==0x06B5217436C3F7A4ull);
+
     // Worker-switch index 2 has no task-body call. The context prologue
     // still runs first when its worker memory is available.
     auto skipped_job=job;
