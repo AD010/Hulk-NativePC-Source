@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Verify USA 6534 EndVertices helper and post-call capture sites from mapped.bin."""
+"""Verify USA 6534 EndVertices helper/call sites in the decrypted PE file image.
+
+The authenticated XEX restore output is a PE file image: section bytes remain
+at PointerToRawData. This audit maps VAs through section VirtualAddress and
+PointerToRawData explicitly. It must never treat an RVA as a file offset.
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,24 +16,34 @@ import sys
 
 PINNED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
 EXPECTED_IMAGE_BASE = 0x82000000
+EXPECTED_MACHINE = 0x01F2
+EXPECTED_PE32_MAGIC = 0x010B
 HELPER = 0x8288D8F8
 HELPER_WORDS = (0x81633484, 0x91630030, 0x4E800020)
 EXPECTED_CALLSITES = {
     0x82676340: {"caller": 0x82676328, "words": 16, "post": 0x82676344, "post_word": 0x39600009},
     0x82676514: {"caller": 0x82676508, "words": 9, "post": 0x82676518, "post_word": 0x38600000},
 }
-IMAGE_FILE_EXECUTE = 0x20000000
+IMAGE_SCN_MEM_EXECUTE = 0x20000000
+PE32_DATA_DIRECTORY_OFFSET = 96
+IMAGE_DIRECTORY_ENTRY_EXCEPTION = 3
 
 
 def u16le(data: bytes, off: int) -> int:
+    if off < 0 or off > len(data) - 2:
+        raise ValueError("truncated PE16 field")
     return struct.unpack_from("<H", data, off)[0]
 
 
 def u32le(data: bytes, off: int) -> int:
+    if off < 0 or off > len(data) - 4:
+        raise ValueError("truncated PE32 field")
     return struct.unpack_from("<I", data, off)[0]
 
 
 def u32be(data: bytes, off: int) -> int:
+    if off < 0 or off > len(data) - 4:
+        raise ValueError("truncated PPC instruction/PData word")
     return struct.unpack_from(">I", data, off)[0]
 
 
@@ -39,104 +54,211 @@ def branch_target(va: int, word: int) -> int:
     return (displacement if word & 2 else va + displacement) & 0xFFFFFFFF
 
 
-def verify(path: Path) -> dict:
-    data = path.read_bytes()
-    actual_sha = hashlib.sha256(data).hexdigest()
-    if actual_sha != PINNED_SHA256:
-        raise ValueError(f"mapped.bin SHA-256 mismatch: {actual_sha}")
-    if len(data) < 0x100 or data[:2] != b"MZ":
-        raise ValueError("mapped image is not a PE image")
-
+def parse_pe_file_image(data: bytes) -> dict:
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError("input is not a PE file image")
     nt = u32le(data, 0x3C)
-    if nt + 24 > len(data) or data[nt:nt + 4] != b"PE\0\0":
-        raise ValueError("invalid PE signature")
-    machine = u16le(data, nt + 4)
-    section_count = u16le(data, nt + 6)
-    optional_size = u16le(data, nt + 20)
-    optional = nt + 24
-    if machine != 0x01F2 or u16le(data, optional) != 0x010B:
+    if nt > len(data) or len(data) - nt < 24 or data[nt:nt + 4] != b"PE\0\0":
+        raise ValueError("invalid PE signature/offset")
+
+    coff = nt + 4
+    machine = u16le(data, coff)
+    section_count = u16le(data, coff + 2)
+    optional_size = u16le(data, coff + 16)
+    optional = coff + 20
+    if machine != EXPECTED_MACHINE or u16le(data, optional) != EXPECTED_PE32_MAGIC:
         raise ValueError("unexpected Xbox 360 PE machine or optional-header format")
+    if not 1 <= section_count <= 96:
+        raise ValueError("invalid PE section count")
+    if optional_size < PE32_DATA_DIRECTORY_OFFSET + (IMAGE_DIRECTORY_ENTRY_EXCEPTION + 1) * 8:
+        raise ValueError("PE32 optional header has no exception directory")
+    if optional > len(data) or optional_size > len(data) - optional:
+        raise ValueError("truncated PE optional header")
+
     image_base = u32le(data, optional + 28)
     size_of_image = u32le(data, optional + 56)
-    directories = optional + 96
-    if image_base != EXPECTED_IMAGE_BASE:
-        raise ValueError(f"image base mismatch: {image_base:#x}")
-    pdata_rva = u32le(data, directories + 3 * 8)
-    pdata_size = u32le(data, directories + 3 * 8 + 4)
+    if image_base != EXPECTED_IMAGE_BASE or not size_of_image:
+        raise ValueError("unexpected PE image base/size")
+    directories = optional + PE32_DATA_DIRECTORY_OFFSET
+    pdata_rva = u32le(data, directories + IMAGE_DIRECTORY_ENTRY_EXCEPTION * 8)
+    pdata_size = u32le(data, directories + IMAGE_DIRECTORY_ENTRY_EXCEPTION * 8 + 4)
     if not pdata_rva or not pdata_size or pdata_rva + pdata_size > size_of_image:
         raise ValueError("invalid .pdata exception directory")
+    if pdata_size % 8:
+        raise ValueError(".pdata exception directory size is not a sequence of 8-byte records")
 
     section_table = optional + optional_size
-    executable_sections = []
-    for i in range(section_count):
-        off = section_table + i * 40
-        name = data[off:off + 8].split(b"\0", 1)[0].decode("ascii", "replace")
+    if section_table > len(data) or section_count * 40 > len(data) - section_table:
+        raise ValueError("truncated PE section table")
+
+    sections = []
+    names = set()
+    for index in range(section_count):
+        off = section_table + index * 40
+        name = data[off:off + 8].split(b"\0", 1)[0].decode("ascii", "strict")
         virtual_size = u32le(data, off + 8)
         rva = u32le(data, off + 12)
-        flags = u32le(data, off + 36)
-        if flags & IMAGE_FILE_EXECUTE:
-            if rva + virtual_size > size_of_image:
-                raise ValueError(f"executable section {name} exceeds image")
-            executable_sections.append({"name": name, "rva": rva, "size": virtual_size})
+        raw_size = u32le(data, off + 16)
+        raw_pointer = u32le(data, off + 20)
+        characteristics = u32le(data, off + 36)
+        virtual_extent = virtual_size or raw_size
+        if not name or name in names:
+            raise ValueError("empty or duplicate PE section name")
+        names.add(name)
+        if not rva or not virtual_extent or rva + virtual_extent > size_of_image:
+            raise ValueError(f"invalid virtual extent for PE section {name}")
+        if raw_size:
+            if not raw_pointer or raw_pointer > len(data) or raw_size > len(data) - raw_pointer:
+                raise ValueError(f"invalid file extent for PE section {name}")
+        elif raw_pointer:
+            raise ValueError(f"zero-sized PE section {name} has a raw pointer")
+        sections.append({
+            "name": name,
+            "rva": rva,
+            "virtual_size": virtual_extent,
+            "raw_size": raw_size,
+            "raw_pointer": raw_pointer,
+            "file_size": min(virtual_extent, raw_size),
+            "characteristics": characteristics,
+        })
 
-    pdata_entries: dict[int, int] = {}
-    for off in range(pdata_rva, pdata_rva + pdata_size - 7, 8):
-        begin = u32be(data, off)
-        packed = u32be(data, off + 4)
-        words = (packed >> 8) & 0x3FFFFF
-        if words:
-            pdata_entries[begin] = words
+    ordered = sorted(sections, key=lambda section: section["rva"])
+    for previous, current in zip(ordered, ordered[1:]):
+        if previous["rva"] + previous["virtual_size"] > current["rva"]:
+            raise ValueError("overlapping PE section virtual ranges")
 
-    helper_offset = HELPER - image_base
-    helper_words = tuple(u32be(data, helper_offset + i * 4) for i in range(3))
+    by_name = {section["name"]: section for section in sections}
+    if ".text" not in by_name or ".pdata" not in by_name:
+        raise ValueError("required .text/.pdata section is missing")
+    if not by_name[".text"]["characteristics"] & IMAGE_SCN_MEM_EXECUTE:
+        raise ValueError(".text is not marked executable")
+    if not by_name[".pdata"]["file_size"]:
+        raise ValueError(".pdata has no file-backed bytes")
+
+    pdata_end = pdata_rva + pdata_size
+    pdata_section = by_name[".pdata"]
+    pdata_section_end = pdata_section["rva"] + pdata_section["file_size"]
+    if pdata_rva < pdata_section["rva"] or pdata_end > pdata_section_end:
+        raise ValueError("exception directory is not file-backed by the .pdata section")
+
+    return {
+        "machine": machine,
+        "image_base": image_base,
+        "size_of_image": size_of_image,
+        "pdata_rva": pdata_rva,
+        "pdata_size": pdata_size,
+        "sections": sections,
+    }
+
+
+def file_offset_for_rva(pe: dict, rva: int, size: int) -> int:
+    if size < 0:
+        raise ValueError("negative PE read size")
+    matches = [
+        section for section in pe["sections"]
+        if section["rva"] <= rva and
+        rva - section["rva"] <= section["file_size"] and
+        size <= section["file_size"] - (rva - section["rva"])
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"RVA range is not uniquely file-backed: 0x{rva:X}+0x{size:X}")
+    section = matches[0]
+    return section["raw_pointer"] + (rva - section["rva"])
+
+
+def read_va(data: bytes, pe: dict, va: int, size: int) -> bytes:
+    rva = va - pe["image_base"]
+    if rva < 0 or rva > pe["size_of_image"] or size > pe["size_of_image"] - rva:
+        raise ValueError(f"VA outside PE SizeOfImage: 0x{va:08X}+0x{size:X}")
+    off = file_offset_for_rva(pe, rva, size)
+    return data[off:off + size]
+
+
+def verify_image(data: bytes, expected_sha256: str | None = PINNED_SHA256) -> dict:
+    actual_sha = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is not None and actual_sha != expected_sha256:
+        raise ValueError(f"restored USA PE SHA-256 mismatch: {actual_sha}")
+
+    pe = parse_pe_file_image(data)
+    image_base = pe["image_base"]
+    helper_bytes = read_va(data, pe, HELPER, len(HELPER_WORDS) * 4)
+    helper_words = tuple(struct.unpack_from(">I", helper_bytes, index * 4)[0]
+                         for index in range(len(HELPER_WORDS)))
     if helper_words != HELPER_WORDS:
         raise ValueError(f"EndVertices helper bytes mismatch: {helper_words!r}")
+
+    pdata_offset = file_offset_for_rva(pe, pe["pdata_rva"], pe["pdata_size"])
+    pdata_entries: dict[int, int] = {}
+    for offset in range(pdata_offset, pdata_offset + pe["pdata_size"], 8):
+        begin = u32be(data, offset)
+        packed = u32be(data, offset + 4)
+        words = (packed >> 8) & 0x3FFFFF
+        if words:
+            if begin in pdata_entries:
+                raise ValueError(f"duplicate .pdata function entry at 0x{begin:08X}")
+            pdata_entries[begin] = words
     if HELPER in pdata_entries:
         raise ValueError(f"EndVertices helper unexpectedly has a .pdata entry ({pdata_entries[HELPER]} words)")
 
     found_calls: list[int] = []
-    for section in executable_sections:
+    executable_sections = []
+    for section in pe["sections"]:
+        if not section["characteristics"] & IMAGE_SCN_MEM_EXECUTE:
+            continue
+        executable_sections.append({
+            "name": section["name"],
+            "rva": f"0x{section['rva']:X}",
+            "virtual_size": f"0x{section['virtual_size']:X}",
+            "raw_pointer": f"0x{section['raw_pointer']:X}",
+            "file_size": f"0x{section['file_size']:X}",
+        })
+        if section["file_size"] < 4:
+            continue
         start = section["rva"]
-        end = start + section["size"]
-        for rva in range(start, end - 3, 4):
-            word = u32be(data, rva)
-            if (word >> 26) == 18 and (word & 1):
-                va = image_base + rva
+        raw = section["raw_pointer"]
+        for relative in range(0, section["file_size"] - 3, 4):
+            word = u32be(data, raw + relative)
+            # Only direct, relative PPC BLs (opcode 18, LK=1, AA=0).
+            if (word >> 26) == 18 and (word & 1) and not (word & 2):
+                va = image_base + start + relative
                 if branch_target(va, word) == HELPER:
                     found_calls.append(va)
 
     actual_calls = sorted(found_calls)
     expected_calls = sorted(EXPECTED_CALLSITES)
     if actual_calls != expected_calls:
-        raise ValueError(f"EndVertices call-site mismatch: {[hex(x) for x in actual_calls]}")
+        raise ValueError(f"EndVertices direct-BL call-site mismatch: {[hex(x) for x in actual_calls]}")
 
     call_sites = []
     for call in actual_calls:
         expected = EXPECTED_CALLSITES[call]
-        if pdata_entries.get(expected["caller"]) != expected["words"]:
-            raise ValueError(f"caller .pdata length mismatch at {expected['caller']:#x}")
-        if not (expected["caller"] <= call < expected["caller"] + expected["words"] * 4):
-            raise ValueError(f"call {call:#x} does not lie in its expected .pdata caller")
-        post_word = u32be(data, expected["post"] - image_base)
+        caller = expected["caller"]
+        caller_words = pdata_entries.get(caller)
+        if caller_words != expected["words"]:
+            raise ValueError(f"caller .pdata length mismatch at 0x{caller:08X}")
+        if not caller <= call < caller + caller_words * 4:
+            raise ValueError(f"call 0x{call:08X} does not lie in its expected .pdata caller")
+        post_word = u32be(read_va(data, pe, expected["post"], 4), 0)
         if post_word != expected["post_word"]:
-            raise ValueError(f"post-call instruction mismatch at {expected['post']:#x}: {post_word:#x}")
+            raise ValueError(f"post-call instruction mismatch at 0x{expected['post']:08X}: 0x{post_word:08X}")
         call_sites.append({
             "bl": f"0x{call:08X}",
             "target": f"0x{HELPER:08X}",
-            "caller": f"0x{expected['caller']:08X}",
-            "caller_words": expected["words"],
+            "caller": f"0x{caller:08X}",
+            "caller_words": caller_words,
             "hook_before_instruction": f"0x{expected['post']:08X}",
             "post_instruction": f"0x{post_word:08X}",
         })
 
     return {
         "status": "PASS",
+        "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
         "input_sha256": actual_sha,
         "image_base": f"0x{image_base:08X}",
-        "image_size": f"0x{size_of_image:X}",
-        "machine": f"0x{machine:04X}",
-        "pdata_rva": f"0x{pdata_rva:X}",
-        "pdata_size": f"0x{pdata_size:X}",
+        "image_size": f"0x{pe['size_of_image']:X}",
+        "machine": f"0x{pe['machine']:04X}",
+        "pdata_rva": f"0x{pe['pdata_rva']:X}",
+        "pdata_size": f"0x{pe['pdata_size']:X}",
         "executable_sections": executable_sections,
         "helper": {
             "va": f"0x{HELPER:08X}",
@@ -147,13 +269,17 @@ def verify(path: Path) -> dict:
     }
 
 
+def verify(path: Path) -> dict:
+    return verify_image(path.read_bytes())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mapped", type=Path, help="SHA-pinned USA 6534 mapped PE image")
+    parser.add_argument("usa_pe", type=Path, help="SHA-pinned decrypted USA PE file image")
     parser.add_argument("--json", type=Path, help="write machine-readable report")
     args = parser.parse_args()
     try:
-        report = verify(args.mapped)
+        report = verify(args.usa_pe)
     except (OSError, ValueError, struct.error) as error:
         print(f"EndVertices call-site audit failed: {error}", file=sys.stderr)
         return 1

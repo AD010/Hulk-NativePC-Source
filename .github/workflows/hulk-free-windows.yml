@@ -289,6 +289,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
+          python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices PE file-image audit regression failed.' }
           python ci/import_gamma_decomp_archive.py $archive
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
           python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
@@ -301,6 +303,20 @@ jobs:
           $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
           python ci/restore_usa_mapped_image.py $xex $mapped
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX mapped-image restoration failed.' }
+          $endVerticesReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-endvertices-callsite-audit.json'
+          python native_port/recompiler/tools/verify_endvertices_call_sites.py $mapped --json $endVerticesReport
+          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices helper/call-site/PData audit failed.' }
+          $endVertices = Get-Content -LiteralPath $endVerticesReport -Raw | ConvertFrom-Json
+          if ($endVertices.status -ne 'PASS' -or
+              $endVertices.call_sites.Count -ne 2 -or
+              $endVertices.helper.pdata_entry -ne $false -or
+              $endVertices.source_layout -ne 'decrypted_pe_file_image_pointer_to_raw_data') {
+            throw 'USA EndVertices binary audit report is incomplete or used the wrong PE layout.'
+          }
+          Write-Host ('[HULK/USA-ENDVERTICES] helper=' + $endVertices.helper.va +
+            '; direct-BL callsites=' + $endVertices.call_sites.Count +
+            '; helper .pdata entry=' + $endVertices.helper.pdata_entry +
+            '; source layout=' + $endVertices.source_layout)
           $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-verified-stubs.json'
           python ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped --root $env:GITHUB_WORKSPACE --json-out $stubReport
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA stub-target instruction verification against the USA image failed.' }

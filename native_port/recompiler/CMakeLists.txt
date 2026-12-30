@@ -280,6 +280,12 @@ if(NOT endvertices_hook_test_status EQUAL 0)
     message(FATAL_ERROR "Hulk USA EndVertices call-site capture regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_verify_endvertices_call_sites.py"
+    RESULT_VARIABLE endvertices_binary_audit_test_status)
+if(NOT endvertices_binary_audit_test_status EQUAL 0)
+    message(FATAL_ERROR "Hulk USA EndVertices PE file-image audit regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_static_dispatch.py" "${SDK}"
     RESULT_VARIABLE static_dispatch_patch_status)
 if(NOT static_dispatch_patch_status EQUAL 0)
