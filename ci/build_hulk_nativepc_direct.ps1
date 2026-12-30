@@ -59,22 +59,33 @@ function Invoke-Checked {
         if ($code -ne 0) {
             Write-Host ("[HULK/DIRECT-STAGE] command-failed executable=" +
                 $Executable + " exit=" + $code + " output-lines=" + $output.Count)
-            $reported = 0
-            foreach ($item in $output) {
-                $line = [string]$item
-                if ($line -match '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)') {
+            # Compiler output can contain thousands of routine warnings before
+            # the first hard error. Never stop after the first 50 matches: that
+            # used to hide the actual CMake/Ninja failure behind clang-cl /MP noise.
+            $diagnosticPattern = '(?i)(Traceback \\(most recent call last\\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \\(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $criticalPattern = '(?i)(Traceback \\(most recent call last\\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \\(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $diagnostics = @($output | ForEach-Object { [string]$_ } |
+                Where-Object { $_ -match $diagnosticPattern })
+            $critical = @($diagnostics | Where-Object {
+                $_ -match $criticalPattern -and $_ -notmatch '(?i)\\bwarning\\b|\\bnote\\s*:'
+            })
+            if ($critical.Count -gt 0) {
+                foreach ($line in ($critical | Select-Object -Last 80)) {
                     $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
                     Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
-                    $reported++
-                    if ($reported -ge 50) { break }
+                }
+            } elseif ($diagnostics.Count -gt 0) {
+                foreach ($line in ($diagnostics | Select-Object -Last 40)) {
+                    $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                    Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
                 }
             }
-            if ($reported -eq 0) {
-                foreach ($item in ($output | Select-Object -Last 12)) {
-                    $line = [string]$item
-                    $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
-                    Write-Host ("[HULK/DIRECT-STAGE] failure-context " + $safe)
-                }
+            # Always retain the final command context; this includes Ninja's
+            # terminal summary and the compiler's final note after its errors.
+            foreach ($item in ($output | Select-Object -Last 24)) {
+                $line = [string]$item
+                $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                Write-Host ("[HULK/DIRECT-STAGE] failure-context " + $safe)
             }
             throw ("Command failed with exit code " + $code + ": " + $Executable)
         }
