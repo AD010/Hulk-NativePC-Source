@@ -7,6 +7,8 @@ import sys
 import unittest
 from pathlib import Path
 
+SDK_ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
+
 from patch_sdk_usa_content_imports import MARKER, THUMB_NEW, patch_sdk, patch_source
 
 FIXTURE = """namespace kernel {
@@ -41,9 +43,9 @@ class ContentImportPatchTests(unittest.TestCase):
             patch_source(FIXTURE.replace("kFileNameChars = 42", "kFileNameChars = 43"))
 
     def test_sdk_integration_is_unique(self):
-        if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+        if SDK_ROOT is None:
             self.skipTest("SDK root not supplied")
-        root = Path(sys.argv[1])
+        root = SDK_ROOT
         patch_sdk(root)
         patch_sdk(root)
         path = root / "runtime/xam/content.cpp"

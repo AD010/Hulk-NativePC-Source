@@ -6,6 +6,8 @@ import sys
 import unittest
 from pathlib import Path
 
+SDK_ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
+
 from patch_sdk_missing_variable_thunks import (
     BIND_END,
     EXPORT_ADDRESS_NEW,
@@ -62,9 +64,9 @@ class MissingVariableThunkTests(unittest.TestCase):
             patch_source(FIXTURE.replace(EXPORT_ADDRESS_OLD, EXPORT_ADDRESS_OLD.replace("return 0;", "return 1;")))
 
     def test_pinned_sdk_integration(self):
-        if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+        if SDK_ROOT is None:
             self.skipTest("SDK root not supplied")
-        root = Path(sys.argv[1])
+        root = SDK_ROOT
         patch_sdk(root)
         patch_sdk(root)
         source = (root / "runtime/cpu/dispatch.cpp").read_text(encoding="utf-8")
