@@ -34,7 +34,7 @@ class NativePcWorkflowTests(unittest.TestCase):
                 self.assertIn("address='"+address+"'", workflow)
                 self.assertIn("word='"+word+"'", workflow)
 
-    def test_main_pushes_run_the_zero_xbox_host_and_keep_guest_qa_manual(self):
+    def test_main_pushes_run_native_host_and_xexrecomp_game_candidate(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertIn("push:", header)
