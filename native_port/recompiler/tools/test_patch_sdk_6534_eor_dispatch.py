@@ -144,7 +144,9 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(source.count(PENDING_EXPORT_OLD), 1)
         self.assertEqual(source.count(SWAP_NEW), 1)
         self.assertEqual(source.count(SWAP_OLD), 0)
-        for handler in (BOUND_INDEX_NEW, BEGIN_UP_NEW, WAIT_NEW, SHADER_KNOWN_NEW, SHADER_CACHE_NEW):
+        # Bound indexed Draw is intentionally replaced by its EoR-dispatch
+        # wrapper and is checked above through EOR_DISPATCH_PAIRS.
+        for handler in (BEGIN_UP_NEW, WAIT_NEW, SHADER_KNOWN_NEW, SHADER_CACHE_NEW):
             self.assertEqual(source.count(handler), 1)
 
     def test_current_pinned_d3d9_rebase_preserves_sdk_contracts(self):
