@@ -330,7 +330,7 @@ int main() {
         assert(image.image.RootSerializedSize() == 0x30u);
         assert(image.image.SerializedBytes().size() == 400u);
         assert(image.object_sidecar_plans.empty());
-        assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
+        assert(cylinder_finish_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
         assert(store.GetStatistics().live_allocations == 1u);
     }
     assert(store.GetStatistics().live_allocations == 0u);
@@ -391,7 +391,7 @@ int main() {
         assert(plan->source_motion_selector == 7u);
         assert(plan->motion_storage_variant ==
                HkpRigidBodyMotionStorageVariant::SourceVariant7);
-        assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
+        assert(cylinder_finish_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     }
 
     // Cylinder source members are retained as exact IEEE-754 bit patterns.
@@ -417,7 +417,7 @@ int main() {
         }));
     auto cylinder_document = MakeDataset(
         "Havoks", kPackfileKey, cylinder_body);
-    assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
+    assert(cylinder_finish_state.CoefficientBits() == NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
     {
         auto cylinder_image = LoadDatasetHavokImageFromDocument(
             cylinder_document, kPackfileKey, DatasetPackfileKind::Havok,
