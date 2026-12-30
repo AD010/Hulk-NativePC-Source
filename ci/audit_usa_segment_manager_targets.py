@@ -42,6 +42,12 @@ XDK_ENTRY_SPECS = (
                        (0x8265B53C,0x8265B420),(0x82668184,0x826680B8),
                        (0x8266899C,0x826688D0))},
 )
+XDK_KIND_ENUM = {
+    0:"DrawVertices",
+    1:"DrawIndexedVertices",
+    2:"DrawVerticesUP",
+    3:"EndVertices",
+}
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -299,6 +305,12 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
         "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
         "confirmed_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
+        "xdk_kind_coverage":{
+            "enum":{str(k):v for k,v in XDK_KIND_ENUM.items()},
+            "verified_direct_bl_entry_kinds":sorted({x["kind"] for x in XDK_ENTRY_SPECS}),
+            "not_yet_mapped_to_a_verified_direct_bl_entry":sorted(
+                set(XDK_KIND_ENUM)-{x["kind"] for x in XDK_ENTRY_SPECS}),
+        },
         "scope":[
             "PData ownership and direct PPC I-form BL edges only.",
             "XDK kind names follow the repository capture enum; caller links are checked against mapped BL instructions and PData owners.",
