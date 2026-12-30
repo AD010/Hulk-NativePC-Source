@@ -6,10 +6,11 @@ import unittest
 
 from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,UP_WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
-    UP_EXPECTED_NON_BL_INSTRUCTIONS,audit,audit_xdk_entry_specs,decode_bl,
+    UP_EXPECTED_NON_BL_INSTRUCTIONS,EOR_HEAP_ENTRY_SPECS,EOR_HEAP_SUPPORT_INSTRUCTIONS,
+    audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,
-    verify_expected_non_bl_instructions,
+    verify_expected_non_bl_instructions,verify_eor_heap_entry_specs,
     mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
@@ -304,5 +305,64 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         bad=verify_expected_non_bl_instructions(rows,bytes(changed),base,expected)
         self.assertFalse(bad[1]["verified"])
         self.assertNotEqual(bad[1]["instruction_word"],bad[1]["expected_instruction_word"])
+
+    def test_eor_heap_entry_specs_pin_expected_source_roles_and_callers(self):
+        by_role={item["role"]:item for item in EOR_HEAP_ENTRY_SPECS}
+        self.assertEqual(set(by_role),{
+            "manager_constructor_candidate",
+            "user_block_allocate_candidate",
+            "user_block_free_candidate",
+            "segment_decommit_candidate",
+        })
+        self.assertEqual(by_role["manager_constructor_candidate"]["entry"],0x824D4900)
+        self.assertEqual(by_role["manager_constructor_candidate"]["callers"],(
+            (0x824D2A5C,0x824D4900),(0x824D701C,0x824D4900)))
+        self.assertEqual(by_role["user_block_allocate_candidate"]["entry"],0x824D5798)
+        self.assertEqual(by_role["user_block_allocate_candidate"]["callers"],())
+        self.assertEqual(by_role["user_block_free_candidate"]["callers"],(
+            (0x824D6EB8,0x824D6168),(0x82748530,0x824D6168),
+            (0x8276A1A4,0x824D6168),(0x828B8E80,0x824D6168)))
+        self.assertEqual(by_role["segment_decommit_candidate"]["callers"],(
+            (0x824D62D8,0x824D4598),(0x824D658C,0x824D4598)))
+        self.assertIn((0x824D438C,0x395E0018,"addi r10,r30,0x18"),
+                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
+        self.assertIn((0x824D4390,0x554A103A,"slwi r10,r10,2"),
+                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
+
+    def test_eor_heap_entry_verifier_checks_prologue_and_direct_bl_owners(self):
+        base=BASE+TEXT_RVA
+        text=bytearray(0x80)
+        caller=base
+        entry=base+0x20
+        # Direct relative BL from caller to the recovered entry.
+        word=(18<<26)|((entry-caller)&0x03FFFFFC)|1
+        struct.pack_into(">I",text,0,word)
+        struct.pack_into(">I",text,0x20,0x7D8802A6)
+        struct.pack_into(">I",text,0x24,0x4826DA29)
+        rows=[
+            {"address":caller,"end":caller+0x10,"prolog_words":4,
+             "flags":1,"classification":"ordinary"},
+            {"address":entry,"end":entry+0x30,"prolog_words":3,
+             "flags":1,"classification":"ordinary"},
+        ]
+        spec=({
+            "role":"synthetic_allocator_entry",
+            "entry":entry,
+            "instructions":(
+                (entry,0x7D8802A6,"mflr r12"),
+                (entry+4,0x4826DA29,"bl save-register helper"),
+            ),
+            "callers":((caller,entry),),
+        },)
+        result=verify_eor_heap_entry_specs(rows,bytes(text),base,spec,())
+        self.assertTrue(result["all_entries_verified"])
+        self.assertTrue(result["entries"][0]["verified"])
+        self.assertEqual(result["entries"][0]["direct_bl_callers"][0]["decoded_target"],
+                         f"0x{entry:08X}")
+        changed=bytearray(text)
+        struct.pack_into(">I",changed,0x20,0x4E800020)
+        rejected=verify_eor_heap_entry_specs(rows,bytes(changed),base,spec,())
+        self.assertFalse(rejected["all_entries_verified"])
+        self.assertFalse(rejected["entries"][0]["all_entry_instructions_verified"])
 
 if __name__=="__main__": unittest.main(verbosity=2)
