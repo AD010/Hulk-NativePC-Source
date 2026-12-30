@@ -522,7 +522,7 @@ def patch_cmake(source: str) -> str:
     if "HULK_XEX_STATIC_BUILTIN" in source:
         required = (
             "${GEN_SOURCES} ${GEN}/image_sha1.cpp",
-            "-march=x86-64-v2",
+            "-march=x86-64",
             "-mno-avx",
             "-mno-avx2",
             "-mllvm;-inline-threshold=500",
