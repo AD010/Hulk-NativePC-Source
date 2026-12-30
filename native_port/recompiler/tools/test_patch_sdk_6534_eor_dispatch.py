@@ -180,6 +180,12 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertIn("GUEST_ORIG(D3DDevice_Swap)(ctx, base);", SWAP_NEW)
         self.assertIn("HulkXexConsumePendingVerticesV1", SWAP_NEW)
         self.assertNotIn("Backend()->Present(front)", SWAP_NEW)
+        # The pinned upstream SDK has no SwapCallback or TitleRate symbols.
+        # Vblank callbacks belong to QueueVblank in D3D_InterruptHandler;
+        # swap pacing must use the SDK's parameterless app::Pace().
+        self.assertIn("app::Pace();", SWAP_NEW)
+        self.assertNotIn("SwapCallback(", SWAP_NEW)
+        self.assertNotIn("TitleRate(", SWAP_NEW)
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
