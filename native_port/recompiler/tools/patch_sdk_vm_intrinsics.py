@@ -51,13 +51,16 @@ inline PPCVec ppc_vrfip(PPCVec b) { return (PPCVec)__builtin_ia32_roundps((PPCf3
 inline PPCVec ppc_vrfiz(PPCVec b) { return (PPCVec)__builtin_ia32_roundps((PPCf32x4)b, 11); }"""
 ROUND_NEW = """// Match roundps's fixed modes without requiring its SSE4.1 instruction.
 inline float ppc_round_nearest_even(float value) {
-    if (!std::isfinite(value) || value == 0.0f) return value;
+    // The pinned freestanding <cmath> deliberately exposes these predicates,
+    // but not std::isfinite/std::copysign.
+    if (std::isnan(value) || std::isinf(value) || value == 0.0f) return value;
     const float lower = std::floor(value);
     const float fraction = value - lower;
     if (fraction < 0.5f) return lower;
     if (fraction > 0.5f) return lower + 1.0f;
     const float rounded = std::fmod(lower, 2.0f) == 0.0f ? lower : lower + 1.0f;
-    return rounded == 0.0f ? std::copysign(0.0f, value) : rounded;
+    if (rounded == 0.0f) return std::signbit(value) ? -0.0f : 0.0f;
+    return rounded;
 }
 inline PPCf32x4 ppc_round_ps(PPCf32x4 value, uint32_t mode) {
     PPCf32x4 result;
