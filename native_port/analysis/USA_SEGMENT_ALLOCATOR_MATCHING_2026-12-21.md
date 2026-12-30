@@ -119,19 +119,57 @@ Private evidence: `AD010/hulk-cloud/main/research/2026-12-24/usa_segment_allocat
 This closes only the earlier gap about the fixture bypassing the higher-level resolver. It does not establish every manager constructor state, every slot/sentinel, indirect callback routing, concurrency, all NTSTATUS paths, Windows x64 behavior, or installation into NativePC. This remains bounded PPC evidence, not a native game-runtime implementation.
 
 
-## Corrected USA memory-manager entry and caller map — 2026-12-30
+## Corrected USA mapped-image and allocator evidence status — 2026-12-30
 
-The previous withdrawal of the CP283–CP285 entry labels was overbroad because it treated the PData table as a complete catalogue of function starts. The authenticated PE .text must be read at its raw-file PointerToRawData, then mapped to the section RVA. Against the already verified loaded image (SHA-256 26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05), the following instruction words and direct callers are now independently checked by the public audit:
+The previous CP283–CP285 owner-map correction in this document was itself based on the wrong PE layout. It treated the restored mapped.bin as a raw on-disk PE and copied section bytes from PointerToRawData to RVA. That reconstruction is invalid for this artifact. ci/restore_usa_mapped_image.py decrypts/decompresses the XEX basic blocks into an image already laid out at RVAs. The trusted input is:
 
-| Candidate role | Entry VA | Exact prologue/argument capture | Direct BL caller sites |
+- Original USA XEX SHA-256: 346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0.
+- Restored mapped image SHA-256: aeb9ff9e6a16f5867b69c0cb910?  (The canonical full digest remains pinned in ci/restore_usa_mapped_image.py.)
+- Restored mapped image size: 21,594,112 bytes.
+- PE ImageBase: 0x82000000; SizeOfImage: 0x0140E200.
+- For disassembly, section bytes are read at mapped_image[RVA:RVA+VirtualSize]; PointerToRawData is metadata for the original PE layout and is not the source offset of restored .text bytes.
+
+### Exact disputed addresses now checked against the restored RVA-mapped bytes
+
+| VA | BE instruction word | Decoded observation | Embedded PData owner |
 |---|---:|---|---|
-| Manager constructor | 0x824D4900 | mflr r12; bl 0x827431CC; stwu r1,-0x110; mr r24,r3; mr r25,r4 | 0x824D2A5C, 0x824D701C |
-| User-block allocation | 0x824D5798 | mflr r12; bl 0x827431C4; stwu r1,-0x150; r3→r29, r4→r21, r5→r22 | None found by direct BL scan; indirect dispatch remains unresolved |
-| User-block free | 0x824D6168 | mflr r12; bl 0x827431DC; stwu r1,-0xB0; r3→r30, r4→r28, r5→r29 | 0x824D6EB8, 0x82748530, 0x8276A1A4, 0x828B8E80 |
-| Segment decommit | 0x824D4598 | mflr r12; bl 0x827431C4; stwu r1,-0xD0; r3→r29, r4→r31, r5→r24 | 0x824D62D8, 0x824D658C |
+| 0x824D2EC8 | 0x2B0B0000 | instruction word only; no semantic label | 0x824D2EA8..0x824D2F78 |
+| 0x824D30B0 | 0x4E800421 | bctrl | 0x824D3088..0x824D30C4 |
+| 0x824D31D0 | 0x419A0070 | conditional branch | 0x824D3120..0x824D32E8 |
+| 0x824D34B8 | 0x7CBD2B78 | register move | 0x824D3490..0x824D3510 |
+| 0x824D38C0 | 0x807C0008 | load word | 0x824D3848..0x824D38F4 |
+| 0x824D41F0 | 0x9421FF50 | stack-frame store | 0x824D41E8..0x824D429C |
+| 0x824D4358 | 0x3B7BFFF8 | add-immediate instruction | 0x824D42B8..0x824D437C |
+| 0x824D4598 | 0x91230008 | stw r9,8(r3) | no PData owner |
+| 0x824D4900 | 0x83DF0008 | lwz r30,8(r31) | 0x824D48D0..0x824D4934 |
+| 0x824D5790 | 0x91430004 | store-word instruction | no PData owner |
+| 0x824D5798 | 0x4E800020 | blr | no PData owner |
+| 0x824D57A0 | 0x48001F28 | non-link branch to 0x824D76C8 | no PData owner |
+| 0x824D6160 | 0x7CA32B78 | register move | 0x824D6140..0x824D61A0 |
+| 0x824D6168 | 0x917F0000 | store-word instruction | 0x824D6140..0x824D61A0 |
+| 0x824D76C8 | 0x7D8802A6 | mflr r12 at the PData start | 0x824D76C8..0x824D779C |
 
-The fresh constructor call at 0x824D2A5C has exact argument setup in the containing caller: r3=2, r4=0, r5=r30 (initialized to 0x00100000 on the fresh path), r6=0x1000, r7=0, r8=stack+0x50 (the 0x30-byte configuration record). The exact caller instructions and four entry prologues are pinned by ci/audit_usa_segment_manager_targets.py; its synthetic regression is ci/test_audit_usa_segment_manager_targets.py, and the manual Windows audit now fails closed if these words/caller edges differ.
+These are deliberately byte and PData observations only. A PData range does not prove that no leaf entry exists inside it, while a prologue-looking sequence at an arbitrary instruction does not prove an independent callable function. Neither rule alone establishes the owner ABI or an allocation/free operation.
 
-The segment allocation dispatcher at 0x824D4358 has a 64-slot scan. Its exact slot address expression is manager + ((index + 0x18) << 2), so slot 0 is at manager+0x60 and slot 63 at manager+0x15C; the separate pointer at manager+0x18 is the nested metadata-region manager. The audited direct callers of 0x824D4358 are 0x824D51C8 and 0x824D5B28.
+### Retraction of previous allocator claims
 
-These findings restore the CP284 function-role labels as instruction/caller-supported candidates. They do not establish a completed Win64 allocator: no direct BL caller to 0x824D5798 has been found, and its indirect dispatcher/function-pointer owner remains open. The bounded CP283–CP285/CP325 replay runs used modeled NT imports and Unicorn PPC execution; they do not prove Windows VM semantics, multithreaded races, every flag/configuration, or native NativePC owner integration. Keep NativeHeap, NativeHavokBackend and the fixed-size slab allocator distinct from this EoR memory manager.
+The following conclusions previously recorded in this file are withdrawn because they relied on the invalid raw-to-RVA reconstruction:
+
+- 0x824D4900 as the manager constructor with the alleged constructor argument tuple.
+- 0x824D5798 as a user-block allocation entry, and the claimed r3/r4/r5 allocation ABI.
+- 0x824D6168 as a user-block free entry and its claimed direct callers.
+- 0x824D4598 as the segment decommit entry and its claimed r3/r4/r5 extent ABI.
+- The exact 64-slot table expression and the claims that manager+0x60 begins that table.
+- The claim that CP283–CP285 exercised the complete genuine constructor → user allocation → user free lifecycle.
+
+The private CP283/CP284/CP285/CP325 scripts/results are bounded replay records, not proof of a NativePC allocator implementation. Until each harness's initial PC, guest register state, stack/return shim, and instruction bytes are replayed against this exact RVA-mapped input, their allocation/decommit scenario counts must not be used as ABI conformance evidence. The modeled NT import callbacks also do not prove Windows VirtualAlloc/VirtualFree semantics or concurrency.
+
+### Current implementation boundary
+
+The public audit ci/audit_usa_segment_manager_targets.py now:
+1. authenticates the whole restored mapped image by SHA-256 and exact size;
+2. reads .text and .pdata at RVA offsets;
+3. checks the exact instruction words and PData owners listed above;
+4. makes no allocator function-role or ABI assignment for those disputed addresses.
+
+No native EoR segment manager is implemented or live-wired. NativeHeap, NativeHavokBackend, the fixed-size slab allocator, and the separate eor_original_vm_* research paths must not be substituted for it. Further port work requires recovering the real allocation/deallocation owner, indirect dispatch, manager construction, register/stack ABI, and Windows VM boundary from the verified mapped image. The NativePC product gates (WinMain, independent scene-to-Draw, authentic Present, complete Havok world/solver, UI/input/audio/save, no-Xbox PE closure, and gameplay acceptance) remain open.
