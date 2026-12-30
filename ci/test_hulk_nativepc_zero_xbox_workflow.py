@@ -70,7 +70,11 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("CMAKE_DEPENDENCY_NEW = \"    add_dependencies(${target} recompile_${target})\"", patcher)
         self.assertIn("CMAKE_DEFINES_NEW", patcher)
         self.assertIn("CMAKE_LINK_OPTIONS_NEW", patcher)
-        self.assertNotIn("add_library(${target}_code SHARED", patcher)
+        self.assertIn('CMAKE_DLL_BLOCK_MARKER = "# Without a C runtime: the executable passes on what the code calls."', patcher)
+        self.assertIn('start = source.find(CMAKE_DLL_BLOCK_MARKER)', patcher)
+        self.assertIn('source = source[:start] + source[end:]', patcher)
+        self.assertIn('if "add_library(${target}_code SHARED" in source or "${GEN}/code.lib" in source:', patcher)
+        self.assertIn('raise ValueError("XexRecomp.cmake still contains a generated game-code DLL target")', patcher)
 
     def test_pc_gpu_only_native_resource_graph_remains_independent(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
