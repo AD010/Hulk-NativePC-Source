@@ -22,6 +22,28 @@ void TestPpc8253DD20(){
  // Full block compared against the original USA PPC 0x8253DD20 execution (86 instructions).
  assert(d[8]==std::byte{0}&&d[9]==std::byte{0}&&d[10]==std::byte{0}&&d[11]==std::byte{1});
  assert(Fnv(d)==0x71FDF21C2842C8E7ull);
+
+ // The caller's alternate arm explicitly passes worker selector 0.
+ alignas(16) std::array<std::byte,0xC8> d0{};
+ d0.fill(std::byte{0xA5});
+ NativeHavokCompletionAddressSpace as0;as0.Register(D,d0);as0.Register(W,w);as0.Register(S,s);
+ NativeHavokWorkerTaskContextBuilder b0(as0);
+ assert(b0.Build(D,W,P,0u)==NativeHavokWorkerTaskContextStatus::Built);
+ assert(b0.LastError()==NativeHavokWorkerTaskContextError::None);
+ assert(d0[8]==std::byte{0}&&d0[9]==std::byte{0}&&d0[10]==std::byte{0}&&d0[11]==std::byte{0});
+ assert(Fnv(d0)==0x06B5217436C3F7A4ull);
+
+ // Direct builder use cannot bypass the caller's 0/1 normalization.
+ alignas(16) std::array<std::byte,0xC8> invalid_selector_destination{};
+ invalid_selector_destination.fill(std::byte{0xD7});
+ NativeHavokCompletionAddressSpace invalid_selector_space;
+ invalid_selector_space.Register(D,invalid_selector_destination);
+ invalid_selector_space.Register(W,w);invalid_selector_space.Register(S,s);
+ NativeHavokWorkerTaskContextBuilder invalid_selector_builder(invalid_selector_space);
+ const auto untouched=invalid_selector_destination;
+ assert(invalid_selector_builder.Build(D,W,P,2u)==NativeHavokWorkerTaskContextStatus::Rejected);
+ assert(invalid_selector_builder.LastError()==NativeHavokWorkerTaskContextError::InvalidWorkerSelector);
+ assert(invalid_selector_destination==untouched);
  assert(w[0x6C]==std::byte{0x10}&&w[0x6D]==std::byte{0}&&w[0x6E]==std::byte{0x80}&&w[0x6F]==std::byte{0});
 
  // The worker-context PPC fmuls must use FE_TONEAREST even when the host
