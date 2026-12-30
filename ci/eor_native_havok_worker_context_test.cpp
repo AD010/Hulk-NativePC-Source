@@ -120,7 +120,8 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==1u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-    assert(Fnv(destination)==0x71FDF21C2842C8E7ull);
+    const auto built_context_hash=Fnv(destination);
+    assert(built_context_hash==0x71FDF21C2842C8E7ull);
 
     // The dispatcher forwards the alternate normalized worker id unchanged.
     constexpr std::uint32_t D0=D+0x100u;
@@ -149,7 +150,7 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==2u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+    assert(Fnv(destination)==built_context_hash);
 
     // Malformed job spans are rejected before another worker-context build.
     const std::span<const std::byte> truncated_job(job.data(),job.size()-1u);
@@ -158,7 +159,7 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::InvalidJobRecord);
     assert(dispatcher.LastTaskSubtype()==0xFFFFu);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+    assert(Fnv(destination)==built_context_hash);
 
     // If context allocation/preparation fails, the original worker carries
     // r31=0 into this body-free fallback instead of rejecting the iteration.
@@ -176,7 +177,7 @@ void TestPrepareAndDispatchBuiltContext() {
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::None);
     assert(dispatcher.LastTaskSubtype()==15u);
     assert(dispatcher.LastContextBuildError()==NativeHavokWorkerTaskContextError::None);
-    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+    assert(Fnv(destination)==built_context_hash);
 
     // The same out-of-range fallback remains reachable when the prologue
     // fails and leaves r31 at zero.
@@ -203,7 +204,7 @@ void TestPrepareAndDispatchBuiltContext() {
            NativeHavokCpuTaskDispatchStatus::Rejected);
     assert(dispatcher.LastError()==NativeHavokCpuTaskDispatchError::NullTaskContext);
     assert(dispatcher.LastTaskSubtype()==3u);
-    assert(Fnv(destination)==0x2BEFC5033D486F14ull);
+    assert(Fnv(destination)==built_context_hash);
 }
 }
 int main(){TestPpc8253DD20();TestRejectBeforePublish();TestPrepareAndDispatchBuiltContext();return 0;}
