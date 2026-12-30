@@ -952,7 +952,11 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
-    target_include_directories(hulk_xex_vmx_sse2_test PRIVATE "${SDK}/runtime")
+    # Put the exact freestanding compatibility headers first so this
+    # regression also checks the same <cmath> API used by generated PPC TUs.
+    target_include_directories(hulk_xex_vmx_sse2_test BEFORE PRIVATE
+        "${SDK}/runtime/cpu/freestanding"
+        "${SDK}/runtime")
     if(MSVC)
         target_compile_options(hulk_xex_vmx_sse2_test PRIVATE /UNDEBUG)
     else()
