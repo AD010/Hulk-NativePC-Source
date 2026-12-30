@@ -48,7 +48,7 @@ class PinnedSdkVmxIntrinsicTests(unittest.TestCase):
             self.skipTest("CMake SDK root was not provided")
         cmath = (SDK_ROOT / "runtime" / "cpu" / "freestanding" / "cmath").read_text(encoding="utf-8")
         for name in ("floor", "ceil", "trunc", "fmod", "isnan", "isinf", "signbit"):
-            self.assertRegex(cmath, rf"\\b{name}\\b")
+            self.assertRegex(cmath, rf"\b{name}\b")
         for name in ("isfinite", "copysign"):
             self.assertNotIn(name, cmath)
 
