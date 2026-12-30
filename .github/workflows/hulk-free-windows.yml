@@ -325,7 +325,11 @@ jobs:
           if ($pdata.loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or $pdata.loaded_image_bytes -ne 0x140E200) {
             throw 'USA raw PE section-to-VirtualAddress reconstruction SHA/size differs from the verified loaded image.'
           }
+          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0x82004048') {
+            throw 'USA cylinder finish global initial value differs from the verified loaded PE image.'
+          }
           Write-Host ("[HULK/USA-PE] raw-to-loaded image SHA=" + $pdata.loaded_image_sha256 + "; size=" + $pdata.loaded_image_bytes)
+          Write-Host ("[HULK/USA-HAVOK] cylinder finish global VA=" + $pdata.cylinder_finish_global_va + "; initial bits=" + $pdata.cylinder_finish_global_initial_bits)
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
           # Parse the on-disk USA PE via PointerToRawData, then require the
