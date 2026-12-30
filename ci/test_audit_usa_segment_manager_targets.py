@@ -5,7 +5,8 @@ import struct
 import unittest
 
 from audit_usa_segment_manager_targets import (
-    audit,decode_bl,mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    audit,audit_xdk_entry_specs,decode_bl,mapped_text,owner,
+    parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -105,6 +106,33 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(result["pdata_source"],"mapped PE .pdata")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertIsNone(result["pdata_csv_sha256"])
+
+    def test_xdk_entry_kind_and_direct_caller_are_instruction_verified(self):
+        base=BASE+TEXT_RVA
+        rows=[
+            {"address":base,"end":base+0x10,"prolog_words":4,"flags":1,"classification":"ordinary"},
+            {"address":base+0x20,"end":base+0x30,"prolog_words":3,"flags":1,"classification":"ordinary"},
+        ]
+        text=bytearray(0x100)
+        struct.pack_into(">I",text,0,(18<<26)|0x20|1)
+        spec={"address":base+0x20,"kind":3,"kind_name":"EndVertices",
+              "direct_callers":((base+4,base),)}
+        result=audit_xdk_entry_specs(rows,bytes(text),base,(spec,))
+        self.assertEqual(result[0]["kind_name"],"EndVertices")
+        self.assertTrue(result[0]["all_direct_callers_verified"])
+        self.assertEqual(result[0]["direct_bl_callers"][0]["decoded_target"],f"0x{base+0x20:08X}")
+        self.assertEqual(result[0]["direct_bl_callers"][0]["caller_pdata_owner"],f"0x{base:08X}..0x{base+0x10:08X}")
+
+    def test_xdk_caller_owner_mismatch_fails_closed(self):
+        base=BASE+TEXT_RVA
+        rows=[{"address":base,"end":base+0x10,"prolog_words":4,"flags":1,"classification":"ordinary"}]
+        text=bytearray(0x100)
+        struct.pack_into(">I",text,0,(18<<26)|0x20|1)
+        spec={"address":base+0x20,"kind":0,"kind_name":"DrawVertices",
+              "direct_callers":((base+4,base+4),)}
+        result=audit_xdk_entry_specs(rows,bytes(text),base,(spec,))
+        self.assertFalse(result[0]["all_direct_callers_verified"])
+        self.assertFalse(result[0]["direct_bl_callers"][0]["verified"])
 
 
 if __name__=="__main__": unittest.main(verbosity=2)
