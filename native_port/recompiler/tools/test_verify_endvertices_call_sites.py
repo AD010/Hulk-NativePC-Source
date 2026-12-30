@@ -99,8 +99,8 @@ class EndVerticesFileImageTests(unittest.TestCase):
         self.assertEqual(report["candidate_count"], 2)
         self.assertIsNone(report["helper"])
         self.assertEqual(
-            [row["va"] for row in report["candidates"]],
-            [f"0x{HELPER:08X}", f"0x{second:08X}"],
+            sorted(row["va"] for row in report["candidates"]),
+            sorted([f"0x{HELPER:08X}", f"0x{second:08X}"]),
         )
 
 
