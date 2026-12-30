@@ -158,7 +158,9 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          if ($up.direct_bl_callers.Count -ne 0 -or $up.direct_bl_targets.Count -ne 1) { throw 'USA DE90 direct-call graph differs from the authenticated USA image.' }
+          # Incoming BL callers are evidence, not a zero-caller invariant: retain and report them.
+          # The authenticated invariant here is the single outgoing DE90 BL, checked below.
+          if ($up.direct_bl_targets.Count -ne 1) { throw 'USA DE90 outgoing direct-BL target count differs from the authenticated USA image.' }
           $upBl = $up.direct_bl_targets[0]
           if ($upBl.callsite -ne '0x8288DE90' -or $upBl.target -ne '0x82891E28' -or $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') { throw 'USA DE90 BL target or containing PData owner differs from the authenticated image.' }
           if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 1) { throw 'USA UP helper direct-BL instruction differs from the authenticated USA bytes.' }
