@@ -1,13 +1,12 @@
 #include <cassert>
 #include <cmath>
-#include <cstdint>
 
 #include "cpu/ppc_ops.h"
 #include "cpu/ppc_vmx.h"
 
-static PPCVec bytes(std::uint8_t start) {
+static PPCVec bytes(uint8_t start) {
     PPCVec value{};
-    for (std::uint32_t i = 0; i < 16; ++i) value[i] = static_cast<std::uint8_t>(start + i);
+    for (uint32_t i = 0; i < 16; ++i) value[i] = static_cast<uint8_t>(start + i);
     return value;
 }
 
@@ -15,7 +14,7 @@ int main() {
     {
         const PPCVec source = bytes(0);
         PPCVec indices{};
-        for (std::uint32_t i = 0; i < 16; ++i) indices[i] = static_cast<std::uint8_t>(15 - i);
+        for (uint32_t i = 0; i < 16; ++i) indices[i] = static_cast<uint8_t>(15 - i);
         indices[0] = 0x80;
         indices[1] = 0x1f;
         const PPCVec result = ppc_pshufb(source, indices);
@@ -27,9 +26,9 @@ int main() {
         const PPCVec a = bytes(0);
         const PPCVec b = bytes(16);
         PPCVec control{};
-        for (std::uint32_t i = 0; i < 16; ++i) control[i] = (i & 1u) ? 0x10u : 0u;
+        for (uint32_t i = 0; i < 16; ++i) control[i] = (i & 1u) ? 0x10u : 0u;
         const PPCVec result = ppc_vperm(a, b, control);
-        for (std::uint32_t i = 0; i < 16; ++i)
+        for (uint32_t i = 0; i < 16; ++i)
             assert(result[i] == ((i & 1u) ? 31u : 15u));
     }
     {
@@ -65,7 +64,7 @@ int main() {
         const PPCf32x4 b{100.0f, 2.0f, 3.0f, 4.0f};
         const PPCf32x4 dot3 = (PPCf32x4)ppc_vmsum3fp((PPCVec)a, (PPCVec)b);
         const PPCf32x4 dot4 = (PPCf32x4)ppc_vmsum4fp((PPCVec)a, (PPCVec)b);
-        for (std::uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t i = 0; i < 4; ++i) {
             assert(dot3[i] == 20.0f);
             assert(dot4[i] == 10020.0f);
         }
@@ -74,10 +73,10 @@ int main() {
         const PPCf32x4 ones{1.0f, 1.0f, 1.0f, 1.0f};
         const PPCf32x4 pairwise = (PPCf32x4)ppc_vmsum4fp(
             (PPCVec)cancellation, (PPCVec)ones);
-        for (std::uint32_t i = 0; i < 4; ++i) assert(pairwise[i] == 0.0f);
+        for (uint32_t i = 0; i < 4; ++i) assert(pairwise[i] == 0.0f);
         const PPCf32x4 xyz_cancellation{900.0f, 1.0e20f, -1.0e20f, 1.0f};
         const PPCf32x4 xyz = (PPCf32x4)ppc_vmsum3fp(
             (PPCVec)xyz_cancellation, (PPCVec)ones);
-        for (std::uint32_t i = 0; i < 4; ++i) assert(xyz[i] == 0.0f);
+        for (uint32_t i = 0; i < 4; ++i) assert(xyz[i] == 0.0f);
     }
 }
