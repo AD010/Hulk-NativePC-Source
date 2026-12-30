@@ -107,29 +107,36 @@ class ShaderSourceCrosswalkTests(unittest.TestCase):
         ribbon = zlib.crc32(b"RIBBON") & 0xFFFFFFFF
         low = zlib.crc32(b"LOWOPAQUE") & 0xFFFFFFFF
         metal = zlib.crc32(b"METAL") & 0xFFFFFFFF
+        shared = zlib.crc32(b"SHARED") & 0xFFFFFFFF
         pc_payloads = [
             (ribbon, "Ribbon", b"Ribbon\0" + d3d9_shader(0xFFFE0200) + d3d9_shader(0xFFFF0200)),
             (low, "LowOpaque", b"LowOpaque\0" + d3d9_shader(0xFFFE0200) + d3d9_shader(0xFFFF0200)),
+            (shared, "Shared", b"Shared\0"),
         ]
         xbox_payloads = [
             (ribbon, "ribbon", xenos_ps_container()),
             (metal, "metal", xenos_ps_container()),
+            (shared, "shared", b"shared\0"),
         ]
         pc_arc, pc_entries = make_arc("<", 8, pc_payloads)
         xbox_arc, xbox_entries = make_arc(">", 12, xbox_payloads)
         pc_index = make_index("<", pc_entries)
         xbox_index = make_index(">", xbox_entries)
         result = audit(pc_index, pc_arc, xbox_index, xbox_arc, require_pinned_sources=False)
-        self.assertEqual(result["pc"]["index_shader_effect_records"], 2)
+        self.assertEqual(result["pc"]["index_shader_effect_records"], 3)
         self.assertEqual(result["pc"]["vs_programs"], 2)
         self.assertEqual(result["pc"]["ps_programs"], 2)
         self.assertEqual(result["xbox"]["validated_xenos_ps_containers"], 2)
-        self.assertEqual(result["crosswalk"]["shared_effect_names"], 1)
+        self.assertEqual(result["crosswalk"]["shared_effect_names"], 2)
+        self.assertEqual(result["crosswalk"]["shared_shader_program_effect_names"], 1)
+        self.assertEqual(result["crosswalk"]["matched_pc_ps_programs"], 1)
+        self.assertEqual(result["crosswalk"]["matched_xbox_validated_ps_containers"], 1)
         self.assertEqual(result["crosswalk"]["pc_only_effect_names"], 1)
         self.assertEqual(result["crosswalk"]["xbox_only_effect_names"], 1)
-        shared = result["crosswalk"]["shared"][0]
-        self.assertTrue(shared["resource_crc_matches"])
-        self.assertTrue(shared["ps_count_matches"])
+        shared_rows = {row["name"].lower(): row for row in result["crosswalk"]["shared"]}
+        self.assertTrue(shared_rows["ribbon"]["resource_crc_matches"])
+        self.assertTrue(shared_rows["ribbon"]["ps_count_matches"])
+        self.assertEqual(shared_rows["shared"]["metadata_status"], "name_crc_match_no_shader_programs")
 
     def test_pinned_mode_rejects_non_original_inputs(self):
         key = zlib.crc32(b"RIBBON") & 0xFFFFFFFF
