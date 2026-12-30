@@ -39,6 +39,19 @@ The candidate and independent binding audit both explicitly report:
 
 Therefore 413/818 is **not** a claim of 413 playable destruction cases. It is a bounded dependency/source reconstruction result. Material projection, source effect identity, owner banks, QuickData references, Havok bytes, and runtime execution remain separate proof layers.
 
+## Later research state: Advance499 (2026-12-10)
+
+The 413 checkpoint above is now a historical baseline, not the latest saved PC2008 engineering state. The later private Advance498/499 handoff reports **458/818 graph closures**, **360 remaining graph dependencies**, and **577 missing HD model IDs**. These are three different measures: the 577 model dependencies are not interchangeable with the 360 open graph records. Advance499 made no graph-closure increase and added no new model or Havok closure evidence.
+
+Advance499 remains an additive engineering checkpoint, **not an installable mod**. The active retail Advance485 ARC/IND and ASI pins were unchanged. Its measurable additions were:
+
+- Experimental shader-bank coverage reached **2,574/2,597 VS**, **1,800/2,597 PS**, and **1,788/2,597 interface-screened pairs**. The remaining first-failure census was 23 VS and 797 PS; the software comparisons screened finite input domains and did not validate GPU rounding, derivatives, NaN/Inf behavior, or actual D3D9 output.
+- Four effects — DistantWater, OceanTrail, Rope and Ocean — were appended to an experimental ARC/IND candidate, bringing that experimental set to 60 effects and passing the original x86 loader/codec byte-roundtrip for 60/60. Group data was synthetic and Direct3D COM calls were intercepted. Four role-based deferred render-state calls still require proof; group2 and RenderPixelOffset paths remain unresolved.
+- The original sampler address-component path was compared over 512 synthetic cases against an independent bitfield expression. This does not validate the separate filter path on a real device.
+- The saved reports explicitly state no real GPU validation, no Windows/game run, no GitHub/CI job, no new ASI pin, no installation approval and no graph closure increase. Havok evidence is carried forward from an earlier checkpoint, not newly rerun in Advance499.
+
+Consequently, **458/818 is the latest saved graph number found, not a claim of 458 working in-game destruction cases**. The four staged effects and shader translation counts are experimental candidates, not an updated retail archive. The remaining 360 graph records, 577 missing HD model IDs, material/mesh bindings, Havok ownership, RenderPixelOffset, group2, missing engine code in ASI, and a coherent final ARC/IND/ASI package remain open.
+
 ## Later isolated Hulkbuster candidate (supersedes the old 0dca625c TODO)
 
 A later private checkpoint contains an isolated candidate for the former `0dca625c` frontier item. It maps source model `0dca625c` to candidate alias `77546f51`, and remaps four stage QDs to that model plus skeleton alias `9916f278`. The four QD records are 336 bytes each in `HQDDEL1.bin`; bank SHA-256 is `84b62d8870c8115c64e0b4000ef339458597c57bb6ddcc28722390329a8156cb`. Their typed fields are pinned at QD offsets 188 (model), 116 (skeleton), and 136 (animation). QD IDs: `310d77d0`, `7cc5d6db`, `f9118df6`, `fa51a475`.
