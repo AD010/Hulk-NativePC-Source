@@ -8,6 +8,7 @@
 #include "eor_native_dataset_archive.h"
 
 #include <algorithm>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -43,6 +44,10 @@ struct NativeOriginalArcGameRuntime::State {
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
   std::unique_ptr<dataset::OriginalDatasetArchive> dataset_archive;
   std::unique_ptr<havok::NativeHavokStore> havok_store;
+  // Mirrors the USA cylinder-finish static across all Dataset resources.
+  // The load API is const but may be called by parallel resource readers.
+  std::mutex havok_finish_mutex;
+  havok::NativeHavokCylinderFinishState havok_cylinder_finish_state;
   std::shared_ptr<gpu::DiligentMeshUploadBackend> mesh_upload;
   std::unique_ptr<gpu::DiligentOriginalArchiveTextureResidency> texture_residency;
   std::unique_ptr<NativeWorldStream> world_stream;
@@ -252,9 +257,13 @@ NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
     throw std::logic_error("Original USA Dataset/Havok runtime is unavailable or shut down");
   auto document = ReadParsedDatasetResource(
       dataset_resource_hash, resource_limits, parse_limits);
+  // The USA cylinder finish updates one shared coefficient across resource
+  // loads. Serialize this stateful stage while leaving archive decoding above
+  // free to run concurrently.
+  std::lock_guard finish_lock(state_->havok_finish_mutex);
   return havok::LoadDatasetHavokImageFromDocument(
       document, embedded_resource_hash, kind, *state_->havok_store,
-      envelope_limits);
+      state_->havok_cylinder_finish_state, envelope_limits);
 }
 
 void NativeOriginalArcGameRuntime::RequestWorldModels(
