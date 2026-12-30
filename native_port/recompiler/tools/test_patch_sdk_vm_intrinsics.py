@@ -37,6 +37,20 @@ class PinnedSdkVmxIntrinsicTests(unittest.TestCase):
         self.assertIn("ppc_vpkuwus", source)
         self.assertIn("ppc_vmsum3fp", source)
         self.assertIn("ppc_vmsum4fp", source)
+        self.assertIn("std::isnan(value)", source)
+        self.assertIn("std::isinf(value)", source)
+        self.assertIn("std::signbit(value)", source)
+        self.assertNotIn("std::isfinite", source)
+        self.assertNotIn("std::copysign", source)
+
+    def test_freestanding_cmath_exposes_every_fallback_dependency(self):
+        if SDK_ROOT is None:
+            self.skipTest("CMake SDK root was not provided")
+        cmath = (SDK_ROOT / "runtime" / "cpu" / "freestanding" / "cmath").read_text(encoding="utf-8")
+        for name in ("floor", "ceil", "trunc", "fmod", "isnan", "isinf", "signbit"):
+            self.assertRegex(cmath, rf"\\b{name}\\b")
+        for name in ("isfinite", "copysign"):
+            self.assertNotIn(name, cmath)
 
 
 if __name__ == "__main__":
