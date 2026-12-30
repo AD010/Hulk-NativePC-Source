@@ -440,8 +440,20 @@ def patch(source):
     for before, after in pairs:
         if original.count(after) == 1:
             original = original.replace(after, before)
-    if blob_hash(original) != BLOB or any(original.count(before) != 1 for before, _ in pairs):
-        raise ValueError("Unexpected upstream D3D9 source")
+    normalized_hash = blob_hash(original)
+    anchor_mismatches = [
+        f"{index}:count={original.count(before)}:anchor={before[:96]!r}"
+        for index, (before, _) in enumerate(pairs)
+        if original.count(before) != 1
+    ]
+    if normalized_hash != BLOB or anchor_mismatches:
+        raise ValueError(
+            "Unexpected upstream D3D9 source: "
+            f"raw_git_blob={blob_hash(source)}; "
+            f"normalized_git_blob={normalized_hash}; expected_git_blob={BLOB}; "
+            f"normalized_utf8_bytes={len(original.encode('utf-8'))}; "
+            f"anchor_mismatches={anchor_mismatches!r}"
+        )
     for before, after in pairs:
         original = original.replace(before, after)
     for before, after in OCCLUSION_PAIRS:
