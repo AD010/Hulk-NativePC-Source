@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
+#include <span>
 #include <string_view>
+#include <variant>
 #include <utility>
 #include <vector>
 
@@ -45,27 +47,45 @@ void Put32(std::vector<std::byte>& bytes, std::size_t offset,
         bytes.at(offset + i) = static_cast<std::byte>((value >> shift) & 0xffu);
     }
 }
-std::vector<std::byte> MakeXboxPackfile() {
-    std::vector<std::byte> bytes(400);
+std::vector<std::byte> MakeXboxPackfile(
+    std::string_view type = "hkpBoxShape",
+    std::uint32_t class_signature = 0x3444d2d5u,
+    std::uint32_t serialized_extent = 0x30u,
+    const std::function<void(std::span<std::byte>)>& initialize_object = {}) {
+    if (type.empty() || type.size() > 26u ||
+        !serialized_extent || serialized_extent > 0x10000u)
+        throw std::invalid_argument("Invalid synthetic Havok class fixture");
+
     constexpr std::size_t marker = 29u;
+    const std::size_t data_bytes =
+        (8u + static_cast<std::size_t>(serialized_extent) + 15u) &
+        ~std::size_t{15u};
+    const auto local = static_cast<std::uint32_t>(data_bytes);
+    const auto global = local + 16u;
+    const auto virtuals = global + 16u;
+    const auto end = virtuals + 16u;
+    const auto section2_start = 240u + end;
+    std::vector<std::byte> bytes(marker + section2_start + 19u);
+    const auto put = [&](std::size_t offset, std::uint32_t value) {
+        Put32(bytes, offset, value, true);
+    };
     constexpr std::array<unsigned char, 8> magic{
         0x57, 0xe0, 0xe0, 0x57, 0x10, 0xc0, 0xc0, 0x10};
     for (std::size_t i = 0; i < magic.size(); ++i)
         bytes[marker + i] = static_cast<std::byte>(magic[i]);
-    Put32(bytes, marker + 8u, kPackfileKey, true);
-    Put32(bytes, marker + 12u, 5u, true);
+    put(marker + 8u, kPackfileKey);
+    put(marker + 12u, 5u);
     bytes[marker + 16u] = std::byte{4};
     bytes[marker + 17u] = std::byte{0};
     bytes[marker + 18u] = std::byte{0};
     bytes[marker + 19u] = std::byte{1};
-    Put32(bytes, marker + 20u, 3u, true);
-    Put32(bytes, marker + 24u, 1u, true);
-    Put32(bytes, marker + 28u, 8u, true);
-    Put32(bytes, marker + 32u, 0u, true);
-    Put32(bytes, marker + 36u, 5u, true);
-    Put32(bytes, marker + 208u, 0x3444d2d5u, true);
+    put(marker + 20u, 3u);
+    put(marker + 24u, 1u);
+    put(marker + 28u, 8u);
+    put(marker + 32u, 0u);
+    put(marker + 36u, 5u);
+    put(marker + 208u, class_signature);
     bytes[marker + 212u] = std::byte{9};
-    constexpr std::string_view type = "hkpBoxShape";
     for (std::size_t i = 0; i < type.size(); ++i)
         bytes[marker + 213u + i] =
             static_cast<std::byte>(static_cast<unsigned char>(type[i]));
@@ -73,58 +93,68 @@ std::vector<std::byte> MakeXboxPackfile() {
     for (std::size_t i = 0; i < version.size(); ++i)
         bytes[marker + 40u + i] =
             static_cast<std::byte>(static_cast<unsigned char>(version[i]));
-    constexpr std::array<std::string_view, 3> section_names{
-        "__classnames__", "__data__", "__types__"};
-    for (std::size_t section = 0; section < section_names.size(); ++section) {
-        const std::size_t offset = marker + 64u + section * 48u;
-        for (std::size_t i = 0; i < section_names[section].size(); ++i)
+
+    const auto write_section = [&](std::size_t index, std::string_view name,
+                                   std::array<std::uint32_t, 7> words) {
+        const std::size_t offset = marker + 64u + index * 48u;
+        for (std::size_t i = 0; i < name.size(); ++i)
             bytes[offset + i] =
-                static_cast<std::byte>(static_cast<unsigned char>(section_names[section][i]));
+                static_cast<std::byte>(static_cast<unsigned char>(name[i]));
         bytes[offset + 19u] = std::byte{0xff};
-        Put32(bytes, offset + 20u,
-              static_cast<std::uint32_t>(208u + section * 16u), true);
-    }
-    const std::size_t section0 = marker + 64u;
-    const std::size_t section1 = section0 + 48u;
-    const std::size_t section2 = section1 + 48u;
-    Put32(bytes, section1 + 20u, 240u, true);
-    for (std::size_t offset = 24u; offset <= 44u; offset += 4u)
-        Put32(bytes, section0 + offset, 32u, true);
-    Put32(bytes, section1 + 24u, 0x40u, true);
-    Put32(bytes, section1 + 28u, 0x50u, true);
-    Put32(bytes, section1 + 32u, 0x60u, true);
-    Put32(bytes, section1 + 36u, 0x70u, true);
-    Put32(bytes, section1 + 40u, 0x70u, true);
-    Put32(bytes, section1 + 44u, 0x70u, true);
-    Put32(bytes, section2 + 20u, 352u, true);
-    for (std::size_t offset = 24u; offset <= 44u; offset += 4u)
-        Put32(bytes, section2 + offset, 0u, true);
+        for (std::size_t i = 0; i < words.size(); ++i)
+            put(offset + 20u + i * 4u, words[i]);
+    };
+    write_section(0u, "__classnames__",
+                  {208u, 32u, 32u, 32u, 32u, 32u, 32u});
+    write_section(1u, "__data__",
+                  {240u, local, global, virtuals, end, end, end});
+    write_section(2u, "__types__",
+                  {section2_start, 0u, 0u, 0u, 0u, 0u, 0u});
+
     const std::size_t data = marker + 240u;
-    Put32(bytes, data + 0x40u, 0u, true);
-    Put32(bytes, data + 0x44u, 8u, true);
-    Put32(bytes, data + 0x48u, 0xffffffffu, true);
-    Put32(bytes, data + 0x4cu, 0xffffffffu, true);
-    Put32(bytes, data + 0x50u, 4u, true);
-    Put32(bytes, data + 0x54u, 1u, true);
-    Put32(bytes, data + 0x58u, 8u, true);
-    Put32(bytes, data + 0x5cu, 0xffffffffu, true);
-    Put32(bytes, data + 0x60u, 8u, true);
-    Put32(bytes, data + 0x64u, 0u, true);
-    Put32(bytes, data + 0x68u, 5u, true);
-    Put32(bytes, data + 0x6cu, 0xffffffffu, true);
+    const std::size_t local_table = data + local;
+    put(local_table, 0u);
+    put(local_table + 4u, 8u);
+    put(local_table + 8u, 0xffffffffu);
+    put(local_table + 12u, 0xffffffffu);
+    const std::size_t global_table = data + global;
+    put(global_table, 4u);
+    put(global_table + 4u, 1u);
+    put(global_table + 8u, 8u);
+    put(global_table + 12u, 0xffffffffu);
+    const std::size_t virtual_table = data + virtuals;
+    put(virtual_table, 8u);
+    put(virtual_table + 4u, 0u);
+    put(virtual_table + 8u, 5u);
+    put(virtual_table + 12u, 0xffffffffu);
+
+    if (initialize_object)
+        initialize_object(
+            std::span<std::byte>(bytes).subspan(data + 8u, serialized_extent));
     return bytes;
 }
-std::vector<std::byte> MakeHavokBody() {
+
+std::vector<std::byte> MakeHavokBody(
+    std::vector<std::byte> packfile = MakeXboxPackfile()) {
     std::vector<std::byte> body;
     AppendBe16(body, 0u);
     AppendBe16(body, 0u);
     AppendBe16(body, 0u);
     AppendText(body, "synthetic_havok_owner");
-    const auto packfile = MakeXboxPackfile();
     AppendBe32(body, static_cast<std::uint32_t>(packfile.size()));
     body.push_back(std::byte{1});
     body.insert(body.end(), packfile.begin(), packfile.end());
     return body;
+}
+
+void PutObjectBe32(std::span<std::byte> bytes, std::size_t offset,
+                   std::uint32_t value) {
+    if (offset > bytes.size() || bytes.size() - offset < 4u)
+        throw std::out_of_range("Synthetic Havok member exceeds object extent");
+    bytes[offset] = static_cast<std::byte>(value >> 24u);
+    bytes[offset + 1u] = static_cast<std::byte>(value >> 16u);
+    bytes[offset + 2u] = static_cast<std::byte>(value >> 8u);
+    bytes[offset + 3u] = static_cast<std::byte>(value);
 }
 
 std::uint32_t HashResourceName(std::string_view name) {
@@ -198,10 +228,16 @@ std::vector<std::byte> MakeMoppPackfile(std::uint32_t hash) {
         "hkpStorageExtendedMeshShapeMeshSubpartStorage"};
     constexpr std::array<std::uint32_t, 5> name_offsets{446u,470u,500u,520u,560u};
     constexpr std::array<std::uint32_t, 5> root_offsets{0u,512u,576u,mesh,sub};
-    for (std::size_t i = 0; i < types.size(); ++i)
+    constexpr std::array<std::uint32_t, 5> signatures{
+        0x3224DE76u, 0xDBBA3C29u, 0xBD097996u,
+        0x60233CA1u, 0x3B2F0B51u};
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        put(marker + 208u + name_offsets[i] - 5u, signatures[i]);
+        bytes[marker + 208u + name_offsets[i] - 1u] = std::byte{9};
         for (std::size_t j = 0; j < types[i].size(); ++j)
             bytes[marker + 208u + name_offsets[i] + j] =
                 static_cast<std::byte>(static_cast<unsigned char>(types[i][j]));
+    }
     const std::size_t base = marker + data;
     constexpr std::array<std::pair<std::uint32_t,std::uint32_t>,7> locals{{
         {0x260u,0x270u},{mesh+0x50u,mesh+224u},{mesh+0xc0u,mesh+288u},
@@ -257,12 +293,17 @@ OwnedDatasetDocument MakeDataset(std::string_view group_name,
 }
 
 int main() {
+    NativeHavokStore store;
+    NativeHavokCylinderFinishState cylinder_finish_state;
+
+    // Ordinary serializable objects remain admitted but do not produce
+    // rigid-body/cylinder sidecars.
     const auto body = MakeHavokBody();
     auto document = MakeDataset("Havoks", kPackfileKey, body);
-    NativeHavokStore store;
     {
         auto image = LoadDatasetHavokImageFromDocument(
-            document, kPackfileKey, DatasetPackfileKind::Havok, store);
+            document, kPackfileKey, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
         assert(image.kind == DatasetPackfileKind::Havok);
         assert(image.resource_name == "synthetic_havok_owner");
         assert((image.version_chain == std::array<std::uint16_t, 3>{0u, 0u, 0u}));
@@ -273,18 +314,23 @@ int main() {
         assert(image.image.RootExtentVerified());
         assert(image.image.RootSerializedSize() == 0x30u);
         assert(image.image.SerializedBytes().size() == 400u);
+        assert(image.object_sidecar_plans.empty());
+        assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
         assert(store.GetStatistics().live_allocations == 1u);
     }
     assert(store.GetStatistics().live_allocations == 0u);
     (void)store.Collect();
     assert(store.GetStatistics().segment_count == 0u);
 
+    // The original MOPP owner includes a source hkpRigidBody and keeps its
+    // MOPP roots/instructions alongside the portable rigid-body plan.
     const std::uint32_t mopp_hash = HashResourceName("MOPP_FIXTURE");
     const auto mopp_body = MakeMoppBody();
     auto mopp_document = MakeDataset("HavokMopps", mopp_hash, mopp_body);
     {
         auto mopp_image = LoadDatasetHavokImageFromDocument(
-            mopp_document, mopp_hash, DatasetPackfileKind::HavokMopp, store);
+            mopp_document, mopp_hash, DatasetPackfileKind::HavokMopp,
+            store, cylinder_finish_state);
         assert(mopp_image.kind == DatasetPackfileKind::HavokMopp);
         assert(mopp_image.resource_name == "MOPP_FIXTURE");
         assert(!mopp_image.has_allocated_packfile_flag);
@@ -294,6 +340,13 @@ int main() {
         assert(mopp_image.original_mopp->roots[0] == (ObjectRef{1u, 0u}));
         assert(mopp_image.original_mopp->roots[2] == (ObjectRef{1u, 576u}));
         assert(mopp_image.original_mopp->instructions.size() == 13u);
+        assert(mopp_image.object_sidecar_plans.size() == 1u);
+        const auto* mopp_body_plan = std::get_if<HkpRigidBodySidecarPlan>(
+            &mopp_image.object_sidecar_plans.front());
+        assert(mopp_body_plan);
+        assert(mopp_body_plan->source_object == (ObjectRef{1u, 0u}));
+        assert(mopp_body_plan->source_motion_selector == 0u);
+        assert(!mopp_body_plan->motion_storage_variant.has_value());
         for (std::size_t i = 0; i < 13u; ++i)
             assert(mopp_image.original_mopp->instructions[i] ==
                    static_cast<std::byte>(0x90u + i));
@@ -302,18 +355,116 @@ int main() {
     (void)store.Collect();
     assert(store.GetStatistics().segment_count == 0u);
 
+    // A typed rigid body is admitted only with its verified USA signature and
+    // extent; its source motion selector remains a numeric enum, not a pointer.
+    const auto rigid_body_body = MakeHavokBody(MakeXboxPackfile(
+        "hkpRigidBody", 0x3224DE76u, 0x200u,
+        [](std::span<std::byte> object) { object[0xD8u] = std::byte{7}; }));
+    auto rigid_body_document = MakeDataset(
+        "Havoks", kPackfileKey, rigid_body_body);
+    {
+        auto rigid_body_image = LoadDatasetHavokImageFromDocument(
+            rigid_body_document, kPackfileKey, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
+        assert(rigid_body_image.object_sidecar_plans.size() == 1u);
+        const auto* plan = std::get_if<HkpRigidBodySidecarPlan>(
+            &rigid_body_image.object_sidecar_plans.front());
+        assert(plan);
+        assert(plan->source_object == (ObjectRef{1u, 8u}));
+        assert(plan->class_signature == 0x3224DE76u);
+        assert(plan->serialized_extent == 0x200u);
+        assert(plan->source_motion_selector == 7u);
+        assert(plan->motion_storage_variant ==
+               HkpRigidBodyMotionStorageVariant::SourceVariant7);
+        assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
+    }
+
+    // Cylinder source members are retained as exact IEEE-754 bit patterns.
+    const std::array<std::uint32_t, 4> vertex_a{
+        0x3F800000u, 0x40000000u, 0x40400000u, 0x3F800000u};
+    const std::array<std::uint32_t, 4> vertex_b{
+        0x40800000u, 0x40A00000u, 0x40C00000u, 0x3F800000u};
+    const std::array<std::uint32_t, 4> perpendicular1{
+        0x3F000000u, 0x3E800000u, 0x3E000000u, 0u};
+    const std::array<std::uint32_t, 4> perpendicular2{
+        0xBF000000u, 0xBE800000u, 0xBE000000u, 0u};
+    const auto cylinder_body = MakeHavokBody(MakeXboxPackfile(
+        "hkpCylinderShape", 0x3E463C3Au, 0x60u,
+        [&](std::span<std::byte> object) {
+            PutObjectBe32(object, 0x14u, 0x3F800000u);
+            PutObjectBe32(object, 0x18u, 0x3E800000u);
+            for (std::size_t i = 0; i < 4u; ++i) {
+                PutObjectBe32(object, 0x20u + i * 4u, vertex_a[i]);
+                PutObjectBe32(object, 0x30u + i * 4u, vertex_b[i]);
+                PutObjectBe32(object, 0x40u + i * 4u, perpendicular1[i]);
+                PutObjectBe32(object, 0x50u + i * 4u, perpendicular2[i]);
+            }
+        }));
+    auto cylinder_document = MakeDataset(
+        "Havoks", kPackfileKey, cylinder_body);
+    assert(cylinder_finish_state.CoefficientBits() == 0xBF800000u);
+    {
+        auto cylinder_image = LoadDatasetHavokImageFromDocument(
+            cylinder_document, kPackfileKey, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
+        assert(cylinder_image.object_sidecar_plans.size() == 1u);
+        const auto* plan = std::get_if<HkpCylinderShapeSidecarPlan>(
+            &cylinder_image.object_sidecar_plans.front());
+        assert(plan);
+        assert(plan->source_object == (ObjectRef{1u, 8u}));
+        assert(plan->class_signature == 0x3E463C3Au);
+        assert(plan->serialized_extent == 0x60u);
+        assert(plan->cylinder_radius_bits == 0x3F800000u);
+        assert(plan->base_radius_factor_bits == 0x3E800000u);
+        assert(plan->vertex_a_bits == vertex_a && plan->vertex_b_bits == vertex_b);
+        assert(plan->perpendicular1_bits == perpendicular1);
+        assert(plan->perpendicular2_bits == perpendicular2);
+        assert(plan->finish_global_coefficient_bits == 0xBC23D480u);
+        assert(cylinder_finish_state.CoefficientBits() == 0xBC23D480u);
+    }
+    {
+        auto repeated = LoadDatasetHavokImageFromDocument(
+            cylinder_document, kPackfileKey, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
+        assert(repeated.object_sidecar_plans.size() == 1u);
+        const auto* plan = std::get_if<HkpCylinderShapeSidecarPlan>(
+            &repeated.object_sidecar_plans.front());
+        assert(plan);
+        assert(plan->finish_global_coefficient_bits == 0xBC23D480u);
+        assert(cylinder_finish_state.CoefficientBits() == 0xBC23D480u);
+    }
+
+    // A class-name/signature conflict is rejected and must not publish a
+    // partially changed source-global cylinder coefficient.
+    NativeHavokCylinderFinishState transactional_state;
+    const auto invalid_cylinder_body = MakeHavokBody(MakeXboxPackfile(
+        "hkpCylinderShape", 0x01020304u, 0x60u));
+    auto invalid_cylinder_document = MakeDataset(
+        "Havoks", kPackfileKey, invalid_cylinder_body);
+    MustThrow([&] {
+        (void)LoadDatasetHavokImageFromDocument(
+            invalid_cylinder_document, kPackfileKey, DatasetPackfileKind::Havok,
+            store, transactional_state);
+    });
+    assert(transactional_state.CoefficientBits() == 0xBF800000u);
+    assert(store.GetStatistics().live_allocations == 0u);
+    (void)store.Collect();
+
     auto wrong_group = MakeDataset("Models", kPackfileKey, body);
     MustThrow([&] {
         (void)LoadDatasetHavokImageFromDocument(
-            wrong_group, kPackfileKey, DatasetPackfileKind::Havok, store);
+            wrong_group, kPackfileKey, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
     });
     MustThrow([&] {
         (void)LoadDatasetHavokImageFromDocument(
-            document, 0xdeadbeefu, DatasetPackfileKind::Havok, store);
+            document, 0xdeadbeefu, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
     });
     MustThrow([&] {
         (void)LoadDatasetHavokImageFromDocument(
-            document, 0u, DatasetPackfileKind::Havok, store);
+            document, 0u, DatasetPackfileKind::Havok,
+            store, cylinder_finish_state);
     });
     return 0;
 }
