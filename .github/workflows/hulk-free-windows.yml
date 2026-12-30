@@ -486,6 +486,21 @@ jobs:
           $gameXex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
           $eorPack = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/Hulk-EoR-Offline-USA.zip'
           $pcUi = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack/HEORPCU1.bin'
+          # Parse the child builder before starting a nested PowerShell process.
+          # This catches script syntax regressions at the source gate, not after
+          # a failed builder with no compile diagnostics.
+          $builderPath = Join-Path $env:GITHUB_WORKSPACE 'ci/build_hulk_nativepc_direct.ps1'
+          $builderTokens = $null
+          $builderParseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $builderPath,[ref]$builderTokens,[ref]$builderParseErrors)
+          if ($builderParseErrors.Count -gt 0) {
+            foreach ($parseError in $builderParseErrors) {
+              Write-Host ("[HULK/POWERSHELL-SYNTAX] line=" + $parseError.Extent.StartLineNumber + " column=" + $parseError.Extent.StartColumnNumber + " message=" + $parseError.Message)
+            }
+            throw 'Direct NativePC builder PowerShell syntax validation failed.'
+          }
+          Write-Host '[HULK/POWERSHELL-SYNTAX] direct builder parse passed.'
           & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowXexRecompQaCandidate *> $log
           $exitCode = $LASTEXITCODE
           if (Test-Path -LiteralPath $log -PathType Leaf) {
