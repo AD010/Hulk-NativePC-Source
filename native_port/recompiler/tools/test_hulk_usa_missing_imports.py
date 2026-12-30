@@ -44,6 +44,25 @@ def strip_cpp_comments(source: str) -> str:
     return "".join(out)
 
 
+def function_body(source: str, ordinal: int, name: str) -> str | None:
+    for match in EXPORT.finditer(source):
+        if int(match.group(1), 0) != ordinal or match.group(2) != name:
+            continue
+        opening = source.find("{", match.end())
+        if opening < 0:
+            return None
+        depth = 1
+        i = opening + 1
+        while i < len(source) and depth:
+            if source[i] == "{":
+                depth += 1
+            elif source[i] == "}":
+                depth -= 1
+            i += 1
+        return source[opening + 1:i - 1] if depth == 0 else None
+    return None
+
+
 def collect_exports(runtime: Path) -> dict[int, list[tuple[str, str]]]:
     found: dict[int, list[tuple[str, str]]] = {}
     for path in sorted(runtime.rglob("*.cpp")):
@@ -60,9 +79,8 @@ def main() -> int:
     if not SOURCE.is_file() or not CMAKE.is_file():
         raise SystemExit("Hulk USA XAM backport source or CMake file is missing")
 
-    source = SOURCE.read_text(encoding="utf-8")
-    cleaned = strip_cpp_comments(source)
-    rows = EXPORT.findall(cleaned)
+    source = strip_cpp_comments(SOURCE.read_text(encoding="utf-8"))
+    rows = EXPORT.findall(source)
     observed = {int(ordinal, 0): name for ordinal, name in rows}
     if len(rows) != len(EXPECTED) or observed != EXPECTED:
         print(f"expected XAM export table {EXPECTED!r}, got {observed!r}", file=sys.stderr)
@@ -85,37 +103,23 @@ def main() -> int:
     }
     for ordinal, needles in required_semantics.items():
         name = EXPECTED[ordinal]
-        match = re.search(
-            rf"XAM_EXPORT\\s*\\(\\s*(?:0x{ordinal:X}|{ordinal})\\s*,\\s*{re.escape(name)}\\s*\\)\\s*\\{{",
-            cleaned,
-            re.IGNORECASE,
-        )
-        if not match:
-            print(f"missing function body for {name}", file=sys.stderr)
-            return 1
-        depth = 1
-        i = match.end()
-        start = i
-        while i < len(cleaned) and depth:
-            if cleaned[i] == "{":
-                depth += 1
-            elif cleaned[i] == "}":
-                depth -= 1
-            i += 1
-        if depth:
-            print(f"unterminated function body for {name}", file=sys.stderr)
-            return 1
-        body = cleaned[start:i - 1]
-        if any(needle not in body for needle in needles):
+        body = function_body(source, ordinal, name)
+        if body is None or any(needle not in body for needle in needles):
             print(f"ABI/behavior check failed for {name}", file=sys.stderr)
             return 1
 
     cmake = CMAKE.read_text(encoding="utf-8")
-    if cmake.count('src/sdk/hulk_usa_missing_imports.cpp') != 2:
-        print("CMake must contain exactly one source copy and one fixture invocation", file=sys.stderr)
+    if cmake.count('src/sdk/hulk_usa_missing_imports.cpp') != 1:
+        print("CMake must copy the USA XAM source exactly once", file=sys.stderr)
         return 1
-    if cmake.count('test_hulk_usa_missing_imports.py') != 2:
-        print("CMake must run the import fixture and SDK registration audit", file=sys.stderr)
+    if cmake.count('test_hulk_usa_missing_imports.py') != 1:
+        print("CMake must run the USA XAM import gate exactly once", file=sys.stderr)
+        return 1
+    copy_at = cmake.find('configure_file("src/sdk/hulk_usa_missing_imports.cpp"')
+    test_at = cmake.find('tools/test_hulk_usa_missing_imports.py')
+    include_at = cmake.find('include("${SDK}/cmake/XexRecomp.cmake")')
+    if min(copy_at, test_at, include_at) < 0 or not copy_at < test_at < include_at:
+        print("USA XAM source copy/test must precede the SDK runtime source glob", file=sys.stderr)
         return 1
 
     if len(sys.argv) == 2:
