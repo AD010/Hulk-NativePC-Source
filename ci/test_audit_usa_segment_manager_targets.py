@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from audit_usa_segment_manager_targets import (
-    REPORTED_LABELS,WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
+    REPORTED_LABELS,WATCHED_STARTS,UP_WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
     UP_EXPECTED_NON_BL_INSTRUCTIONS,audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,verify_expected_non_bl_instructions,
