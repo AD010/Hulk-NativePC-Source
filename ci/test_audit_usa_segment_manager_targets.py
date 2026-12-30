@@ -8,7 +8,8 @@ from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,UP_WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
     UP_EXPECTED_NON_BL_INSTRUCTIONS,audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
-    verify_expected_bl_edges,verify_expected_non_bl_instructions,
+    find_unique_expected_bl_edge,verify_expected_bl_edges,
+    verify_expected_non_bl_instructions,
     mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
@@ -226,6 +227,34 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
             (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
         ))
+
+    def test_expected_de90_bl_is_selected_without_discarding_other_outgoing_calls(self):
+        expected_owner="0x82891C38..0x82891ED4"
+        evidence=[
+            {"callsite":"0x8288DE90","target":"0x82891E28",
+             "target_pdata_owner":expected_owner},
+            {"callsite":"0x8288DEB0","target":"0x82887000",
+             "target_pdata_owner":"0x82886F00..0x82887100"},
+        ]
+        selected=find_unique_expected_bl_edge(
+            evidence,0x8288DE90,0x82891E28,expected_owner)
+        self.assertEqual(selected,evidence[0])
+        self.assertEqual(len(evidence),2)  # the extra BL remains reportable evidence
+
+    def test_expected_de90_bl_rejects_missing_duplicate_or_changed_edge(self):
+        expected_owner="0x82891C38..0x82891ED4"
+        correct={"callsite":"0x8288DE90","target":"0x82891E28",
+                 "target_pdata_owner":expected_owner}
+        self.assertIsNone(find_unique_expected_bl_edge(
+            [],0x8288DE90,0x82891E28,expected_owner))
+        self.assertIsNone(find_unique_expected_bl_edge(
+            [correct,dict(correct)],0x8288DE90,0x82891E28,expected_owner))
+        self.assertIsNone(find_unique_expected_bl_edge(
+            [dict(correct,target="0x82891E2C")],
+            0x8288DE90,0x82891E28,expected_owner))
+        self.assertIsNone(find_unique_expected_bl_edge(
+            [dict(correct,target_pdata_owner="0x82891C38..0x82891ED0")],
+            0x8288DE90,0x82891E28,expected_owner))
 
     def test_expected_up_helper_non_bl_instructions_are_exact_and_fail_closed(self):
         base=BASE+TEXT_RVA

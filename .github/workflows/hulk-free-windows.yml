@@ -144,7 +144,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA stub-target instruction verification against the USA image failed.' }
           $verified = Get-Content -LiteralPath $stubReport -Raw | ConvertFrom-Json
           $stub = $verified.stub_verification
-          Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+          if ($verified.source_compatibility.compatible -eq $true) {
+            Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+          } else {
+            Write-Host ("[HULK/GAMMA-DECOMP] instruction-verification=SKIPPED_SOURCE_XEX_MISMATCH; GAMMA=" + $verified.source_compatibility.gamma_source_xex_sha256 + "; NativePC=" + $verified.source_compatibility.pinned_nativepc_xex_sha256 + "; metadata-only leads retained")
+          }
           $usaWorkerAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
           python ci/audit_usa_havok_worker_dispatch.py --mapped-image $mapped --output $usaWorkerAudit
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop, task-body and queue-completion instruction audit failed.' }
@@ -158,18 +162,20 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          # Incoming BL callers are evidence, not a zero-caller invariant: retain and report them.
-          # The authenticated invariant here is the single outgoing DE90 BL, checked below.
-          if ($up.direct_bl_targets.Count -ne 1) { throw 'USA DE90 outgoing direct-BL target count differs from the authenticated USA image.' }
-          $upBl = $up.direct_bl_targets[0]
-          if ($upBl.callsite -ne '0x8288DE90' -or $upBl.target -ne '0x82891E28' -or $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') { throw 'USA DE90 BL target or containing PData owner differs from the authenticated image.' }
+          # Match the independently authenticated callsite, not the total number of BLs
+          # anywhere in the complete PData body. Other outgoing calls remain in the report.
+          $expectedUpBl = @($up.direct_bl_targets | Where-Object { $_.callsite -eq '0x8288DE90' })
+          if ($expectedUpBl.Count -ne 1) { throw 'USA DE90 expected BL callsite is missing or duplicated in its PData owner.' }
+          $upBl = $expectedUpBl[0]
+          if ($upBl.target -ne '0x82891E28' -or $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') { throw 'USA DE90 BL target or containing PData owner differs from the authenticated image.' }
+          $additionalUpBl = @($up.direct_bl_targets | Where-Object { $_.callsite -ne '0x8288DE90' })
           if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 1) { throw 'USA UP helper direct-BL instruction differs from the authenticated USA bytes.' }
           if ($pdata.verified_up_helper_non_bl_instructions_all_match -ne $true -or $pdata.verified_up_helper_non_bl_instructions.Count -ne 3) { throw 'USA UP helper non-call instruction words differ from the authenticated USA bytes.' }
           $d950 = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D950' }
           if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80' -or $d950.direct_bl_callers.Count -ne 0) { throw 'USA D950 helper boundary/caller graph differs from the authenticated USA image.' }
           $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
           $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
-          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; DE90 BL=" + $edgeTargets + "; D950 callers=" + $d950.direct_bl_callers.Count + "; verified non-BL=" + $nonCallSites)
+          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; expected DE90 BL=" + $upBl.callsite + "->" + $upBl.target + "; additional outgoing BL evidence=" + $additionalUpBl.Count + "; all DE90 outgoing BL=" + $edgeTargets + "; D950 callers=" + $d950.direct_bl_callers.Count + "; verified non-BL=" + $nonCallSites)
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 

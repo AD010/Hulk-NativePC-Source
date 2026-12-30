@@ -8,16 +8,19 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from crosswalk_gamma_decomp import FunctionIndex
 from test_crosswalk_gamma_decomp import record
 from test_import_gamma_decomp_archive import build_zip, default_function_rows
+from import_gamma_decomp_archive import load_archive
 from verify_gamma_stub_targets import (
     decode_immediate_branch_target,
     load_mapped_image,
     read_be32_at,
     resolve_verified_chain,
     run_verification,
+    source_image_compatibility,
     verify_mapped_pe_identity,
     verify_stub_edges,
 )
@@ -51,6 +54,37 @@ def make_pe_image(size: int = 0x20000) -> bytearray:
 
 def put_word(image: bytearray, va: int, word: int) -> None:
     struct.pack_into(">I", image, va - BASE, word)
+
+
+class SourceCompatibilityTests(unittest.TestCase):
+    def test_source_hashes_must_match_before_instruction_comparison(self):
+        mismatch=source_image_compatibility({
+            "gamma_source_xex_sha256":"0d99a3df3d4947d2af0c85971e9ffe894fc4aa96d115c41c8b3226f139a8d5ad",
+            "pinned_nativepc_xex_sha256":"346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b9ffee320630b11f0",
+        })
+        self.assertFalse(mismatch["compatible"])
+        self.assertFalse(mismatch["instruction_comparison_permitted"])
+        self.assertEqual(mismatch["status"],"skipped_incompatible_source_image")
+        self.assertEqual(
+            mismatch["reason"],"gamma_and_nativepc_source_xex_sha256_differ")
+
+    def test_matching_source_hashes_allow_instruction_comparison(self):
+        digest="a"*64
+        match=source_image_compatibility({
+            "gamma_source_xex_sha256":digest,
+            "pinned_nativepc_xex_sha256":digest.upper(),
+        })
+        self.assertTrue(match["compatible"])
+        self.assertTrue(match["instruction_comparison_permitted"])
+        self.assertEqual(match["status"],"compatible_source_xex")
+
+    def test_missing_or_malformed_source_hashes_never_allow_comparison(self):
+        for source in ({}, {"gamma_source_xex_sha256":"bad",
+                            "pinned_nativepc_xex_sha256":"a"*64}):
+            with self.subTest(source=source):
+                result=source_image_compatibility(source)
+                self.assertFalse(result["compatible"])
+                self.assertFalse(result["instruction_comparison_permitted"])
 
 
 class BranchCodecTests(unittest.TestCase):
@@ -227,8 +261,21 @@ class VerifiedChainTests(unittest.TestCase):
             )
             missing_before = (repo / "native_port/missing_funcs.toml").read_bytes()
 
-            report = run_verification(
-                archive_path, image_path, repo, archive_sha, image_sha, BASE
+            archive_data = load_archive(archive_path, archive_sha)
+            compatible_source = dict(archive_data["source"])
+            compatible_source["pinned_nativepc_xex_sha256"] = (
+                compatible_source["gamma_source_xex_sha256"]
+            )
+            with patch(
+                "verify_gamma_stub_targets.load_archive",
+                return_value={**archive_data, "source": compatible_source},
+            ):
+                report = run_verification(
+                    archive_path, image_path, repo, archive_sha, image_sha, BASE
+                )
+            self.assertTrue(report["source_compatibility"]["compatible"])
+            self.assertTrue(
+                report["stub_verification"]["instruction_comparison_performed"]
             )
             summary = report["repository_sets_on_verified_edges"]["missing_funcs_toml"]
             self.assertEqual(summary["verified_initial_jump_stubs"], 1)
@@ -255,7 +302,16 @@ class VerifiedChainTests(unittest.TestCase):
             run = subprocess.run(command, capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, run.stderr)
             data = json.loads(output.read_text(encoding="utf-8"))
-            self.assertEqual(data["stub_verification"]["verified_stub_edges"], 1)
+            self.assertFalse(data["source_compatibility"]["compatible"])
+            self.assertEqual(
+                data["stub_verification"]["verification_status"],
+                "skipped_incompatible_source_image",
+            )
+            self.assertIsNone(data["stub_verification"]["verified_stub_edges"])
+            self.assertFalse(
+                data["stub_verification"]["instruction_comparison_performed"]
+            )
+            self.assertIsNone(data["repository_sets_on_verified_edges"])
             repeated = subprocess.run(
                 command, capture_output=True, text=True, check=False
             )

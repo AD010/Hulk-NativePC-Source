@@ -32,9 +32,10 @@ UP_WATCHED_STARTS = (
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
 # Exact instruction-level evidence from the authenticated mapped USA .text.
-# DE90 contains one direct BL: its first instruction branches to an interior
-# instruction in 0x82891C38..0x82891ED4. The other pinned sites are data/address
-# construction instructions, not calls; keep them in a separate negative guard.
+# DE90 begins with one independently verified direct BL to 0x82891E28.
+# The complete PData body is scanned separately; any additional BLs remain
+# explicit evidence and are not silently treated as contradictory to this
+# one expected callsite. The pinned ADDI/LI instructions remain a negative guard.
 UP_EXPECTED_BL_EDGES = (
     (0x8288DE90,0x8288DE90,0x82891E28),
 )
@@ -261,6 +262,24 @@ def direct_bl_caller_owner_evidence(rows,callers):
                 f"0x{row['address']:08X}..0x{row['end']:08X}",
         })
     return result
+
+
+def find_unique_expected_bl_edge(direct_bl_targets,callsite,target,target_pdata_owner):
+    """Select one authenticated callsite/target tuple without hiding other BLs.
+
+    A function may contain additional direct BL instructions. They remain in
+    the PData report; this helper accepts only one exact match at the pinned
+    callsite and rejects missing, duplicate or changed target evidence.
+    """
+    callsite_text=f"0x{callsite:08X}"
+    target_text=f"0x{target:08X}"
+    matches=[edge for edge in direct_bl_targets if edge.get("callsite")==callsite_text]
+    if len(matches)!=1:
+        return None
+    edge=matches[0]
+    if edge.get("target")!=target_text or edge.get("target_pdata_owner")!=target_pdata_owner:
+        return None
+    return edge
 
 
 def verify_expected_bl_edges(rows,text,text_va,expected=UP_EXPECTED_BL_EDGES):

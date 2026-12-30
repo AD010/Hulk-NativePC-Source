@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Verify GAMMA jump-stub targets against NativePC's pinned mapped USA image.
+"""Compare GAMMA jump-stub metadata with NativePC's pinned mapped USA image.
 
-Read-only audit. The mapped image must match the pinned SHA-256 and PE image
-base. The tool decodes big-endian PPC unconditional immediate branches (opcode
-18 with LK=0) at GAMMA jump-stub entries. An edge is accepted only when its
-decoded target matches GAMMA metadata. BL/call instructions, bctr veneers,
-mismatches, cycles, interiors and missing targets fail closed.
+Instruction bytes are compared only when the GAMMA source XEX SHA-256 equals
+the pinned NativePC source XEX SHA-256. If those images differ, this tool emits
+a metadata-only compatibility result and explicitly skips branch decoding;
+numeric PPC address overlap is not proof that two builds share code.
+
+For compatible images, the tool decodes big-endian PPC unconditional immediate
+branches (opcode 18 with LK=0). An edge is accepted only when the decoded
+target matches GAMMA metadata. BL/call instructions, bctr veneers, mismatches,
+cycles, interiors and missing targets fail closed.
 
 No instruction words or game bytes are written to reports. Codegen TOMLs are
 read-only and never changed automatically. Requires the owner's private mapped
@@ -262,6 +266,33 @@ def _target_lists(index: FunctionIndex, verified_edges: dict[int, int], root: Pa
     return output
 
 
+def source_image_compatibility(source: dict) -> dict:
+    """Return whether GAMMA metadata and the mapped NativePC image share a source XEX."""
+    gamma_hash = str(source.get("gamma_source_xex_sha256", "")).strip().lower()
+    native_hash = str(source.get("pinned_nativepc_xex_sha256", "")).strip().lower()
+    hexadecimal = set("0123456789abcdef")
+    gamma_valid = len(gamma_hash) == 64 and set(gamma_hash) <= hexadecimal
+    native_valid = len(native_hash) == 64 and set(native_hash) <= hexadecimal
+    compatible = gamma_valid and native_valid and gamma_hash == native_hash
+    if compatible:
+        reason = None
+        status = "compatible_source_xex"
+    elif not gamma_valid or not native_valid:
+        reason = "required_source_xex_sha256_missing_or_invalid"
+        status = "skipped_missing_or_invalid_source_hash"
+    else:
+        reason = "gamma_and_nativepc_source_xex_sha256_differ"
+        status = "skipped_incompatible_source_image"
+    return {
+        "compatible": bool(compatible),
+        "status": status,
+        "reason": reason,
+        "gamma_source_xex_sha256": gamma_hash or None,
+        "pinned_nativepc_xex_sha256": native_hash or None,
+        "instruction_comparison_permitted": bool(compatible),
+    }
+
+
 def run_verification(
     archive_path: Path, image_path: Path, root: Path,
     expected_archive_sha256: str = EXPECTED_ARCHIVE_SHA256,
@@ -270,22 +301,66 @@ def run_verification(
 ) -> dict:
     archive = load_archive(archive_path, expected_archive_sha256)
     image, mapped_size = load_mapped_image(image_path, expected_image_sha256, image_base)
+    compatibility = source_image_compatibility(archive["source"])
+    source_report = {
+        **archive["source"],
+        "mapped_image_sha256": expected_image_sha256.lower(),
+        "mapped_image_base": f"0x{image_base:08X}",
+        "mapped_image_size_bytes": len(image),
+        "pe_size_of_image": mapped_size,
+    }
+    if not compatibility["compatible"]:
+        jump_stub_rows = sum(
+            1 for record in archive["functions"]
+            if record["category"] == "jump_stub"
+        )
+        summary = {
+            "verification_status": compatibility["status"],
+            "reason": compatibility["reason"],
+            "gamma_jump_stub_rows": jump_stub_rows,
+            "verified_stub_edges": None,
+            "instruction_comparison_performed": False,
+            "outcome_counts": {},
+        }
+        return {
+            "format": "hulk-gamma-verified-stub-targets-v3",
+            "source": source_report,
+            "source_compatibility": compatibility,
+            "stub_verification": summary,
+            "repository_sets_on_verified_edges": None,
+            "verified_unique_terminal_targets": {
+                "status": "not_evaluated",
+                "note": (
+                    "GAMMA and NativePC source XEX hashes differ. Function addresses "
+                    "are metadata leads only; no cross-image PPC branch chain was decoded."
+                ),
+                "sets": None,
+            },
+            "policy": {
+                "auto_edits_codegen_lists": False,
+                "no_instruction_words_in_report": True,
+                "only_unlinked_immediate_b_edges": True,
+                "note": (
+                    "Instruction-level stub verification is skipped until the GAMMA "
+                    "and NativePC source XEX SHA-256 values match."
+                ),
+            },
+        }
+
     edges, summary = verify_stub_edges(archive["functions"], image, image_base, mapped_size)
+    summary["verification_status"] = "verified_compatible_source_image"
+    summary["instruction_comparison_performed"] = True
     index = FunctionIndex(archive["functions"])
     return {
-        "format": "hulk-gamma-verified-stub-targets-v2",
-        "source": {
-            **archive["source"],
-            "mapped_image_sha256": expected_image_sha256.lower(),
-            "mapped_image_base": f"0x{image_base:08X}",
-            "mapped_image_size_bytes": len(image),
-            "pe_size_of_image": mapped_size,
-        },
+        "format": "hulk-gamma-verified-stub-targets-v3",
+        "source": source_report,
+        "source_compatibility": compatibility,
         "stub_verification": summary,
         "repository_sets_on_verified_edges": summarize_repository_sets(
             archive["functions"], edges, root
         ),
         "verified_unique_terminal_targets": {
+            "status": "verified_compatible_source_image",
             "note": "Only terminal game targets reached through verified unconditional branch edges.",
             "sets": _target_lists(index, edges, root),
         },
