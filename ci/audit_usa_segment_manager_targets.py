@@ -110,7 +110,7 @@ def mapped_sections(image: bytes):
     """
     if len(image)<0x40 or image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=u32(image,0x3c)
-    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\\0\\0":
+    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\0\0":
         raise ValueError("invalid PE signature/offset")
     coff=pe+4
     machine,count=u16(image,coff),u16(image,coff+2)
@@ -128,7 +128,7 @@ def mapped_sections(image: bytes):
     for i in range(count):
         at=table+40*i
         if at+40>len(image): raise ValueError("truncated PE section table")
-        name=image[at:at+8].split(b"\\0",1)[0].decode("ascii","strict")
+        name=image[at:at+8].split(b"\0",1)[0].decode("ascii","strict")
         virtual_size,rva,raw_size,raw_ptr=struct.unpack_from("<IIII",image,at+8)
         extent=virtual_size or raw_size
         if not rva or not extent or rva+extent>size or rva+extent>len(image):
@@ -502,10 +502,10 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         }
 
     return {
-        "schema":"hulk_usa_segment_manager_pdata_audit_v2",
+        "schema":"hulk_usa_segment_manager_pdata_audit_v3",
         "mapped_image_sha256":image_sha,
-        "loaded_image_sha256":loaded_image_sha,
-        "loaded_image_bytes":len(loaded_image),
+        "mapped_image_sha256":loaded_image_sha,
+        "mapped_image_bytes":len(loaded_image),
         "cylinder_finish_global_va":f"0x{USA_CYLINDER_FINISH_GLOBAL_VA:08X}",
         "cylinder_finish_global_initial_bits":None if cylinder_initial_bits is None else f"0x{cylinder_initial_bits:08X}",
         "pdata_source":pdata_source,
