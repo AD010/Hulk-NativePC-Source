@@ -136,7 +136,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         image=pe_fixture()
         result=audit(image,P_DATA,hashlib.sha256(image).hexdigest(),
                      hashlib.sha256(P_DATA).hexdigest())
-        self.assertEqual(result["schema"],"hulk_usa_segment_manager_pdata_audit_v2")
+        self.assertEqual(result["schema"],"hulk_usa_segment_manager_pdata_audit_v3")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertTrue(any("function-boundary metadata" in x for x in result["scope"]))
         self.assertEqual(result["pdata_source"],"mapped PE .pdata + SHA-pinned external CSV parity")
