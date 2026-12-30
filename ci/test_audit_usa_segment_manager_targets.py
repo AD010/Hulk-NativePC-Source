@@ -6,8 +6,9 @@ import unittest
 
 from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,audit,audit_xdk_entry_specs,decode_bl,
-    decode_i_form_branch,direct_bl_caller_owner_evidence,mapped_text,owner,
-    parse_embedded_pdata,parse_pdata,scan_bl,
+    decode_i_form_branch,direct_bl_caller_owner_evidence,
+    verify_expected_bl_edges,mapped_text,owner,parse_embedded_pdata,
+    parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -179,6 +180,24 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             f"0x{base:08X}..0x{base+0x20:08X}",
             f"0x{base+0x20:08X}..0x{base+0x40:08X}",
         ])
+
+    def test_expected_up_helper_bl_edges_are_exact_and_fail_closed(self):
+        base=BASE+TEXT_RVA
+        rows=[{"address":base+0x20,"end":base+0x50,
+               "prolog_words":3,"flags":1,"classification":"ordinary"}]
+        text=bytearray(0x100)
+        pc=base+0x24
+        target=base+0x80
+        word=(18<<26)|((target-pc)&0x03FFFFFC)|1
+        struct.pack_into(">I",text,0x24,word)
+        expected=((base+0x20,pc,target),)
+        good=verify_expected_bl_edges(rows,bytes(text),base,expected)
+        self.assertTrue(good[0]["verified"])
+        self.assertEqual(good[0]["decoded_target"],f"0x{target:08X}")
+
+        bad=verify_expected_bl_edges(rows,bytes(text),base,
+                                     ((base+0x20,pc,target+4),))
+        self.assertFalse(bad[0]["verified"])
 
     def test_cp283_disputed_addresses_are_explicitly_audited(self):
         self.assertTrue({
