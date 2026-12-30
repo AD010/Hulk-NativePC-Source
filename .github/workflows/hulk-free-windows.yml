@@ -149,7 +149,9 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; UP target owner=" + $up.pdata_owner + "; direct callers=" + $up.direct_bl_callers.Count)
+          if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 4) { throw 'USA UP buffer-helper PPC BL edges differ from the authenticated instruction words.' }
+          $edgeTargets = ($pdata.verified_up_helper_bl_edges | ForEach-Object { $_.callsite + '->' + $_.decoded_target }) -join ','
+          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; UP helper owner=" + $up.pdata_owner + "; direct callers=" + $up.direct_bl_callers.Count + "; verified helper edges=" + $edgeTargets)
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 
