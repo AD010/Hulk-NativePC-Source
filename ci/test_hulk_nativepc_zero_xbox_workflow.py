@@ -31,7 +31,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", header)
         self.assertIn("default: native_host", header)
         self.assertNotIn("pull_request:", workflow)
-        job_ids = re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M)
+        job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
         self.assertEqual(job_ids, ["native_host", "native_recomp_candidate"])
 
         host = jobs.split("  native_host:", 1)[1].split(
