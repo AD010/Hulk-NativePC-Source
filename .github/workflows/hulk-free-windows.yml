@@ -173,8 +173,8 @@ jobs:
   native_recomp_candidate:
     name: Windows Release - XEXRecomp + EoR Vulkan candidate
     if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'))
-    # Use the separate Server 2025 hosted pool while preserving the tested VS 2022/v143 toolset.
-    runs-on: windows-2025
+    # Keep the gameplay candidate on the proven Windows Server 2022 hosted runner.
+    runs-on: windows-2022
     timeout-minutes: 330
     env:
       HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
