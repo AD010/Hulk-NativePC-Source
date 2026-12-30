@@ -34,9 +34,16 @@ function(hulk_prepare_diligent_clangcl_release_flags)
     if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "" CACHE STRING
             "Disable Diligent MSVC-only release flags under clang-cl" FORCE)
+        # Diligent's BasicFileSystem and platform layer contain real C++
+        # throw/catch paths. clang-cl does not enable exception handling by
+        # default, even inside this isolated third-party dependency tree.
+        # Keep /EHsc on Diligent's INTERFACE build settings only; do not leak
+        # it into generated PPC/guest targets or global compiler flags.
+        set(DILIGENT_MSVC_COMPILE_OPTIONS "/EHsc" CACHE STRING
+            "Enable C++ exceptions for the native DiligentCore host targets" FORCE)
         set(DILIGENT_CLANG_RELEASE_COMPILE_OPTIONS "" CACHE STRING
             "Keep Diligent clang-cl baseline portable; AVX2 is target-scoped" FORCE)
-        message(STATUS "Diligent clang-cl release defaults disabled; scoped Vulkan CPU policy remains active")
+        message(STATUS "Diligent clang-cl uses scoped /EHsc exception support and portable CPU flags")
     endif()
 endfunction()
 
@@ -104,6 +111,15 @@ function(hulk_configure_diligent_cpu_isa)
             endforeach()
         endif()
     endforeach()
+    # BasicFileSystem.cpp has native C++ exception paths; reject a graph
+    # where clang-cl's /EHsc exception mode failed to propagate.
+    get_target_property(_hulk_diligent_exception_options
+        Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND
+       NOT "${_hulk_diligent_exception_options}" MATCHES "/EHsc")
+        message(FATAL_ERROR
+            "DiligentCore clang-cl target graph must enable /EHsc; BasicPlatform contains C++ exception paths")
+    endif()
     get_target_property(_hulk_diligent_options Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
     if(_hulk_diligent_options AND NOT _hulk_diligent_options MATCHES "NOTFOUND$")
         # Diligent stores its Release switches inside a generator expression,
