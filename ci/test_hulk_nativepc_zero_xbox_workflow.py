@@ -67,7 +67,7 @@ class NativePcWorkflowTests(unittest.TestCase):
 
         self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
         self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
-        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertIn("github.event_name == 'push'", candidate)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
         self.assertIn("DiligentGraphics/DiligentCore", candidate)
         self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
