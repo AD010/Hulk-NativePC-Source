@@ -612,6 +612,24 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT usa_import_record_fixture_status EQUAL 0)
     message(FATAL_ERROR "HULKPC01 USA function/variable import audit fixture failed")
 endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_missing_variable_thunks.py"
+    RESULT_VARIABLE missing_variable_fixture_status)
+if(NOT missing_variable_fixture_status EQUAL 0)
+    message(FATAL_ERROR "Missing imported-function variable thunk fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_missing_variable_thunks.py" "${SDK}"
+    RESULT_VARIABLE missing_variable_patch_status)
+if(NOT missing_variable_patch_status EQUAL 0)
+    message(FATAL_ERROR "Pinned SDK missing-variable thunk patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_missing_variable_thunks.py" "${SDK}"
+    RESULT_VARIABLE missing_variable_sdk_status)
+if(NOT missing_variable_sdk_status EQUAL 0)
+    message(FATAL_ERROR "Pinned SDK missing-variable thunk integration regression failed")
+endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 # NativePC translates Xenos shader code on the CPU and renders through its
 # independent Vulkan host. Never compile/link the legacy DXC/D3D compiler
