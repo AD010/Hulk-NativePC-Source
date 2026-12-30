@@ -24,7 +24,7 @@ concurrency:
 jobs:
   native_host:
     name: Win64 Vulkan host and native CPU validation (no game EXE)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'))
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
