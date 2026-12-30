@@ -31,19 +31,18 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# Four instruction-level BL edges were decoded from the SHA-pinned mapped USA
-# .text and independently bounded by the source function's .pdata record:
-#   DE94 -> 827377D8; DED4 -> 8288D950; DEF0/DF1C -> 82737FD0.
-# For the last two targets the embedded .pdata has no containing owner; do not
-# invent one. The complete body scan must agree with every exact callsite/target.
+# The exact on-disk PE section bytes are addressed through PointerToRawData.
+# Within DE90's PData interval, the authenticated USA .text contains one BL:
+#   DE90 (0x48003F99) -> 82891E28, an interior instruction in owner 82891C38.
+# The three previously misclassified sites are ordinary ADDI/LI instructions.
 UP_EXPECTED_BL_EDGES = (
-    (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
-    (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
-    (0x8288DE90,0x8288DEF0,0x82737FD0,None),
-    (0x8288DE90,0x8288DF1C,0x82737FD0,None),
+    (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
 )
-
-UP_EXPECTED_NON_BL_INSTRUCTIONS = ()
+UP_EXPECTED_NON_BL_INSTRUCTIONS = (
+    (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
+    (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
+    (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
+)
 # Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
 # return-address/caller-owner pairs below are verified against mapped PPC BL
 # instructions and the embedded USA .pdata table.
@@ -77,9 +76,10 @@ def u32(data: bytes, off: int) -> int:
     return struct.unpack_from("<I",data,off)[0]
 
 def mapped_sections(image: bytes):
+    """Read PE file-backed sections via PointerToRawData, not their loaded RVAs."""
     if len(image)<0x40 or image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=u32(image,0x3c)
-    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\0\0":
+    if pe>len(image) or len(image)-pe<24 or image[pe:pe+4]!=b"PE\\0\\0":
         raise ValueError("invalid PE signature/offset")
     coff=pe+4
     machine,count=u16(image,coff),u16(image,coff+2)
@@ -90,26 +90,33 @@ def mapped_sections(image: bytes):
     if optional<96 or opt+optional>len(image) or u16(image,opt)!=0x10b:
         raise ValueError("invalid PE32 optional header")
     base,size=u32(image,opt+28),u32(image,opt+56)
-    if base!=IMAGE_BASE or not 0<size<=len(image): raise ValueError("unexpected image base/size")
+    if base!=IMAGE_BASE or not 0<size<=0xFFFFFFFF:
+        raise ValueError("unexpected image base/size")
     table=opt+optional
     sections={}
     for i in range(count):
         at=table+40*i
         if at+40>len(image): raise ValueError("truncated PE section table")
-        name=image[at:at+8].split(b"\0",1)[0].decode("ascii","strict")
+        name=image[at:at+8].split(b"\\0",1)[0].decode("ascii","strict")
         virtual_size,rva,raw_size,raw_ptr=struct.unpack_from("<IIII",image,at+8)
         extent=virtual_size or raw_size
-        if not rva or not extent or rva+extent>size: raise ValueError(f"invalid mapped section extent: {name}")
+        if not rva or not extent or rva+extent>size:
+            raise ValueError(f"invalid PE virtual section extent: {name}")
         if name in sections: raise ValueError(f"duplicate section: {name}")
-        sections[name]={"rva":rva,"size":extent}
+        file_extent=min(extent,raw_size)
+        if file_extent and (not raw_ptr or raw_ptr>len(image) or
+                            file_extent>len(image)-raw_ptr):
+            raise ValueError(f"invalid PE raw section extent: {name}")
+        sections[name]={"rva":rva,"size":extent,"raw_size":raw_size,
+                        "raw_ptr":raw_ptr,"file_size":file_extent}
     for required in (".text",".pdata"):
         if required not in sections: raise ValueError(f"missing PE {required} section")
     result={}
     for name,record in sections.items():
-        rva,extent=record["rva"],record["size"]
-        data=image[rva:rva+extent]
-        if len(data)!=extent: raise ValueError(f"truncated mapped section: {name}")
-        result[name]=(base+rva,data,record)
+        raw_ptr,file_extent=record["raw_ptr"],record["file_size"]
+        data=image[raw_ptr:raw_ptr+file_extent] if file_extent else b""
+        if len(data)!=file_extent: raise ValueError(f"truncated PE raw section: {name}")
+        result[name]=(base+record["rva"],data,record)
     return base,size,result
 
 
