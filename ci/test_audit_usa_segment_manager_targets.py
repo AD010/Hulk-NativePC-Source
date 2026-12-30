@@ -6,11 +6,11 @@ import unittest
 
 from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,UP_WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
-    UP_EXPECTED_NON_BL_INSTRUCTIONS,EOR_HEAP_ENTRY_SPECS,EOR_HEAP_SUPPORT_INSTRUCTIONS,
+    UP_EXPECTED_NON_BL_INSTRUCTIONS,EOR_DISPUTED_ADDRESS_SPECS,
     audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,
-    verify_expected_non_bl_instructions,verify_eor_heap_entry_specs,
+    verify_expected_non_bl_instructions,verify_eor_disputed_address_ownership,
     mapped_text,reconstruct_loaded_image,read_loaded_u32be,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
@@ -24,7 +24,7 @@ def pe_fixture():
     image[:2]=b"MZ"
     struct.pack_into("<I",image,0x3c,0x80)
     pe=0x80
-    image[pe:pe+4]=b"PE\0\0"
+    image[pe:pe+4]=b"PE\\0\\0"
     coff=pe+4
     struct.pack_into("<HHIIIHH",image,coff,0x01F2,2,0,0,0,0xE0,0x102)
     opt=coff+20
@@ -33,22 +33,24 @@ def pe_fixture():
     struct.pack_into("<I",image,opt+56,len(image))
     struct.pack_into("<I",image,opt+60,0x400)
     sec=opt+0xE0
-    image[sec:sec+8]=b".text\0\0\0"
+    image[sec:sec+8]=b".text\\0\\0\\0"
     TEXT_RAW=0x400
     PDATA_RAW=0x800
     struct.pack_into("<IIII",image,sec+8,0x100,TEXT_RVA,0x100,TEXT_RAW)
     sec+=40
-    image[sec:sec+8]=b".pdata\0\0"
+    image[sec:sec+8]=b".pdata\\0\\0"
     struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
 
     pc=BASE+TEXT_RVA
-    # This fixture is an on-disk PE: section bytes live at PointerToRawData,
-    # not at their loaded virtual addresses (RVA).
-    struct.pack_into(">I",image,TEXT_RAW,(18<<26)|0x20|1)
-    struct.pack_into(">I",image,TEXT_RAW+0x20,0x4E800020)
-    # BE .pdata: (function start, lengthWords<<8 | flags<<30 | prologWords)
-    struct.pack_into(">II",image,PDATA_RAW,pc+0x20,0x40000403)
-    struct.pack_into(">II",image,PDATA_RAW+8,pc+0x40,0x40000404)
+    # restore_usa_mapped_image.py output is already in RVA layout. Deliberately
+    # put different bytes at the raw pointers so a regression to PointerToRawData
+    # is observable and cannot pass this fixture.
+    struct.pack_into(">I",image,TEXT_RVA,(18<<26)|0x20|1)
+    struct.pack_into(">I",image,TEXT_RVA+0x20,0x4E800020)
+    struct.pack_into(">II",image,PDATA_RVA,pc+0x20,0x40000403)
+    struct.pack_into(">II",image,PDATA_RVA+8,pc+0x40,0x40000404)
+    image[TEXT_RAW:TEXT_RAW+0x100]=bytes([0xA5])*0x100
+    image[PDATA_RAW:PDATA_RAW+0x80]=bytes([0x5A])*0x80
     return bytes(image)
 
 
@@ -58,26 +60,26 @@ P_DATA=("address,end,prolog_words,flags,classification\n"
 
 
 class SegmentManagerPdataAuditTests(unittest.TestCase):
-    def test_mapped_pe_text_uses_raw_file_pointer_not_rva(self):
+    def test_mapped_pe_text_uses_rva_not_pointer_to_raw_data(self):
         base,size,text,va=mapped_text(pe_fixture())
         self.assertEqual((base,size,va),(BASE,0x3000,BASE+TEXT_RVA))
         self.assertEqual(len(text),0x100)
         self.assertEqual(struct.unpack_from(">I",text,0)[0],(18<<26)|0x20|1)
         self.assertEqual(struct.unpack_from(">I",text,0x20)[0],0x4E800020)
+        self.assertEqual(text[0x40:0x44],bytes(4))
 
-    def test_loaded_pe_image_copies_raw_sections_to_virtual_addresses(self):
+    def test_restored_mapped_image_is_not_reconstructed_from_raw_pointers(self):
         source=pe_fixture()
-        base,loaded,loaded_sha=reconstruct_loaded_image(source)
+        base,mapped,mapped_sha=reconstruct_loaded_image(source)
         self.assertEqual(base,BASE)
-        self.assertEqual(len(loaded),0x3000)
-        self.assertEqual(loaded_sha,hashlib.sha256(loaded).hexdigest())
-        self.assertEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
-                         source[0x400:0x400+0x100])
-        self.assertEqual(loaded[PDATA_RVA:PDATA_RVA+0x80],
-                         source[0x800:0x800+0x80])
-        self.assertEqual(loaded[0x400:0x500],bytes(0x100))
-        self.assertNotEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
-                            source[TEXT_RVA:TEXT_RVA+0x100])
+        self.assertIs(mapped,source)
+        self.assertEqual(mapped_sha,hashlib.sha256(source).hexdigest())
+        self.assertEqual(mapped[TEXT_RVA:TEXT_RVA+0x100],
+                         source[TEXT_RVA:TEXT_RVA+0x100])
+        self.assertEqual(mapped[PDATA_RVA:PDATA_RVA+0x80],
+                         source[PDATA_RVA:PDATA_RVA+0x80])
+        self.assertEqual(mapped[0x400:0x500],bytes([0xA5])*0x100)
+        self.assertEqual(mapped[0x800:0x880],bytes([0x5A])*0x80)
 
     def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
         loaded=bytearray(0x40)
@@ -337,67 +339,36 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertFalse(bad[1]["verified"])
         self.assertNotEqual(bad[1]["instruction_word"],bad[1]["expected_instruction_word"])
 
-    def test_eor_heap_entry_specs_pin_expected_source_roles_and_callers(self):
-        by_role={item["role"]:item for item in EOR_HEAP_ENTRY_SPECS}
-        self.assertEqual(set(by_role),{
-            "manager_constructor_candidate",
-            "user_block_allocate_candidate",
-            "user_block_free_candidate",
-            "segment_decommit_candidate",
-        })
-        self.assertEqual(by_role["manager_constructor_candidate"]["entry"],0x824D4900)
-        self.assertEqual(by_role["manager_constructor_candidate"]["callers"],(
-            (0x824D2A5C,0x824D4900),(0x824D701C,0x824D4900)))
-        self.assertEqual(by_role["user_block_allocate_candidate"]["entry"],0x824D5798)
-        self.assertEqual(by_role["user_block_allocate_candidate"]["callers"],())
-        self.assertEqual(by_role["user_block_free_candidate"]["callers"],(
-            (0x824D6EB8,0x824D6168),(0x82748530,0x824D6168),
-            (0x8276A1A4,0x824D6168),(0x828B8E80,0x824D6168)))
-        self.assertEqual(by_role["segment_decommit_candidate"]["callers"],(
-            (0x824D62D8,0x824D4598),(0x824D658C,0x824D4598)))
-        self.assertIn((0x824D4370,0x3B600040,"li r27,0x40 (64 segment slots)"),
-                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
-        self.assertNotIn((0x824D436C,0x3B600040,"li r27,0x40 (64 segment slots)"),
-                         EOR_HEAP_SUPPORT_INSTRUCTIONS)
-        self.assertIn((0x824D438C,0x395E0018,"addi r10,r30,0x18"),
-                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
-        self.assertIn((0x824D4390,0x554A103A,"slwi r10,r10,2"),
-                      EOR_HEAP_SUPPORT_INSTRUCTIONS)
+    def test_disputed_eor_addresses_are_audited_without_semantic_roles(self):
+        self.assertEqual(len(EOR_DISPUTED_ADDRESS_SPECS),15)
+        by_address={item[0]:item for item in EOR_DISPUTED_ADDRESS_SPECS}
+        self.assertEqual(by_address[0x824D5798][1],0x4E800020)  # blr
+        self.assertEqual(by_address[0x824D4598][1],0x91230008)  # stw r9,8(r3)
+        self.assertEqual(by_address[0x824D4900][2:],
+                         (0x824D48D0,0x824D4934))
+        self.assertEqual(by_address[0x824D6168][2:],
+                         (0x824D6140,0x824D61A0))
 
-    def test_eor_heap_entry_verifier_checks_prologue_and_direct_bl_owners(self):
+    def test_disputed_address_audit_checks_bytes_and_pdata_owner(self):
         base=BASE+TEXT_RVA
-        text=bytearray(0x80)
-        caller=base
-        entry=base+0x20
-        # Direct relative BL from caller to the recovered entry.
-        word=(18<<26)|((entry-caller)&0x03FFFFFC)|1
-        struct.pack_into(">I",text,0,word)
-        struct.pack_into(">I",text,0x20,0x7D8802A6)
-        struct.pack_into(">I",text,0x24,0x4826DA29)
-        rows=[
-            {"address":caller,"end":caller+0x10,"prolog_words":4,
-             "flags":1,"classification":"ordinary"},
-            {"address":entry,"end":entry+0x30,"prolog_words":3,
-             "flags":1,"classification":"ordinary"},
-        ]
-        spec=({
-            "role":"synthetic_allocator_entry",
-            "entry":entry,
-            "instructions":(
-                (entry,0x7D8802A6,"mflr r12"),
-                (entry+4,0x4826DA29,"bl save-register helper"),
-            ),
-            "callers":((caller,entry),),
-        },)
-        result=verify_eor_heap_entry_specs(rows,bytes(text),base,spec,())
-        self.assertTrue(result["all_entries_verified"])
-        self.assertTrue(result["entries"][0]["verified"])
-        self.assertEqual(result["entries"][0]["direct_bl_callers"][0]["decoded_target"],
-                         f"0x{entry:08X}")
+        text=bytearray(0x100)
+        address=base+0x20
+        struct.pack_into(">I",text,0x20,0x4E800020)
+        rows=[{"address":address-0x10,"end":address+0x10,
+               "prolog_words":0,"flags":1,"classification":"ordinary"}]
+        spec=((address,0x4E800020,address-0x10,address+0x10),)
+        result=verify_eor_disputed_address_ownership(rows,bytes(text),base,spec)
+        self.assertTrue(result["all_observations_verified"])
+        self.assertEqual(result["semantic_role_assignment"],"none")
+        self.assertEqual(result["addresses"][0]["pdata_owner"],
+                         f"0x{address-0x10:08X}..0x{address+0x10:08X}")
         changed=bytearray(text)
-        struct.pack_into(">I",changed,0x20,0x4E800020)
-        rejected=verify_eor_heap_entry_specs(rows,bytes(changed),base,spec,())
-        self.assertFalse(rejected["all_entries_verified"])
-        self.assertFalse(rejected["entries"][0]["all_entry_instructions_verified"])
+        struct.pack_into(">I",changed,0x20,0x7D8802A6)
+        rejected=verify_eor_disputed_address_ownership(rows,bytes(changed),base,spec)
+        self.assertFalse(rejected["all_observations_verified"])
+        wrong_owner=verify_eor_disputed_address_ownership(
+            rows,bytes(text),base,((address,0x4E800020,address-8,address+0x10),))
+        self.assertFalse(wrong_owner["all_observations_verified"])
+
 
 if __name__=="__main__": unittest.main(verbosity=2)
