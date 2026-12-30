@@ -322,17 +322,20 @@ jobs:
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
-          if ($pdata.loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or $pdata.loaded_image_bytes -ne 0x140E200) {
-            throw 'USA raw PE section-to-VirtualAddress reconstruction SHA/size differs from the verified loaded image.'
+          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $pdata.mapped_image_bytes -ne 21594112 -or $pdata.size_of_image -ne '0x140E200') {
+            throw 'USA restored RVA-mapped image identity/size mismatch.'
           }
           if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0x82004048') {
             throw 'USA cylinder finish global initial value differs from the verified loaded PE image.'
           }
-          Write-Host ("[HULK/USA-PE] raw-to-loaded image SHA=" + $pdata.loaded_image_sha256 + "; size=" + $pdata.loaded_image_bytes)
+          Write-Host ("[HULK/USA-PE] restored RVA-mapped image SHA=" + $pdata.mapped_image_sha256 +
+            "; bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
+            "; .text RVA SHA=" + $pdata.text_section_sha256)
           Write-Host ("[HULK/USA-HAVOK] cylinder finish global VA=" + $pdata.cylinder_finish_global_va + "; initial bits=" + $pdata.cylinder_finish_global_initial_bits)
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          # Parse the on-disk USA PE via PointerToRawData, then require the
+          # Read the restored RVA-mapped USA .text, then require the
           # single authenticated DE90 BL and three exact non-BL instruction words.
           $upBlReport = @($pdata.verified_up_helper_bl_edges)
           $upOutgoingBl = @($up.direct_bl_targets)
@@ -357,64 +360,27 @@ jobs:
           if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80') { throw 'USA D950 helper PData boundary differs from the authenticated USA image.' }
           $d950Callers = @($d950.direct_bl_callers)
           Write-Host ("[HULK/USA-PDATA] D950 observed incoming direct-BL callsites=" + ($d950Callers -join ','))
-          $heap = $pdata.verified_eor_heap_entry_specs
-          if (-not $heap) { throw 'USA EoR heap audit report is missing.' }
-          foreach ($entry in @($heap.entries)) {
-            $badInstructions = @($entry.instructions | Where-Object { $_.verified -ne $true })
-            $badCallers = @($entry.direct_bl_callers | Where-Object { $_.verified -ne $true })
-            Write-Host ("[HULK/USA-HEAP-DETAIL] role=" + $entry.role +
-              "; entry=" + $entry.entry + "; PData=" + $entry.pdata_owner +
-              "; entry-instructions=" + $entry.instructions.Count +
-              "; failed-instructions=" + $badInstructions.Count +
-              "; direct-callers=" + $entry.direct_bl_callers.Count +
-              "; failed-callers=" + $badCallers.Count)
-            foreach ($bad in $badInstructions) {
-              Write-Host ("[HULK/USA-HEAP-INSTRUCTION-MISMATCH] role=" + $entry.role +
-                "; address=" + $bad.address + "; actual=" + $bad.instruction_word +
-                "; expected=" + $bad.expected_instruction_word)
-            }
-            foreach ($bad in $badCallers) {
-              Write-Host ("[HULK/USA-HEAP-CALLER-MISMATCH] role=" + $entry.role +
-                "; callsite=" + $bad.callsite + "; actual-target=" + $bad.decoded_target +
-                "; expected-target=" + $bad.expected_target)
-            }
+          $heap = $pdata.eor_disputed_address_ownership
+          if (-not $heap -or $heap.all_observations_verified -ne $true -or
+              $heap.addresses.Count -ne 15 -or $heap.semantic_role_assignment -ne 'none') {
+            throw 'USA disputed EoR address byte/PData ownership audit failed.'
           }
-          $badSupport = @($heap.support_instructions | Where-Object { $_.verified -ne $true })
-          foreach ($bad in $badSupport) {
-            Write-Host ("[HULK/USA-HEAP-SUPPORT-MISMATCH] address=" + $bad.address +
-              "; actual=" + $bad.instruction_word + "; expected=" + $bad.expected_instruction_word +
-              "; evidence=" + $bad.description)
-          }
-          Write-Host ("[HULK/USA-HEAP-DETAIL] entries=" + $heap.entries.Count +
-            "; entries-verified=" + $heap.all_entries_verified +
-            "; support-instructions=" + $heap.support_instructions.Count +
-            "; support-verified=" + $heap.all_support_instructions_verified)
-          if ($heap.all_entries_verified -ne $true -or
-              $heap.all_support_instructions_verified -ne $true -or
-              $heap.entries.Count -ne 4 -or $heap.support_instructions.Count -ne 12) {
-            throw 'USA EoR heap entry/prologue/callsite audit failed; see [HULK/USA-HEAP-DETAIL] diagnostics.'
-          }
-          $expectedHeapEntries = @(
-            @{ role='manager_constructor_candidate'; entry='0x824D4900'; callers=@('0x824D2A5C','0x824D701C') },
-            @{ role='user_block_allocate_candidate'; entry='0x824D5798'; callers=@() },
-            @{ role='user_block_free_candidate'; entry='0x824D6168'; callers=@('0x824D6EB8','0x82748530','0x8276A1A4','0x828B8E80') },
-            @{ role='segment_decommit_candidate'; entry='0x824D4598'; callers=@('0x824D62D8','0x824D658C') }
+          $expectedAddressWords = @(
+            @{ address='0x824D4358'; word='0x3B7BFFF8'; owner='0x824D42B8..0x824D437C' },
+            @{ address='0x824D4598'; word='0x91230008'; owner=$null },
+            @{ address='0x824D4900'; word='0x83DF0008'; owner='0x824D48D0..0x824D4934' },
+            @{ address='0x824D5798'; word='0x4E800020'; owner=$null },
+            @{ address='0x824D6168'; word='0x917F0000'; owner='0x824D6140..0x824D61A0' }
           )
-          foreach ($expected in $expectedHeapEntries) {
-            $actual = @($heap.entries | Where-Object { $_.role -eq $expected.role })
-            if ($actual.Count -ne 1 -or $actual[0].entry -ne $expected.entry -or
-                $actual[0].verified -ne $true) {
-              throw ("USA EoR heap candidate differs: " + $expected.role)
-            }
-            $callers = @($actual[0].direct_bl_callers | ForEach-Object { $_.callsite } | Sort-Object)
-            $wanted = @($expected.callers | Sort-Object)
-            if (($callers -join ',') -ne ($wanted -join ',')) {
-              throw ("USA EoR heap direct callers differ: " + $expected.role)
+          foreach ($expected in $expectedAddressWords) {
+            $actual = @($heap.addresses | Where-Object { $_.address -eq $expected.address })
+            if ($actual.Count -ne 1 -or $actual[0].instruction_word -ne $expected.word -or
+                $actual[0].pdata_owner -ne $expected.owner -or $actual[0].verified -ne $true) {
+              throw ("USA disputed EoR address differs from restored RVA image: " + $expected.address)
             }
           }
-          Write-Host ("[HULK/USA-HEAP] verified source-entry prologues=" + $heap.entries.Count +
-            "; support instruction guards=" + $heap.support_instructions.Count +
-            "; constructor/allocate/free/decommit candidates remain separate from Havok NativeHeap.")
+          Write-Host ("[HULK/USA-HEAP] verified historical address words/PData owners=" +
+            $heap.addresses.Count + "; no allocator ABI/function role inferred.")
           $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
           $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
           Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; exact UP BL edges=" + $upBlReport.Count + "; all outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950Callers.Count + "; non-BL assertions=" + $pdata.verified_up_helper_non_bl_instructions.Count)
