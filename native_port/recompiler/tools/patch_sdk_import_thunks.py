@@ -119,7 +119,7 @@ def patch_dispatch(source: str) -> str:
     else:
         source = replace_once(
             source, image_hi_decl,
-            image_hi_decl + "\\nstd::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;",
+            image_hi_decl + "\nstd::unordered_map<uint32_t, PPCFunc*> g_external_import_thunks;",
             "dispatch.cpp external import map after static-image normalization")
 
     source = replace_once(source, DISPATCH_TABLE_INIT_OLD, DISPATCH_TABLE_INIT_NEW,
@@ -151,7 +151,7 @@ def self_test() -> None:
     # the actual image-bound declaration and remain idempotent for that shape.
     static_dispatch = dispatch.replace(
         DISPATCH_GLOBAL_OLD,
-        "uint32_t g_image_lo = 0;\\nuint32_t g_image_hi = 0;\\n"
+        "uint32_t g_image_lo = 0;\nuint32_t g_image_hi = 0;\n"
         "const PPCResumePoint* g_resume_points = nullptr;",
         1,
     )
