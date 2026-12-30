@@ -12,12 +12,12 @@ CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 class NativePcWorkflowTests(unittest.TestCase):
     def test_single_main_branch_windows_job_is_explicit_xexrecomp_qa(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        header, jobs = workflow.split("\\njobs:\\n", 1)
+        header, jobs = workflow.split("\njobs:\n", 1)
         self.assertIn("push:", header)
         self.assertIn("workflow_dispatch:", header)
-        self.assertRegex(header, r"branches:\\s*\\n\\s*- main")
+        self.assertRegex(header, r"branches:\s*\n\s*- main")
         self.assertNotIn("pull_request:", workflow)
-        job_ids = re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M)
+        job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
         self.assertEqual(job_ids, ["native_recomp_candidate"])
         self.assertIn("name: Windows Release - XEXRecomp + EoR Vulkan candidate", jobs)
         self.assertIn("runs-on: windows-2022", jobs)
@@ -58,7 +58,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("add_xex_image(incredible_hulk default.xex game.toml ${GAME_PARTITIONS} game)", product)
         self.assertIn("if(NOT TARGET incredible_hulk)", product)
         self.assertIn("if(TARGET incredible_hulk_code)", product)
-        self.assertIn("does not create a split", product)
+        self.assertIn("unexpectedly created a split incredible_hulk_code DLL target", product)
 
         patcher = (ROOT / "native_port" / "recompiler" / "tools" / "patch_sdk_static_dispatch.py").read_text(encoding="utf-8")
         self.assertIn("add_executable(${target} WIN32 ${XEX_RUNTIME_SOURCES} ${XEX_HOST_SOURCES} ${GAME_SOURCES}", patcher)
