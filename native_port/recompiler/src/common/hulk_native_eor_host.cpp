@@ -368,6 +368,7 @@ OriginalSourceCall CompiledSourceCall(uint32_t guest) noexcept {
     switch(guest) {
       case HULK_XEX_D3DDEVICE_DRAW_VERTICES:return OriginalSourceCall::DrawVertices;
       case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES:return OriginalSourceCall::DrawIndexedVertices;
+      case HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP:return OriginalSourceCall::DrawIndexedVerticesUP;
       case HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP:return OriginalSourceCall::DrawVerticesUP;
       case HULK_XEX_D3DDEVICE_END_VERTICES:return OriginalSourceCall::EndVertices;
       case HULK_XEX_D3DDEVICE_SET_RENDER_TARGET:return OriginalSourceCall::SetRenderTarget;

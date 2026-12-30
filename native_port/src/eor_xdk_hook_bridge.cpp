@@ -4359,6 +4359,7 @@ void CaptureOriginalSourceCall(OriginalSourceCall role,uint32_t guest,
   switch(role) {
     case OriginalSourceCall::DrawVertices: CapturePpcDraw(Kind::DrawVertices,guest,ctx,base); break;
     case OriginalSourceCall::DrawIndexedVertices: CapturePpcDraw(Kind::DrawIndexedVertices,guest,ctx,base); break;
+    case OriginalSourceCall::DrawIndexedVerticesUP: CapturePpcDraw(Kind::DrawIndexedVerticesUP,guest,ctx,base); break;
     case OriginalSourceCall::DrawVerticesUP: CapturePpcDraw(Kind::DrawVerticesUP,guest,ctx,base); break;
     case OriginalSourceCall::SetRenderTarget: CapturePpcCommand(CommandKind::SetRenderTarget,guest,ctx,base); break;
     case OriginalSourceCall::SetDepthStencilSurface: CapturePpcCommand(CommandKind::SetDepthStencilSurface,guest,ctx,base); break;

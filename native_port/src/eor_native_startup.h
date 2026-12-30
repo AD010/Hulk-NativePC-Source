@@ -12,7 +12,7 @@
 namespace hulk::eor::gpu { class EorWin32VulkanHost; }
 namespace hulk::eor::xdk {
 enum class OriginalSourceCall : uint8_t {
-  None, DrawVertices, DrawIndexedVertices, DrawVerticesUP, EndVertices,
+  None, DrawVertices, DrawIndexedVertices, DrawIndexedVerticesUP, DrawVerticesUP, EndVertices,
   SetRenderTarget, SetDepthStencilSurface, ClearF, Resolve, BeginTiling,
   EndTiling, Present, KickSegment, NewSegment
 };

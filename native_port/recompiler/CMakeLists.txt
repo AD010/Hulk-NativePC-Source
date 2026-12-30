@@ -135,6 +135,12 @@ if(NOT eor_dispatch_test_status EQUAL 0)
     message(FATAL_ERROR "USA 6534 EoR HLE dispatch normalization regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_eor_source_call_role_map.py"
+    RESULT_VARIABLE eor_source_call_role_map_status)
+if(NOT eor_source_call_role_map_status EQUAL 0)
+    message(FATAL_ERROR "Original USA EoR source-call role map is incomplete")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_native_make_space.py"
     RESULT_VARIABLE native_make_space_cleanup_status)
 if(NOT native_make_space_cleanup_status EQUAL 0)

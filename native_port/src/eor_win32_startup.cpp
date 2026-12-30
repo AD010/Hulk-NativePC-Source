@@ -1,4 +1,5 @@
 #include "eor_native_startup.h"
+#include "xex_guest_runtime_api.h"
 #include "eor_source_pack_paths.h"
 #include "eor_win32_vulkan_host.h"
 #include <filesystem>
@@ -25,18 +26,18 @@ bool StartNativeEorHost(NativeEorStartupServices services,
   // Do not take the window from the guest renderer unless every original
   // geometry and target-timeline entry needed by EoR replay is connected.
   // UP geometry is a distinct USA function (8288DE90), not an indexed Draw alias.
-  if(CompiledSourceCall(0x8288DF30u)!=OriginalSourceCall::DrawVertices ||
-     CompiledSourceCall(0x8288E318u)!=OriginalSourceCall::DrawIndexedVertices ||
-     CompiledSourceCall(0x8288DE90u)!=OriginalSourceCall::DrawIndexedVerticesUP ||
-     CompiledSourceCall(0x8288D908u)!=OriginalSourceCall::DrawVerticesUP ||
-     CompiledSourceCall(0x8288D8F8u)!=OriginalSourceCall::EndVertices ||
-     CompiledSourceCall(0x8287F2C0u)!=OriginalSourceCall::SetRenderTarget ||
-     CompiledSourceCall(0x8287F628u)!=OriginalSourceCall::SetDepthStencilSurface ||
-     CompiledSourceCall(0x82888C40u)!=OriginalSourceCall::ClearF ||
-     CompiledSourceCall(0x828897F8u)!=OriginalSourceCall::Resolve ||
-     CompiledSourceCall(0x8288A900u)!=OriginalSourceCall::BeginTiling ||
-     CompiledSourceCall(0x8288AD98u)!=OriginalSourceCall::EndTiling ||
-     CompiledSourceCall(0x82880778u)!=OriginalSourceCall::Present) {
+  if(CompiledSourceCall(HULK_XEX_D3DDEVICE_DRAW_VERTICES)!=OriginalSourceCall::DrawVertices ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES)!=OriginalSourceCall::DrawIndexedVertices ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_DRAW_INDEXED_VERTICES_UP)!=OriginalSourceCall::DrawIndexedVerticesUP ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_DRAW_VERTICES_UP)!=OriginalSourceCall::DrawVerticesUP ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_END_VERTICES)!=OriginalSourceCall::EndVertices ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_SET_RENDER_TARGET)!=OriginalSourceCall::SetRenderTarget ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_SET_DEPTH_STENCIL_SURFACE)!=OriginalSourceCall::SetDepthStencilSurface ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_CLEAR_F)!=OriginalSourceCall::ClearF ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_RESOLVE)!=OriginalSourceCall::Resolve ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_BEGIN_TILING)!=OriginalSourceCall::BeginTiling ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_END_TILING)!=OriginalSourceCall::EndTiling ||
+     CompiledSourceCall(HULK_XEX_D3DDEVICE_SWAP)!=OriginalSourceCall::Present) {
     services.report(true,"[HULK/EOR-WIN32] missing original Draw/UP/target/Resolve/Tiling capture role");
     return false;
   }
