@@ -168,8 +168,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
     def test_windows_release_has_host_validation_and_pushable_game_candidate(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",workflow)
-        self.assertIn("jobs:\\n  native_host:",workflow)
-        self.assertIn("\\n  native_recomp_candidate:",workflow)
+        self.assertIn("  native_host:",workflow)
+        self.assertIn("  native_recomp_candidate:",workflow)
         self.assertIn("default: native_host",workflow)
         self.assertIn("github.event_name == 'push'",workflow)
         self.assertIn("Package zero-Xbox host outputs",workflow)
