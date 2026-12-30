@@ -226,11 +226,17 @@ def audit(pc_index: bytes, pc_archive: bytes, xbox_index: bytes, xbox_archive: b
         pc, xbox = pc_effects[name], xbox_effects[name]
         crc_match = pc["resource_hash"] == xbox["resource_hash"]
         ps_count_match = pc["ps_programs"] == xbox["validated_xenos_ps_containers"]
+        if crc_match and ps_count_match:
+            status = ("name_crc_match_no_shader_programs" if
+                      not pc["ps_programs"] and not xbox["validated_xenos_ps_containers"] else
+                      "name_crc_and_ps_count_match")
+        else:
+            status = "metadata_mismatch_review_required"
         shared.append({"name": pc["name"], "resource_hash": pc["resource_hash"],
                        "pc_vs_programs": pc["vs_programs"], "pc_ps_programs": pc["ps_programs"],
                        "xbox_validated_ps_containers": xbox["validated_xenos_ps_containers"],
                        "resource_crc_matches": crc_match, "ps_count_matches": ps_count_match,
-                       "metadata_status": "name_crc_and_ps_count_match" if crc_match and ps_count_match else "metadata_mismatch_review_required"})
+                       "metadata_status": status})
 
     return {
         "format": "HulkPCShaderSourceCrosswalk-v1",
@@ -243,6 +249,11 @@ def audit(pc_index: bytes, pc_archive: bytes, xbox_index: bytes, xbox_archive: b
         "xbox": {"index_shader_effect_records": len(xbox_effects),
                  **dict(xbox_totals), "effect_records": list(xbox_effects.values())},
         "crosswalk": {"shared_effect_names": len(shared),
+                      "shared_shader_program_effect_names": sum(
+                          bool(x["pc_ps_programs"] or x["xbox_validated_ps_containers"]) for x in shared),
+                      "matched_pc_ps_programs": sum(int(x["pc_ps_programs"]) for x in shared),
+                      "matched_xbox_validated_ps_containers": sum(
+                          int(x["xbox_validated_ps_containers"]) for x in shared),
                       "pc_only_effect_names": len(set(pc_effects) - set(xbox_effects)),
                       "xbox_only_effect_names": len(set(xbox_effects) - set(pc_effects)),
                       "shared": shared},
