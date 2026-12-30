@@ -31,7 +31,7 @@ $DiligentRoot = if ($env:HULK_NATIVE_DILIGENT_SOURCE_DIR) {
     Join-Path $env:RUNNER_TEMP 'hulk-diligent-core'
 }
 $ExpectedXex = '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'
-$CpuBaseline = '-march=x86-64-v2 -mno-avx -mno-avx2'
+$CpuBaseline = '-march=x86-64 -mno-avx -mno-avx2'
 $StagedProjectAssets = $false
 
 . (Join-Path $PSScriptRoot 'hulk_native_process_capture.ps1')
