@@ -92,7 +92,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         image=bytearray(pe_fixture())
         second=0x80+4+20+0xE0+40
         struct.pack_into("<I",image,second+12,TEXT_RVA+0x80)
-        with self.assertRaisesRegex(ValueError,"overlapping loaded PE sections"):
+        with self.assertRaisesRegex(ValueError,"overlapping mapped PE sections"):
             reconstruct_loaded_image(bytes(image))
 
     def test_embedded_pdata_decode_and_csv_parity(self):
