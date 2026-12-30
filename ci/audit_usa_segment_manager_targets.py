@@ -23,7 +23,7 @@ WATCHED_STARTS = (
     0x824D2EA8,0x824D3088,0x824D3120,0x824D3490,0x824D3848,
     0x824D41E8,0x824D42B8,0x824D4380,0x824D43E8,0x824D4510,
     0x824D45B0,0x824D48D0,0x824D4938,0x824D5B28,0x824D6140,
-    0x824D61B8,0x824D6220,0x824D6548,0x824D65E0,
+    0x824D61B8,0x824D6220,0x824D6548,0x824D65E0,0x824D76C8,
 )
 # Bounded UP/command-buffer candidate functions; these are investigation
 # targets, not asserted public XDK API names.
@@ -167,11 +167,19 @@ def owner(rows,address):
     idx=lo-1
     return rows[idx] if idx>=0 and address<rows[idx]["end"] else None
 
-def decode_bl(word,pc):
-    if word>>26!=18 or not word&1: return None
+def decode_i_form_branch(word,pc):
+    """Return (target, link) for PPC I-form branch; None for non-branch."""
+    if word>>26!=18:return None
     disp=word&0x03fffffc
-    if disp&0x02000000: disp-=0x04000000
-    return (disp if (word>>1)&1 else pc+disp)&0xffffffff
+    if disp&0x02000000:disp-=0x04000000
+    absolute=bool(word&2)
+    target=disp if absolute else pc+disp
+    return target&0xffffffff,bool(word&1)
+
+
+def decode_bl(word,pc):
+    decoded=decode_i_form_branch(word,pc)
+    return decoded[0] if decoded is not None and decoded[1] else None
 
 def scan_bl(text,text_va,targets):
     wanted=set(targets); out={x:[] for x in wanted}
@@ -253,6 +261,7 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     for va in REPORTED_LABELS:
         row=owner(rows,va); off=va-text_va
         word=struct.unpack_from(">I",text,off)[0] if 0<=off<=len(text)-4 and not (off&3) else None
+        branch=decode_i_form_branch(word,va) if word is not None else None
         labels.append({
             "address":f"0x{va:08X}","is_pdata_start":va in starts,
             "pdata_owner":None if row is None else {
@@ -260,6 +269,8 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
                 "prolog_words":row["prolog_words"],"classification":row["classification"]},
             "instruction_word":None if word is None else f"0x{word:08X}",
             "instruction_is_blr":word==0x4e800020,
+            "direct_branch_target":None if branch is None else f"0x{branch[0]:08X}",
+            "direct_branch_link":None if branch is None else branch[1],
         })
 
     edges=scan_bl_edges(text,text_va)
