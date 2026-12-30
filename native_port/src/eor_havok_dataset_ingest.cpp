@@ -12,6 +12,7 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
     std::uint32_t embedded_resource_hash,
     DatasetPackfileKind kind,
     NativeHavokStore& store,
+    NativeHavokCylinderFinishState& cylinder_finish_state,
     const DatasetPackfileLimits& envelope_limits) {
     if (kind != DatasetPackfileKind::Havok &&
         kind != DatasetPackfileKind::HavokMopp)
@@ -49,6 +50,13 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
     auto image = store.Load(
         envelope.packfile_bytes, embedded_resource_hash, Platform::Xbox360);
 
+    // The source cylinder finish uses one process/world-persistent global.
+    // Plan against a private copy so rejection of any later object cannot
+    // publish a partially updated coefficient to the caller.
+    auto next_cylinder_finish_state = cylinder_finish_state;
+    auto object_sidecar_plans = BuildNativeHavokObjectSidecarPlans(
+        image, next_cylinder_finish_state);
+
     NativeDatasetHavokImage result;
     result.kind = envelope.kind;
     result.resource_name = std::move(envelope.resource_name);
@@ -56,7 +64,12 @@ NativeDatasetHavokImage LoadDatasetHavokImageFromDocument(
     result.has_allocated_packfile_flag = envelope.has_allocated_packfile_flag;
     result.allocated_packfile = envelope.allocated_packfile;
     result.original_mopp = std::move(original_mopp);
+    result.object_sidecar_plans = std::move(object_sidecar_plans);
     result.image = std::move(image);
+
+    // Commit caller-visible source-global state only after the image, MOPP
+    // snapshot and all sidecar plans have been constructed successfully.
+    cylinder_finish_state = next_cylinder_finish_state;
     return result;
 }
 
