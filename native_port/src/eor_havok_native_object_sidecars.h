@@ -53,19 +53,19 @@ struct HkpCylinderShapeSidecarPlan final {
     std::array<std::uint32_t,4> perpendicular2_bits{};
 
     // Snapshot of the shared finish-global coefficient after the source rule.
-    // Its owner must retain NativeHavokCylinderFinishState across packfiles.
-    std::uint32_t finish_global_coefficient_bits = 0xBF800000u;
+    // The raw-USA PE maps the initial VA 0x82E28F90 word to 0x82004048.
+    std::uint32_t finish_global_coefficient_bits = 0x82004048u;
 };
 
 using NativeHavokObjectSidecarPlan =
     std::variant<HkpRigidBodySidecarPlan,HkpCylinderShapeSidecarPlan>;
 
-// Portable equivalent of USA static global 0x82E28F90, initially -1.0f.
-// The source finish recalculates while it is negative; its result is also
-// slightly negative (0xBC23D480), so repeated calls repeat the same result.
+// Initial bytes at loaded USA VA 0x82E28F90 are 0x82004048
+// (a negative subnormal float), not -1.0f. The source compares this word
+// against +0.0f and lazily recalculates it; the helper path yields 0xBC23D480.
 class NativeHavokCylinderFinishState final {
 public:
-    static constexpr std::uint32_t kOriginalStaticInitialBits = 0xBF800000u;
+    static constexpr std::uint32_t kOriginalStaticInitialBits = 0x82004048u;
 
     constexpr NativeHavokCylinderFinishState() noexcept = default;
     explicit constexpr NativeHavokCylinderFinishState(
