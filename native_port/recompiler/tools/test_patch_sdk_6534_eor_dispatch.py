@@ -6,6 +6,7 @@ from patch_sdk_6534 import (
     patch,
     blob_hash,
     BLOB,
+    SDK_REV,
 
     EOR_DISPATCH_PAIRS,
     EOR_DISPATCH_ENTRY_PREVIOUS,
@@ -25,6 +26,17 @@ SDK_ROOT = Path(sys.argv.pop(1)) if len(sys.argv) > 1 else None
 
 
 class EorHleDispatchTests(unittest.TestCase):
+    def test_d3d9_patch_hash_is_pinned_to_the_same_sdk_revision_as_cmake(self):
+        cmake = Path(__file__).resolve().parent.parent / "CMakeLists.txt"
+        source = cmake.read_text(encoding="utf-8")
+        match = re.search(r"set\\(HULK_XEX_SDK_REV ([0-9a-f]{40})\\)", source)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), SDK_REV)
+        self.assertEqual(
+            BLOB,
+            "bd5c68091c64fcd62b005dacad9e2a2c93b4e137",
+        )
+
     def test_blob_hash_matches_git_blob_object_hash(self):
         self.assertEqual(
             blob_hash(""),
