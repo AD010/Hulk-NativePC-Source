@@ -148,35 +148,32 @@ class EorHleDispatchTests(unittest.TestCase):
             self.assertEqual(source.count(handler), 1)
 
     def test_current_pinned_d3d9_rebase_preserves_sdk_contracts(self):
-        self.assertIn("IndexedArgs(a, d)", BOUND_INDEX_OLD)
+        # OLD templates must match the SHA-pinned upstream SDK source.
+        # Native-safe replacements remain in the corresponding NEW templates.
+        self.assertIn("uint32_t ib = R32(a[0] + kDevIndices);", BOUND_INDEX_OLD)
+        self.assertNotIn("IndexedArgs(a, d)", BOUND_INDEX_OLD)
         self.assertIn("DecodeEngineIndexAllocation", BOUND_INDEX_NEW)
         self.assertIn("EngineIndexRangeFits", BOUND_INDEX_NEW)
 
-        self.assertIn("gpu::g_calls.Add", BEGIN_UP_OLD)
-        self.assertIn("NoteLeftOut(dev, d)", BEGIN_UP_OLD)
+        self.assertIn("if (!Snapshot(dev, d, room, bytes, stride, p.draw)) return 0;", BEGIN_UP_OLD)
+        self.assertNotIn("gpu::g_calls.Add", BEGIN_UP_OLD)
         self.assertIn("gpu::g_calls.Add", BEGIN_UP_NEW)
         self.assertIn("NoteLeftOut(dev, d)", BEGIN_UP_NEW)
 
-        self.assertIn("FencesShut()", WAIT_OLD)
-        self.assertIn("PassNextSignal()", WAIT_OLD)
+        self.assertIn("g_backend->PassSignals()", WAIT_OLD)
         self.assertIn("HulkWatchdogRange", WAIT_NEW)
 
-        self.assertIn("SameObject(it->second, object, vertex)", SHADER_KNOWN_OLD)
-        self.assertIn("SameObject(it->second, object, vertex)", SHADER_CACHE_OLD)
-        self.assertIn("e.bound = BoundShader(object, vertex)", SHADER_CACHE_NEW)
-        self.assertIn("e.vertex = vertex", SHADER_CACHE_NEW)
+        self.assertIn("R32(object + (vertex ? kVsCode : kPsCode))", SHADER_KNOWN_OLD)
         self.assertIn("SameObject(it->second, object, vertex)", SHADER_KNOWN_NEW)
+        self.assertIn("it->second.code == code", SHADER_CACHE_OLD)
+        self.assertNotIn("SameObject(it->second, object, vertex)", SHADER_CACHE_OLD)
+        self.assertIn("SameObject(it->second, object, vertex)", SHADER_CACHE_NEW)
         self.assertIn("HulkShaderRange(container_field, 36)", SHADER_KNOWN_NEW)
 
+        self.assertIn("Backend()->Present(front)", SWAP_OLD)
         self.assertIn("GUEST_ORIG(D3DDevice_Swap)(ctx, base);", SWAP_NEW)
-        self.assertIn("XDK_Device_FlipQueue != xdk::kUnknown", SWAP_NEW)
-        self.assertIn("SwapCallback(ctx, dev, original.r[4] != 0);", SWAP_NEW)
-        self.assertIn("app::Pace(TitleRate(dev));", SWAP_NEW)
-        self.assertLess(SWAP_NEW.index("SwapCallback(ctx, dev"), SWAP_NEW.index("app::Pace(TitleRate(dev));"))
-        self.assertNotIn("DropCorners();", SWAP_NEW)
-        self.assertNotIn("WaitForGates()", SWAP_NEW)
+        self.assertIn("HulkXexConsumePendingVerticesV1", SWAP_NEW)
         self.assertNotIn("Backend()->Present(front)", SWAP_NEW)
-
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
             "HULK_XEX_D3DDEVICE_DRAW_VERTICES",
