@@ -169,19 +169,27 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          # Four direct BL edges were recovered from the actual USA .text.
-          # Require every exact callsite/target and every available target owner.
+          # Parse the on-disk USA PE via PointerToRawData, then require the
+          # single authenticated DE90 BL and three exact non-BL instruction words.
           $upBlReport = @($pdata.verified_up_helper_bl_edges)
           $upOutgoingBl = @($up.direct_bl_targets)
-          if ($upBlReport.Count -ne 4 -or $pdata.verified_up_helper_bl_edges_all_match -ne $true) {
-            throw 'USA UP helper direct-BL callsites or target addresses differ from the authenticated USA bytes.'
+          if ($upBlReport.Count -ne 1 -or $pdata.verified_up_helper_bl_edges_all_match -ne $true) {
+            throw 'USA DE90 direct-BL instruction/target/PData ownership differs from the authenticated raw PE.'
+          }
+          $upBl = $upBlReport[0]
+          if ($upBl.callsite -ne '0x8288DE90' -or
+              $upBl.decoded_target -ne '0x82891E28' -or
+              $upBl.caller_pdata_owner -ne '0x8288DE90..0x8288DF30' -or
+              $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') {
+            throw 'USA DE90 BL or exact destination PData owner changed.'
+          }
+          if ($pdata.verified_up_helper_non_bl_instructions.Count -ne 3 -or
+              $pdata.verified_up_helper_non_bl_instructions_all_match -ne $true) {
+            throw 'USA DE90 ADDI/LI non-BL instruction guards differ from the authenticated raw PE.'
           }
           $expectedUpBlSummary = ($upBlReport | ForEach-Object { $_.callsite + '->' + $_.decoded_target + ' owner=' + $_.target_pdata_owner }) -join ';'
-          Write-Host ("[HULK/USA-PDATA] verified UP BL edges=" + $expectedUpBlSummary)
-          Write-Host ("[HULK/USA-PDATA] full UP outgoing BL graph=" + ($upOutgoingBl | ConvertTo-Json -Depth 5 -Compress))
-          if ($pdata.verified_up_helper_non_bl_instructions.Count -ne 0) {
-            throw 'USA UP non-BL expectation table is not empty; audit contains an unverified instruction classification.'
-          }
+          Write-Host ("[HULK/USA-PDATA] verified DE90 BL=" + $expectedUpBlSummary)
+          Write-Host ("[HULK/USA-PDATA] full DE90 outgoing BL graph=" + ($upOutgoingBl | ConvertTo-Json -Depth 5 -Compress))
           $d950 = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D950' }
           if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80') { throw 'USA D950 helper PData boundary differs from the authenticated USA image.' }
           $d950Callers = @($d950.direct_bl_callers)
