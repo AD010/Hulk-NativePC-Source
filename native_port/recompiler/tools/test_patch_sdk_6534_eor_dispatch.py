@@ -1,3 +1,4 @@
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -18,6 +19,16 @@ from patch_sdk_6534 import (
     PENDING_EXPORT_NEW,
     SWAP_OLD,
     SWAP_NEW,
+    BOUND_INDEX_OLD,
+    BOUND_INDEX_NEW,
+    BEGIN_UP_OLD,
+    BEGIN_UP_NEW,
+    WAIT_OLD,
+    WAIT_NEW,
+    SHADER_KNOWN_OLD,
+    SHADER_KNOWN_NEW,
+    SHADER_CACHE_OLD,
+    SHADER_CACHE_NEW,
     patch_eor_dispatch,
     unpatch_eor_dispatch,
 )
@@ -133,6 +144,38 @@ class EorHleDispatchTests(unittest.TestCase):
         self.assertEqual(source.count(PENDING_EXPORT_OLD), 1)
         self.assertEqual(source.count(SWAP_NEW), 1)
         self.assertEqual(source.count(SWAP_OLD), 0)
+        for handler in (BOUND_INDEX_NEW, BEGIN_UP_NEW, WAIT_NEW, SHADER_KNOWN_NEW, SHADER_CACHE_NEW):
+            self.assertEqual(source.count(handler), 1)
+
+    def test_current_pinned_d3d9_rebase_preserves_sdk_contracts(self):
+        self.assertIn("IndexedArgs(a, d)", BOUND_INDEX_OLD)
+        self.assertIn("DecodeEngineIndexAllocation", BOUND_INDEX_NEW)
+        self.assertIn("EngineIndexRangeFits", BOUND_INDEX_NEW)
+
+        self.assertIn("gpu::g_calls.Add", BEGIN_UP_OLD)
+        self.assertIn("NoteLeftOut(dev, d)", BEGIN_UP_OLD)
+        self.assertIn("gpu::g_calls.Add", BEGIN_UP_NEW)
+        self.assertIn("NoteLeftOut(dev, d)", BEGIN_UP_NEW)
+
+        self.assertIn("FencesShut()", WAIT_OLD)
+        self.assertIn("PassNextSignal()", WAIT_OLD)
+        self.assertIn("HulkWatchdogRange", WAIT_NEW)
+
+        self.assertIn("SameObject(it->second, object, vertex)", SHADER_KNOWN_OLD)
+        self.assertIn("SameObject(it->second, object, vertex)", SHADER_CACHE_OLD)
+        self.assertIn("e.bound = BoundShader(object, vertex)", SHADER_CACHE_NEW)
+        self.assertIn("e.vertex = vertex", SHADER_CACHE_NEW)
+        self.assertIn("SameObject(it->second, object, vertex)", SHADER_KNOWN_NEW)
+        self.assertIn("HulkShaderRange(container_field, 36)", SHADER_KNOWN_NEW)
+
+        self.assertIn("GUEST_ORIG(D3DDevice_Swap)(ctx, base);", SWAP_NEW)
+        self.assertIn("XDK_Device_FlipQueue != xdk::kUnknown", SWAP_NEW)
+        self.assertIn("SwapCallback(ctx, dev, original.r[4] != 0);", SWAP_NEW)
+        self.assertIn("app::Pace(TitleRate(dev));", SWAP_NEW)
+        self.assertLess(SWAP_NEW.index("SwapCallback(ctx, dev"), SWAP_NEW.index("app::Pace(TitleRate(dev));"))
+        self.assertNotIn("DropCorners();", SWAP_NEW)
+        self.assertNotIn("WaitForGates()", SWAP_NEW)
+        self.assertNotIn("Backend()->Present(front)", SWAP_NEW)
 
     def test_routes_use_only_supported_source_call_ids(self):
         expected = (
