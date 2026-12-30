@@ -61,6 +61,8 @@ configure_file("src/sdk/hulk_eor_guest_bridge.h"
     "${SDK}/runtime/xdk/hulk_eor_guest_bridge.h" COPYONLY)
 configure_file("src/sdk/hulk_eor_guest_bridge.cpp"
     "${SDK}/runtime/xdk/hulk_eor_guest_bridge.cpp" COPYONLY)
+configure_file("src/sdk/hulk_usa_missing_imports.cpp"
+    "${SDK}/runtime/xam/hulk_usa_missing_imports.cpp" COPYONLY)
 # This host bridge uses try/catch to keep callback lifetime and shutdown failures
 # contained. Keep exception support local to this translation unit; generated PPC
 # code remains built with the upstream runtime flags.
@@ -561,6 +563,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
     RESULT_VARIABLE ffmpeg_pin_sdk_status)
 if(NOT ffmpeg_pin_sdk_status EQUAL 0)
     message(FATAL_ERROR "Pinned FFmpeg SDK integration regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_hulk_usa_missing_imports.py" "${SDK}"
+    RESULT_VARIABLE usa_xam_backport_status)
+if(NOT usa_xam_backport_status EQUAL 0)
+    message(FATAL_ERROR "USA XAM import backport/registration regression failed")
 endif()
 include("${SDK}/cmake/XexRecomp.cmake")
 # NativePC translates Xenos shader code on the CPU and renders through its
