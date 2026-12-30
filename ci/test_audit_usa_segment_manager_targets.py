@@ -33,17 +33,21 @@ def pe_fixture():
     struct.pack_into("<I",image,opt+60,0x400)
     sec=opt+0xE0
     image[sec:sec+8]=b".text\0\0\0"
-    struct.pack_into("<IIII",image,sec+8,0x100,TEXT_RVA,0x100,0x400)
+    TEXT_RAW=0x400
+    PDATA_RAW=0x800
+    struct.pack_into("<IIII",image,sec+8,0x100,TEXT_RVA,0x100,TEXT_RAW)
     sec+=40
     image[sec:sec+8]=b".pdata\0\0"
-    struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,0x800)
+    struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
 
     pc=BASE+TEXT_RVA
-    struct.pack_into(">I",image,TEXT_RVA,(18<<26)|0x20|1)
-    struct.pack_into(">I",image,TEXT_RVA+0x20,0x4E800020)
+    # This fixture is an on-disk PE: section bytes live at PointerToRawData,
+    # not at their loaded virtual addresses (RVA).
+    struct.pack_into(">I",image,TEXT_RAW,(18<<26)|0x20|1)
+    struct.pack_into(">I",image,TEXT_RAW+0x20,0x4E800020)
     # BE .pdata: (function start, lengthWords<<8 | flags<<30 | prologWords)
-    struct.pack_into(">II",image,PDATA_RVA,pc+0x20,0x40000403)
-    struct.pack_into(">II",image,PDATA_RVA+8,pc+0x40,0x40000404)
+    struct.pack_into(">II",image,PDATA_RAW,pc+0x20,0x40000403)
+    struct.pack_into(">II",image,PDATA_RAW+8,pc+0x40,0x40000404)
     return bytes(image)
 
 
@@ -53,9 +57,11 @@ P_DATA=("address,end,prolog_words,flags,classification\n"
 
 
 class SegmentManagerPdataAuditTests(unittest.TestCase):
-    def test_mapped_pe_text(self):
+    def test_mapped_pe_text_uses_raw_file_pointer_not_rva(self):
         base,size,text,va=mapped_text(pe_fixture())
         self.assertEqual((base,size,va),(BASE,0x3000,BASE+TEXT_RVA))
+        self.assertEqual(len(text),0x100)
+        self.assertEqual(struct.unpack_from(">I",text,0)[0],(18<<26)|0x20|1)
         self.assertEqual(struct.unpack_from(">I",text,0x20)[0],0x4E800020)
 
     def test_embedded_pdata_decode_and_csv_parity(self):
@@ -219,60 +225,43 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(owner(rows,base+0x150)["address"],base+0x140)
 
 
-    def test_authenticated_up_helper_instruction_map_has_four_exact_bl_edges(self):
+    def test_authenticated_up_helper_instruction_map_has_one_exact_bl_and_three_non_bl_sites(self):
         self.assertEqual(UP_EXPECTED_BL_EDGES,(
-            (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
-            (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
-            (0x8288DE90,0x8288DEF0,0x82737FD0,None),
-            (0x8288DE90,0x8288DF1C,0x82737FD0,None),
+            (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
         ))
-        self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,())
+        self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,(
+            (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
+            (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
+            (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
+        ))
 
-    def test_expected_up_bl_edges_match_source_bytes_and_exact_known_owners(self):
-        text_va=0x8288DE90
+    def test_expected_up_bl_edge_matches_source_bytes_and_exact_destination_owner(self):
+        callsite=0x8288DE90
+        target=0x82891E28
+        text_va=callsite
         text=bytearray(0x100)
-        edge_specs=(
-            (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
-            (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
-            (0x8288DE90,0x8288DEF0,0x82737FD0,None),
-            (0x8288DE90,0x8288DF1C,0x82737FD0,None),
-        )
-        for _,callsite,target,_ in edge_specs:
-            displacement=target-callsite
-            self.assertEqual(displacement&3,0)
-            self.assertGreaterEqual(displacement,-0x02000000)
-            self.assertLess(displacement,0x02000000)
-            word=(18<<26)|(displacement&0x03FFFFFC)|1
-            struct.pack_into(">I",text,callsite-text_va,word)
+        displacement=target-callsite
+        self.assertEqual(displacement&3,0)
+        self.assertGreaterEqual(displacement,-0x02000000)
+        self.assertLess(displacement,0x02000000)
+        word=(18<<26)|(displacement&0x03FFFFFC)|1
+        struct.pack_into(">I",text,0,word)
         rows=[
-            {"address":0x8288DE90,"end":0x8288DF30,"prolog_words":3,
+            {"address":callsite,"end":0x8288DF30,"prolog_words":3,
              "flags":1,"classification":"ordinary"},
-            {"address":0x827377B0,"end":0x82737800,"prolog_words":4,
-             "flags":1,"classification":"ordinary"},
-            {"address":0x8288D950,"end":0x8288DE80,"prolog_words":5,
+            {"address":0x82891C38,"end":0x82891ED4,"prolog_words":4,
              "flags":1,"classification":"ordinary"},
         ]
-        # owner() is a binary search over the validated, address-sorted PData
-        # records returned by parse_pdata()/parse_embedded_pdata(). Keep this
-        # synthetic fixture in the same canonical order; otherwise its test
-        # violates the production helper's precondition and can reject valid
-        # BL edges for reasons unrelated to instruction decoding.
         rows.sort(key=lambda row: row["address"])
         verified=verify_expected_bl_edges(rows,bytes(text),text_va)
-        self.assertEqual(len(verified),4)
-        self.assertTrue(all(edge["verified"] for edge in verified))
-        self.assertEqual(
-            [edge["decoded_target"] for edge in verified],
-            ["0x827377D8","0x8288D950","0x82737FD0","0x82737FD0"],
-        )
-        self.assertEqual(
-            [edge["target_pdata_owner"] for edge in verified],
-            ["0x827377B0..0x82737800","0x8288D950..0x8288DE80",None,None],
-        )
+        self.assertEqual(len(verified),1)
+        self.assertTrue(verified[0]["verified"])
+        self.assertEqual(verified[0]["decoded_target"],"0x82891E28")
+        self.assertEqual(verified[0]["target_pdata_owner"],"0x82891C38..0x82891ED4")
         mutated=bytearray(text)
-        struct.pack_into(">I",mutated,0x60,0x48000001)
+        struct.pack_into(">I",mutated,0,0x7C0802A6)
         rejected=verify_expected_bl_edges(rows,bytes(mutated),text_va)
-        self.assertFalse(rejected[2]["verified"])
+        self.assertFalse(rejected[0]["verified"])
 
     def test_expected_up_bl_rejects_wrong_destination_pdata_owner(self):
         callsite=0x8288DE90
