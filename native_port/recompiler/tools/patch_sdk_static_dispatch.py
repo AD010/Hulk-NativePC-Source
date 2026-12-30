@@ -175,11 +175,11 @@ CMAKE_EXE_NEW = """    # Static guest functions are defined by GEN_SOURCES. host
 CMAKE_GENERATED_OLD = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp PROPERTIES GENERATED TRUE)"""
 CMAKE_GENERATED_NEW = """    set_source_files_properties(${GEN}/host_bodies.cpp ${GEN}/image_sha1.cpp ${GEN_SOURCES} PROPERTIES GENERATED TRUE)
     # The original PPC translation units are compiled into the host EXE using
-    # the SDK's freestanding ABI and a portable CPU baseline. They are not a DLL.
+    # the SDK's freestanding ABI and a portable x86-64/SSE2 CPU baseline. They are not a DLL.
     set_source_files_properties(${GEN_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${XEX_SDK_DIR}/runtime/cpu/freestanding"
         COMPILE_DEFINITIONS HULK_XEX_STATIC_BUILTIN
-        COMPILE_OPTIONS "-fms-compatibility-version=19.40;-O2;-march=x86-64-v2;-mno-avx;-mno-avx2;-ffp-contract=off;-fno-math-errno;-mno-stack-arg-probe;-fno-strict-aliasing;-nostdinc;-nostdinc++;-w;-mllvm;-inline-threshold=500")"""
+        COMPILE_OPTIONS "-fms-compatibility-version=19.40;-O2;-march=x86-64;-mno-avx;-mno-avx2;-ffp-contract=off;-fno-math-errno;-mno-stack-arg-probe;-fno-strict-aliasing;-nostdinc;-nostdinc++;-w;-mllvm;-inline-threshold=500")"""
 CMAKE_DEPENDENCY_OLD = "    add_dependencies(${target} recompile_${target} compiler_files)"
 CMAKE_DEPENDENCY_NEW = "    add_dependencies(${target} recompile_${target})"
 CMAKE_EXPORTS_OLD = "    set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XEX_COMPILER_DIR})"
