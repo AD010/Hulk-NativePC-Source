@@ -169,12 +169,19 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          # Match the independently authenticated callsite, not the total number of BLs
-          # anywhere in the complete PData body. Other outgoing calls remain in the report.
-          $expectedUpBl = @($up.direct_bl_targets | Where-Object { $_.callsite -eq '0x8288DE90' })
-          if ($expectedUpBl.Count -ne 1) { throw 'USA DE90 expected BL callsite is missing or duplicated in its PData owner.' }
-          $upBl = $expectedUpBl[0]
-          if ($upBl.target -ne '0x82891E28' -or $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') { throw 'USA DE90 BL target or containing PData owner differs from the authenticated image.' }
+          # Verify the one source-pinned BL directly from the mapped instruction bytes
+          # and exact caller/destination PData owners. Keep the complete outgoing
+          # BL graph as separate diagnostic evidence; it is not this invariant.
+          $verifiedUpBl = @($pdata.verified_up_helper_bl_edges | Where-Object {
+            $_.function_owner -eq '0x8288DE90' -and $_.callsite -eq '0x8288DE90'
+          })
+          if ($verifiedUpBl.Count -ne 1) { throw 'USA DE90 independently verified BL record is missing or duplicated.' }
+          $upBl = $verifiedUpBl[0]
+          if ($upBl.verified -ne $true -or $upBl.decoded_target -ne '0x82891E28' -or
+              $upBl.caller_pdata_owner -ne '0x8288DE90..0x8288DF30' -or
+              $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') {
+            throw 'USA DE90 BL instruction, caller PData owner, or destination PData owner differs from authenticated USA bytes.'
+          }
           $additionalUpBl = @($up.direct_bl_targets | Where-Object { $_.callsite -ne '0x8288DE90' })
           if ($pdata.verified_up_helper_bl_edges_all_match -ne $true -or $pdata.verified_up_helper_bl_edges.Count -ne 1) { throw 'USA UP helper direct-BL instruction differs from the authenticated USA bytes.' }
           if ($pdata.verified_up_helper_non_bl_instructions_all_match -ne $true -or $pdata.verified_up_helper_non_bl_instructions.Count -ne 3) { throw 'USA UP helper non-call instruction words differ from the authenticated USA bytes.' }

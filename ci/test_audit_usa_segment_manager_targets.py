@@ -8,7 +8,7 @@ from audit_usa_segment_manager_targets import (
     REPORTED_LABELS,WATCHED_STARTS,UP_WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
     UP_EXPECTED_NON_BL_INSTRUCTIONS,audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
-    find_unique_expected_bl_edge,verify_expected_bl_edges,
+    verify_expected_bl_edges,
     verify_expected_non_bl_instructions,
     mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
@@ -220,7 +220,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
 
     def test_authenticated_up_helper_expectations_match_instruction_classification(self):
         self.assertEqual(UP_EXPECTED_BL_EDGES,(
-            (0x8288DE90,0x8288DE90,0x82891E28),
+            (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
         ))
         self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,(
             (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
@@ -228,33 +228,45 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
             (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
         ))
 
-    def test_expected_de90_bl_is_selected_without_discarding_other_outgoing_calls(self):
-        expected_owner="0x82891C38..0x82891ED4"
-        evidence=[
-            {"callsite":"0x8288DE90","target":"0x82891E28",
-             "target_pdata_owner":expected_owner},
-            {"callsite":"0x8288DEB0","target":"0x82887000",
-             "target_pdata_owner":"0x82886F00..0x82887100"},
+    def test_expected_up_bl_verifies_exact_callsite_and_target_owner(self):
+        callsite=0x8288DE90
+        target=0x82891E28
+        text_va=callsite-0x20
+        text=bytearray(0x2000)
+        word=(18<<26)|((target-callsite)&0x03FFFFFC)|1
+        struct.pack_into(">I",text,0x20,word)
+        rows=[
+            {"address":callsite,"end":0x8288DF30,"prolog_words":3,
+             "flags":1,"classification":"ordinary"},
+            {"address":0x82891C38,"end":0x82891ED4,"prolog_words":4,
+             "flags":1,"classification":"ordinary"},
         ]
-        selected=find_unique_expected_bl_edge(
-            evidence,0x8288DE90,0x82891E28,expected_owner)
-        self.assertEqual(selected,evidence[0])
-        self.assertEqual(len(evidence),2)  # the extra BL remains reportable evidence
+        verified=verify_expected_bl_edges(rows,bytes(text),text_va)
+        self.assertEqual(len(verified),1)
+        edge=verified[0]
+        self.assertTrue(edge["verified"])
+        self.assertEqual(edge["callsite"],"0x8288DE90")
+        self.assertEqual(edge["decoded_target"],"0x82891E28")
+        self.assertEqual(edge["caller_pdata_owner"],"0x8288DE90..0x8288DF30")
+        self.assertEqual(edge["target_pdata_owner"],"0x82891C38..0x82891ED4")
 
-    def test_expected_de90_bl_rejects_missing_duplicate_or_changed_edge(self):
-        expected_owner="0x82891C38..0x82891ED4"
-        correct={"callsite":"0x8288DE90","target":"0x82891E28",
-                 "target_pdata_owner":expected_owner}
-        self.assertIsNone(find_unique_expected_bl_edge(
-            [],0x8288DE90,0x82891E28,expected_owner))
-        self.assertIsNone(find_unique_expected_bl_edge(
-            [correct,dict(correct)],0x8288DE90,0x82891E28,expected_owner))
-        self.assertIsNone(find_unique_expected_bl_edge(
-            [dict(correct,target="0x82891E2C")],
-            0x8288DE90,0x82891E28,expected_owner))
-        self.assertIsNone(find_unique_expected_bl_edge(
-            [dict(correct,target_pdata_owner="0x82891C38..0x82891ED0")],
-            0x8288DE90,0x82891E28,expected_owner))
+    def test_expected_up_bl_rejects_wrong_destination_pdata_owner(self):
+        callsite=0x8288DE90
+        target=0x82891E28
+        text_va=callsite-0x20
+        text=bytearray(0x2000)
+        word=(18<<26)|((target-callsite)&0x03FFFFFC)|1
+        struct.pack_into(">I",text,0x20,word)
+        rows=[
+            {"address":callsite,"end":0x8288DF30,"prolog_words":3,
+             "flags":1,"classification":"ordinary"},
+            {"address":0x82891C38,"end":0x82891ED4,"prolog_words":4,
+             "flags":1,"classification":"ordinary"},
+        ]
+        bad=verify_expected_bl_edges(
+            rows,bytes(text),text_va,((callsite,callsite,target,0x82891C40),))
+        self.assertFalse(bad[0]["verified"])
+        self.assertEqual(bad[0]["target_pdata_owner"],"0x82891C38..0x82891ED4")
 
     def test_expected_up_helper_non_bl_instructions_are_exact_and_fail_closed(self):
         base=BASE+TEXT_RVA

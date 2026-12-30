@@ -37,7 +37,7 @@ UP_WATCHED_STARTS = (
 # explicit evidence and are not silently treated as contradictory to this
 # one expected callsite. The pinned ADDI/LI instructions remain a negative guard.
 UP_EXPECTED_BL_EDGES = (
-    (0x8288DE90,0x8288DE90,0x82891E28),
+    (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
 )
 UP_EXPECTED_NON_BL_INSTRUCTIONS = (
     (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
@@ -264,32 +264,26 @@ def direct_bl_caller_owner_evidence(rows,callers):
     return result
 
 
-def find_unique_expected_bl_edge(direct_bl_targets,callsite,target,target_pdata_owner):
-    """Select one authenticated callsite/target tuple without hiding other BLs.
-
-    A function may contain additional direct BL instructions. They remain in
-    the PData report; this helper accepts only one exact match at the pinned
-    callsite and rejects missing, duplicate or changed target evidence.
-    """
-    callsite_text=f"0x{callsite:08X}"
-    target_text=f"0x{target:08X}"
-    matches=[edge for edge in direct_bl_targets if edge.get("callsite")==callsite_text]
-    if len(matches)!=1:
-        return None
-    edge=matches[0]
-    if edge.get("target")!=target_text or edge.get("target_pdata_owner")!=target_pdata_owner:
-        return None
-    return edge
-
-
 def verify_expected_bl_edges(rows,text,text_va,expected=UP_EXPECTED_BL_EDGES):
+    """Verify exact BL instruction words and, when supplied, destination PData ownership."""
     results=[]
-    for owner_start,callsite,target_expected in expected:
+    for edge_spec in expected:
+        if len(edge_spec)==3:
+            owner_start,callsite,target_expected=edge_spec
+            target_owner_start=None
+        elif len(edge_spec)==4:
+            owner_start,callsite,target_expected,target_owner_start=edge_spec
+        else:
+            raise ValueError("Expected BL edge needs three or four fields")
         caller=owner(rows,callsite)
+        target_owner=owner(rows,target_expected)
         offset=callsite-text_va
         word=(struct.unpack_from(">I",text,offset)[0]
               if 0<=offset<=len(text)-4 and not (offset&3) else None)
         target=decode_bl(word,callsite) if word is not None else None
+        target_owner_matches=(target_owner_start is None or
+                              (target_owner is not None and
+                               target_owner["address"]==target_owner_start))
         results.append({
             "function_owner":f"0x{owner_start:08X}",
             "callsite":f"0x{callsite:08X}",
@@ -298,8 +292,12 @@ def verify_expected_bl_edges(rows,text,text_va,expected=UP_EXPECTED_BL_EDGES):
             "expected_target":f"0x{target_expected:08X}",
             "caller_pdata_owner":None if caller is None else
                 f"0x{caller['address']:08X}..0x{caller['end']:08X}",
+            "target_pdata_owner":None if target_owner is None else
+                f"0x{target_owner['address']:08X}..0x{target_owner['end']:08X}",
+            "expected_target_pdata_owner":None if target_owner_start is None else
+                f"0x{target_owner_start:08X}",
             "verified":bool(caller and caller["address"]==owner_start and
-                            target==target_expected),
+                            target==target_expected and target_owner_matches),
         })
     return results
 
