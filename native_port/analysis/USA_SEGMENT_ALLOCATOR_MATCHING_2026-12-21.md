@@ -1,5 +1,8 @@
 # USA PPC segment/virtual-memory allocator — instruction matching
 
+> **Evidence correction — 2026-12-30.** This file contains historical instruction notes produced before the restored-image layout was correctly understood. The authenticated mapped.bin produced by ci/restore_usa_mapped_image.py is already laid out at RVAs. Any prior .text, allocator-entry, manager-table or ABI claims derived by reading PointerToRawData as if it were the restored byte offset are superseded by the correction at the end of this file. Treat earlier CP283–CP325 function labels and scenario counts as unverified until the harness entry PC/register state and code bytes are replayed against the exact SHA-pinned mapped image. The current public audit intentionally verifies only exact bytes/PData ownership for disputed addresses; it does not assign allocator roles.
+
+
 Date: 2026-12-21  
 Target: pinned The Incredible Hulk Xbox 360 USA PE, continuing the existing checkpoint; no retail XEX, ARC, IND, XEXP or other asset was re-extracted or modified.
 
