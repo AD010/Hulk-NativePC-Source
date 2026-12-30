@@ -322,6 +322,10 @@ jobs:
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
+          if ($pdata.loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or $pdata.loaded_image_bytes -ne 0x140E200) {
+            throw 'USA raw PE section-to-VirtualAddress reconstruction SHA/size differs from the verified loaded image.'
+          }
+          Write-Host ("[HULK/USA-PE] raw-to-loaded image SHA=" + $pdata.loaded_image_sha256 + "; size=" + $pdata.loaded_image_bytes)
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
           # Parse the on-disk USA PE via PointerToRawData, then require the
