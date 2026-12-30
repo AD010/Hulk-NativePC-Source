@@ -9,6 +9,7 @@ from audit_usa_segment_manager_targets import (
     UP_EXPECTED_NON_BL_INSTRUCTIONS,EOR_DISPUTED_ADDRESS_SPECS,
     audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
+    USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS,
     verify_expected_bl_edges,
     verify_expected_non_bl_instructions,verify_eor_disputed_address_ownership,
     mapped_text,reconstruct_loaded_image,read_loaded_u32be,owner,parse_embedded_pdata,parse_pdata,scan_bl,
@@ -75,6 +76,9 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(loaded[PDATA_RVA:PDATA_RVA+0x80],
                          source[0x800:0x800+0x80])
         self.assertEqual(loaded[0x400:0x500],bytes(0x100))
+    def test_usa_cylinder_finish_global_initial_word_is_pinned(self):
+        self.assertEqual(USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS,0x82004048)
+
     def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
         loaded=bytearray(0x40)
         struct.pack_into(">I",loaded,0x10,0xBF800000)

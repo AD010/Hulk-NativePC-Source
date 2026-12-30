@@ -53,20 +53,20 @@ struct HkpCylinderShapeSidecarPlan final {
     std::array<std::uint32_t,4> perpendicular2_bits{};
 
     // Snapshot of the independently tracked source global at plan construction.
-    // The restored RVA-mapped USA image contains -1.0f at VA 0x82E28F90.
+    // The authenticated loaded USA PE at VA 0x82E28F90 begins with 0x82004048.
     // Dynamic finish callback ownership is unresolved; construction never mutates it.
-    std::uint32_t finish_global_coefficient_bits = 0xBF800000u;
+    std::uint32_t finish_global_coefficient_bits = 0x82004048u;
 };
 
 using NativeHavokObjectSidecarPlan =
     std::variant<HkpRigidBodySidecarPlan,HkpCylinderShapeSidecarPlan>;
 
-// The restored RVA-mapped USA image contains 0xBF800000 (-1.0f) at
-// VA 0x82E28F90. A separate scalar lazy-init helper is modeled below, but
-// its dynamic callback ownership for hkpCylinderShape is not yet proven.
+// The authenticated USA loaded PE image contains 0x82004048 at VA 0x82E28F90
+// (negative subnormal). A separate scalar lazy-init helper is modeled below,
+// but its dynamic callback ownership for hkpCylinderShape is not yet proven.
 class NativeHavokCylinderFinishState final {
 public:
-    static constexpr std::uint32_t kOriginalStaticInitialBits = 0xBF800000u;
+    static constexpr std::uint32_t kOriginalStaticInitialBits = 0x82004048u;
 
     constexpr NativeHavokCylinderFinishState() noexcept = default;
     explicit constexpr NativeHavokCylinderFinishState(

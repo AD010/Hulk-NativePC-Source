@@ -329,7 +329,7 @@ jobs:
               $pdata.size_of_image -ne '0x140E200') {
             throw 'USA restored PE identity / reconstructed loaded-image identity mismatch.'
           }
-          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0xBF800000') {
+          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0x82004048') {
             throw 'USA cylinder finish global initial value differs from the verified loaded PE image.'
           }
           Write-Host ("[HULK/USA-PE] restored PE SHA=" + $pdata.restored_pe_sha256 +

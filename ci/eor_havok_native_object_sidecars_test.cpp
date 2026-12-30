@@ -66,6 +66,7 @@ void CylinderMembersAndSnapshotDoNotDispatchFinish() {
     }
     NativeHavokCylinderFinishState state;
     assert(state.CoefficientBits()==NativeHavokCylinderFinishState::kOriginalStaticInitialBits);
+    assert(state.CoefficientBits()==0x82004048u);
     const auto plan=BuildHkpCylinderShapeSidecarPlan(
         {1u,0x400u},"hkpCylinderShape",0x3E463C3Au,0x60u,true,bytes,state);
     assert(plan.source_object==(ObjectRef{1u,0x400u}));
