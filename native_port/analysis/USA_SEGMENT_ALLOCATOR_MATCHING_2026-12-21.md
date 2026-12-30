@@ -119,19 +119,19 @@ Private evidence: `AD010/hulk-cloud/main/research/2026-12-24/usa_segment_allocat
 This closes only the earlier gap about the fixture bypassing the higher-level resolver. It does not establish every manager constructor state, every slot/sentinel, indirect callback routing, concurrency, all NTSTATUS paths, Windows x64 behavior, or installation into NativePC. This remains bounded PPC evidence, not a native game-runtime implementation.
 
 
-## Correction: withdraw the CP283–CP285 owner-path labels — 2026-12-30
+## Corrected USA memory-manager entry and caller map — 2026-12-30
 
-The earlier CP283–CP285 addendum in this document was incorrect. It treated nearby instruction addresses as function entries and therefore assigned unverified constructor/allocation/free ABIs. That section is withdrawn; its purported user-block lifecycle table, replay counts, address-class conclusions and derived native-port implications must not be used as source truth.
+The previous withdrawal of the CP283–CP285 entry labels was overbroad because it treated the PData table as a complete catalogue of function starts. The authenticated PE .text must be read at its raw-file PointerToRawData, then mapped to the section RVA. Against the already verified loaded image (SHA-256 26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05), the following instruction words and direct callers are now independently checked by the public audit:
 
-The current SHA-pinned PData/instruction audit in `ci/audit_usa_segment_manager_targets.py`, together with `KNOWN_BLOCKERS.md`, establishes these corrections against the authenticated USA mapped image and embedded PData:
+| Candidate role | Entry VA | Exact prologue/argument capture | Direct BL caller sites |
+|---|---:|---|---|
+| Manager constructor | 0x824D4900 | mflr r12; bl 0x827431CC; stwu r1,-0x110; mr r24,r3; mr r25,r4 | 0x824D2A5C, 0x824D701C |
+| User-block allocation | 0x824D5798 | mflr r12; bl 0x827431C4; stwu r1,-0x150; r3→r29, r4→r21, r5→r22 | None found by direct BL scan; indirect dispatch remains unresolved |
+| User-block free | 0x824D6168 | mflr r12; bl 0x827431DC; stwu r1,-0xB0; r3→r30, r4→r28, r5→r29 | 0x824D6EB8, 0x82748530, 0x8276A1A4, 0x828B8E80 |
+| Segment decommit | 0x824D4598 | mflr r12; bl 0x827431C4; stwu r1,-0xD0; r3→r29, r4→r31, r5→r24 | 0x824D62D8, 0x824D658C |
 
-- `0x824D57A0` is an unconditional non-link PPC branch (word `0x48001F28`) to `0x824D76C8`, an open-address hash-table insert/update helper. It is not a segment allocator entry.
-- `0x824D5798` is a `blr` instruction, not a user-block allocation entry.
-- `0x824D6160` and `0x824D6168` are interior instructions within PData owner `0x824D6140..0x824D61A0`; neither address is a function entry.
-- The prior labels `0x824D4900` as the constructor and `0x824D5798/0x824D6168` as user allocate/free entries are not supported by the present validated entry/caller evidence and are withdrawn until the original harness PC/register setup and all call/branch ownership are recovered.
+The fresh constructor call at 0x824D2A5C has exact argument setup in the containing caller: r3=2, r4=0, r5=r30 (initialized to 0x00100000 on the fresh path), r6=0x1000, r7=0, r8=stack+0x50 (the 0x30-byte configuration record). The exact caller instructions and four entry prologues are pinned by ci/audit_usa_segment_manager_targets.py; its synthetic regression is ci/test_audit_usa_segment_manager_targets.py, and the manual Windows audit now fails closed if these words/caller edges differ.
 
-Consequently, CP283–CP285 must not be cited as proof of a genuine manager-constructor → user-allocation → user-free lifecycle, nor as authority to port a native allocator ABI. The earlier CP285 `0x40000000..0x7EFFFFFF` replay address class is a fixture assumption from that invalidated owner path, not a proven reserve result for a correctly identified allocator entry.
+The segment allocation dispatcher at 0x824D4358 has a 64-slot scan. Its exact slot address expression is manager + ((index + 0x18) << 2), so slot 0 is at manager+0x60 and slot 63 at manager+0x15C; the separate pointer at manager+0x18 is the nested metadata-region manager. The audited direct callers of 0x824D4358 are 0x824D51C8 and 0x824D5B28.
 
-The bounded CP325 probe remains only a synthetic, import-modelled execution of the segment/range helper path. Its output can inform the individual byte/descriptor operations that were actually executed, but it does not validate the former CP283 owner path, manager construction, real runtime allocation dispatch, Windows VM parity, or a native owner/call-site replacement. Keep CP325 separate from the owner-path claim until its harness entry state is independently reconciled against the verified PData table and authentic incoming control flow.
-
-The segment helpers listed earlier in this document (`0x824D2EC8`, `0x824D30B0`, `0x824D31D0`, `0x824D34B8`, `0x824D38C0`, `0x824D41F0`, `0x824D4358`, `0x824D4598`) remain research candidates with the bounded function-level evidence described above. No end-to-end manager ABI or live allocation caller is established by this document. A native x64 segment manager must remain unimplemented until the source entry, caller chain, object owner, flags, register inputs and Windows memory boundary are all reconciled.
+These findings restore the CP284 function-role labels as instruction/caller-supported candidates. They do not establish a completed Win64 allocator: no direct BL caller to 0x824D5798 has been found, and its indirect dispatcher/function-pointer owner remains open. The bounded CP283–CP285/CP325 replay runs used modeled NT imports and Unicorn PPC execution; they do not prove Windows VM semantics, multithreaded races, every flag/configuration, or native NativePC owner integration. Keep NativeHeap, NativeHavokBackend and the fixed-size slab allocator distinct from this EoR memory manager.
