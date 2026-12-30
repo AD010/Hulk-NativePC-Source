@@ -19,7 +19,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hulk-nativepc-windows
+  # Pushes supersede older push builds; manual long-running QA/release dispatches
+  # get isolated groups and cannot be cancelled by an unrelated push.
+  group: hulk-nativepc-windows-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
   cancel-in-progress: true
 jobs:
   native_host:
