@@ -252,22 +252,31 @@ def _replace_once(source: str, old: str, new: str, label: str) -> str:
     return source.replace(old, new, 1)
 
 def patch_header(source: str) -> str:
-    if "bool LoadBuiltin();" in source:
-        required = ("uint32_t ImageBase();", "uint32_t ImageEnd();",
-                    "bool Load(const std::filesystem::path& dll);")
-        if all(token in source for token in required):
-            return source
-        raise ValueError("A partial or conflicting dispatch.h patch already exists")
     modern_load = "bool Load(const std::filesystem::path& dll);  // the game code DLL"
-    if source.count(modern_load) == 1:
-        source = _replace_once(source, modern_load,
-            modern_load + "\nbool LoadBuiltin();  // generated PPC code linked into this executable",
-            "dispatch.h current upstream loader")
-        return _replace_once(source, DISPATCH_HEADER_ACCESSORS_OLD,
-            DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
-    source = _replace_once(source, DISPATCH_DECL_OLD, DISPATCH_DECL_NEW, "dispatch.h")
-    return _replace_once(source, DISPATCH_HEADER_ACCESSORS_OLD,
-                         DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
+    builtin_load = "bool LoadBuiltin();  // generated PPC code linked into this executable"
+    static_body = """#if defined(HULK_XEX_STATIC_BUILTIN)
+bool LoadBuiltin();                          // generated PPC code linked into this executable
+#else
+bool Load(const std::filesystem::path& dll);  // optional development DLL loader
+#endif"""
+    unguarded_pair = modern_load + "\n" + builtin_load
+
+    if static_body not in source:
+        if source.count(unguarded_pair) == 1:
+            source = source.replace(unguarded_pair, static_body, 1)
+        elif source.count(modern_load) == 1:
+            source = _replace_once(
+                source, modern_load, static_body,
+                "dispatch.h current upstream static/DLL loader selection")
+        else:
+            source = _replace_once(
+                source, DISPATCH_DECL_OLD, DISPATCH_DECL_NEW, "dispatch.h")
+
+    if source.count(DISPATCH_HEADER_ACCESSORS_NEW) == 1:
+        return source
+    return _replace_once(
+        source, DISPATCH_HEADER_ACCESSORS_OLD,
+        DISPATCH_HEADER_ACCESSORS_NEW, "dispatch.h image accessors")
 
 
 def patch_dispatch_current(source: str) -> str:
@@ -352,7 +361,6 @@ def patch_dispatch(source: str) -> str:
             "g_bodies = PPCBodies;",
             "g_exact = PPCExactCallees;",
             "g_symbols = PPCSymbols;",
-            "g_resume_points = PPCResumePoints;",
             "g_image_lo = PPCImageBase;",
             "g_image_hi = PPCImageEnd;",
             "g_hi > g_image_hi",
@@ -362,7 +370,11 @@ def patch_dispatch(source: str) -> str:
             "uint32_t ImageBase() { return g_image_lo; }",
             "uint32_t ImageEnd() { return g_image_hi; }",
         )
-        if all(token in source for token in required):
+        resume_table_valid = (
+            "g_resume_points" not in source or
+            "g_resume_points = PPCResumePoints;" in source
+        )
+        if all(token in source for token in required) and resume_table_valid:
             return source
         raise ValueError("A partial or conflicting dispatch.cpp static-image patch already exists")
     if "g_resume_points = reinterpret_cast<const PPCResumePoint*>" in source and \
