@@ -684,10 +684,6 @@ try {
         Remove-Item -LiteralPath $XexAssets -Recurse -Force
     }
 }
-,
-        '--output-on-failure'
-    ) -FailureLabel 'NativePC original-ARC session CTest'
-    Write-Host '[HULK/NATIVEPC-SESSION] canonical ARC runtime + AOT composition + source/archive/texture/stream/scene tests passed'
 
     # XEXRecomp requires the clang-cl MSVC frontend and the initialized Windows SDK.
     $cmakeArgs = @(
