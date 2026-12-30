@@ -31,21 +31,19 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# Exact instruction-level evidence from the authenticated mapped USA .text.
-# DE90 begins with one independently verified direct BL to 0x82891E28.
-# The complete PData body is scanned separately; any additional BLs remain
-# explicit evidence and are not silently treated as contradictory to this
-# one expected callsite. The pinned ADDI/LI instructions remain a negative guard.
-# No exact UP BL callsite has been source-confirmed yet. Keep the full
-# PData outgoing-edge inventory in the report; do not promote a function
-# entry address or a metadata candidate to an instruction-level fact.
-UP_EXPECTED_BL_EDGES = ()
-
-UP_EXPECTED_NON_BL_INSTRUCTIONS = (
-    (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
-    (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
-    (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
+# Four instruction-level BL edges were decoded from the SHA-pinned mapped USA
+# .text and independently bounded by the source function's .pdata record:
+#   DE94 -> 827377D8; DED4 -> 8288D950; DEF0/DF1C -> 82737FD0.
+# For the last two targets the embedded .pdata has no containing owner; do not
+# invent one. The complete body scan must agree with every exact callsite/target.
+UP_EXPECTED_BL_EDGES = (
+    (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
+    (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
+    (0x8288DE90,0x8288DEF0,0x82737FD0,None),
+    (0x8288DE90,0x8288DF1C,0x82737FD0,None),
 )
+
+UP_EXPECTED_NON_BL_INSTRUCTIONS = ()
 # Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
 # return-address/caller-owner pairs below are verified against mapped PPC BL
 # instructions and the embedded USA .pdata table.

@@ -218,37 +218,54 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(owner(rows,base+0x150)["address"],base+0x140)
 
 
-    def test_authenticated_up_helper_expectations_keep_unresolved_callsites_unset(self):
-        self.assertEqual(UP_EXPECTED_BL_EDGES,())
-        self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,(
-            (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
-            (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
-            (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
+    def test_authenticated_up_helper_instruction_map_has_four_exact_bl_edges(self):
+        self.assertEqual(UP_EXPECTED_BL_EDGES,(
+            (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
+            (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
+            (0x8288DE90,0x8288DEF0,0x82737FD0,None),
+            (0x8288DE90,0x8288DF1C,0x82737FD0,None),
         ))
+        self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,())
 
-    def test_expected_up_bl_verifies_exact_callsite_and_target_owner(self):
-        callsite=0x8288DE90
-        target=0x82891E28
-        text_va=callsite-0x20
-        text=bytearray(0x2000)
-        word=(18<<26)|((target-callsite)&0x03FFFFFC)|1
-        struct.pack_into(">I",text,0x20,word)
+    def test_expected_up_bl_edges_match_source_bytes_and_exact_known_owners(self):
+        text_va=0x8288DE90
+        text=bytearray(0x100)
+        edge_specs=(
+            (0x8288DE90,0x8288DE94,0x827377D8,0x827377B0),
+            (0x8288DE90,0x8288DED4,0x8288D950,0x8288D950),
+            (0x8288DE90,0x8288DEF0,0x82737FD0,None),
+            (0x8288DE90,0x8288DF1C,0x82737FD0,None),
+        )
+        for _,callsite,target,_ in edge_specs:
+            displacement=target-callsite
+            self.assertEqual(displacement&3,0)
+            self.assertGreaterEqual(displacement,-0x02000000)
+            self.assertLess(displacement,0x02000000)
+            word=(18<<26)|(displacement&0x03FFFFFC)|1
+            struct.pack_into(">I",text,callsite-text_va,word)
         rows=[
-            {"address":callsite,"end":0x8288DF30,"prolog_words":3,
+            {"address":0x8288DE90,"end":0x8288DF30,"prolog_words":3,
              "flags":1,"classification":"ordinary"},
-            {"address":0x82891C38,"end":0x82891ED4,"prolog_words":4,
+            {"address":0x827377B0,"end":0x82737800,"prolog_words":4,
+             "flags":1,"classification":"ordinary"},
+            {"address":0x8288D950,"end":0x8288DE80,"prolog_words":5,
              "flags":1,"classification":"ordinary"},
         ]
-        verified=verify_expected_bl_edges(
-            rows,bytes(text),text_va,
-            ((callsite,callsite,target,0x82891C38),))
-        self.assertEqual(len(verified),1)
-        edge=verified[0]
-        self.assertTrue(edge["verified"])
-        self.assertEqual(edge["callsite"],"0x8288DE90")
-        self.assertEqual(edge["decoded_target"],"0x82891E28")
-        self.assertEqual(edge["caller_pdata_owner"],"0x8288DE90..0x8288DF30")
-        self.assertEqual(edge["target_pdata_owner"],"0x82891C38..0x82891ED4")
+        verified=verify_expected_bl_edges(rows,bytes(text),text_va)
+        self.assertEqual(len(verified),4)
+        self.assertTrue(all(edge["verified"] for edge in verified))
+        self.assertEqual(
+            [edge["decoded_target"] for edge in verified],
+            ["0x827377D8","0x8288D950","0x82737FD0","0x82737FD0"],
+        )
+        self.assertEqual(
+            [edge["target_pdata_owner"] for edge in verified],
+            ["0x827377B0..0x82737800","0x8288D950..0x8288DE80",None,None],
+        )
+        mutated=bytearray(text)
+        struct.pack_into(">I",mutated,0x60,0x48000001)
+        rejected=verify_expected_bl_edges(rows,bytes(mutated),text_va)
+        self.assertFalse(rejected[2]["verified"])
 
     def test_expected_up_bl_rejects_wrong_destination_pdata_owner(self):
         callsite=0x8288DE90
