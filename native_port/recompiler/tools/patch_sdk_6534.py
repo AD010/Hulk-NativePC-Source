@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 import tomllib
 
-BLOB = "2e5297dc694629b8b2b9dd4703202cc0a3d99bfe"  # git blob at pinned XEX SDK revision 9b911a192d12af2507334ff6eadf89c6a604a56f
+SDK_REV = "f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e"
+BLOB = "bd5c68091c64fcd62b005dacad9e2a2c93b4e137"  # runtime/xdk/d3d9.cpp Git blob at SDK_REV
 INCLUDE = "#include \"xdk/layout.h\"\n"
 INCLUDE_NEW = INCLUDE + '#include "hulk_6534_predication.h"\n'
 INCLUDE_PREV = INCLUDE_NEW
