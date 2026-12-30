@@ -165,17 +165,15 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("12000",smoke)
         self.assertIn("sys.exit(7)",smoke)
 
-    def test_windows_release_is_one_manual_job_and_pc2008_stays_separate(self):
+    def test_windows_release_has_host_validation_and_pushable_game_candidate(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",workflow)
-        self.assertIn("jobs:\n  native_recomp_candidate:",workflow)
-        self.assertNotIn("\n  native_host:",workflow)
-        self.assertNotIn("\n  pc2008_asi:",workflow)
-        self.assertNotIn("inputs.target",workflow)
-        self.assertNotIn("B:\\hulk-nativepc-zero-xbox",workflow)
-        self.assertNotIn("Package zero-Xbox host outputs",workflow)
-        self.assertNotIn("--output-on-failure",workflow)
-        self.assertTrue(workflow.rstrip().endswith("else { Write-Host '[HULK/XEXRECOMP-QA] Raw diagnostic log saved only in private hulk-cloud.' }"))
+        self.assertIn("jobs:\\n  native_host:",workflow)
+        self.assertIn("\\n  native_recomp_candidate:",workflow)
+        self.assertIn("default: native_host",workflow)
+        self.assertIn("github.event_name == 'push'",workflow)
+        self.assertIn("Package zero-Xbox host outputs",workflow)
+        self.assertIn("--output-on-failure",workflow)
         pc2008=(ROOT/".github"/"workflows"/"hulk-pc2008-bridge.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",pc2008)
 
