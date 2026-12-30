@@ -197,10 +197,41 @@ jobs:
           $d950Callers = @($d950.direct_bl_callers)
           Write-Host ("[HULK/USA-PDATA] D950 observed incoming direct-BL callsites=" + ($d950Callers -join ','))
           $heap = $pdata.verified_eor_heap_entry_specs
-          if (-not $heap -or $heap.all_entries_verified -ne $true -or
+          if (-not $heap) { throw 'USA EoR heap audit report is missing.' }
+          foreach ($entry in @($heap.entries)) {
+            $badInstructions = @($entry.instructions | Where-Object { $_.verified -ne $true })
+            $badCallers = @($entry.direct_bl_callers | Where-Object { $_.verified -ne $true })
+            Write-Host ("[HULK/USA-HEAP-DETAIL] role=" + $entry.role +
+              "; entry=" + $entry.entry + "; PData=" + $entry.pdata_owner +
+              "; entry-instructions=" + $entry.instructions.Count +
+              "; failed-instructions=" + $badInstructions.Count +
+              "; direct-callers=" + $entry.direct_bl_callers.Count +
+              "; failed-callers=" + $badCallers.Count)
+            foreach ($bad in $badInstructions) {
+              Write-Host ("[HULK/USA-HEAP-INSTRUCTION-MISMATCH] role=" + $entry.role +
+                "; address=" + $bad.address + "; actual=" + $bad.instruction_word +
+                "; expected=" + $bad.expected_instruction_word)
+            }
+            foreach ($bad in $badCallers) {
+              Write-Host ("[HULK/USA-HEAP-CALLER-MISMATCH] role=" + $entry.role +
+                "; callsite=" + $bad.callsite + "; actual-target=" + $bad.decoded_target +
+                "; expected-target=" + $bad.expected_target)
+            }
+          }
+          $badSupport = @($heap.support_instructions | Where-Object { $_.verified -ne $true })
+          foreach ($bad in $badSupport) {
+            Write-Host ("[HULK/USA-HEAP-SUPPORT-MISMATCH] address=" + $bad.address +
+              "; actual=" + $bad.instruction_word + "; expected=" + $bad.expected_instruction_word +
+              "; evidence=" + $bad.description)
+          }
+          Write-Host ("[HULK/USA-HEAP-DETAIL] entries=" + $heap.entries.Count +
+            "; entries-verified=" + $heap.all_entries_verified +
+            "; support-instructions=" + $heap.support_instructions.Count +
+            "; support-verified=" + $heap.all_support_instructions_verified)
+          if ($heap.all_entries_verified -ne $true -or
               $heap.all_support_instructions_verified -ne $true -or
               $heap.entries.Count -ne 4 -or $heap.support_instructions.Count -ne 12) {
-            throw 'USA EoR heap entry/prologue/callsite audit failed.'
+            throw 'USA EoR heap entry/prologue/callsite audit failed; see [HULK/USA-HEAP-DETAIL] diagnostics.'
           }
           $expectedHeapEntries = @(
             @{ role='manager_constructor_candidate'; entry='0x824D4900'; callers=@('0x824D2A5C','0x824D701C') },

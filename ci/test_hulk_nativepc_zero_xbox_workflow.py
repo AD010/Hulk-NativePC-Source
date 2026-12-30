@@ -10,6 +10,17 @@ CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
 class NativePcWorkflowTests(unittest.TestCase):
+    def test_pdata_heap_gate_emits_exact_instruction_and_caller_diagnostics(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        for marker in (
+            "[HULK/USA-HEAP-DETAIL]",
+            "[HULK/USA-HEAP-INSTRUCTION-MISMATCH]",
+            "[HULK/USA-HEAP-CALLER-MISMATCH]",
+            "[HULK/USA-HEAP-SUPPORT-MISMATCH]",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, workflow)
+
     def test_single_main_branch_windows_job_is_explicit_xexrecomp_qa(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
