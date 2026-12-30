@@ -135,13 +135,13 @@ def self_test() -> None:
     assert "im.record < lo_ || im.record >= hi_" not in analysis
     assert patch_analysis(analysis) == analysis
 
-    dispatch = "#include <unordered_map>\n" + "\n".join((
+    dispatch_base = "#include <unordered_map>\n" + "\n".join((
         DISPATCH_GLOBAL_OLD,
         DISPATCH_TABLE_INIT_OLD,
         "    size_t n = 0;\n    for (const PPCFuncMapping* m = g_mappings; m->host; m++, n++) {\n" + DISPATCH_MAPPING_OLD,
         DISPATCH_FIND_OLD,
     ))
-    dispatch = patch_dispatch(dispatch)
+    dispatch = patch_dispatch(dispatch_base)
     assert "g_external_import_thunks.emplace(m->guest, m->host)" in dispatch
     assert dispatch.index("g_external_import_thunks.find(guest)") < dispatch.index("if (InTitle(guest))")
     assert patch_dispatch(dispatch) == dispatch
@@ -149,7 +149,7 @@ def self_test() -> None:
     # The NativePC static-dispatch patch inserts image bounds but may replace
     # the adjacent upstream comment. Import-thunk registration must anchor on
     # the actual image-bound declaration and remain idempotent for that shape.
-    static_dispatch = dispatch.replace(
+    static_dispatch = dispatch_base.replace(
         DISPATCH_GLOBAL_OLD,
         "uint32_t g_image_lo = 0;\nuint32_t g_image_hi = 0;\n"
         "const PPCResumePoint* g_resume_points = nullptr;",
