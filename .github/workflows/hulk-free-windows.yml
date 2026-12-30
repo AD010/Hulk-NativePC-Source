@@ -143,6 +143,13 @@ jobs:
           $verified = Get-Content -LiteralPath $stubReport -Raw | ConvertFrom-Json
           $stub = $verified.stub_verification
           Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+          $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
+          python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
+          $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
+          $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
+          if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
+          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; UP target owner=" + $up.pdata_owner + "; direct callers=" + $up.direct_bl_callers.Count)
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk and mapped-USA branch audit verified.'
 
