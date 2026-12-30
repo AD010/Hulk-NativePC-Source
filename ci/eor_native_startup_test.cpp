@@ -13,6 +13,7 @@ enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Win
             Relinquish, Create, Start, Post, Stop, Register, Unregister, Error, Ready };
 std::vector<Step> steps;
 bool roles_ok=true,pack_ok=true,load_ok=true,identity_ok=true,capture_ok=true;
+uint32_t missing_role=0;
 bool capture_was_enabled=false,enable_throws=false,register_ok=true;
 unsigned capture_checks=0;
 bool window_ok=true,relinquish_ok=true,relinquish_throws=false,create_ok=true,start_ok=true;
@@ -21,6 +22,7 @@ void Reset() {
   steps.clear();
   roles_ok=pack_ok=load_ok=identity_ok=capture_ok=window_ok=
       relinquish_ok=create_ok=start_ok=true;
+  missing_role=0;
   capture_was_enabled=false;enable_throws=false;register_ok=true;relinquish_throws=false;capture_checks=0;
 }
 hulk::NativeEorStartupServices Services() {
@@ -38,11 +40,22 @@ bool Run() {return hulk::StartNativeEorHost(Services(),{},"source");}
 namespace hulk::eor::xdk {
 OriginalSourceCall CompiledSourceCall(uint32_t guest) noexcept {
   steps.push_back(Roles);
-  if(!roles_ok)return OriginalSourceCall::None;
-  if(guest==0x82880778u)return OriginalSourceCall::Present;
-  if(guest==0x82888C40u)return OriginalSourceCall::ClearF;
-  if(guest==0x8288E318u)return OriginalSourceCall::DrawIndexedVertices;
-  return OriginalSourceCall::None;
+  if(!roles_ok || guest==missing_role)return OriginalSourceCall::None;
+  switch(guest) {
+    case 0x8288DF30u:return OriginalSourceCall::DrawVertices;
+    case 0x8288E318u:return OriginalSourceCall::DrawIndexedVertices;
+    case 0x8288DE90u:return OriginalSourceCall::DrawIndexedVerticesUP;
+    case 0x8288D908u:return OriginalSourceCall::DrawVerticesUP;
+    case 0x8288D8F8u:return OriginalSourceCall::EndVertices;
+    case 0x8287F2C0u:return OriginalSourceCall::SetRenderTarget;
+    case 0x8287F628u:return OriginalSourceCall::SetDepthStencilSurface;
+    case 0x82888C40u:return OriginalSourceCall::ClearF;
+    case 0x828897F8u:return OriginalSourceCall::Resolve;
+    case 0x8288A900u:return OriginalSourceCall::BeginTiling;
+    case 0x8288AD98u:return OriginalSourceCall::EndTiling;
+    case 0x82880778u:return OriginalSourceCall::Present;
+    default:return OriginalSourceCall::None;
+  }
 }
 bool HasVerifiedSourceShaderPack() noexcept {steps.push_back(Pack);return pack_ok;}
 bool InstallVerifiedSourceShaderPackFromDirectory(const std::filesystem::path& root) noexcept {
@@ -77,9 +90,14 @@ bool EorWin32VulkanHost::Create(void* handle) noexcept {
 }
 int main() {
   Reset();Check(Run());
-  Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Material,Window,
-                                Create,Start,Post,Capture,Enable,Capture,
-                                Register,Relinquish,Ready});
+  std::vector<Step> expected(12u,Roles);
+  expected.insert(expected.end(),{Pack,Material,Window,Create,Start,Post,
+      Capture,Enable,Capture,Register,Relinquish,Ready});
+  Check(steps==expected);
+  // UP geometry has its own pinned USA entry; a missing route must reject
+  // takeover before the Vulkan host displaces the original presenter.
+  Reset();missing_role=0x8288DE90u;Check(!Run());
+  Check(steps==std::vector<Step>{Roles,Roles,Roles,Error});
   Reset();roles_ok=false;Check(!Run());Check(steps==std::vector<Step>{Roles,Error});
   Reset();pack_ok=load_ok=identity_ok=false;Check(!Run());
   Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Load,Identity,Error});

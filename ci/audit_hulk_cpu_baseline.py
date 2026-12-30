@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 
-BASELINE = "-march=x86-64 -mssse3 -msse4.1 -mno-avx -mno-avx2"
+BASELINE = "-march=x86-64 -mno-avx -mno-avx2"
 ALLOWED_ARCH = {"x86-64", "x86-64-v2", "x86-64-v1"}
 # clang-cl may forward GNU flags through /clang:, and -Xclang may
 # bypass the driver architecture switches. Match actual feature enables,
