@@ -46,79 +46,25 @@ UP_EXPECTED_NON_BL_INSTRUCTIONS = (
     (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
     (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
 )
-# Instruction-level USA EoR heap entry candidates. PData intervals are not a
-# complete function catalogue for this image: these entries have real PPC
-# prologues and recovered callsites even where PData does not start exactly
-# at the entry. Names are bounded roles from caller/register evidence, not
-# symbols recovered from the binary.
-EOR_HEAP_ENTRY_SPECS = (
-    {
-        "role":"manager_constructor_candidate", "entry":0x824D4900,
-        "instructions":(
-            (0x824D4900,0x7D8802A6,"mflr r12"),
-            (0x824D4904,0x4826E8C9,"bl 0x827431CC"),
-            (0x824D4908,0x3BE1FEF0,"addi r31,r1,-0x110"),
-            (0x824D490C,0x9421FEF0,"stwu r1,-0x110(r1)"),
-            (0x824D4910,0x7C781B78,"mr r24,r3"),
-            (0x824D4918,0x7C992378,"mr r25,r4"),
-        ),
-        "callers":((0x824D2A5C,0x824D4900),(0x824D701C,0x824D4900)),
-    },
-    {
-        "role":"user_block_allocate_candidate", "entry":0x824D5798,
-        "instructions":(
-            (0x824D5798,0x7D8802A6,"mflr r12"),
-            (0x824D579C,0x4826DA29,"bl 0x827431C4"),
-            (0x824D57A0,0x3BE1FEB0,"addi r31,r1,-0x150"),
-            (0x824D57A4,0x9421FEB0,"stwu r1,-0x150(r1)"),
-            (0x824D57A8,0x7C7D1B78,"mr r29,r3"),
-            (0x824D57AC,0x7C952378,"mr r21,r4"),
-            (0x824D57B0,0x7CB62B78,"mr r22,r5"),
-        ),
-        # No direct BL caller was found. This does not rule out bctrl,
-        # vtable, import or table-driven dispatch; that owner remains open.
-        "callers":(),
-    },
-    {
-        "role":"user_block_free_candidate", "entry":0x824D6168,
-        "instructions":(
-            (0x824D6168,0x7D8802A6,"mflr r12"),
-            (0x824D616C,0x4826D071,"bl 0x827431DC"),
-            (0x824D6170,0x3BE1FF50,"addi r31,r1,-0xB0"),
-            (0x824D6174,0x9421FF50,"stwu r1,-0xB0(r1)"),
-            (0x824D6178,0x7C7E1B78,"mr r30,r3"),
-            (0x824D617C,0x7C9C2378,"mr r28,r4"),
-            (0x824D6180,0x7CBD2B78,"mr r29,r5"),
-        ),
-        "callers":((0x824D6EB8,0x824D6168),(0x82748530,0x824D6168),
-                   (0x8276A1A4,0x824D6168),(0x828B8E80,0x824D6168)),
-    },
-    {
-        "role":"segment_decommit_candidate", "entry":0x824D4598,
-        "instructions":(
-            (0x824D4598,0x7D8802A6,"mflr r12"),
-            (0x824D459C,0x4826EC29,"bl 0x827431C4"),
-            (0x824D45A0,0x9421FF30,"stwu r1,-0xD0(r1)"),
-            (0x824D45A4,0x7C7D1B78,"mr r29,r3"),
-            (0x824D45A8,0x7C9F2378,"mr r31,r4"),
-            (0x824D45AC,0x7CB82B78,"mr r24,r5"),
-        ),
-        "callers":((0x824D62D8,0x824D4598),(0x824D658C,0x824D4598)),
-    },
-)
-EOR_HEAP_SUPPORT_INSTRUCTIONS = (
-    (0x824D29D0,0x3FC00010,"lis r30,0x10 (fresh constructor reserve hint)"),
-    (0x824D2A44,0x39010050,"addi r8,r1,0x50 (constructor configuration)"),
-    (0x824D2A48,0x38E00000,"li r7,0"),
-    (0x824D2A4C,0x38C01000,"li r6,0x1000"),
-    (0x824D2A50,0x7FC5F378,"mr r5,r30"),
-    (0x824D2A54,0x38800000,"li r4,0"),
-    (0x824D2A58,0x38600002,"li r3,2"),
-    (0x824D2A5C,0x48001EA5,"bl 0x824D4900"),
-    (0x824D4370,0x3B600040,"li r27,0x40 (64 segment slots)"),
-    (0x824D438C,0x395E0018,"addi r10,r30,0x18"),
-    (0x824D4390,0x554A103A,"slwi r10,r10,2"),
-    (0x824D4394,0x7C8AF82E,"lwzx r4,r10,r31"),
+# The addresses below were used in an earlier CP283/CP284 owner map.
+# This audit records only their exact word and containing PData interval from
+# the restored RVA-mapped image. No allocator role or ABI is inferred.
+EOR_DISPUTED_ADDRESS_SPECS = (
+    (0x824D2EC8,0x2B0B0000,0x824D2EA8,0x824D2F78),
+    (0x824D30B0,0x4E800421,0x824D3088,0x824D30C4),
+    (0x824D31D0,0x419A0070,0x824D3120,0x824D32E8),
+    (0x824D34B8,0x7CBD2B78,0x824D3490,0x824D3510),
+    (0x824D38C0,0x807C0008,0x824D3848,0x824D38F4),
+    (0x824D41F0,0x9421FF50,0x824D41E8,0x824D429C),
+    (0x824D4358,0x3B7BFFF8,0x824D42B8,0x824D437C),
+    (0x824D4598,0x91230008,None,None),
+    (0x824D4900,0x83DF0008,0x824D48D0,0x824D4934),
+    (0x824D5790,0x91430004,None,None),
+    (0x824D5798,0x4E800020,None,None),
+    (0x824D57A0,0x48001F28,None,None),
+    (0x824D6160,0x7CA32B78,0x824D6140,0x824D61A0),
+    (0x824D6168,0x917F0000,0x824D6140,0x824D61A0),
+    (0x824D76C8,0x7D8802A6,0x824D76C8,0x824D779C),
 )
 
 # Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
@@ -445,74 +391,36 @@ def verify_expected_non_bl_instructions(rows,text,text_va,
     return results
 
 
-def verify_eor_heap_entry_specs(rows,text,text_va,
-                               specs=EOR_HEAP_ENTRY_SPECS,
-                               support=EOR_HEAP_SUPPORT_INSTRUCTIONS):
-    """Pin recovered sub-PData entry prologues and direct caller instructions."""
+def verify_eor_disputed_address_ownership(
+    rows,text,text_va,specs=EOR_DISPUTED_ADDRESS_SPECS
+):
+    """Report exact bytes/PData owners without assigning speculative roles."""
     results=[]
-    for spec in specs:
-        instructions=[]
-        for address,expected_word,description in spec["instructions"]:
-            offset=address-text_va
-            word=(struct.unpack_from(">I",text,offset)[0]
-                  if 0<=offset<=len(text)-4 and not (offset&3) else None)
-            instructions.append({
-                "address":f"0x{address:08X}",
-                "instruction_word":None if word is None else f"0x{word:08X}",
-                "expected_instruction_word":f"0x{expected_word:08X}",
-                "description":description,
-                "verified":word==expected_word,
-            })
-        callers=[]
-        for callsite,target_expected in spec["callers"]:
-            offset=callsite-text_va
-            word=(struct.unpack_from(">I",text,offset)[0]
-                  if 0<=offset<=len(text)-4 and not (offset&3) else None)
-            target=decode_bl(word,callsite) if word is not None else None
-            caller=owner(rows,callsite)
-            callers.append({
-                "callsite":f"0x{callsite:08X}",
-                "instruction_word":None if word is None else f"0x{word:08X}",
-                "decoded_target":None if target is None else f"0x{target:08X}",
-                "expected_target":f"0x{target_expected:08X}",
-                "caller_pdata_owner":None if caller is None else
-                    f"0x{caller['address']:08X}..0x{caller['end']:08X}",
-                "verified":target==target_expected,
-            })
-        entry=spec["entry"]
-        containing=owner(rows,entry)
-        results.append({
-            "role":spec["role"],
-            "entry":f"0x{entry:08X}",
-            "pdata_owner":None if containing is None else
-                f"0x{containing['address']:08X}..0x{containing['end']:08X}",
-            "entry_instruction_word":instructions[0]["instruction_word"],
-            "instructions":instructions,
-            "all_entry_instructions_verified":all(x["verified"] for x in instructions),
-            "direct_bl_callers":callers,
-            "all_expected_direct_bl_callers_verified":all(x["verified"] for x in callers),
-            "direct_bl_caller_count_expected":len(spec["callers"]),
-            "verified":all(x["verified"] for x in instructions) and
-                       all(x["verified"] for x in callers),
-        })
-    support_results=[]
-    for address,expected_word,description in support:
+    for address,expected_word,expected_owner_start,expected_owner_end in specs:
         offset=address-text_va
         word=(struct.unpack_from(">I",text,offset)[0]
               if 0<=offset<=len(text)-4 and not (offset&3) else None)
-        support_results.append({
+        row=owner(rows,address)
+        actual_owner=(row["address"],row["end"]) if row is not None else None
+        expected_owner=(expected_owner_start,expected_owner_end) if expected_owner_start is not None else None
+        results.append({
             "address":f"0x{address:08X}",
             "instruction_word":None if word is None else f"0x{word:08X}",
             "expected_instruction_word":f"0x{expected_word:08X}",
-            "description":description,
-            "verified":word==expected_word,
+            "instruction_matches":word==expected_word,
+            "pdata_owner":None if row is None else
+                f"0x{row['address']:08X}..0x{row['end']:08X}",
+            "pdata_exact_start":row is not None and row["address"]==address,
+            "expected_pdata_owner":None if expected_owner is None else
+                f"0x{expected_owner[0]:08X}..0x{expected_owner[1]:08X}",
+            "owner_matches":actual_owner==expected_owner,
+            "verified":word==expected_word and actual_owner==expected_owner,
         })
     return {
-        "entries":results,
-        "all_entries_verified":all(x["verified"] for x in results),
-        "support_instructions":support_results,
-        "all_support_instructions_verified":all(x["verified"] for x in support_results),
-        "boundary":"Entry/prologue and direct-call evidence only; indirect allocation dispatch, full object lifetime, concurrency and Windows VM semantics remain unresolved.",
+        "addresses":results,
+        "all_observations_verified":all(x["verified"] for x in results),
+        "semantic_role_assignment":"none",
+        "boundary":"Instruction bytes and PData ownership only. These observations do not identify an allocator entry, indirect owner, ABI, or live call chain.",
     }
 
 
@@ -560,7 +468,7 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         })
 
     edges=scan_bl_edges(text,text_va)
-    watched=(*WATCHED_STARTS,*UP_WATCHED_STARTS,*(x["entry"] for x in EOR_HEAP_ENTRY_SPECS))
+    watched=(*WATCHED_STARTS,*UP_WATCHED_STARTS)
     callers={va:[] for va in watched}
     for pc,target in edges:
         if target in callers: callers[target].append(pc)
@@ -612,8 +520,7 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "reported_address_classification":labels,
         "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
         "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
-        "eor_allocator_entry_graph":[evidence(x["entry"]) for x in EOR_HEAP_ENTRY_SPECS],
-        "verified_eor_heap_entry_specs":verify_eor_heap_entry_specs(rows,text,text_va),
+        "eor_disputed_address_ownership":verify_eor_disputed_address_ownership(rows,text,text_va),
         "verified_up_helper_bl_edges":verify_expected_bl_edges(rows,text,text_va),
         "verified_up_helper_bl_edges_all_match":all(
             x["verified"] for x in verify_expected_bl_edges(rows,text,text_va)),
