@@ -5,10 +5,11 @@ import struct
 import unittest
 
 from audit_usa_segment_manager_targets import (
-    REPORTED_LABELS,WATCHED_STARTS,audit,audit_xdk_entry_specs,decode_bl,
+    REPORTED_LABELS,WATCHED_STARTS,UP_EXPECTED_BL_EDGES,
+    UP_EXPECTED_NON_BL_INSTRUCTIONS,audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
-    verify_expected_bl_edges,mapped_text,owner,parse_embedded_pdata,
-    parse_pdata,scan_bl,
+    verify_expected_bl_edges,verify_expected_non_bl_instructions,
+    mapped_text,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -216,4 +217,39 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(owner(rows,base+0x150)["address"],base+0x140)
 
 
+    def test_authenticated_up_helper_expectations_match_instruction_classification(self):
+        self.assertEqual(UP_EXPECTED_BL_EDGES,(
+            (0x8288DE90,0x8288DE90,0x82891E28),
+        ))
+        self.assertEqual(UP_EXPECTED_NON_BL_INSTRUCTIONS,(
+            (0x8288DE90,0x8288DED4,0x38FE0014,"addi r7,r30,0x14"),
+            (0x8288DE90,0x8288DEF0,0x390B0200,"addi r8,r11,0x200"),
+            (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
+        ))
+
+    def test_expected_up_helper_non_bl_instructions_are_exact_and_fail_closed(self):
+        base=BASE+TEXT_RVA
+        owner_start=base+0x20
+        rows=[{"address":owner_start,"end":owner_start+0x40,
+               "prolog_words":3,"flags":1,"classification":"ordinary"}]
+        text=bytearray(0x100)
+        expected=(
+            (owner_start,base+0x24,0x38FE0014,"addi r7,r30,0x14"),
+            (owner_start,base+0x28,0x390B0200,"addi r8,r11,0x200"),
+            (owner_start,base+0x2c,0x3B000013,"li r24,0x13"),
+        )
+        for _,pc,word,_ in expected:
+            struct.pack_into(">I",text,pc-base,word)
+        good=verify_expected_non_bl_instructions(rows,bytes(text),base,expected)
+        self.assertEqual(len(good),3)
+        self.assertTrue(all(item["verified"] for item in good))
+        self.assertTrue(all(item["decoded_direct_branch_target"] is None for item in good))
+
+        changed=bytearray(text)
+        struct.pack_into(">I",changed,0x28,0x48000001)
+        bad=verify_expected_non_bl_instructions(rows,bytes(changed),base,expected)
+        self.assertFalse(bad[1]["verified"])
+        self.assertNotEqual(bad[1]["instruction_word"],bad[1]["expected_instruction_word"])
+
+if __name__=="__main__": unittest.main(verbosity=2)
 if __name__=="__main__": unittest.main(verbosity=2)
