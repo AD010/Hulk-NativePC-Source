@@ -1,5 +1,13 @@
 # Current NativePC repository state — 2026-12-30
 
+## Dataset-to-Havok sidecar integration — 2026-12-30
+
+- `LoadDatasetHavokImageFromDocument` now builds the verified `hkpRigidBody` and `hkpCylinderShape` portable sidecar plans after admitting the unchanged Xbox packfile image. The returned Dataset image owns those plans alongside the serialized image and original MOPP snapshot; no guest pointers, vtables, solver objects or host physics objects are fabricated.
+- The source cylinder finish coefficient is caller-owned and persistent across resource loads. Ingestion plans against a private state copy and commits it only after all object plans and result members succeed; a rejected class/signature/extent leaves caller state unchanged.
+- Dataset regression fixtures now use the catalogued USA class signatures/extents and cover MOPP rigid-body plans, selector 7, exact cylinder member bits, repeated finish-state behavior and signature-conflict rollback. The CMake core-only graph already defines both Dataset-entry and sidecar tests; the Windows native-host job is being updated to build and execute both.
+- The Windows workflow is being corrected so source pushes run only the zero-Xbox `native_host` job. XEXRecomp/PPC/XDK gameplay QA remains a separate manual target; PC2008 stays in its own workflow. A passing result must be taken from Actions for the exact final source commit, not inherited from an older run.
+- This closes Dataset-to-sidecar plan production only. It does not instantiate a live `hkpWorld`, solver/collision bodies, or certify destruction/physics/gameplay. The EoR segment manager remains unported; standalone executable launch and playable acceptance remain open.
+
 ## Latest USA instruction audit checkpoint — 2026-12-30
 
 - The earlier USA audit checkpoint was based on source tip `4b974de01d6808bc7e38dc4112a76ddb2a61b3b2`. The 2026-12-30 correction commits `911a3ae`, `9278d5d`, `42a8c79`, `534c39e`, `b70d251`, `01e6a1f` and `46a04d9` correct the DE90 call graph, add positive/negative instruction guards and strengthen the Windows PData gate. The pre-correction synthetic suite passed **15/15**; two regression cases were added in this correction, but no hosted or full-suite result has yet been recorded for the revised tests. The owner-local mapped USA image and PData CSV still match their SHA pins and **31,053/31,053** embedded `.pdata` records.
