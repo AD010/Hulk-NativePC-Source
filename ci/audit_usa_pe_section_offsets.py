@@ -116,65 +116,71 @@ def audit(image:bytes)->dict:
     base,size,sections=parse_pe(image)
     text=sections[".text"]
     text_va=base+text["rva"]
-    text_bytes=image[text["raw_ptr"]:text["raw_ptr"]+text["virtual_size"]]
+    text_bytes=image[text["raw_ptr"]:text["raw_ptr"]+text["raw_size"]]
     rows=[]
-    for name,va,n,prior_hash,historical_disk_raw_sha in WINDOWS:
-        file_off,section=section_file_offset(sections,base,va,n)
-        file_bytes=image[file_off:file_off+n]
-        if len(file_bytes)!=n:
-            raise ValueError(f"USA PE file-image guest-VA range is truncated: {name}")
-        file_sha=digest(file_bytes)
-        if file_sha!=historical_disk_raw_sha:
-            raise ValueError(f"section-correct USA PE file fingerprint changed: {name}")
-        legacy_rva_off,_=section_loaded_offset(sections,base,va,n)
-        legacy_rva_bytes=image[legacy_rva_off:legacy_rva_off+n]
-        legacy_rva_sha=digest(legacy_rva_bytes) if len(legacy_rva_bytes)==n else ""
+    for name,va,n,prior_hash,correct_hash in WINDOWS:
+        off,section=section_file_offset(sections,base,va,n)
+        correct=image[off:off+n]
+        wrong_off=va-base
+        wrong=image[wrong_off:wrong_off+n]
+        if len(correct)!=n or digest(correct)!=correct_hash:
+            raise ValueError(f"correct section-file digest changed: {name}")
+        if len(wrong)!=n:
+            raise ValueError(f"truncated historical wrong-offset window: {name}")
         rows.append({
             "name":name,"va":f"0x{va:08X}","bytes":n,"section":section,
-            "correct_pe_file_offset":f"0x{file_off:X}",
-            "legacy_invalid_rva_direct_offset":f"0x{legacy_rva_off:X}",
-            "prior_sha256_retracted":prior_hash,
-            "correct_pe_file_sha256":file_sha,
-            "legacy_rva_direct_sha256":legacy_rva_sha,
-            "prior_matches_correct_pe_file_bytes":prior_hash==file_sha,
+            "correct_file_offset":f"0x{off:X}",
+            "misaddressed_actual_va":f"0x{va+(text['rva']-text['raw_ptr']):08X}",
+            "prior_sha256":prior_hash,
+            "correct_file_sha256":digest(correct),
+            "rva_direct_sha256":digest(wrong),
+            "prior_matches_wrong_rva_bytes":digest(wrong)==prior_hash,
+            "prior_matches_correct_file_bytes":digest(correct)==prior_hash,
         })
-    if sum(r["prior_matches_correct_pe_file_bytes"] for r in rows)!=0:
-        raise ValueError("retracted RVA-direct fingerprints unexpectedly match corrected PE file bytes")
+    if sum(r["prior_matches_wrong_rva_bytes"] for r in rows)!=16:
+        raise ValueError("historical wrong-RVA match census changed")
+    if any(r["prior_matches_correct_file_bytes"] for r in rows):
+        raise ValueError("a prior hash unexpectedly matches the correct .text file offset")
     vft_off,section=section_file_offset(sections,base,VFTABLE,64)
     vft=image[vft_off:vft_off+64]
     if section!=".rdata" or digest(vft)!=VFTABLE_SHA256:
         raise ValueError("sphere RTTI/vftable fingerprint mismatch")
     targets=list(struct.unpack(">16I",vft))
-    if targets!=EXPECTED_VFTABLE: raise ValueError("sphere vftable target table changed")
-    historical_address_observations={}
-    for va,historical_expected_word in HISTORICAL_EXPECTED_WORDS.items():
-        observed=observe_guest_instruction(image,sections,base,va)
-        observed["historical_expected_instruction_word"]=f"0x{historical_expected_word:08X}"
-        observed["matches_historical_expectation"]=observed["instruction_word"]==f"0x{historical_expected_word:08X}"
-        observed["semantic_claim"]="WITHDRAWN_RAW_PE_OFFSET_AUDIT"
-        historical_address_observations[f"0x{va:08X}"]=observed
+    if targets!=EXPECTED_VFTABLE:
+        raise ValueError("sphere vftable target table changed")
+    non_bl={}
+    for va,want in HISTORICAL_EXPECTED_WORDS.items():
+        off,_=section_file_offset(sections,base,va,4)
+        word=struct.unpack_from(">I",image,off)[0]
+        if word!=want or ppc_bl_target(word,va) is not None:
+            raise ValueError(f"disputed callsite changed from the verified non-BL instruction: 0x{va:08X}")
+        non_bl[f"0x{va:08X}"]=f"0x{word:08X}"
     edges=[]
     for off in range(0,len(text_bytes)-3,4):
         word=struct.unpack_from(">I",text_bytes,off)[0]
         dest=ppc_bl_target(word,text_va+off)
-        if dest is not None: edges.append((text_va+off,dest))
-    callers={f"0x{target:08X}":sum(1 for _,dest in edges if dest==target) for target in ZERO_DIRECT_BL_TARGETS}
-    # Retained as a historical edge census only; prior semantic roles are withdrawn.
+        if dest is not None:
+            edges.append((text_va+off,dest))
+    callers={f"0x{target:08X}":sum(1 for _,dest in edges if dest==target)
+             for target in ZERO_DIRECT_BL_TARGETS}
+    if any(callers.values()):
+        raise ValueError(f"direct-BL census for retracted targets changed: {callers}")
     return {
-        "schema":"hulk_usa_pe_text_section_offset_audit_v2",
-        "status":"PASS_SECTION_CORRECT_PE_FILE_IMAGE",
+        "schema":"hulk_usa_pe_text_section_offset_audit_v1",
+        "status":"PASS_CONFIRMED_PE_SECTION_OFFSET_DEFECT_CP363_CP376",
         "input_sha256":digest(image),"image_base":f"0x{base:08X}",
         "size_of_image":f"0x{size:X}",
         "text_section":{k:f"0x{v:X}" for k,v in text.items()},
         "text_file_backed_bytes":len(text_bytes),
         "direct_bl_instruction_count":len(edges),
         "prior_windows":rows,"prior_window_count":len(rows),
-        "prior_hashes_matching_correct_pe_file_bytes":sum(r["prior_matches_correct_pe_file_bytes"] for r in rows),
-        "corrected_raw_hashes_recorded":sum(bool(item[4]) for item in WINDOWS),
-        "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
-        "retracted_address_observations":historical_address_observations,
+        "prior_hashes_matching_wrong_rva_bytes":sum(r["prior_matches_wrong_rva_bytes"] for r in rows),
+        "prior_hashes_matching_correct_file_bytes":sum(r["prior_matches_correct_file_bytes"] for r in rows),
+        "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),
+                          "targets":[f"0x{x:08X}" for x in targets]},
+        "retracted_callsite_words":non_bl,
         "corrected_direct_bl_callers_to_prior_targets":callers,
-        "interpretation":"The authenticated input is a decrypted PE file image. Every guest VA read uses PointerToRawData + (VA - ImageBase - SectionRVA); RVA-direct reads are retained only as explicitly invalid historical diagnostics."
+        "interpretation":"Only PE section addressing, RTTI/vftable bytes and separate PData facts are retained. CP363-CP376 code semantics require re-derivation at PointerToRawData offsets."
     }
 
 def main()->int:
@@ -186,11 +192,12 @@ def main()->int:
     args.json_out.parent.mkdir(parents=True,exist_ok=True)
     args.json_out.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"status":result["status"],"windows":result["prior_window_count"],
-      "correct_pe_file_hashes":len([row for row in result["prior_windows"] if row["correct_pe_file_sha256"]]),
-      "section_raw_offsets_are_authoritative":True,
+      "wrong_offset_matches":result["prior_hashes_matching_wrong_rva_bytes"],
+      "correct_offset_matches":result["prior_hashes_matching_correct_file_bytes"],
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
-      "retracted_address_observations":result["retracted_address_observations"]},indent=2))
+      "retracted_non_bl_words":result["retracted_callsite_words"]},indent=2))
     return 0
+
 
 if __name__=="__main__": raise SystemExit(main())
