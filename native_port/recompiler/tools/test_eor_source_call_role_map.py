@@ -69,10 +69,10 @@ class EorSourceCallRoleMapTests(unittest.TestCase):
         guard_start = validation.index("// Validate the verified USA 6534 function")
         guard_end = validation.index("} else if(event.function", guard_start)
         up_guard = validation[guard_start:guard_end]
-        self.assertRegex(
+        self.assertIn(
+            "original.kind==Kind::DrawVerticesUP ||\n          "
+            "original.kind==Kind::DrawIndexedVerticesUP))\n        return false;",
             up_guard,
-            r"original\\.kind==Kind::DrawVerticesUP\\s*\\|\\|\\s*"
-            r"original\\.kind==Kind::DrawIndexedVerticesUP\\)\\)\\s*return false;",
         )
 
     def test_usa_up_draw_has_the_real_sdk_dispatch_and_capture_routes(self):
