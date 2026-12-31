@@ -182,9 +182,9 @@ at = 0x825F84C0
 at = 0x825F8A50
 
 # Seed the complete USA PPC function containing HulkTUWaterOrigin.
-# PCs are guest virtual addresses; PEFileImage maps them to the exact .text
-# PointerToRawData bytes before verifying the function and hook instructions.
-# The .text RVA/raw-pointer displacement is not a guest-PC relocation.
+# CP377 correction: prior hook PCs came from RVA-direct bytes in a decrypted PE
+# file image. The actual .text guest VAs for those bytes are +0xBA00; entries
+# below use the corrected addresses and are checked against raw bytes and PData.
 [[function]]
 at = 0x82299160
 
