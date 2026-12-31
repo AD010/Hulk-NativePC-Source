@@ -26,6 +26,8 @@ import struct
 import sys
 import tomllib
 
+from hulk_pe_file_image import PEFileImage, PEFormatError
+
 from crosswalk_gamma_decomp import FunctionIndex, load_repository_sets
 from import_gamma_decomp_archive import (
     EXPECTED_SHA256 as EXPECTED_ARCHIVE_SHA256,
@@ -64,30 +66,11 @@ def read_be32_at(
 
 
 def verify_mapped_pe_identity(image: bytes, expected_base: int = IMAGE_BASE) -> int:
-    """Validate PE32 headers safely and return SizeOfImage."""
-    if len(image) < 0x40 or image[:2] != b"MZ":
-        raise ValueError("Mapped image is not a PE image (missing MZ header)")
-    nt = struct.unpack_from("<I", image, 0x3C)[0]
-    if nt < 0x40 or nt + 24 > len(image) or image[nt:nt + 4] != b"PE\0\0":
-        raise ValueError("Invalid PE signature in mapped image")
-    optional_size = struct.unpack_from("<H", image, nt + 20)[0]
-    optional = nt + 24
-    if optional_size < 60 or optional + optional_size > len(image):
-        raise ValueError("Truncated PE optional header in mapped image")
-    magic = struct.unpack_from("<H", image, optional)[0]
-    if magic != 0x010B:
-        raise ValueError(f"Mapped image is not PE32: optional-header magic {magic:#x}")
-    image_base = struct.unpack_from("<I", image, optional + 28)[0]
-    size_of_image = struct.unpack_from("<I", image, optional + 56)[0]
-    if image_base != expected_base:
-        raise ValueError(
-            f"Mapped image base mismatch: expected {expected_base:#x}, got {image_base:#x}"
-        )
-    if not size_of_image or size_of_image > len(image):
-        raise ValueError(
-            f"Mapped image SizeOfImage {size_of_image:#x} is invalid for file size {len(image)}"
-        )
-    return size_of_image
+    """Validate the decrypted USA PE file image and return SizeOfImage."""
+    pe = PEFileImage.parse(
+        image, expected_base=expected_base, expected_machine=0x01F2
+    )
+    return pe.size_of_image
 
 
 def load_mapped_image(
@@ -95,25 +78,28 @@ def load_mapped_image(
     expected_sha256: str = MAPPED_IMAGE_SHA256,
     expected_base: int = IMAGE_BASE,
 ) -> tuple[bytes, int]:
+    """Authenticate a raw PE file image and reconstruct its true loaded layout."""
     path = path.expanduser().resolve()
     if not path.is_file():
-        raise ValueError(f"Mapped image does not exist: {path}")
+        raise ValueError(f"PE file image does not exist: {path}")
     size = path.stat().st_size
     if size < 0x100 or size > MAX_MAPPED_IMAGE_BYTES:
-        raise ValueError(f"Mapped image size outside supported bounds: {size} bytes")
+        raise ValueError(f"PE file-image size outside supported bounds: {size} bytes")
     data = path.read_bytes()
     actual = hashlib.sha256(data).hexdigest()
     if actual != expected_sha256.lower():
         raise ValueError(
-            f"Mapped image SHA-256 mismatch: expected {expected_sha256}, got {actual}"
+            f"PE file-image SHA-256 mismatch: expected {expected_sha256}, got {actual}"
         )
-    mapped_size = verify_mapped_pe_identity(data, expected_base)
-    if expected_sha256.lower() == MAPPED_IMAGE_SHA256 and mapped_size != EXPECTED_SIZE_OF_IMAGE:
+    pe = PEFileImage.parse(
+        data, expected_base=expected_base, expected_machine=0x01F2
+    )
+    if expected_sha256.lower() == MAPPED_IMAGE_SHA256 and pe.size_of_image != EXPECTED_SIZE_OF_IMAGE:
         raise ValueError(
-            f"Pinned mapped image SizeOfImage mismatch: expected "
-            f"{EXPECTED_SIZE_OF_IMAGE:#x}, got {mapped_size:#x}"
+            f"Pinned USA PE SizeOfImage mismatch: expected "
+            f"{EXPECTED_SIZE_OF_IMAGE:#x}, got {pe.size_of_image:#x}"
         )
-    return data, mapped_size
+    return pe.reconstruct_loaded_image(), pe.size_of_image
 
 
 def verify_stub_edges(
@@ -304,10 +290,12 @@ def run_verification(
     compatibility = source_image_compatibility(archive["source"])
     source_report = {
         **archive["source"],
-        "mapped_image_sha256": expected_image_sha256.lower(),
+        "pe_file_image_sha256": expected_image_sha256.lower(),
+        "reconstructed_loaded_image_sha256": hashlib.sha256(image).hexdigest(),
         "mapped_image_base": f"0x{image_base:08X}",
-        "mapped_image_size_bytes": len(image),
+        "reconstructed_loaded_image_size_bytes": len(image),
         "pe_size_of_image": mapped_size,
+        "source_layout": "decrypted_pe_file_image_reconstructed_by_pointer_to_raw_data",
     }
     if not compatibility["compatible"]:
         jump_stub_rows = sum(
