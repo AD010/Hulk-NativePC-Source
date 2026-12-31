@@ -233,7 +233,7 @@ def verify_original_archive_family(file_hashes):
         if (candidate_key in USA_INDEX_ARCHIVE_PATHS and
                 relative.name.casefold() in USA_INDEX_BASENAMES and
                 digest == USA_INDEX_SHA256):
-            index_matches.append((location[0], relative))
+            index_matches.append((name, location[0], relative))
 
     if not index_matches:
         raise ValueError('Final USA INDEX.IND fingerprint missing or invalid')
