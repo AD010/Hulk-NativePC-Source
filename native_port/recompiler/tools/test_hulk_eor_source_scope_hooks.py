@@ -127,10 +127,16 @@ def main():
         fail("per-item scope does not validate the original shader/item vtable pair")
     if "0x82642BD8u" not in hooks or "0x82642C30u" not in item or "0x82642C44u" not in item:
         fail("verified USA source LR/mesh ownership checks are missing")
-    for pin in ("0x808f65319777b5e6ull", "0x3dd4ad253a230bdfull",
-                "0x849996e1c3529135ull"):
+    # Fingerprints are FNV-1a over the section-mapped USA loaded image.
+    # The previous raw-file VA-ImageBase values were invalid for .text.
+    for pin in ("0x463268e7d83483f1ull", "0xd34f839f3b155fd4ull",
+                "0x72a12b5eecbee6edull"):
         if pin not in item:
-            fail("original USA item draw code pin missing: " + pin)
+            fail("section-mapped USA item draw code pin missing: " + pin)
+    for stale in ("0x808f65319777b5e6ull", "0x3dd4ad253a230bdfull",
+                  "0x849996e1c3529135ull"):
+        if stale in item:
+            fail("legacy raw-file image fingerprint remains active: " + stale)
 
     print(f"[HULK/XEX-EOR-SOURCE-SCOPES] {len(shader_methods)} shader methods, "
           f"{len(item_methods)} item methods, {len(draw_methods)} mesh/geometry entries, "
