@@ -103,7 +103,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("& cmake @cmakeArgs 2>&1",builder)
         self.assertNotIn("$cmakeCommand.Source",builder)
 
-    def test_cmake_capture_splits_all_crlf_and_lf_output_lines(self):
+    def test_cmake_capture_splits_all_windows_line_endings(self):
         builder=BUILDER.read_text(encoding="utf-8")
         self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
         self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
