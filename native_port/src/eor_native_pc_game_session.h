@@ -6,6 +6,7 @@
 // It does not substitute guest Draw capture for a native scene producer.
 #include "eor_native_pc_original_arc_game_runtime.h"
 #include "eor_native_pc_aot_shader_package.h"
+#include "eor_original_class_catalog.h"
 #include "eor_native_dataset_reference_resolver.h"
 
 #include <filesystem>
@@ -42,6 +43,10 @@ class NativePcGameSession final {
   [[nodiscard]] std::size_t DatasetResourceCount() const noexcept;
   [[nodiscard]] std::size_t ShaderCount() const noexcept;
   [[nodiscard]] std::size_t EffectCount() const noexcept;
+  // Authenticated USA class metadata. Callback tokens remain opaque guest
+  // addresses; this accessor exposes class identity/hierarchy only.
+  [[nodiscard]] const hulk::eor::reflection::OriginalClassCatalog& OriginalClasses() const;
+
   // Borrowed access to the session's single-owner archive and AOT subsystems.
   // References become invalid after ShutdownAfterGpuCompletion().
   [[nodiscard]] NativeOriginalArcGameRuntime& OriginalArchiveRuntime();
@@ -71,6 +76,8 @@ class NativePcGameSession final {
   [[nodiscard]] bool TickSourceVerifiedModels();
   [[nodiscard]] std::shared_ptr<const model::UploadedOriginalModel>
   ResidentModel(std::uint32_t original_hash) const;
+  [[nodiscard]] bool FailedWorldModel(std::uint32_t original_hash) const;
+  void RetryFailedWorldModel(std::uint32_t original_hash);
 
   // Original texture residency is keyed by the original indexed USA texture
   // identity. Surface candidate extraction intentionally does not claim that
