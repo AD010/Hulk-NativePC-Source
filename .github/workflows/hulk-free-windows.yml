@@ -424,10 +424,10 @@ jobs:
 
           $tu1HookReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-tu1-guest-va.json'
           python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 retail guest-VA instructions/PData audit failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 section-correct PE file-image instructions/PData audit failed.' }
           $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
-          if ($tu1HookAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA' -or
-              $tu1HookAudit.source_layout -ne 'xex_loaded_base_relative' -or
+          if ($tu1HookAudit.status -ne 'PASS_PE_FILE_IMAGE_SECTION_MAPPING_AND_PDATA' -or
+              $tu1HookAudit.source_layout -ne 'decrypted_pe_file_image_section_raw_offsets' -or
               $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $tu1HookAudit.pdata_function_count -ne 31053 -or
               $tu1HookAudit.hook_count -ne 7 -or
