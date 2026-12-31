@@ -385,7 +385,7 @@ jobs:
           Write-Warning '[HULK/RE-AUDIT] CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT: CP377/378, CP381/382/383 and previous full-USA Havok/owner-registry/UP/EndVertices semantic claims are not accepted from raw-PE-offset reads of this XEX basefile.'
           Write-Host '[HULK/RE-AUDIT] Only direct XEX loaded-VA layout and independently decoded TU1 hooks may be promoted by the next gate.'
 
-      - name: Run authenticated XEX loaded-VA and TU1 audits
+      - name: Run authenticated USA PE file-image and TU1 audits
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
