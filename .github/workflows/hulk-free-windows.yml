@@ -395,15 +395,21 @@ jobs:
           if ($workerAudit.verification.status -ne 'REVALIDATION_REQUIRED' -or
               $workerAudit.verification.all_checks_passed -ne $false -or
               $workerAudit.retracted_legacy_claims.status -ne 'RETRACTED_BY_CP377_CP378' -or
-              $workerAudit.corrected_candidate_fingerprints.Count -lt 3) {
-            throw 'USA Havok worker audit did not produce the required corrected PE-file-image revalidation record.'
+              $workerAudit.corrected_candidate_fingerprints.Count -lt 17 -or
+              $workerAudit.source.pdata.function_count -ne 31053 -or
+              $workerAudit.source.pdata.raw_pointer -ne '0xC1800' -or
+              $workerAudit.verification.candidate_windows_with_start_pdata_owner -lt 15 -or
+              $workerAudit.verification.direct_bl_edges_with_pdata_destination_owner -lt 1) {
+            throw 'USA Havok worker audit did not produce the required corrected PE-file-image and PData-owner revalidation record.'
           }
           if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or
               $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) {
             throw 'USA Havok research audit must remain evidence-only until native integration and gameplay are independently tested.'
           }
-          Write-Warning ("[HULK/HAVOK-WORKER] CP377/CP378 legacy dispatch claims remain retracted; corrected PE mapping and " +
-            $workerAudit.corrected_candidate_fingerprints.Count + " candidate-window fingerprints recorded. No worker ABI or task semantics are certified.")
+          Write-Warning ("[HULK/HAVOK-WORKER] CP377/CP378 legacy dispatch claims remain retracted; corrected PE mapping produced " +
+            $workerAudit.corrected_candidate_fingerprints.Count + " candidate-window fingerprints, " +
+            $workerAudit.source.pdata.function_count + " PData intervals, and " +
+            $workerAudit.verification.direct_bl_edges_with_pdata_destination_owner + " direct-BL edges with PData-owned targets. No worker ABI or task semantics are certified.")
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
@@ -592,6 +598,25 @@ jobs:
           $actual = (Get-FileHash -LiteralPath (Join-Path $verifyDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -cne $expected) { throw 'Private QA candidate bytes differ from the locally verified ZIP' }
           Write-Host "[HULK/XEXRECOMP-QA] Private candidate downloaded and SHA-256 verified: $name"
+
+          $workerAuditPath = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
+          if (-not (Test-Path -LiteralPath $workerAuditPath -PathType Leaf)) {
+            throw 'Corrected USA Havok/PData revalidation report is missing from the authenticated static audit.'
+          }
+          $workerName = "Hulk-USA-Havok-Worker-PE-Reaudit-$($env:GITHUB_SHA.Substring(0,12))-$env:GITHUB_RUN_ID.json"
+          $workerCopy = Join-Path $env:RUNNER_TEMP $workerName
+          Copy-Item -LiteralPath $workerAuditPath -Destination $workerCopy -Force
+          $workerExpected = (Get-FileHash -LiteralPath $workerCopy -Algorithm SHA256).Hash.ToLowerInvariant()
+          gh release upload hulk-ci-input-on-publish $workerCopy --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private corrected USA Havok/PData report upload failed' }
+          $workerVerifyDir = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit-download'
+          New-Item -ItemType Directory -Force -Path $workerVerifyDir | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $workerName --dir $workerVerifyDir --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private corrected USA Havok/PData report re-download failed' }
+          $workerActual = (Get-FileHash -LiteralPath (Join-Path $workerVerifyDir $workerName) -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($workerActual -cne $workerExpected) { throw 'Private USA Havok/PData report bytes differ from the locally verified report' }
+          Write-Host ("[HULK/HAVOK-WORKER] Corrected non-code report stored privately and SHA-256 verified: " +
+            $workerName + "; sha256=" + $workerExpected)
 
       - name: Preserve failed candidate build diagnostics in private research release
         if: failure()
