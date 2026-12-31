@@ -195,7 +195,11 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[HULK/CTEST-DIAGNOSTIC] ",
         ):
             self.assertIn(marker,builder)
-        self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*        self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
+        self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$'",builder)
+        image_test=(ROOT/"ci"/"eor_native_havok_packfile_image_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("[HULK/HAVOK-IMAGE-ASSERT]",image_test)
+        self.assertIn("[HULK/HAVOK-IMAGE-EXCEPTION]",image_test)
+        self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
         self.assertEqual(builder.count("Write-Host '[HULK/NATIVEPC-SESSION] configure original-ARC + AOT + Vulkan host graph'"),1)
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
