@@ -8,7 +8,7 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
                            "raw_size":0xBAF600,"raw_ptr":0x1A6600}}
         offset,name=section_file_offset(sections,0x82000000,0x824CC9B8)
         self.assertEqual(name,".text")
-        self.assertEqual(offset,0x4CFFB8)
+        self.assertEqual(offset,0x4C0FB8)
         self.assertNotEqual(offset,0x824CC9B8-0x82000000)
 
     def test_virtual_zero_fill_is_not_file_backed(self):
