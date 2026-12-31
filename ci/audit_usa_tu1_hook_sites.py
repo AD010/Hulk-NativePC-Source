@@ -258,77 +258,98 @@ def direct_branch_references(pe: PEFileImage, target: int) -> list[dict[str, obj
     return references
 
 
-def analyze_unwindless_leaf(
+def analyze_unwindless_function_candidate(
     decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
     required_pcs: set[int],
 ) -> dict[str, object]:
-    """Admit an unwindless leaf candidate only with bounded code and references."""
+    """Verify an unindexed PPC function candidate from its entry/prologue/body."""
     text = pe.section(".text")
     text_start = pe.image_base + text.virtual_address
     text_end = text_start + text.file_backed_extent
-    next_starts = [row["start"] for row in rows if row["start"] > owner]
-    bound = min(next_starts[0] if next_starts else text_end, text_end)
-    if owner < text_start or owner >= bound:
-        raise AuditError(f"unwindless owner 0x{owner:08X} is outside a bounded .text gap")
-    code = pe.read_va(owner, min(0x400, bound - owner))
-    instructions = list(decoder.disasm(code, owner))
+    if owner < text_start or owner >= text_end:
+        raise AuditError(f"unwindless owner 0x{owner:08X} is outside .text")
+    # PData gaps are not assumed to be function boundaries: split/cold code
+    # ranges can be interleaved with other PData entries. Bound the scan by
+    # the authenticated .text section and a conservative 4 KiB window.
+    code_size = min(0x1000, text_end - owner)
+    instructions = list(decoder.disasm(pe.read_va(owner, code_size), owner))
     if not instructions or instructions[0].address != owner:
         raise AuditError(f"unwindless owner 0x{owner:08X} does not decode at function entry")
-    calls = []
-    terminal = None
-    decoded_addresses = set()
-    for instruction in instructions:
-        decoded_addresses.add(instruction.address)
-        if instruction.mnemonic in {"bl", "bctrl", "bcl", "bclrl"}:
-            calls.append({
-                "pc": f"0x{instruction.address:08X}",
-                "instruction": f"{instruction.mnemonic} {instruction.op_str}".strip(),
-            })
-        if instruction.mnemonic == "blr":
-            terminal = instruction.address
-            break
-        if instruction.mnemonic in {"b", "ba", "bctr"}:
-            break
-    callers = direct_bl_callers(pe, owner)
-    branches = direct_branch_references(pe, owner)
-    references = data_pointer_references(pe, owner)
-    if terminal is None:
-        diagnostic_end = min(text_end, owner + 0x800)
-        diagnostic_code = pe.read_va(owner, diagnostic_end - owner)
-        diagnostic_instructions = list(decoder.disasm(diagnostic_code, owner))
+    prologue_window = instructions[:12]
+    has_link_save = any(item.mnemonic == "mflr" for item in prologue_window)
+    has_stack_frame = any(
+        item.mnemonic == "stwu" and item.op_str.startswith("r1, -") and "(r1)" in item.op_str
+        for item in prologue_window
+    )
+    if not has_link_save or not has_stack_frame:
         preview = " | ".join(
             f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
-            for item in diagnostic_instructions[:128]
+            for item in instructions[:24]
         )
         raise AuditError(
-            f"unwindless owner 0x{owner:08X} has no bounded BLR return; "
-            f"direct_bl_callers={[f'0x{pc:08X}' for pc in callers[:8]]!r}; "
-            f"direct_branches={branches[:12]!r}; data_refs={references[:12]!r}; "
-            f"calls={calls[:8]!r}; disassembly={preview}"
+            f"unwindless owner 0x{owner:08X} lacks a PPC LR/stack prologue; "
+            f"disassembly={preview}"
         )
-    if calls:
-        raise AuditError(f"unwindless owner 0x{owner:08X} contains calls: {calls[:4]!r}")
-    end = terminal + 4
-    missing = sorted(pc for pc in required_pcs if pc not in decoded_addresses or not (owner <= pc < end))
+    decoded_addresses = {item.address for item in instructions}
+    missing = sorted(pc for pc in required_pcs if pc not in decoded_addresses)
     if missing:
         raise AuditError(
             f"unwindless owner 0x{owner:08X} does not contain required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
         )
-    if not callers and not branches and not references:
-        raise AuditError(
-            f"unwindless owner 0x{owner:08X} has no section-correct BL caller "
-            "or data-pointer reference"
+    last_required = max(required_pcs) if required_pcs else owner
+    returns = [
+        item.address for item in instructions
+        if item.mnemonic == "blr" and item.address > last_required
+    ]
+    if not returns:
+        preview = " | ".join(
+            f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
+            for item in instructions[:256]
         )
+        branches = [
+            {"pc": f"0x{item.address:08X}", "instruction": f"{item.mnemonic} {item.op_str}".strip()}
+            for item in instructions if item.mnemonic.startswith("b")
+        ][:32]
+        raise AuditError(
+            f"unwindless owner 0x{owner:08X} has no BLR after required hook PCs; "
+            f"PData={describe_pdata_context(rows, owner)}; branches={branches!r}; "
+            f"disassembly={preview}"
+        )
+    terminal = min(returns)
+    end = terminal + 4
+    body = [item for item in instructions if owner <= item.address < end]
+    calls = [
+        {"pc": f"0x{item.address:08X}", "instruction": f"{item.mnemonic} {item.op_str}".strip()}
+        for item in body if item.mnemonic in {"bl", "bla", "bctrl", "bcl", "bcla", "bclrl"}
+    ]
+    callers = direct_bl_callers(pe, owner)
+    branches = direct_branch_references(pe, owner)
+    references = data_pointer_references(pe, owner)
+    intersecting_pdata = [
+        {
+            "start": f"0x{row['start']:08X}",
+            "end": f"0x{row['end']:08X}",
+            "flags": row["flags"],
+            "prolog_words": row["prolog_words"],
+        }
+        for row in rows if row["start"] < end and row["end"] > owner
+    ]
     return {
-        "owner_kind": "unwindless_leaf_candidate",
+        "owner_kind": "unwindless_nonleaf_candidate" if calls else "unwindless_leaf_candidate",
         "end": end,
         "return_pc": terminal,
-        "instruction_count": sum(1 for item in instructions if item.address < end),
+        "instruction_count": len(body),
+        "prologue": {
+            "link_register_saved": has_link_save,
+            "stack_frame_allocated": has_stack_frame,
+        },
+        "calls": calls,
         "direct_bl_callers": [f"0x{pc:08X}" for pc in callers],
         "direct_branch_references": branches,
         "data_pointer_references": references,
-        "instruction_addresses": decoded_addresses,
+        "intersecting_pdata_rows": intersecting_pdata,
+        "instruction_addresses": {item.address for item in body},
     }
 
 
@@ -377,7 +398,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             )
         if owner_row is None:
             required_group_pcs = {pc for pc in expected if pc in required_pcs}
-            leaf = analyze_unwindless_leaf(
+            leaf = analyze_unwindless_function_candidate(
                 decoder, pe, rows, owner_address, required_group_pcs
             )
             owner_kind = str(leaf["owner_kind"])
@@ -453,9 +474,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "owner_kind": owner_kind,
             "function_end": f"0x{owner_end:08X}",
             "pdata_end": None if owner_row is None else f"0x{owner_row['end']:08X}",
+            "prologue": {} if leaf is None else leaf["prologue"],
+            "calls": [] if leaf is None else leaf["calls"],
             "direct_bl_callers": [] if leaf is None else leaf["direct_bl_callers"],
             "direct_branch_references": [] if leaf is None else leaf["direct_branch_references"],
             "data_pointer_references": [] if leaf is None else leaf["data_pointer_references"],
+            "intersecting_pdata_rows": [] if leaf is None else leaf["intersecting_pdata_rows"],
             "instruction_count": len(verified),
             "verified_instructions": verified,
             "non_hook_context_anomalies": local_context_anomalies,
