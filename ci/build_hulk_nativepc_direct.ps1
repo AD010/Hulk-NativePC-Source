@@ -109,25 +109,27 @@ function Invoke-CheckedWithSafeDiagnostics {
         $code = [int]$captured.ExitCode
         $output = @($captured.Output)
         if ($code -ne 0) {
-            $reported = 0
-            foreach ($item in $output) {
+            # Keep failure severity separate from routine warnings/notes: a
+            # warning must not suppress the actual failed-command context.
+            # The unabridged process log remains in the private QA artifact.
+            $failurePattern = '(?i)(FAILED:|CMake Error|Could NOT|fatal error:|fatal:|error:|ninja: error:|undefined reference|unresolved external|linker command failed|RPC failed|SSL certificate|unable to access|Failed to connect|warning:.*(?:-Werror|treated as error)|warnings? treated as errors|Traceback \(most recent call last\)|Exception:)'
+            $failureMatches = @($output | Where-Object { [string]$_ -match $failurePattern })
+            Write-Host ("[HULK/NATIVE-COMPILE] failure-matches=" + $failureMatches.Count + "; output-lines=" + $output.Count)
+            foreach ($item in ($failureMatches | Select-Object -Last 60)) {
                 $line = [string]$item
-                if ($line -match '(?i)(CMake Error|CMake Warning|Could NOT|Could not|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|RPC failed|SSL certificate|unable to access|Failed to connect|Native Havok CPU job queue regression failed at line)') {
-                    # Preserve source file/line and diagnostic text, but remove
-                    # runner-specific absolute paths and environment locations.
-                    $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
-                    Write-Host ("[HULK/NATIVE-COMPILE] " + $safe)
-                    $reported++
-                    if ($reported -ge 40) { break }
-                }
+                if ($line.Length -gt 1000) { $line = $line.Substring(0,1000) + ' <truncated>' }
+                $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
+                Write-Host ("[HULK/NATIVE-COMPILE-FAILURE-MATCH] " + $safe)
             }
-            if ($reported -eq 0) {
-                Write-Host ("[HULK/NATIVE-COMPILE] no allowlisted diagnostic lines; output-lines=" + $output.Count)
-                foreach ($item in ($output | Select-Object -Last 8)) {
-                    $line = [string]$item
-                    $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
-                    Write-Host ("[HULK/NATIVE-COMPILE-CONTEXT] " + $safe)
-                }
+            if ($failureMatches.Count -eq 0) {
+                Write-Host '[HULK/NATIVE-COMPILE] no explicit compiler/linker diagnostic matched; preserving failure tail.'
+            }
+            Write-Host '[HULK/NATIVE-COMPILE-TAIL] last 80 child-process output lines:'
+            foreach ($item in ($output | Select-Object -Last 80)) {
+                $line = [string]$item
+                if ($line.Length -gt 1000) { $line = $line.Substring(0,1000) + ' <truncated>' }
+                $safe = $line -replace '(?i)[A-Z]:\\[^\s:]+', '<absolute-path>'
+                Write-Host ("[HULK/NATIVE-COMPILE-TAIL] " + $safe)
             }
             throw ($FailureLabel + " failed with exit code " + $code)
         }

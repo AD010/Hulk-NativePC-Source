@@ -138,6 +138,18 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1'",candidate)
         self.assertLess(candidate.index("Map DiligentCore to a short workspace drive"),candidate.index("Configure Visual Studio x64 environment"))
 
+    def test_failed_commands_keep_errors_separate_from_warning_noise_and_always_emit_tail(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        for marker in (
+            "$failurePattern = '(?i)(FAILED:|CMake Error",
+            "$failureMatches = @($output | Where-Object { [string]$_ -match $failurePattern })",
+            "[HULK/NATIVE-COMPILE-FAILURE-MATCH]",
+            "[HULK/NATIVE-COMPILE-TAIL]",
+            "Select-Object -Last 80",
+            "warning:.*(?:-Werror|treated as error)",
+        ):
+            self.assertIn(marker,builder)
+
     def test_generic_native_commands_capture_stderr_outside_powershell_error_stream(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         helper_path=ROOT/"ci"/"hulk_native_process_capture.ps1"
