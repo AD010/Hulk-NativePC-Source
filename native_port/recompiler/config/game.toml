@@ -198,31 +198,31 @@ on_true = 0x822991AC
 regs = ["r31", "f11"]
 
 [[hook]]
-at = 0x82299E64
+at = 0x82299C64
 call = "HulkTUWaterScale"
-on_true = 0x82299E68
+on_true = 0x82299C68
 regs = ["f0", "f12"]
 
 [[hook]]
-at = 0x82299EB0
+at = 0x82299CF0
 call = "HulkTUWaterTarget"
-on_true = 0x82299EB4
+on_true = 0x82299CF4
 regs = ["f0", "f13", "f10"]
 
 [[hook]]
-at = 0x82299EB4
+at = 0x82299CF4
 call = "HulkTUWaterActor"
-on_true = 0x82299EB8
+on_true = 0x82299CF8
 regs = ["r4", "r31", "f11"]
 
 [[hook]]
-at = 0x82299EC4
+at = 0x82299D04
 call = "HulkTUWaterHeight"
-on_true = 0x82299EC8
+on_true = 0x82299D08
 regs = ["f29", "f0"]
 
 [[hook]]
-at = 0x82299EC0
+at = 0x82299DC0
 call = "HulkTUWaterExit"
 regs = ["r31"]
 
