@@ -196,6 +196,14 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             self.assertIn(marker,builder)
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
+        # The failure-reporting PowerShell helpers must remain complete,
+        # separately closed declarations; truncated regex lines break the
+        # entire Windows build before CMake can run.
+        self.assertLess(builder.index("function Write-SafeNativePcSessionCtestFailures"),
+                        builder.index("function Write-SafeNativeHavokCtestFailures"))
+        self.assertLess(builder.index("function Write-SafeNativeHavokCtestFailures"),
+                        builder.index("function Write-SafeNativeXexCtestFailures"))
+        self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$'",builder)
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
