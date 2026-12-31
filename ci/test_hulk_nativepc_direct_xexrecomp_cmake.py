@@ -304,15 +304,13 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
 
 
-    def test_usa_indirect_dispatch_audit_reads_guest_visible_loaded_vas(self):
+    def test_usa_indirect_dispatch_audit_reads_section_correct_pe_file_offsets(self):
         audit=(ROOT/"native_port"/"recompiler"/"tools"/"test_hulk_indirect_dispatch_codegen.py").read_text(encoding="utf-8")
-        self.assertIn("def loaded_image_offset(",audit)
-        self.assertIn("def raw_file_offset_for_va(",audit)
-        self.assertIn("def find_loaded_dispatch_candidates(",audit)
-        self.assertIn("PE-raw diagnostic (not guest memory)",audit)
-        self.assertIn("guest-visible switch bytes mismatch",audit)
-        self.assertIn("memory + (VA - base)",audit)
-        self.assertNotIn("def pe_file_offset(",audit)
+        self.assertIn("def pe_file_offset(",audit)
+        self.assertIn("raw_pointer + within",audit)
+        self.assertIn("PointerToRawData + (RVA - VirtualAddress)",audit)
+        self.assertNotIn("def loaded_image_offset(",audit)
+        self.assertNotIn("memory + (VA - base)",audit)
 
     def test_usa_class_catalog_is_generated_and_integrated(self):
         builder=BUILDER.read_text(encoding="utf-8")
@@ -419,8 +417,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("section_loaded_offset",generator)
-        self.assertNotIn("section_file_offset",generator)
+        self.assertIn("section_file_offset",generator)
+        self.assertIn("s.raw_ptr+within",generator)
+        self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
         self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
         self.assertIn("src/eor_original_class_catalog.cpp",cmake)
