@@ -8,7 +8,6 @@ from audit_usa_tu1_hook_sites import (
     normalize_instruction,
     parse_pdata_bytes,
     pdata_owner,
-    relocate_expected_instruction,
 )
 
 
@@ -23,58 +22,54 @@ class Tu1HookAuditTests(unittest.TestCase):
             normalize_instruction("stfs f10,216(r31)"),
         )
 
-    def test_relative_branch_destinations_follow_corrected_guest_pc_delta(self):
+    def test_relative_branch_destinations_remain_guest_virtual_addresses(self):
         self.assertEqual(
-            relocate_expected_instruction("bl 0x826bd808", 0xBA00),
-            "bl 0x826C9208",
+            normalize_instruction("bl 0x826bd808"),
+            normalize_instruction("bl 0x826BD808"),
         )
         self.assertEqual(
-            relocate_expected_instruction("b 0x8228e590", 0xBA00),
-            "b 0x82299F90",
-        )
-        self.assertEqual(
-            relocate_expected_instruction("stfs f11,220(r31)", 0xBA00),
-            "stfs f11,220(r31)",
+            normalize_instruction("b 0x8228e590"),
+            normalize_instruction("b 0x8228E590"),
         )
 
 
-    def test_only_corrected_hook_and_resume_vas_are_strict_execution_sites(self):
+    def test_original_hook_and_resume_vas_are_strict_execution_sites(self):
         from audit_usa_tu1_hook_sites import required_hook_pcs
 
-        required = required_hook_pcs(0xBA00)
-        self.assertNotIn(0x822991A0, required)
-        self.assertNotIn(0x822991A4, required)
-        self.assertIn(0x822991A8, required)
-        self.assertIn(0x822991AC, required)
-        self.assertIn(0x82299DC0, required)
-        self.assertIn(0x82293FBC, required)
+        required = required_hook_pcs()
+        self.assertNotIn(0x8228D7A0, required)
+        self.assertNotIn(0x8228D7A4, required)
+        self.assertIn(0x8228D7A8, required)
+        self.assertIn(0x8228D7AC, required)
+        self.assertIn(0x8228E3C0, required)
+        self.assertIn(0x822885BC, required)
 
     def test_parses_and_owns_pdata_functions(self):
-        first = struct.pack(">II", 0x82299160, (0x40 << 8) | 8)
-        second = struct.pack(">II", 0x82299718, (0x80 << 8) | 12)
+        first = struct.pack(">II", 0x8228D760, (0x40 << 8) | 8)
+        second = struct.pack(">II", 0x8228E000, (0x80 << 8) | 12)
         rows = parse_pdata_bytes(first + second)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(pdata_owner(rows, 0x822991A8)["start"], 0x82299160)
-        self.assertEqual(pdata_owner(rows, 0x82299718)["start"], 0x82299718)
-        self.assertIsNone(pdata_owner(rows, 0x82299300))
+        self.assertEqual(pdata_owner(rows, 0x8228D7A8)["start"], 0x8228D760)
+        self.assertEqual(pdata_owner(rows, 0x8228E000)["start"], 0x8228E000)
+        self.assertIsNone(pdata_owner(rows, 0x8228D900))
 
     def test_rejects_overlapping_or_malformed_intervals(self):
         overlap = (
-            struct.pack(">II", 0x82299160, (0x80 << 8) | 8)
-            + struct.pack(">II", 0x82299300, (0x20 << 8) | 4)
+            struct.pack(">II", 0x8228D760, (0x80 << 8) | 8)
+            + struct.pack(">II", 0x8228D900, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "Overlapping"):
             parse_pdata_bytes(overlap)
         with self.assertRaisesRegex(AuditError, "non-empty"):
             parse_pdata_bytes(b"")
 
-    def test_decode_failure_reports_original_file_offset_and_raw_word(self):
+    def test_decode_failure_reports_loaded_va_offset_and_raw_word(self):
         class FakePe:
-            def file_offset(self, address, size):
+            def loaded_offset(self, address, size):
                 self.asserted = (address, size)
-                return 0x28D7A0
+                return address - 0x82000000
 
-            def read_va(self, address, size):
+            def read_loaded_va(self, address, size):
                 return bytes.fromhex("FFFFFFFF")
 
         class EmptyDecoder:
@@ -82,15 +77,15 @@ class Tu1HookAuditTests(unittest.TestCase):
                 return iter(())
 
         with self.assertRaisesRegex(
-            AuditError, r"0x822991A0: file_offset=0x28D7A0 raw=FFFFFFFF"
+            AuditError, r"0x8228D7A0: file_offset=0x28D7A0 raw=FFFFFFFF"
         ):
-            _decode_one(EmptyDecoder(), FakePe(), 0x822991A0)
+            _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
 
     def test_zero_terminator_must_be_final(self):
         raw = (
-            struct.pack(">II", 0x82299160, (0x20 << 8) | 4)
+            struct.pack(">II", 0x8228D760, (0x20 << 8) | 4)
             + b"\0" * 8
-            + struct.pack(">II", 0x82299718, (0x20 << 8) | 4)
+            + struct.pack(">II", 0x8228E000, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "after terminator"):
             parse_pdata_bytes(raw)

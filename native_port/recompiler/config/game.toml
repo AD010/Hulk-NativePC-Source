@@ -182,54 +182,54 @@ at = 0x825F84C0
 at = 0x825F8A50
 
 # Seed the complete USA PPC function containing HulkTUWaterOrigin.
-# Correct PE section mapping relocates the owner from legacy file-offset PC
-# 0x8228D760 to its authenticated loaded-image PC 0x82299160.
-# ci/audit_usa_tu1_hook_sites.py validates the owner against real .pdata.
+# PCs are guest virtual addresses; PEFileImage maps them to the exact .text
+# PointerToRawData bytes before verifying the function and hook instructions.
+# The .text RVA/raw-pointer displacement is not a guest-PC relocation.
 [[function]]
-at = 0x82299160
+at = 0x8228D760
 
 # Source-matched equivalents of the existing USA TU1 codegen patches.
 # Use the original epilogue for the regional rejection; do not return
 # from the middle of a PPC stack frame.
 [[hook]]
-at = 0x822991A8
+at = 0x8228D7A8
 call = "HulkTUWaterOrigin"
-on_true = 0x822991AC
+on_true = 0x8228D7AC
 regs = ["r31", "f11"]
 
 [[hook]]
-at = 0x82299C64
+at = 0x8228E264
 call = "HulkTUWaterScale"
-on_true = 0x82299C68
+on_true = 0x8228E268
 regs = ["f0", "f12"]
 
 [[hook]]
-at = 0x82299CF0
+at = 0x8228E2F0
 call = "HulkTUWaterTarget"
-on_true = 0x82299CF4
+on_true = 0x8228E2F4
 regs = ["f0", "f13", "f10"]
 
 [[hook]]
-at = 0x82299CF4
+at = 0x8228E2F4
 call = "HulkTUWaterActor"
-on_true = 0x82299CF8
+on_true = 0x8228E2F8
 regs = ["r4", "r31", "f11"]
 
 [[hook]]
-at = 0x82299D04
+at = 0x8228E304
 call = "HulkTUWaterHeight"
-on_true = 0x82299D08
+on_true = 0x8228E308
 regs = ["f29", "f0"]
 
 [[hook]]
-at = 0x82299DC0
+at = 0x8228E3C0
 call = "HulkTUWaterExit"
 regs = ["r31"]
 
 [[hook]]
-at = 0x82293FBC
+at = 0x822885BC
 call = "HulkTULedgeRegion"
-on_true = 0x8229410C
+on_true = 0x8228870C
 regs = ["f30", "f29", "f28"]
 
 # EndVertices has no .pdata record; seed the verified 3-instruction

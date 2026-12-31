@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Verify TU1 hook VAs against the authenticated, section-mapped USA PE image.
+"""Verify TU1 guest PCs in the authenticated, XEX-loaded USA image.
 
-The file-image correction changes only the file offset used to read bytes:
-PointerToRawData + (RVA - Section.VirtualAddress). It does not relocate PPC
-virtual addresses, relative branch destinations, or absolute .pdata function
-ranges. This audit verifies the original VA contract against mapped source
-bytes and unchanged .pdata records before codegen is allowed.
+The decrypted XEX basefile is already laid out at PE virtual addresses.
+Runtime reads therefore use VA - ImageBase; PointerToRawData is a disk-file
+coordinate and must not be applied to this loaded buffer.
 """
 from __future__ import annotations
 
@@ -60,15 +58,6 @@ def normalize_instruction(text: str) -> str:
         value,
     )
     return re.sub(r"\s+", "", value)
-
-
-def relocate_expected_instruction(text: str, delta: int) -> str:
-    """Relocate an absolute PPC branch destination with its corrected PC."""
-    value = text.strip()
-    match = re.fullmatch(r"(b|bl)\s+(0x[0-9a-fA-F]+)", value)
-    if match:
-        return f"{match.group(1)} 0x{int(match.group(2), 16) + delta:08X}"
-    return value
 
 
 
@@ -154,8 +143,8 @@ def describe_pdata_context(rows: list[dict[str, int]], address: int) -> str:
 
 def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
     try:
-        offset = pe.file_offset(address, 4)
-        raw = pe.read_va(address, 4)
+        offset = pe.loaded_offset(address, 4)
+        raw = pe.read_loaded_va(address, 4)
         decoded = list(decoder.disasm(raw, address, count=1))
         instruction = (
             f"{decoded[0].mnemonic} {decoded[0].op_str}".strip()
@@ -163,7 +152,7 @@ def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
             else "undecodable"
         )
         return (
-            f"pc=0x{address:08X} file_offset=0x{offset:X} "
+            f"pc=0x{address:08X} loaded_offset=0x{offset:X} "
             f"raw={raw.hex().upper()} decoded='{instruction}'"
         )
     except (AuditError, PEFormatError) as exc:
@@ -171,22 +160,22 @@ def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
 
 
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
-    file_offset = pe.file_offset(address, 4)
-    raw = pe.read_va(address, 4)
+    loaded_offset = pe.loaded_offset(address, 4)
+    raw = pe.read_loaded_va(address, 4)
     decoded = list(decoder.disasm(raw, address, count=1))
     if len(decoded) != 1 or decoded[0].size != 4:
         raise AuditError(
             f"PPC instruction did not decode at 0x{address:08X}: "
-            f"file_offset=0x{file_offset:X} raw={raw.hex().upper()}"
+            f"loaded_offset=0x{loaded_offset:X} raw={raw.hex().upper()}"
         )
     item = decoded[0]
     return item.mnemonic.lower(), item.op_str
 
 
-def required_hook_pcs(delta: int = 0) -> set[int]:
-    """Return only corrected VAs where the guest runtime redirects execution."""
+def required_hook_pcs() -> set[int]:
+    """Return only original guest VAs where the runtime redirects execution."""
     return {
-        address + delta
+        address
         for _name, site, resume, _owner in HOOKS
         for address in (site, resume)
         if address is not None
@@ -221,9 +210,9 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         if actual_text != EXPECTED_TEXT:
             raise AuditError(f"Unexpected USA .text geometry: {actual_text!r}")
         pdata_section = pe.section(".pdata")
-        pdata_raw = pe.read_va(
+        pdata_raw = pe.read_loaded_va(
             pe.image_base + pdata_section.virtual_address,
-            pdata_section.file_backed_extent,
+            pdata_section.mapped_extent,
         )
         rows = parse_pdata_bytes(pdata_raw)
     except PEFormatError as exc:
@@ -231,26 +220,21 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     if len(rows) != EXPECTED_PDATA_COUNT:
         raise AuditError(f"USA .pdata function count changed: {len(rows)}")
-    delta = text.virtual_address - text.raw_pointer
-    if delta != 0xBA00:
-        raise AuditError(f"Unexpected .text RVA/raw displacement: 0x{delta:X}")
-
     from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
     decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
     decoder.detail = True
     decoded_sites: dict[int, dict] = {}
     context_anomalies: list[dict[str, str]] = []
-    required_pcs = required_hook_pcs(delta)
+    required_pcs = required_hook_pcs()
     group_reports = []
 
-    for group_name, legacy_owner, expected in GROUPS:
-        owner_address = legacy_owner + delta
+    for group_name, owner_address, expected in GROUPS:
         owner_row = pdata_owner(rows, owner_address)
         if owner_row is None or owner_row["start"] != owner_address:
             actual = None if owner_row is None else owner_row["start"]
             probes = []
             for legacy_pc in sorted(expected):
-                candidate_pc = legacy_pc + delta
+                candidate_pc = legacy_pc
                 probes.append(
                     describe_pdata_context(rows, legacy_pc)
                     + " | "
@@ -270,8 +254,8 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         verified = []
         local_context_anomalies = []
         for legacy_pc, expected_text in sorted(expected.items()):
-            pc = legacy_pc + delta
-            expected_at_pc = relocate_expected_instruction(expected_text, delta)
+            pc = legacy_pc
+            expected_at_pc = expected_text
             row = pdata_owner(rows, pc)
             if row is None or row["start"] != owner_address:
                 raise AuditError(
@@ -321,8 +305,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
         group_reports.append({
             "name": group_name,
-            "legacy_owner": f"0x{legacy_owner:08X}",
-            "corrected_owner": f"0x{owner_address:08X}",
+            "owner": f"0x{owner_address:08X}",
             "pdata_end": f"0x{owner_row['end']:08X}",
             "instruction_count": len(verified),
             "verified_instructions": verified,
@@ -336,10 +319,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         raise AuditError("game.toml TU1 hook inventory differs from the audited seven hooks")
 
     hook_reports = []
-    for name, legacy_site, legacy_resume, legacy_owner in HOOKS:
-        site = legacy_site + delta
-        resume = None if legacy_resume is None else legacy_resume + delta
-        expected_owner = legacy_owner + delta
+    for name, site, resume, expected_owner in HOOKS:
         config_hook = actual_by_name[name]
         if config_hook.get("at") != site:
             raise AuditError(
@@ -367,8 +347,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             raise AuditError(f"{name} resume PC has no independently decoded instruction")
         hook_reports.append({
             "name": name,
-            "legacy_pc": f"0x{legacy_site:08X}",
-            "verified_pc": f"0x{site:08X}",
+            "pc": f"0x{site:08X}",
             "resume_pc": None if resume is None else f"0x{resume:08X}",
             "pdata_owner": decoded_sites[site]["pdata_owner"],
             "instruction": decoded_sites[site]["decoded"],
@@ -376,12 +355,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_CORRECTED_PE_SECTION_AND_PDATA",
+        "status": "PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
         "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
-        "derived_pc_delta": f"0x{delta:X}",
+        "source_layout": "xex_loaded_base_relative",
         "pdata_function_count": len(rows),
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
@@ -416,7 +395,7 @@ def main() -> int:
         f"PASS hooks={report['hook_count']} "
         f"instructions={report['verified_instruction_count']} "
         f"pdata={report['pdata_function_count']} "
-        f"section-pc-delta={report['derived_pc_delta']} "
+        f"loaded-addressing={report['source_layout']} "
         f"context-anomalies={report['context_anomaly_count']}"
     )
     for anomaly in report["context_anomalies"]:
