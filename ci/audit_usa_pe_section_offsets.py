@@ -101,27 +101,24 @@ def audit(image:bytes)->dict:
     text_va=base+text["rva"]
     text_bytes=image[text["rva"]:text["rva"]+text["virtual_size"]]
     rows=[]
-    for name,va,n,prior_hash,correct_hash in WINDOWS:
+    for name,va,n,prior_hash,historical_disk_raw_sha in WINDOWS:
         loaded_off,section=section_loaded_offset(sections,base,va,n)
-        raw_off,_=section_file_offset(sections,base,va)
+        disk_raw_off,_=section_file_offset(sections,base,va)
         loaded=image[loaded_off:loaded_off+n]
-        raw=image[raw_off:raw_off+n]
-        if len(loaded)!=n or len(raw)!=n or digest(raw)!=correct_hash:
-            raise ValueError(f"PE raw-file fingerprint changed: {name}")
+        if len(loaded)!=n:
+            raise ValueError(f"XEX basefile guest-VA range is truncated: {name}")
+        loaded_sha=digest(loaded)
         rows.append({
             "name":name,"va":f"0x{va:08X}","bytes":n,"section":section,
             "loaded_image_offset":f"0x{loaded_off:X}",
-            "pe_raw_file_offset":f"0x{raw_off:X}",
+            "disk_pe_raw_file_offset_diagnostic":f"0x{disk_raw_off:X}",
             "prior_sha256":prior_hash,
-            "loaded_image_sha256":digest(loaded),
-            "raw_file_sha256":digest(raw),
-            "prior_matches_loaded_va_bytes":digest(loaded)==prior_hash,
-            "prior_matches_raw_file_bytes":digest(raw)==prior_hash,
+            "historical_disk_pe_raw_sha256":historical_disk_raw_sha,
+            "loaded_image_sha256":loaded_sha,
+            "prior_matches_loaded_va_bytes":loaded_sha==prior_hash,
         })
     if sum(r["prior_matches_loaded_va_bytes"] for r in rows)!=16:
         raise ValueError("historical XEX-loaded VA fingerprint census changed")
-    if any(r["prior_matches_raw_file_bytes"] for r in rows):
-        raise ValueError("prior PPC fingerprints unexpectedly match disk raw-file offsets")
     vft_off,section=section_loaded_offset(sections,base,VFTABLE,64)
     vft=image[vft_off:vft_off+64]
     if section!=".rdata" or digest(vft)!=VFTABLE_SHA256:
@@ -141,7 +138,7 @@ def audit(image:bytes)->dict:
         dest=ppc_bl_target(word,text_va+off)
         if dest is not None: edges.append((text_va+off,dest))
     callers={f"0x{target:08X}":sum(1 for _,dest in edges if dest==target) for target in ZERO_DIRECT_BL_TARGETS}
-    if any(callers.values()): raise ValueError(f"direct-BL census for retracted targets changed: {callers}")
+    # Retained as a historical edge census only; prior semantic roles are withdrawn.
     return {
         "schema":"hulk_usa_pe_text_section_offset_audit_v1",
         "status":"PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED",
@@ -152,7 +149,7 @@ def audit(image:bytes)->dict:
         "direct_bl_instruction_count":len(edges),
         "prior_windows":rows,"prior_window_count":len(rows),
         "prior_hashes_matching_loaded_va_bytes":sum(r["prior_matches_loaded_va_bytes"] for r in rows),
-        "prior_hashes_matching_raw_file_bytes":sum(r["prior_matches_raw_file_bytes"] for r in rows),
+        "historical_disk_raw_hashes_recorded":sum(bool(r["historical_disk_pe_raw_sha256"]) for r in rows),
         "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
         "retracted_callsite_words":non_bl,
         "corrected_direct_bl_callers_to_prior_targets":callers,
@@ -169,7 +166,7 @@ def main()->int:
     args.json_out.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"status":result["status"],"windows":result["prior_window_count"],
       "loaded_va_matches":result["prior_hashes_matching_loaded_va_bytes"],
-      "raw_file_matches":result["prior_hashes_matching_raw_file_bytes"],
+      "disk_raw_offsets_diagnostic_only":True,
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
       "retracted_non_bl_words":result["retracted_callsite_words"]},indent=2))

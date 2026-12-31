@@ -435,6 +435,14 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
+    def test_xex_audit_never_reads_disk_raw_offsets_from_loaded_basefile(self):
+        audit=(ROOT/"ci"/"audit_usa_pe_section_offsets.py").read_text(encoding="utf-8")
+        self.assertIn("disk_raw_off,_=section_file_offset(sections,base,va)",audit)
+        self.assertIn("loaded_off,section=section_loaded_offset(sections,base,va,n)",audit)
+        self.assertNotIn("image[raw_off:raw_off+n]",audit)
+        self.assertIn("off,_=section_loaded_offset(sections,base,va,4)",audit)
+        self.assertIn("historical_disk_pe_raw_sha256",audit)
+
     def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
