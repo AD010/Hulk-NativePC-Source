@@ -296,6 +296,26 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT save_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native Documents save patch rejected")
 endif()
+# boot.cpp is pinned and rewritten by the native-save patcher above. Only
+# after that exact-source validation may the independent AV-pack preflight edit it.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nativepc_boot_preflight.py"
+    RESULT_VARIABLE nativepc_boot_preflight_fixture_status)
+if(NOT nativepc_boot_preflight_fixture_status EQUAL 0)
+    message(FATAL_ERROR "USA XGetAVPack boot preflight fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_nativepc_boot_preflight.py" "${SDK}"
+    RESULT_VARIABLE nativepc_boot_preflight_patch_status)
+if(NOT nativepc_boot_preflight_patch_status EQUAL 0)
+    message(FATAL_ERROR "USA XGetAVPack boot preflight SDK patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nativepc_boot_preflight.py" "${SDK}"
+    RESULT_VARIABLE nativepc_boot_preflight_sdk_test_status)
+if(NOT nativepc_boot_preflight_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XGetAVPack boot preflight SDK integration regression failed")
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}" -m py_compile
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_saves.py"
     RESULT_VARIABLE save_patcher_syntax_status)
