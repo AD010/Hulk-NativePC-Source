@@ -82,9 +82,27 @@ configure_file("src/sdk/hulk_6534_query_samples.h"
     "${SDK}/runtime/gpu/hulk_6534_query_samples.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_fence_delivery.h"
     "${SDK}/runtime/gpu/hulk_6534_fence_delivery.h" COPYONLY)
-# Share the verified EoR alpha-equation semantics; no duplicate decoder.
-configure_file("../src/eor_original_blend.h"
-    "${SDK}/runtime/gpu/eor_original_blend.h" COPYONLY)
+# Restore the USA XCONFIG_USER_VIDEO_FLAGS contract before guest startup.
+# The upstream fallback zeroes unknown settings, but Xenia's implementation
+# identifies category 3 / setting 10 as a four-byte 0x00040000 value.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_hulk_xconfig.py"
+    RESULT_VARIABLE hulk_xconfig_fixture_status)
+if(NOT hulk_xconfig_fixture_status EQUAL 0)
+    message(FATAL_ERROR "USA XConfig video-flags fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_hulk_xconfig.py" "${SDK}"
+    RESULT_VARIABLE hulk_xconfig_patch_status)
+if(NOT hulk_xconfig_patch_status EQUAL 0)
+    message(FATAL_ERROR "USA XConfig video-flags SDK backport rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_hulk_xconfig.py" "${SDK}"
+    RESULT_VARIABLE hulk_xconfig_sdk_test_status)
+if(NOT hulk_xconfig_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "USA XConfig video-flags SDK integration regression failed")
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
     RESULT_VARIABLE sdk_patch_status)
