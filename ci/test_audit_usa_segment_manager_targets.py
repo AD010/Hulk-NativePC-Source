@@ -93,7 +93,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
                          (18<<26)|0x20|1)
         self.assertEqual(read_pe_u32be(image,base,sections,BASE+0x2800),0xBF800000)
         with self.assertRaisesRegex(ValueError,"outside file-backed sections"):
-            read_pe_u32be(image,base,sections,BASE+0x2800)
+            read_pe_u32be(image,base,sections,BASE+0x2A00)
 
     def test_loaded_pe_image_rejects_overlapping_virtual_sections(self):
         image=bytearray(pe_fixture())
