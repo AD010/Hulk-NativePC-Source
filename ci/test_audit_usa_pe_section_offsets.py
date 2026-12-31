@@ -1,5 +1,12 @@
 from __future__ import annotations
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+import audit_usa_pe_section_offsets as audit_module
 from audit_usa_pe_section_offsets import observe_guest_instruction, ppc_bl_target, section_file_offset, section_loaded_offset
 
 class UsaPeSectionOffsetTests(unittest.TestCase):
@@ -58,6 +65,37 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
             observe_guest_instruction(image,sections,0x82000000,0x82002000)
         with self.assertRaisesRegex(ValueError,"unaligned"):
             observe_guest_instruction(image,sections,0x82000000,0x82001002)
+
+    def test_cli_serializes_retracted_address_observations(self):
+        fixture={
+            "status":"PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED",
+            "prior_window_count":17,
+            "prior_hashes_matching_loaded_va_bytes":16,
+            "sphere_vftable":{"targets":[0x82001000]*16},
+            "direct_bl_instruction_count":3,
+            "retracted_address_observations":{
+                "0x824ED2F8":{
+                    "instruction_word":"0x60000000",
+                    "decoded_bl_target":None,
+                    "semantic_claim":"WITHDRAWN_RAW_PE_OFFSET_AUDIT",
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image=Path(directory)/"basefile.bin"
+            report=Path(directory)/"report.json"
+            image.write_bytes(b"MZ")
+            stdout=StringIO()
+            argv=["audit_usa_pe_section_offsets.py","--mapped-image",str(image),"--json-out",str(report)]
+            with patch.object(audit_module,"audit",return_value=fixture), patch("sys.argv",argv):
+                with redirect_stdout(stdout):
+                    status=audit_module.main()
+            self.assertEqual(status,0)
+            written=json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(written["retracted_address_observations"],fixture["retracted_address_observations"])
+            summary=json.loads(stdout.getvalue())
+            self.assertEqual(summary["retracted_address_observations"],fixture["retracted_address_observations"])
+            self.assertNotIn("retracted_non_bl_words",summary)
 
     def test_relative_bl_displacement(self):
         self.assertEqual(ppc_bl_target(0x48000009,0x1000),0x1008)

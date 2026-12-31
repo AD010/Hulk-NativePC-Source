@@ -442,6 +442,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("image[raw_off:raw_off+n]",audit)
         self.assertIn("off,_=section_loaded_offset(sections,image_base,va,4)",audit)
         self.assertIn("historical_disk_pe_raw_sha256",audit)
+        self.assertIn('result["retracted_address_observations"]',audit)
+        self.assertNotIn('result["retracted_callsite_words"]',audit)
 
     def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")

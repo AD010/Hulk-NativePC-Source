@@ -179,7 +179,7 @@ def main()->int:
       "disk_raw_offsets_diagnostic_only":True,
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
-      "retracted_non_bl_words":result["retracted_callsite_words"]},indent=2))
+      "retracted_address_observations":result["retracted_address_observations"]},indent=2))
     return 0
 
 if __name__=="__main__": raise SystemExit(main())
