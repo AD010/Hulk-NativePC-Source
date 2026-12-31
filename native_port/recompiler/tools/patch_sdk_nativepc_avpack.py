@@ -39,6 +39,33 @@ def _replace_exact(source: str, old: str, new: str, label: str) -> str:
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
 
+    # The SDK source edit is written atomically only after all three anchors
+    # validate. Accept the pristine source, the complete new patch, or the
+    # single documented legacy AVPack migration state. Any other mixture is
+    # evidence of source drift/partial editing and must fail closed.
+    language_state = (
+        "new" if source.count(NEW_LANGUAGE) == 1 and source.count(OLD_LANGUAGE) == 0
+        else "old" if source.count(OLD_LANGUAGE) == 1 and source.count(NEW_LANGUAGE) == 0
+        else "invalid"
+    )
+    avpack_state = (
+        "new" if source.count(NEW_AVPACK) == 1 and source.count(OLD_AVPACK) == 0 and source.count(LEGACY_NEW_AVPACK) == 0
+        else "legacy" if source.count(LEGACY_NEW_AVPACK) == 1 and source.count(OLD_AVPACK) == 0 and source.count(NEW_AVPACK) == 0
+        else "old" if source.count(OLD_AVPACK) == 1 and source.count(NEW_AVPACK) == 0 and source.count(LEGACY_NEW_AVPACK) == 0
+        else "invalid"
+    )
+    terminate_state = (
+        "new" if source.count(NEW_TERMINATE) == 1 and source.count(OLD_TERMINATE) == 0
+        else "old" if source.count(OLD_TERMINATE) == 1 and source.count(NEW_TERMINATE) == 0
+        else "invalid"
+    )
+    if (language_state, avpack_state, terminate_state) not in (
+        ("old", "old", "old"),
+        ("new", "new", "new"),
+        ("old", "legacy", "old"),
+    ):
+        raise ValueError("Pinned XAM source anchors are partially patched, duplicated, or drifted")
+
     if source.count(NEW_LANGUAGE) == 1 and source.count(OLD_LANGUAGE) == 0:
         pass
     elif source.count(OLD_LANGUAGE) == 1 and source.count(NEW_LANGUAGE) == 0:
