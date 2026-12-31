@@ -426,7 +426,7 @@ jobs:
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
           if ($pdata.restored_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $pdata.restored_pe_bytes -ne 21594112 -or
-              $pdata.mapped_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
+              $pdata.mapped_image_sha256 -ne '38f37f01ed4102ba4d9ed58023e0c68913ff94c7050c515f547fe5a1923938f1' -or
               $pdata.mapped_image_bytes -ne 21029376 -or
               $pdata.size_of_image -ne '0x140E200') {
             throw 'USA restored PE identity / reconstructed loaded-image identity mismatch.'
