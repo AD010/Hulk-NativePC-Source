@@ -97,36 +97,22 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
 
-    def test_cp383_checks_distribution_not_stale_embedded_version_and_pins_audit(self):
+    def test_cp383_raw_pe_claims_are_withdrawn_and_loaded_va_evidence_is_retained(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        start = workflow.index(
-            "      - name: Run section-correct USA PE import, indexed-UP and owner audits"
+        self.assertNotIn(
+            "      - name: Run section-correct USA PE import, indexed-UP and owner audits",
+            workflow,
         )
-        end = workflow.find("\n      - name:", start + 1)
-        self.assertNotEqual(end, -1)
-        step = workflow[start:end]
-        self.assertIn("capstone==5.0.9", step)
-        self.assertIn("version('capstone')", step)
-        self.assertIn("root in module.parents", step)
-        self.assertIn("native[:2] == binding[:2]", step)
-        self.assertIn("python ci/test_audit_usa_tu1_hook_sites.py", step)
-        self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", step)
-        self.assertIn("$tu1HookAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA'", step)
-        self.assertIn("$tu1HookAudit.pdata_function_count -ne 31053", step)
-        self.assertNotIn("capstone.__version__ == '5.0.9'", step)
-        self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)
-        self.assertIn("$disassemblyAudit.decoder.binding_version -ne '5.0.9'", step)
-        self.assertIn(
-            "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
-            step,
-        )
-        for expected in (
-            "$disassemblyAudit.counts.unique_pdata_windows -ne 23",
-            "$disassemblyAudit.counts.disassembled_instructions -ne 1199",
-            "$disassemblyAudit.counts.undecoded_words -ne 485",
-            "$disassemblyAudit.counts.indirect_control_transfers -ne 12",
-        ):
-            self.assertIn(expected, step)
+        self.assertIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
+        self.assertIn("'CP383 PPC32BE disassembly'", workflow)
+        self.assertIn("Run authenticated XEX loaded-VA and TU1 audits", workflow)
+        self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
+        self.assertIn("python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit", workflow)
+        self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)
+        self.assertIn("$heap.all_observations_verified -ne $true", workflow)
+        self.assertIn("$pdata.pdata_function_count -ne 31053", workflow)
+        self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py --mapped-image $mapped", workflow)
+        self.assertNotIn("audit_usa_ppc32be_disassembly_383.py --mapped-image $mapped", workflow)
 
     def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")

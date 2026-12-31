@@ -436,18 +436,53 @@ jobs:
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
             '; layout=' + $tu1HookAudit.source_layout)
 
+          $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-heap-observations.json'
+          python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
+          if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA PData observation audit failed.' }
+          $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
+          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $pdata.mapped_image_bytes -ne 21594112 -or
+              $pdata.size_of_image -ne '0x140E200' -or
+              $pdata.pdata_function_count -ne 31053) {
+            throw 'USA loaded-image/PData identity, size or record count mismatch.'
+          }
+          $heap = $pdata.eor_disputed_address_ownership
+          if (-not $heap -or $heap.addresses.Count -ne 15 -or
+              $heap.semantic_role_assignment -ne 'none') {
+            throw 'USA disputed-address observation set is incomplete or assigned semantic roles.'
+          }
+          $unreadable = @($heap.addresses | Where-Object { -not $_.instruction_word })
+          if ($unreadable.Count -ne 0 -or $heap.all_observations_verified -ne $true) {
+            throw 'USA disputed-address audit could not verify every loaded-VA instruction word and PData owner.'
+          }
+          $historicalMatches = @($heap.addresses | Where-Object {
+            $_.matches_historical_expectation -eq $true
+          }).Count
+          Write-Host ('[HULK/USA-ADDRESS-MAP] observations=' + $heap.addresses.Count +
+            '; historical matches=' + $historicalMatches +
+            '; historical CP283/284 expectations are diagnostic only; no allocator roles inferred.')
+          foreach ($observation in $heap.addresses) {
+            Write-Host ('[HULK/USA-ADDRESS] address=' + $observation.address +
+              '; word=' + $observation.instruction_word +
+              '; pdata-owner=' + $observation.pdata_owner +
+              '; historical-match=' + $observation.matches_historical_expectation)
+          }
+
           $shortSha = $env:GITHUB_SHA.Substring(0,12)
           $runId = $env:GITHUB_RUN_ID
           $layoutName = "Hulk-USA-XEX-Loaded-Layout-$shortSha-$runId.json"
           $tu1Name = "Hulk-USA-TU1-Guest-VA-$shortSha-$runId.json"
+          $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
           $withdrawalName = "Hulk-USA-Raw-PE-Audit-Withdrawal-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
           $layoutUpload = Join-Path $researchRoot $layoutName
           $tu1Upload = Join-Path $researchRoot $tu1Name
+          $pdataUpload = Join-Path $researchRoot $pdataName
           $withdrawalUpload = Join-Path $researchRoot $withdrawalName
           Copy-Item -LiteralPath $sectionOffsetReport -Destination $layoutUpload -Force
           Copy-Item -LiteralPath $tu1HookReport -Destination $tu1Upload -Force
+          Copy-Item -LiteralPath $usaPdataAudit -Destination $pdataUpload -Force
           [ordered]@{
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'xex_loaded_base_relative'
@@ -456,15 +491,15 @@ jobs:
               'CP382 owner registry/VM pools', 'CP383 PPC32BE disassembly',
               'previous full-USA EndVertices and segment-manager semantic claims')
             reason = 'Those analyses treated the decrypted XEX basefile as a raw PE file and applied PointerToRawData to already guest-VA-positioned bytes.'
-            replacement_evidence = @('XEX loaded-VA layout audit', 'TU1 retail-VA instruction/PData audit')
+            replacement_evidence = @('XEX loaded-VA layout audit', 'TU1 retail-VA instruction/PData audit', '15 disputed-address byte/PData observations with semantic_role_assignment=none')
             gameplay_semantics_certified = $false
           } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $withdrawalUpload --repo AD010/hulk-cloud --clobber
+          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $withdrawalUpload --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private XEX loaded-VA/TU1 report upload failed.' }
           $verifyDir = Join-Path $researchRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($layoutName,$tu1Name,$withdrawalName)) {
+          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$withdrawalName)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
             if ($LASTEXITCODE -ne 0) { throw "Private audit report re-download failed: $assetName" }
             $original = (Get-FileHash -LiteralPath (Join-Path $researchRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
