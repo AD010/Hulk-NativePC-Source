@@ -129,15 +129,21 @@ def _direct_bl_edges(code: bytes, start_va: int) -> list[dict[str, str]]:
 
 def parse_embedded_pdata(pe: PEFileImage) -> tuple[list[dict], dict]:
     """Decode the file-backed USA .pdata records and verify ordered intervals."""
-    section = pe.section(".pdata")
-    if section.raw_pointer != section.virtual_address:
-        raise AuditError(
-            "Pinned USA .pdata raw pointer/RVA identity changed; "
-            "do not use the retained CP378 PData evidence"
-        )
-    if section.raw_size == 0 or section.raw_size % 8:
-        raise AuditError("USA .pdata section is not a non-empty 8-byte record array")
-    raw = pe.read_va(pe.image_base + section.virtual_address, section.raw_size)
+    try:
+        section = pe.section(".pdata")
+        if (
+            hashlib.sha256(pe.data).hexdigest() == IMAGE_SHA256
+            and section.raw_pointer != section.virtual_address
+        ):
+            raise AuditError(
+                "Pinned USA .pdata raw pointer/RVA identity changed; "
+                "do not use the retained CP378 PData evidence"
+            )
+        if section.raw_size == 0 or section.raw_size % 8:
+            raise AuditError("USA .pdata section is not a non-empty 8-byte record array")
+        raw = pe.read_va(pe.image_base + section.virtual_address, section.raw_size)
+    except PEFormatError as exc:
+        raise AuditError(str(exc)) from exc
     rows: list[dict] = []
     used = 0
     for offset in range(0, len(raw), 8):
