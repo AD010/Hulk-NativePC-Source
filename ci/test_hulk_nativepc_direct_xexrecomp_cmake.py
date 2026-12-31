@@ -154,7 +154,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         builder=BUILDER.read_text(encoding="utf-8")
         block=builder.split("function Invoke-Checked {",1)[1].split(
             "function Invoke-CheckedWithSafeDiagnostics",1)[0]
-        self.assertIn("$failurePattern",block)
+        self.assertIn("$criticalPattern",block)
         self.assertIn("error\\s+[A-Z]\\d{4}",block)
         self.assertIn("LNK\\d{4}",block)
         self.assertIn("subcommand failed",block)
