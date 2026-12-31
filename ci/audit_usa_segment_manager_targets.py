@@ -14,7 +14,7 @@ USA_PE_FILE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6fa
 USA_MAPPED_SHA256 = USA_PE_FILE_SHA256  # legacy constant name; bytes are a PE file image
 USA_MAPPED_SIZE = 21_594_112
 USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
-USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
+# Former RVA-direct value, retained only as a historical observation (not an acceptance gate).\nUSA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
 IMAGE_BASE = 0x82000000
 MACHINE = 0x01F2
@@ -37,11 +37,9 @@ UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
 )
-# The restored XEX image stores .text/.pdata at their RVAs, not at the PE's
-# original PointerToRawData offsets. Within DE90's PData interval, the
-# authenticated USA .text contains one BL:
-#   DE90 (0x48003F99) -> 82891E28, an interior instruction in owner 82891C38.
-# The three previously misclassified sites are ordinary ADDI/LI instructions.
+# Historical RVA-direct observations claimed one BL in the DE90 interval and
+# three non-BL sites. CP377 withdrew those bytes; these constants are retained
+# only as legacy comparison candidates against corrected PE-file observations.
 UP_EXPECTED_BL_EDGES = (
     (0x8288DE90,0x8288DE90,0x82891E28,0x82891C38),
 )
@@ -140,7 +138,7 @@ def mapped_sections(image: bytes):
         raise ValueError("invalid PE32 optional header")
     base,size=u32(image,opt+28),u32(image,opt+56)
     if base!=IMAGE_BASE or not 0<size<=0xFFFFFFFF or size>len(image):
-        raise ValueError("unexpected image base/size or truncated mapped image")
+        raise ValueError("unexpected image base/size or truncated PE file image")
     table=opt+optional
     sections={}
     for i in range(count):
@@ -161,7 +159,7 @@ def mapped_sections(image: bytes):
                  for name,record in sections.items())
     for previous,current in zip(spans,spans[1:]):
         if current[0]<previous[1]:
-            raise ValueError(f"overlapping mapped PE sections: {previous[2]} / {current[2]}")
+            raise ValueError(f"overlapping PE virtual sections: {previous[2]} / {current[2]}")
     result={}
     raw_spans=[]
     for name,record in sections.items():
@@ -210,7 +208,7 @@ def parse_embedded_pdata(image: bytes):
     """Decode USA .pdata entries: BE start VA, packed length/prolog/flags."""
     _,_,sections=mapped_sections(image)
     pdata_va,raw,_=sections[".pdata"]
-    if len(raw)%8: raise ValueError("mapped .pdata is not an 8-byte record array")
+    if len(raw)%8: raise ValueError("PE file-image .pdata is not an 8-byte record array")
     rows=[]
     used=0
     for off in range(0,len(raw),8):
@@ -218,7 +216,7 @@ def parse_embedded_pdata(image: bytes):
         if start==0 and packed==0:
             if any(raw[off:]): raise ValueError("nonzero bytes after .pdata terminator")
             break
-        if start==0 or packed==0 or start&3: raise ValueError(f"invalid .pdata record at RVA 0x{off:X}")
+        if start==0 or packed==0 or start&3: raise ValueError(f"invalid .pdata record at file offset 0x{off:X}")
         length_words=(packed>>8)&0x003fffff
         prolog_words=packed&0xff
         flags=packed>>30
