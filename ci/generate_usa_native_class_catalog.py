@@ -57,7 +57,7 @@ class Pe:
   o,_=self.offset(va,n,expected);return self.data[o:o+n]
  def u32(self,va,expected=None):return struct.unpack(">I",self.read(va,4,expected))[0]
  def cstr(self,va,expected):
-  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(s.virtual_end,o+256))
+  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(s.file_end,o+256))
   if e<0:raise ValueError("unterminated class name")
   v=self.data[o:e].decode("ascii")
   if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:]*",v):raise ValueError("invalid class name")
@@ -99,6 +99,7 @@ def validate(pe,rows):
  for r in rows:
   pe.offset(r["call"],4,".text");pe.offset(r["nameva"],1,".rdata")
   if pe.sec(r["meta"]).name!=".data" or pe.sec(r["parent"]).name!=".data" or (r["meta"]|r["parent"])&3:raise ValueError("class meta/parent not aligned in virtual .data")
+  pe.offset(r["meta"],4,".data");pe.offset(r["parent"],4,".data")
   if r["name"] in names or r["meta"] in metas or r["crc"] in hashes or r["call"] in calls:raise ValueError("duplicate class identity")
   if not 0<=r["flags"]<=0xffff:raise ValueError("registration word overflow")
   for cb in r["cbs"]:
