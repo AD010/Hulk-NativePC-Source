@@ -64,13 +64,13 @@ class Tu1HookAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(AuditError, "non-empty"):
             parse_pdata_bytes(b"")
 
-    def test_decode_failure_reports_loaded_va_offset_and_raw_word(self):
+    def test_decode_failure_reports_section_correct_file_offset_and_raw_word(self):
         class FakePe:
-            def loaded_offset(self, address, size):
+            def file_offset(self, address, size):
                 self.asserted = (address, size)
                 return address - 0x82000000
 
-            def read_loaded_va(self, address, size):
+            def read_va(self, address, size):
                 return bytes.fromhex("FFFFFFFF")
 
         class EmptyDecoder:
@@ -78,7 +78,7 @@ class Tu1HookAuditTests(unittest.TestCase):
                 return iter(())
 
         with self.assertRaisesRegex(
-            AuditError, r"0x8228D7A0: loaded_offset=0x28D7A0 raw=FFFFFFFF"
+            AuditError, r"0x8228D7A0: pe_file_offset=0x28D7A0 raw=FFFFFFFF"
         ):
             _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
 
