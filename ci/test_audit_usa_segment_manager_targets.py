@@ -9,7 +9,6 @@ from audit_usa_segment_manager_targets import (
     UP_EXPECTED_NON_BL_INSTRUCTIONS,EOR_DISPUTED_ADDRESS_SPECS,
     audit,audit_xdk_entry_specs,decode_bl,
     decode_i_form_branch,direct_bl_caller_owner_evidence,
-    USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS,
     verify_expected_bl_edges,
     verify_expected_non_bl_instructions,verify_eor_disputed_address_ownership,
     mapped_text,reconstruct_loaded_image,read_loaded_u32be,owner,parse_embedded_pdata,parse_pdata,scan_bl,
@@ -43,13 +42,15 @@ def pe_fixture():
     struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
 
     pc=BASE+TEXT_RVA
-    # This fixture is an on-disk PE: section bytes live at PointerToRawData,
-    # not at their loaded virtual addresses (RVA).
-    struct.pack_into(">I",image,TEXT_RAW,(18<<26)|0x20|1)
-    struct.pack_into(">I",image,TEXT_RAW+0x20,0x4E800020)
-    # BE .pdata: (function start, lengthWords<<8 | flags<<30 | prologWords)
-    struct.pack_into(">II",image,PDATA_RAW,pc+0x20,0x40000403)
-    struct.pack_into(">II",image,PDATA_RAW+8,pc+0x40,0x40000404)
+    # restore_usa_mapped_image.py output is already in RVA layout. Deliberately
+    # put different bytes at the raw pointers so a regression to PointerToRawData
+    # is observable and cannot pass this fixture.
+    struct.pack_into(">I",image,TEXT_RVA,(18<<26)|0x20|1)
+    struct.pack_into(">I",image,TEXT_RVA+0x20,0x4E800020)
+    struct.pack_into(">II",image,PDATA_RVA,pc+0x20,0x40000403)
+    struct.pack_into(">II",image,PDATA_RVA+8,pc+0x40,0x40000404)
+    image[TEXT_RAW:TEXT_RAW+0x100]=bytes([0xA5])*0x100
+    image[PDATA_RAW:PDATA_RAW+0x80]=bytes([0x5A])*0x80
     return bytes(image)
 
 
@@ -59,25 +60,26 @@ P_DATA=("address,end,prolog_words,flags,classification\n"
 
 
 class SegmentManagerPdataAuditTests(unittest.TestCase):
-    def test_mapped_pe_text_uses_raw_file_pointer_not_rva(self):
+    def test_mapped_pe_text_uses_rva_not_pointer_to_raw_data(self):
         base,size,text,va=mapped_text(pe_fixture())
         self.assertEqual((base,size,va),(BASE,0x3000,BASE+TEXT_RVA))
         self.assertEqual(len(text),0x100)
         self.assertEqual(struct.unpack_from(">I",text,0)[0],(18<<26)|0x20|1)
         self.assertEqual(struct.unpack_from(">I",text,0x20)[0],0x4E800020)
-    def test_loaded_pe_image_copies_raw_sections_to_virtual_addresses(self):
+        self.assertEqual(text[0x40:0x44],bytes(4))
+
+    def test_restored_mapped_image_is_not_reconstructed_from_raw_pointers(self):
         source=pe_fixture()
-        base,loaded,loaded_sha=reconstruct_loaded_image(source)
+        base,mapped,mapped_sha=reconstruct_loaded_image(source)
         self.assertEqual(base,BASE)
-        self.assertEqual(len(loaded),0x3000)
-        self.assertEqual(loaded_sha,hashlib.sha256(loaded).hexdigest())
-        self.assertEqual(loaded[TEXT_RVA:TEXT_RVA+0x100],
-                         source[0x400:0x400+0x100])
-        self.assertEqual(loaded[PDATA_RVA:PDATA_RVA+0x80],
-                         source[0x800:0x800+0x80])
-        self.assertEqual(loaded[0x400:0x500],bytes(0x100))
-    def test_usa_cylinder_finish_global_initial_word_is_pinned(self):
-        self.assertEqual(USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS,0x82004048)
+        self.assertIs(mapped,source)
+        self.assertEqual(mapped_sha,hashlib.sha256(source).hexdigest())
+        self.assertEqual(mapped[TEXT_RVA:TEXT_RVA+0x100],
+                         source[TEXT_RVA:TEXT_RVA+0x100])
+        self.assertEqual(mapped[PDATA_RVA:PDATA_RVA+0x80],
+                         source[PDATA_RVA:PDATA_RVA+0x80])
+        self.assertEqual(mapped[0x400:0x500],bytes([0xA5])*0x100)
+        self.assertEqual(mapped[0x800:0x880],bytes([0x5A])*0x80)
 
     def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
         loaded=bytearray(0x40)
@@ -90,7 +92,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         image=bytearray(pe_fixture())
         second=0x80+4+20+0xE0+40
         struct.pack_into("<I",image,second+12,TEXT_RVA+0x80)
-        with self.assertRaisesRegex(ValueError,"overlapping loaded PE sections"):
+        with self.assertRaisesRegex(ValueError,"overlapping mapped PE sections"):
             reconstruct_loaded_image(bytes(image))
 
     def test_embedded_pdata_decode_and_csv_parity(self):
@@ -134,22 +136,17 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         image=pe_fixture()
         result=audit(image,P_DATA,hashlib.sha256(image).hexdigest(),
                      hashlib.sha256(P_DATA).hexdigest())
-        self.assertEqual(result["schema"],"hulk_usa_segment_manager_pdata_audit_v4")
-        self.assertEqual(result["restored_pe_sha256"],hashlib.sha256(image).hexdigest())
-        self.assertEqual(result["restored_pe_bytes"],len(image))
-        _,loaded,loaded_sha=reconstruct_loaded_image(image)
-        self.assertEqual(result["mapped_image_sha256"],loaded_sha)
-        self.assertEqual(result["mapped_image_bytes"],len(loaded))
+        self.assertEqual(result["schema"],"hulk_usa_segment_manager_pdata_audit_v3")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertTrue(any("function-boundary metadata" in x for x in result["scope"]))
-        self.assertEqual(result["pdata_source"],"restored PE .pdata + SHA-pinned external CSV parity")
+        self.assertEqual(result["pdata_source"],"mapped PE .pdata + SHA-pinned external CSV parity")
         self.assertIsNone(result["cylinder_finish_global_initial_bits"])
         self.assertEqual(result["cylinder_finish_global_va"],"0x82E28F90")
 
     def test_embedded_only_report_works_without_external_pdata(self):
         image=pe_fixture()
         result=audit(image,None,hashlib.sha256(image).hexdigest(),None)
-        self.assertEqual(result["pdata_source"],"restored PE .pdata")
+        self.assertEqual(result["pdata_source"],"mapped PE .pdata")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertIsNone(result["pdata_csv_sha256"])
         self.assertEqual(result["cylinder_finish_global_initial_bits"],None)
@@ -362,20 +359,16 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         spec=((address,0x4E800020,address-0x10,address+0x10),)
         result=verify_eor_disputed_address_ownership(rows,bytes(text),base,spec)
         self.assertTrue(result["all_observations_verified"])
-        self.assertTrue(result["addresses"][0]["matches_historical_expectation"])
-        self.assertEqual(result["historical_match_count"],1)
         self.assertEqual(result["semantic_role_assignment"],"none")
         self.assertEqual(result["addresses"][0]["pdata_owner"],
                          f"0x{address-0x10:08X}..0x{address+0x10:08X}")
         changed=bytearray(text)
         struct.pack_into(">I",changed,0x20,0x7D8802A6)
         rejected=verify_eor_disputed_address_ownership(rows,bytes(changed),base,spec)
-        self.assertTrue(rejected["all_observations_verified"])
-        self.assertFalse(rejected["addresses"][0]["matches_historical_expectation"])
+        self.assertFalse(rejected["all_observations_verified"])
         wrong_owner=verify_eor_disputed_address_ownership(
             rows,bytes(text),base,((address,0x4E800020,address-8,address+0x10),))
-        self.assertTrue(wrong_owner["all_observations_verified"])
-        self.assertFalse(wrong_owner["addresses"][0]["matches_historical_expectation"])
+        self.assertFalse(wrong_owner["all_observations_verified"])
 
 
 if __name__=="__main__": unittest.main(verbosity=2)

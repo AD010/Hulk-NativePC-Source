@@ -342,7 +342,7 @@ jobs:
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
           python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices PE file-image audit regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices loaded-XEX address-space audit regression failed.' }
           python ci/import_gamma_decomp_archive.py $archive
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
           python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
@@ -357,26 +357,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX mapped-image restoration failed.' }
           $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-section-offset-audit.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA PE .text PointerToRawData reconciliation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX loaded-image RVA audit failed.' }
           $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
-          if ($sectionOffsetAudit.status -ne 'PASS_CONFIRMED_PE_SECTION_OFFSET_DEFECT_CP363_CP376' -or
+          if ($sectionOffsetAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED' -or
               $sectionOffsetAudit.prior_window_count -ne 17 -or
-              $sectionOffsetAudit.prior_hashes_matching_wrong_rva_bytes -ne 16 -or
-              $sectionOffsetAudit.prior_hashes_matching_correct_file_bytes -ne 0) {
-            throw 'USA PE section-offset correction evidence changed or is incomplete.'
+              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16 -or
+              $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes -ne 0) {
+            throw 'USA XEX loaded-image RVA evidence changed or is incomplete.'
           }
           Write-Host ('[HULK/USA-PE-OFFSETS] windows=' + $sectionOffsetAudit.prior_window_count +
-            '; prior hashes at wrong RVA offsets=' + $sectionOffsetAudit.prior_hashes_matching_wrong_rva_bytes +
-            '; prior hashes at correct PE file offsets=' + $sectionOffsetAudit.prior_hashes_matching_correct_file_bytes +
+            '; prior hashes matching loaded VA bytes=' + $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes +
+            '; prior hashes matching PE raw offsets=' + $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes +
             '; direct BL=' + $sectionOffsetAudit.direct_bl_instruction_count)
           $endVerticesReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-endvertices-callsite-audit.json'
           python native_port/recompiler/tools/verify_endvertices_call_sites.py $mapped --json $endVerticesReport
           if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices helper/call-site/PData audit failed.' }
           $endVertices = Get-Content -LiteralPath $endVerticesReport -Raw | ConvertFrom-Json
           if (@('PASS','CANDIDATE','INCONCLUSIVE','UNMAPPED') -notcontains $endVertices.status -or
-              $endVertices.source_layout -ne 'decrypted_pe_file_image_pointer_to_raw_data' -or
+              $endVertices.source_layout -ne 'xex_loaded_base_relative' -or
               $endVertices.candidate_count -lt 0) {
-            throw 'USA EndVertices PE audit report is malformed or used the wrong PE layout.'
+            throw 'USA EndVertices audit report is malformed or used the wrong loaded-XEX layout.'
           }
           if ($endVertices.status -eq 'PASS') {
             Write-Host ('[HULK/USA-ENDVERTICES] strict fixture-level map verified; helper=' + $endVertices.helper.va)
@@ -402,44 +402,34 @@ jobs:
           }
           $usaWorkerAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
           python ci/audit_usa_havok_worker_dispatch.py --mapped-image $mapped --output $usaWorkerAudit
-          if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop, task-body and queue-completion instruction audit failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX-loaded Havok worker instruction audit failed.' }
           $workerAudit = Get-Content -LiteralPath $usaWorkerAudit -Raw | ConvertFrom-Json
-          if ($workerAudit.verification.status -ne 'REVALIDATION_REQUIRED' -or
-              $workerAudit.verification.all_checks_passed -ne $false -or
-              $workerAudit.retracted_legacy_claims.status -ne 'RETRACTED_BY_CP377_CP378' -or
-              $workerAudit.corrected_candidate_fingerprints.Count -lt 17 -or
-              $workerAudit.source.pdata.function_count -ne 31053 -or
-              $workerAudit.source.pdata.raw_pointer -ne '0xC1800' -or
-              $workerAudit.verification.candidate_windows_with_start_pdata_owner -lt 15 -or
-              $workerAudit.verification.direct_bl_edges_with_pdata_destination_owner -lt 1) {
-            throw 'USA Havok worker audit did not produce the required corrected PE-file-image and PData-owner revalidation record.'
+          if ($workerAudit.verification.all_checks_passed -ne $true -or
+              $workerAudit.tasks.Count -ne 14 -or
+              $workerAudit.subtype_2.executor -ne $null) {
+            throw 'USA Havok worker loop, 15 dispatch slots, 14 task bodies or subtype-2 semantics failed.'
           }
           if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or
               $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) {
-            throw 'USA Havok research audit must remain evidence-only until native integration and gameplay are independently tested.'
+            throw 'Static worker identity must not be reported as native scheduler or Havok gameplay integration.'
           }
-          Write-Warning ("[HULK/HAVOK-WORKER] CP377/CP378 legacy dispatch claims remain retracted; corrected PE mapping produced " +
-            $workerAudit.corrected_candidate_fingerprints.Count + " candidate-window fingerprints, " +
-            $workerAudit.source.pdata.function_count + " PData intervals, and " +
-            $workerAudit.verification.direct_bl_edges_with_pdata_destination_owner + " direct-BL edges with PData-owned targets. No worker ABI or task semantics are certified.")
+          Write-Host '[HULK/HAVOK-WORKER] loaded-XEX worker loop, 15 dispatch slots, 14 task bodies and subtype-2 no-executor path verified; native integration remains open.'
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
-          if ($pdata.restored_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $pdata.restored_pe_bytes -ne 21594112 -or
-              $pdata.mapped_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
-              $pdata.mapped_image_bytes -ne 21029376 -or
+          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $pdata.mapped_image_bytes -ne 21594112 -or
               $pdata.size_of_image -ne '0x140E200') {
-            throw 'USA restored PE identity / reconstructed loaded-image identity mismatch.'
+            throw 'USA authenticated XEX-loaded image identity/size mismatch.'
           }
-          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or $pdata.cylinder_finish_global_initial_bits -ne '0x82004048') {
-            throw 'USA cylinder finish global initial value differs from the verified loaded PE image.'
+          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or
+              $pdata.cylinder_finish_global_initial_bits -ne '0xBF800000') {
+            throw 'USA cylinder finish global initial value differs from the verified loaded XEX image.'
           }
-          Write-Host ("[HULK/USA-PE] restored PE SHA=" + $pdata.restored_pe_sha256 +
-            "; raw bytes=" + $pdata.restored_pe_bytes + "; loaded-image SHA=" + $pdata.mapped_image_sha256 +
-            "; loaded bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
-            "; .text raw SHA=" + $pdata.text_section_sha256)
+          Write-Host ("[HULK/USA-PE] loaded-XEX SHA=" + $pdata.mapped_image_sha256 +
+            "; bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
+            "; .text RVA SHA=" + $pdata.text_section_sha256)
           Write-Host ("[HULK/USA-HAVOK] cylinder finish global VA=" + $pdata.cylinder_finish_global_va + "; initial bits=" + $pdata.cylinder_finish_global_initial_bits)
           $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
           if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
@@ -459,7 +449,7 @@ jobs:
           }
           if ($pdata.verified_up_helper_non_bl_instructions.Count -ne 3 -or
               $pdata.verified_up_helper_non_bl_instructions_all_match -ne $true) {
-            throw 'USA DE90 ADDI/LI non-BL instruction guards differ from the authenticated raw PE.'
+            throw 'USA DE90 ADDI/LI non-BL instruction guards differ from the authenticated loaded XEX image.'
           }
           $expectedUpBlSummary = ($upBlReport | ForEach-Object { $_.callsite + '->' + $_.decoded_target + ' owner=' + $_.target_pdata_owner }) -join ';'
           Write-Host ("[HULK/USA-PDATA] verified DE90 BL=" + $expectedUpBlSummary)
@@ -680,30 +670,30 @@ jobs:
             Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
           }
           python ci/test_audit_usa_tu1_hook_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 corrected-section/PData hook-audit regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 loaded-XEX/PData hook-audit regression failed.' }
           $tu1HookReport = Join-Path $researchRoot 'usa-tu1-hook-sites-audit.json'
           python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 guest instructions or PData ownership failed loaded-XEX VA verification.' }
           $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
-          if ($tu1HookAudit.status -ne 'PASS_CORRECTED_PE_SECTION_AND_PDATA' -or
+          if ($tu1HookAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA' -or
               $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $tu1HookAudit.derived_pc_delta -ne '0xBA00' -or
+              $tu1HookAudit.source_layout -ne 'xex_loaded_base_relative' -or
               $tu1HookAudit.pdata_function_count -ne 31053 -or
               $tu1HookAudit.hook_count -ne 7 -or
               $tu1HookAudit.groups.Count -ne 4 -or
               $tu1HookAudit.verified_instruction_count -le 0 -or
               $tu1HookAudit.hooks.Count -ne 7) {
-            throw 'USA TU1 hook audit did not verify all seven hooks against the pinned PE/PData identity.'
+            throw 'USA TU1 hook audit did not verify all seven guest hooks against the pinned XEX/PData identity.'
           }
           Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
             '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; corrected guest-PC displacement=' + $tu1HookAudit.derived_pc_delta +
+            '; address space=' + $tu1HookAudit.source_layout +
             '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
 
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA PE audits and private report SHA checks passed.'
-          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
+          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA loaded-XEX audits and private report SHA checks passed.'
+          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, loaded-XEX address-space, Havok and owner-registry candidate audits verified.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
