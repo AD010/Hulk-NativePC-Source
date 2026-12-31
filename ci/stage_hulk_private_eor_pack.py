@@ -38,6 +38,9 @@ USA_INDEX_SHA256 = 'ad22432b3484d079080047a5d6b8a0bffa54b7e8affba1d2273003d9b3c6
 USA_INDEX_ARCHIVE_PATHS = frozenset({
     'game/index.ind', 'game/xenon/index.ind',
     'game/xenon/usenglish/index.ind', 'game/xenon/ukenglish/index.ind',
+    # OriginalArchiveLocations also accepts language directories directly
+    # below Data/Assets, with archives kept in the parent directory.
+    'game/usenglish/index.ind', 'game/ukenglish/index.ind',
     'game/data/index.ind', 'game/assets/index.ind',
     'game/data/xenon/index.ind', 'game/data/xenon/usenglish/index.ind',
     'game/data/xenon/ukenglish/index.ind',
