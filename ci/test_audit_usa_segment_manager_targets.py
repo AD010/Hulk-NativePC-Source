@@ -358,19 +358,35 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
                "prolog_words":0,"flags":1,"classification":"ordinary"}]
         spec=((address,0x4E800020,address-0x10,address+0x10),)
         result=verify_eor_disputed_address_ownership(rows,bytes(text),base,spec)
-        self.assertTrue(result["all_observations_verified"])
+        self.assertTrue(result["all_observations_complete"])
         self.assertEqual(result["semantic_role_assignment"],"none")
         self.assertEqual(result["addresses"][0]["pdata_owner"],
                          f"0x{address-0x10:08X}..0x{address+0x10:08X}")
+        self.assertTrue(result["addresses"][0]["instruction_readable"])
+        self.assertTrue(result["addresses"][0]["pdata_lookup_complete"])
         self.assertTrue(result["addresses"][0]["matches_historical_expectation"])
         self.assertEqual(result["historical_match_count"],1)
+
+        # Different source bytes or historical owner guesses remain visible
+        # without being misreported as an incomplete read of the loaded image.
         changed=bytearray(text)
         struct.pack_into(">I",changed,0x20,0x7D8802A6)
-        rejected=verify_eor_disputed_address_ownership(rows,bytes(changed),base,spec)
-        self.assertFalse(rejected["all_observations_verified"])
-        wrong_owner=verify_eor_disputed_address_ownership(
+        different_word=verify_eor_disputed_address_ownership(
+            rows,bytes(changed),base,spec)
+        self.assertTrue(different_word["all_observations_complete"])
+        self.assertFalse(different_word["addresses"][0]["instruction_matches"])
+        self.assertFalse(different_word["addresses"][0]["matches_historical_expectation"])
+
+        different_owner=verify_eor_disputed_address_ownership(
             rows,bytes(text),base,((address,0x4E800020,address-8,address+0x10),))
-        self.assertFalse(wrong_owner["all_observations_verified"])
+        self.assertTrue(different_owner["all_observations_complete"])
+        self.assertFalse(different_owner["addresses"][0]["owner_matches"])
+        self.assertFalse(different_owner["addresses"][0]["matches_historical_expectation"])
+
+        unreadable=verify_eor_disputed_address_ownership(
+            rows,bytes(text),base,((base+len(text)+4,0x4E800020,None,None),))
+        self.assertFalse(unreadable["all_observations_complete"])
+        self.assertIsNone(unreadable["addresses"][0]["instruction_word"])
 
 
 if __name__=="__main__": unittest.main(verbosity=2)

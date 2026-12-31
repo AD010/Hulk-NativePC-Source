@@ -457,8 +457,8 @@ jobs:
             throw 'USA disputed-address observation set is incomplete or assigned semantic roles.'
           }
           $unreadable = @($heap.addresses | Where-Object { -not $_.instruction_word })
-          if ($unreadable.Count -ne 0 -or $heap.all_observations_verified -ne $true) {
-            throw 'USA disputed-address audit could not verify every loaded-VA instruction word and PData owner.'
+          if ($unreadable.Count -ne 0 -or $heap.all_observations_complete -ne $true) {
+            throw 'USA disputed-address audit could not read every loaded-VA instruction word and complete every PData lookup.'
           }
           $historicalMatches = @($heap.addresses | Where-Object {
             $_.matches_historical_expectation -eq $true

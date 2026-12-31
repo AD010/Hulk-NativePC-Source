@@ -18,7 +18,7 @@ class NativePcWorkflowTests(unittest.TestCase):
             "$heap.addresses.Count -ne 15",
             "$heap.semantic_role_assignment -ne 'none'",
             "$unreadable.Count -ne 0",
-            "$heap.all_observations_verified -ne $true",
+            "$heap.all_observations_complete -ne $true",
             "$_.matches_historical_expectation",
             "[HULK/USA-ADDRESS-MAP]",
             "[HULK/USA-ADDRESS]",
@@ -26,7 +26,7 @@ class NativePcWorkflowTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, workflow)
         self.assertIn('"semantic_role_assignment":"none"', audit)
-        self.assertIn("$heap.all_observations_verified -ne $true",workflow)
+        self.assertIn("$heap.all_observations_complete -ne $true",workflow)
         self.assertNotIn("$expectedAddressWords",workflow)
         self.assertIn("matches_historical_expectation",audit)
         self.assertIn('"historical_match_count"',audit)
@@ -112,7 +112,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
         self.assertIn("python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit", workflow)
         self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)
-        self.assertIn("$heap.all_observations_verified -ne $true", workflow)
+        self.assertIn("$heap.all_observations_complete -ne $true", workflow)
         self.assertIn("$pdata.pdata_function_count -ne 31053", workflow)
         self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py --mapped-image $mapped", workflow)
         self.assertNotIn("audit_usa_ppc32be_disassembly_383.py --mapped-image $mapped", workflow)

@@ -417,22 +417,27 @@ def verify_eor_disputed_address_ownership(
         results.append({
             "address":f"0x{address:08X}",
             "instruction_word":None if word is None else f"0x{word:08X}",
+            "instruction_readable":word is not None,
             "expected_instruction_word":f"0x{expected_word:08X}",
             "instruction_matches":word==expected_word,
             "pdata_owner":None if row is None else
                 f"0x{row['address']:08X}..0x{row['end']:08X}",
+            "pdata_lookup_complete":True,
             "pdata_exact_start":row is not None and row["address"]==address,
             "expected_pdata_owner":None if expected_owner is None else
                 f"0x{expected_owner[0]:08X}..0x{expected_owner[1]:08X}",
             "owner_matches":actual_owner==expected_owner,
             "matches_historical_expectation":historical_match,
-            "verified":historical_match,
+            "observation_complete":word is not None,
         })
     historical_match_count=sum(item["matches_historical_expectation"] for item in results)
     return {
         "addresses":results,
         "historical_match_count":historical_match_count,
-        "all_observations_verified":all(x["verified"] for x in results),
+        "all_observations_complete":all(
+            x["observation_complete"] and x["pdata_lookup_complete"]
+            for x in results
+        ),
         "semantic_role_assignment":"none",
         "boundary":"Instruction bytes and PData ownership only. These observations do not identify an allocator entry, indirect owner, ABI, or live call chain.",
     }
