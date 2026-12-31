@@ -61,13 +61,6 @@ def normalize_instruction(text: str) -> str:
     return re.sub(r"\s+", "", value)
 
 
-def relocate_expected_instruction(text: str, delta: int) -> str:
-    value = text.strip()
-    match = re.fullmatch(r"(b|bl)\s+(0x[0-9a-fA-F]+)", value)
-    if match:
-        return f"{match.group(1)} 0x{int(match.group(2), 16) + delta:08X}"
-    return value
-
 
 def parse_pdata_bytes(raw: bytes) -> list[dict[str, int]]:
     if not raw or len(raw) % 8:
@@ -120,16 +113,6 @@ def pdata_owner(rows: list[dict[str, int]], address: int) -> dict[str, int] | No
     if index < 0 or address >= rows[index]["end"]:
         return None
     return rows[index]
-
-
-def _expected_at(address: int, delta: int) -> str | None:
-    matches = []
-    for _name, _owner, instructions in GROUPS:
-        if address in instructions:
-            matches.append(instructions[address])
-    if len(matches) != 1:
-        return None
-    return relocate_expected_instruction(matches[0], delta)
 
 
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
@@ -189,36 +172,33 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
     decoded_sites: dict[int, dict] = {}
     group_reports = []
 
-    for group_name, old_owner, expected in GROUPS:
-        corrected_owner = old_owner + delta
-        owner_row = pdata_owner(rows, corrected_owner)
-        if owner_row is None or owner_row["start"] != corrected_owner:
+    for group_name, owner_address, expected in GROUPS:
+        owner_row = pdata_owner(rows, owner_address)
+        if owner_row is None or owner_row["start"] != owner_address:
             actual = None if owner_row is None else owner_row["start"]
             raise AuditError(
-                f"{group_name} corrected owner mismatch: expected "
-                f"0x{corrected_owner:08X}, got "
+                f"{group_name} PData owner mismatch: expected "
+                f"0x{owner_address:08X}, got "
                 + ("none" if actual is None else f"0x{actual:08X}")
             )
 
         verified = []
-        for old_pc, expected_text in sorted(expected.items()):
-            pc = old_pc + delta
+        for pc, expected_text in sorted(expected.items()):
             row = pdata_owner(rows, pc)
-            if row is None or row["start"] != corrected_owner:
+            if row is None or row["start"] != owner_address:
                 raise AuditError(
                     f"{group_name} instruction 0x{pc:08X} is not owned by "
-                    f"the corrected PData function 0x{corrected_owner:08X}"
+                    f"PData function 0x{owner_address:08X}"
                 )
             mnemonic, operands = _decode_one(decoder, pe, pc)
             actual_text = f"{mnemonic} {operands}".strip()
-            relocated = relocate_expected_instruction(expected_text, delta)
-            if normalize_instruction(actual_text) != normalize_instruction(relocated):
+            if normalize_instruction(actual_text) != normalize_instruction(expected_text):
                 raise AuditError(
                     f"{group_name} instruction mismatch at 0x{pc:08X}: "
-                    f"expected '{relocated}', decoded '{actual_text}'"
+                    f"expected '{expected_text}', decoded '{actual_text}'"
                 )
             decoded_sites[pc] = {
-                "expected": relocated,
+                "expected": expected_text,
                 "decoded": actual_text,
                 "pdata_owner": f"0x{row['start']:08X}..0x{row['end']:08X}",
             }
@@ -226,8 +206,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
         group_reports.append({
             "name": group_name,
-            "legacy_owner": f"0x{old_owner:08X}",
-            "corrected_owner": f"0x{corrected_owner:08X}",
+            "verified_owner": f"0x{owner_address:08X}",
             "pdata_end": f"0x{owner_row['end']:08X}",
             "instruction_count": len(verified),
             "verified_instructions": verified,
@@ -240,10 +219,8 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         raise AuditError("game.toml TU1 hook inventory differs from the audited seven hooks")
 
     hook_reports = []
-    for name, old_site, old_resume, old_owner in HOOKS:
+    for name, site, resume, expected_owner in HOOKS:
         config_hook = actual_by_name[name]
-        site = old_site + delta
-        resume = None if old_resume is None else old_resume + delta
         if config_hook.get("at") != site:
             raise AuditError(
                 f"{name} game.toml PC mismatch: expected 0x{site:08X}, "
@@ -255,7 +232,6 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                 + ("none" if resume is None else f"0x{resume:08X}")
                 + f", got {config_hook.get('on_true')!r}"
             )
-        expected_owner = old_owner + delta
         for label, address in (("hook", site), ("resume", resume)):
             if address is None:
                 continue
@@ -280,12 +256,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_CORRECTED_PE_SECTION_AND_PDATA",
+        "status": "PASS_RAW_POINTER_MAPPING_AND_PDATA",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
         "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
-        "derived_pc_delta": f"0x{delta:X}",
+        "text_rva_raw_displacement": f"0x{delta:X}",
         "pdata_function_count": len(rows),
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
@@ -318,7 +294,7 @@ def main() -> int:
         f"PASS hooks={report['hook_count']} "
         f"instructions={report['verified_instruction_count']} "
         f"pdata={report['pdata_function_count']} "
-        f"section-delta={report['derived_pc_delta']}"
+        f"text-rva-raw-displacement={report['text_rva_raw_displacement']}"
     )
     for hook in report["hooks"]:
         print(
