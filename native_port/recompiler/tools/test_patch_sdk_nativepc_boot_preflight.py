@@ -34,8 +34,8 @@ class NativePcBootPreflightTests(unittest.TestCase):
             patch_source(FIXTURE.replace("BindImportVariables(img);", MARKER))
 
     def test_crlf_normalization_and_idempotence(self):
-        patched = patch_source(FIXTURE.replace("\\n", "\\r\\n"))
-        self.assertNotIn("\\r", patched)
+        patched = patch_source(FIXTURE.replace("\n", "\r\n"))
+        self.assertNotIn("\r", patched)
         self.assertEqual(patch_source(patched), patched)
 
     def test_pinned_sdk_patch_is_idempotent(self):
