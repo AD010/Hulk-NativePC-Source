@@ -39,17 +39,32 @@ EXPECTED_DISPATCH_WORDS = (
 )
 
 
-def pe_file_offset(image: bytes, image_base: int,
-                    sections: list[tuple[str, int, int, int, int]],
-                    address: int, size: int) -> tuple[int, str]:
-    """Resolve a guest VA in the decrypted PE file image via section raw data.
+def loaded_image_offset(image: bytes, image_base: int,
+                        sections: list[tuple[str, int, int, int, int]],
+                        address: int, size: int) -> tuple[int, str]:
+    """Resolve a guest VA as XEXRecomp does: image.memory + (VA - base)."""
+    if address < image_base or size < 0:
+        raise ValueError(f"invalid guest VA range: {address:08X}+{size:X}")
+    rva = address - image_base
+    matches = []
+    for name, virtual_size, virtual_address, raw_size, _raw_pointer in sections:
+        extent = virtual_size or raw_size
+        if virtual_address <= rva and rva + size <= virtual_address + extent:
+            matches.append((rva, name))
+    if len(matches) != 1:
+        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique loaded PE section")
+    offset, name = matches[0]
+    if offset > len(image) or size > len(image) - offset:
+        raise ValueError(f"loaded PE section {name} exceeds the authenticated XEX basefile")
+    return offset, name
 
-    The authenticated USA input is a decrypted PE *file image*, not a
-    reconstructed loaded image. Every section must be addressed through its
-    own PointerToRawData + (RVA - VirtualAddress); no global RVA shortcut.
-    """
+
+def raw_file_offset_for_va(image: bytes, image_base: int,
+                           sections: list[tuple[str, int, int, int, int]],
+                           address: int, size: int) -> tuple[int, str]:
+    """Resolve PE-on-disk coordinates for diagnostics only, never guest reads."""
     if address < image_base or size <= 0:
-        raise ValueError(f"invalid PE-file VA range: {address:08X}+{size:X}")
+        raise ValueError(f"invalid PE raw-file range: {address:08X}+{size:X}")
     rva = address - image_base
     matches = []
     for name, virtual_size, virtual_address, raw_size, raw_pointer in sections:
@@ -57,14 +72,62 @@ def pe_file_offset(image: bytes, image_base: int,
         if virtual_address <= rva and rva + size <= virtual_address + extent:
             within = rva - virtual_address
             if within + size > raw_size:
-                raise ValueError(f"VA {address:08X}+{size:X} is not file-backed in {name}")
+                raise ValueError(f"VA {address:08X}+{size:X} is not raw-file-backed in {name}")
             matches.append((raw_pointer + within, name))
     if len(matches) != 1:
-        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique PE file section")
+        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique PE raw section")
     offset, name = matches[0]
     if offset > len(image) or size > len(image) - offset:
-        raise ValueError(f"PE file section {name} exceeds the authenticated USA image")
+        raise ValueError(f"PE raw section {name} exceeds the authenticated XEX basefile")
     return offset, name
+
+
+def _decode_addis_addi_address(addis: int, addi: int) -> int | None:
+    if (addis & 0xFFFF0000) != 0x3D800000 or (addi & 0xFFFF0000) != 0x398C0000:
+        return None
+    high = (addis & 0xFFFF) << 16
+    low = addi & 0xFFFF
+    if low & 0x8000:
+        low -= 0x10000
+    return (high + low) & 0xFFFFFFFF
+
+
+def find_loaded_dispatch_candidates(image: bytes, image_base: int,
+                                    sections: list[tuple[str, int, int, int, int]]) -> list[dict]:
+    """Find exact indirect-switch bodies in guest-visible .text bytes."""
+    text_sections = [section for section in sections if section[0] == ".text"]
+    if len(text_sections) != 1:
+        raise ValueError("USA image must contain exactly one .text section")
+    _, virtual_size, virtual_address, raw_size, _raw_pointer = text_sections[0]
+    extent = virtual_size or raw_size
+    begin = virtual_address
+    end = min(begin + extent, len(image))
+    if end <= begin:
+        raise ValueError("loaded .text range is outside the authenticated XEX basefile")
+    data = image[begin:end]
+    expected = EXPECTED_DISPATCH_WORDS
+    candidates = []
+    for offset in range(0, len(data) - len(expected) * 4 + 1, 4):
+        words = struct.unpack_from(">" + "I" * len(expected), data, offset)
+        if words[:4] != expected[:4] or words[6:] != expected[6:]:
+            continue
+        table_address = _decode_addis_addi_address(words[0], words[1])
+        target_base = _decode_addis_addi_address(words[4], words[5])
+        if table_address != SWITCH_TABLE or target_base != SWITCH_BASE:
+            continue
+        site = image_base + begin + offset
+        candidates.append({
+            "site": site,
+            "bctr": site + (len(expected) - 1) * 4,
+            "table": table_address,
+            "target_base": target_base,
+            "words": words,
+        })
+    return candidates
+
+
+def _format_words(words: tuple[int, ...]) -> str:
+    return ", ".join(f"{word:08X}" for word in words)
 
 
 def parse_pe_sections(image: bytes) -> tuple[int, list[tuple[str, int, int, int, int]]]:
@@ -100,48 +163,52 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
     image = path.read_bytes()
     digest = hashlib.sha256(image).hexdigest()
     if digest != EXPECTED_MAPPED_SHA256:
-        raise ValueError(f"wrong authenticated USA mapped-image digest: {digest}")
+        raise ValueError(f"wrong authenticated USA XEX basefile digest: {digest}")
     image_base, sections = parse_pe_sections(image)
 
-    dispatch_offset, dispatch_section = pe_file_offset(
-        image, image_base, sections, 0x8234E438, len(EXPECTED_DISPATCH_WORDS) * 4
+    dispatch_site = SWITCH - (len(EXPECTED_DISPATCH_WORDS) - 1) * 4
+    dispatch_offset, dispatch_section = loaded_image_offset(
+        image, image_base, sections, dispatch_site, len(EXPECTED_DISPATCH_WORDS) * 4
     )
-    dispatch_words = struct.unpack_from(">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, dispatch_offset)
+    dispatch_words = struct.unpack_from(
+        ">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, dispatch_offset
+    )
     if dispatch_words != EXPECTED_DISPATCH_WORDS:
-        # Also retain the old RVA-direct observation as a diagnostic only.
-        # CP377 proved that this input is a PE file image, so these bytes are
-        # not the guest instructions and must never authorize codegen.
-        rva_offset = 0x8234E438 - image_base
-        rva_observation = "out-of-file"
-        if rva_offset + len(EXPECTED_DISPATCH_WORDS) * 4 <= len(image):
-            rva_words = struct.unpack_from(
-                ">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, rva_offset
+        raw_diagnostic = "unavailable"
+        try:
+            raw_offset, raw_section = raw_file_offset_for_va(
+                image, image_base, sections, dispatch_site,
+                len(EXPECTED_DISPATCH_WORDS) * 4
             )
-            rva_observation = ", ".join(f"{word:08X}" for word in rva_words)
-        raise ValueError(
-            "USA switch instruction sequence mismatch at 8234E438; "
-            "section-correct PE-raw words="
-            + ", ".join(f"{word:08X}" for word in dispatch_words)
-            + "; invalid RVA-direct diagnostic="
-            + rva_observation
+            raw_words = struct.unpack_from(
+                ">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, raw_offset
+            )
+            raw_diagnostic = (
+                f"{raw_section}@0x{raw_offset:X}: {_format_words(raw_words)}"
+            )
+        except ValueError as exc:
+            raw_diagnostic = f"unavailable: {exc}"
+        candidates = find_loaded_dispatch_candidates(image, image_base, sections)
+        candidate_text = (
+            ", ".join(
+                f"site=0x{item['site']:08X}/bctr=0x{item['bctr']:08X}"
+                for item in candidates
+            ) or "none"
         )
-    if 0x8234E438 + (len(EXPECTED_DISPATCH_WORDS) - 1) * 4 != SWITCH:
-        raise ValueError("switch metadata does not identify the final bctr instruction")
+        raise ValueError(
+            f"guest-visible switch bytes mismatch at 0x{dispatch_site:08X}; "
+            f"loaded-VA words={_format_words(dispatch_words)}; "
+            f"PE-raw diagnostic (not guest memory)={raw_diagnostic}; "
+            f"loaded .text exact-signature candidates={candidate_text}"
+        )
     if dispatch_section != ".text":
         raise ValueError(f"USA switch dispatcher unexpectedly resides in {dispatch_section}")
 
-    old_offset, old_section = pe_file_offset(image, image_base, sections, 0x82342A5C, 4)
-    old_word = struct.unpack_from(">I", image, old_offset)[0]
-    if old_word != 0x9181FFF8:
-        raise ValueError(f"old mistaken address 82342A5C changed unexpectedly: {old_word:08X}")
-    if old_section != ".text":
-        raise ValueError("old mistaken switch address is not in .text")
-
-    table_offset, table_section = pe_file_offset(image, image_base, sections, SWITCH_TABLE, 44)
+    table_offset, table_section = loaded_image_offset(image, image_base, sections, SWITCH_TABLE, 44)
     table = struct.unpack_from(">22H", image, table_offset)
     if table != SWITCH_DELTAS:
         raise ValueError(
-            "USA halfword switch table mismatch at 8201FCB8: "
+            "USA loaded-VA halfword switch table mismatch at 8201FCB8: "
             + ", ".join(f"{value:04X}" for value in table)
         )
     if table_section != ".rdata":
@@ -149,7 +216,7 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
     if config_targets != SWITCH_TARGETS:
         raise ValueError("game.toml switch targets differ from the original USA table")
     print(
-        "[HULK/XEX-INDIRECT-PE] PASS: authentic XEX-loaded USA PE, "
+        "[HULK/XEX-INDIRECT-PE] PASS: guest-visible XEX-loaded USA image, "
         f"{len(table)} halfword entries, bctr={SWITCH:08X}, table={SWITCH_TABLE:08X}"
     )
 
