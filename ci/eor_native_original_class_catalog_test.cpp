@@ -18,6 +18,8 @@ void fixtures(){
 int main(){
  const OriginalClassCatalog c;assert(c.Count()==715&&c.Root()->source.name=="EStorable"&&c.Root()->source.metadata_address==0x82ED2A90u);
  auto*i=c.FindByName("EInstance");auto*r=c.FindByName("EIRocket");auto*t=c.FindByName("EITwoStageRocket");auto*z=c.FindByName("EZoneStreamManagerLayerGPSMap");auto*q=c.FindByName("ERQuickdata");auto*res=c.FindByName("EResource");
+ auto pcEitwo=ClassNameHash("EITwoStageRocket");auto pcGps=ClassNameHash("EZoneStreamManagerLayerGPSMap");
+ assert(pcEitwo&&*pcEitwo==0x89621FC3u);assert(pcGps&&*pcGps==0xE6AA88FDu);
  assert(i&&r&&t&&z&&q&&res);assert(c.Parent(*r)==i&&c.Parent(*t)==r&&c.IsA(t->source.metadata_address,i->source.metadata_address));
  assert(z->source.metadata_address==0x82E5A8D4u&&c.Parent(*z)==i);assert(c.Parent(*q)==res&&q->source.registration_word==1u);
  assert(t->source.factory_callsite==0x82C0D970u&&t->source.name_address==0x82045264u);
