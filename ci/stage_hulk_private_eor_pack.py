@@ -241,7 +241,7 @@ def verify_original_archive_family(file_hashes):
     # OriginalArchiveLocations also pairs an index under USENGLISH/UKENGLISH
     # with the parent archive directory, in addition to its own directory.
     archive_directories = set()
-    for root, relative in index_matches:
+    for _index_name, root, relative in index_matches:
         parent = relative.parent
         archive_directories.add((root, parent.as_posix().casefold()))
         if parent.name.casefold() in {'usenglish', 'ukenglish'}:
