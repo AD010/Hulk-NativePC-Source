@@ -21,7 +21,13 @@ class PESection:
 
     @property
     def mapped_extent(self) -> int:
-        return max(self.virtual_size, self.raw_size)
+        # PE VirtualSize defines the in-memory section extent when non-zero.
+        # SizeOfRawData can include file-alignment padding past that extent.
+        return self.virtual_size if self.virtual_size else self.raw_size
+
+    @property
+    def file_backed_extent(self) -> int:
+        return min(self.mapped_extent, self.raw_size)
 
 
 @dataclass(frozen=True)
@@ -105,7 +111,7 @@ class PEFileImage:
             names.add(name)
             if virtual_size == 0 and raw_size == 0:
                 continue
-            extent = max(virtual_size, raw_size)
+            extent = virtual_size if virtual_size else raw_size
             if virtual_address > size_of_image or extent > size_of_image - virtual_address:
                 raise PEFormatError(f"PE section {name} exceeds SizeOfImage")
             if raw_size:
@@ -163,7 +169,8 @@ class PEFileImage:
             )
         section = matches[0]
         delta = rva - section.virtual_address
-        if delta > section.raw_size or size > section.raw_size - delta:
+        file_backed_extent = section.file_backed_extent
+        if delta > file_backed_extent or size > file_backed_extent - delta:
             raise PEFormatError(
                 f"PE VA range is not file-backed in {section.name}: {va:#x}+{size}"
             )
@@ -184,10 +191,11 @@ class PEFileImage:
         for section in self.sections:
             if not section.raw_size:
                 continue
-            end = section.virtual_address + section.raw_size
+            file_backed_extent = section.file_backed_extent
+            end = section.virtual_address + file_backed_extent
             if end > self.size_of_image:
                 raise PEFormatError(
-                    f"PE raw section {section.name} exceeds loaded image bounds"
+                    f"PE file-backed section {section.name} exceeds loaded image bounds"
                 )
             ranges.append((section.virtual_address, end, section.name))
         ranges.sort()
@@ -197,11 +205,11 @@ class PEFileImage:
                     f"PE raw section copies overlap: {previous[2]} and {current[2]}"
                 )
         for section in self.sections:
-            if section.raw_size:
+            if section.file_backed_extent:
                 start = section.virtual_address
-                end = start + section.raw_size
+                end = start + section.file_backed_extent
                 loaded[start:end] = self.data[
-                    section.raw_pointer:section.raw_pointer + section.raw_size
+                    section.raw_pointer:section.raw_pointer + section.file_backed_extent
                 ]
         return bytes(loaded)
 
