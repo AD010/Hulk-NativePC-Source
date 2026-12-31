@@ -53,6 +53,21 @@ class EorSourceCallRoleMapTests(unittest.TestCase):
         for macro in ROLE_MAP:
             self.assertIn(f"CompiledSourceCall({macro})", source)
 
+    def test_up_draws_capture_live_shader_state_but_remain_fail_closed(self):
+        capture = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")
+        validation = (ROOT / "native_port/src/eor_xdk_draw_capture.cpp").read_text(encoding="utf-8")
+        self.assertIn(
+            "kind==Kind::DrawVerticesUP || kind==Kind::DrawIndexedVerticesUP",
+            capture,
+        )
+        # Capturing live state is provenance only. UP buffer ownership and
+        # direct caller ABI must still be proven before Vulkan admission.
+        self.assertIn(
+            "original.kind==Kind::DrawVerticesUP ||\n          original.kind==Kind::DrawIndexedVerticesUP",
+            validation,
+        )
+        self.assertIn("UP has no proven engine-level geometry/vertex pointer ownership", validation)
+
     def test_usa_up_draw_has_the_real_sdk_dispatch_and_capture_routes(self):
         patcher = (ROOT / "native_port/recompiler/tools/patch_sdk_6534.py").read_text(encoding="utf-8")
         capture = (ROOT / "native_port/src/eor_xdk_hook_bridge.cpp").read_text(encoding="utf-8")

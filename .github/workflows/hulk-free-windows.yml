@@ -456,6 +456,19 @@ jobs:
           $expectedUpBlSummary = ($upBlReport | ForEach-Object { $_.callsite + '->' + $_.decoded_target + ' owner=' + $_.target_pdata_owner }) -join ';'
           Write-Host ("[HULK/USA-PDATA] verified DE90 BL=" + $expectedUpBlSummary)
           Write-Host ("[HULK/USA-PDATA] full DE90 outgoing BL graph=" + ($upOutgoingBl | ConvertTo-Json -Depth 5 -Compress))
+          # Preserve incoming caller evidence for both user-pointer Draw entrypoints.
+          $upDrawCallers = @($up.direct_bl_callers)
+          $upDrawCallerOwners = @($up.direct_bl_caller_owners)
+          Write-Host ("[HULK/USA-PDATA] DE90 UP draw incoming direct-BL callers=" +
+            ($upDrawCallers -join ',') + "; caller owners=" +
+            ($upDrawCallerOwners | ConvertTo-Json -Depth 4 -Compress))
+          $vertexUp = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D908' }
+          if (-not $vertexUp) { throw 'USA DrawVerticesUP PData evidence is missing.' }
+          $vertexUpCallers = @($vertexUp.direct_bl_callers)
+          $vertexUpCallerOwners = @($vertexUp.direct_bl_caller_owners)
+          Write-Host ("[HULK/USA-PDATA] D908 vertex-UP incoming direct-BL callers=" +
+            ($vertexUpCallers -join ',') + "; caller owners=" +
+            ($vertexUpCallerOwners | ConvertTo-Json -Depth 4 -Compress))
           $d950 = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D950' }
           if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80') { throw 'USA D950 helper PData boundary differs from the authenticated USA image.' }
           $d950Callers = @($d950.direct_bl_callers)

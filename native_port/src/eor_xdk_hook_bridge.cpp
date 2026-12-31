@@ -3484,7 +3484,9 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
   // camera owner, or SPIR-V UBO layout from these register values.
   std::optional<OriginalShaderObjects> identity_only;
   std::optional<UsaInlineFontWitness> font_witness;
-  if(kind==Kind::DrawIndexedVertices || kind==Kind::DrawVertices || kind==Kind::EndVertices) {
+  if(kind==Kind::DrawIndexedVertices || kind==Kind::DrawVertices ||
+     kind==Kind::DrawVerticesUP || kind==Kind::DrawIndexedVerticesUP ||
+     kind==Kind::EndVertices) {
     // Rejected city frames contain hundreds of Draws. Preserve live
     // shader identities and ordinals while avoiding unused device snapshots.
     // Viable frames, engine scopes and explicit research retain full data.
