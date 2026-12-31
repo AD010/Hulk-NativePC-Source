@@ -41,6 +41,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("'-DHULK_NATIVE_CORE_ONLY=ON'",builder)
         self.assertIn("$nativeHavokTargets",builder)
         self.assertIn("eor_native_havok_solver_export_test",builder)
+        self.assertIn("job_queue)_test$",builder)
         self.assertIn("[switch]$BuildOnly",builder)
         self.assertIn("if (-not $BuildOnly)",builder)
         self.assertIn("no ZIP was created or published because first Present is not verified",builder)

@@ -275,6 +275,8 @@ jobs:
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing direct XEXRecomp build tool: $tool" }
           }
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
+          python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py ci/test_hulk_nativepc_zero_xbox_workflow.py ci/audit_usa_tu1_hook_sites.py ci/test_audit_usa_tu1_hook_sites.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Python contract and TU1-audit syntax preflight failed.' }
           python native_port/recompiler/tools/test_package_xexrecomp_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
