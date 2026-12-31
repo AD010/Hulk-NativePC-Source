@@ -80,6 +80,7 @@ class PEFileImageTests(unittest.TestCase):
             PEFileImage.parse(raw, expected_machine=0x01C0)
 
         overlapping = bytearray(raw)
+        overlapping.extend(bytes(0x100))
         nt = 0x80
         optional = nt + 24
         second = optional + 0xE0 + 40
