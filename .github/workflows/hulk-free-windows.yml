@@ -633,9 +633,8 @@ jobs:
             Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
           }
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
-          Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382 USA PE audits and private report SHA checks passed.'
+          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
