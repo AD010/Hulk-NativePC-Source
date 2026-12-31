@@ -39,27 +39,31 @@ EXPECTED_DISPATCH_WORDS = (
 )
 
 
-def loaded_image_offset(image: bytes, image_base: int,
-                        sections: list[tuple[str, int, int, int, int]],
-                        address: int, size: int) -> tuple[int, str]:
-    """Resolve a guest VA in the already-loaded XEX basefile as VA - ImageBase.
+def pe_file_offset(image: bytes, image_base: int,
+                    sections: list[tuple[str, int, int, int, int]],
+                    address: int, size: int) -> tuple[int, str]:
+    """Resolve a guest VA in the decrypted PE file image via section raw data.
 
-    PointerToRawData is retained as disk-file metadata only. The decrypted
-    XEX basefile is already laid out at VirtualAddress RVAs.
+    The authenticated USA input is a decrypted PE *file image*, not a
+    reconstructed loaded image. Every section must be addressed through its
+    own PointerToRawData + (RVA - VirtualAddress); no global RVA shortcut.
     """
-    if address < image_base or size < 0:
-        raise ValueError(f"invalid loaded-image VA range: {address:08X}+{size:X}")
+    if address < image_base or size <= 0:
+        raise ValueError(f"invalid PE-file VA range: {address:08X}+{size:X}")
     rva = address - image_base
     matches = []
-    for name, virtual_size, virtual_address, raw_size, _raw_pointer in sections:
+    for name, virtual_size, virtual_address, raw_size, raw_pointer in sections:
         extent = virtual_size or raw_size
         if virtual_address <= rva and rva + size <= virtual_address + extent:
-            matches.append((rva, name))
+            within = rva - virtual_address
+            if within + size > raw_size:
+                raise ValueError(f"VA {address:08X}+{size:X} is not file-backed in {name}")
+            matches.append((raw_pointer + within, name))
     if len(matches) != 1:
-        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique loaded PE section")
+        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique PE file section")
     offset, name = matches[0]
     if offset > len(image) or size > len(image) - offset:
-        raise ValueError(f"loaded PE section {name} exceeds the authenticated XEX basefile")
+        raise ValueError(f"PE file section {name} exceeds the authenticated USA image")
     return offset, name
 
 
@@ -99,57 +103,41 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
         raise ValueError(f"wrong authenticated USA mapped-image digest: {digest}")
     image_base, sections = parse_pe_sections(image)
 
-    dispatch_offset, dispatch_section = loaded_image_offset(
+    dispatch_offset, dispatch_section = pe_file_offset(
         image, image_base, sections, 0x8234E438, len(EXPECTED_DISPATCH_WORDS) * 4
     )
     dispatch_words = struct.unpack_from(">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, dispatch_offset)
     if dispatch_words != EXPECTED_DISPATCH_WORDS:
-        # Preserve the distinction between the XEX-loaded RVA coordinate and
-        # the PE-on-disk PointerToRawData coordinate. The authenticated basefile
-        # is expected to be loaded-layout, but report both observations when a
-        # previously recorded instruction witness does not match; never
-        # silently switch coordinate systems or accept either candidate.
-        raw_observation = "unavailable"
-        for name, virtual_size, virtual_address, raw_size, raw_pointer in sections:
-            extent = virtual_size or raw_size
-            if virtual_address <= dispatch_offset and (
-                dispatch_offset + len(EXPECTED_DISPATCH_WORDS) * 4
-                <= virtual_address + extent
-            ):
-                within = dispatch_offset - virtual_address
-                byte_count = len(EXPECTED_DISPATCH_WORDS) * 4
-                if within + byte_count <= raw_size:
-                    raw_offset = raw_pointer + within
-                    if raw_offset + byte_count <= len(image):
-                        raw_words = struct.unpack_from(
-                            ">" + "I" * len(EXPECTED_DISPATCH_WORDS),
-                            image, raw_offset
-                        )
-                        raw_observation = (
-                            f"{name}@0x{raw_offset:X}: "
-                            + ", ".join(f"{word:08X}" for word in raw_words)
-                        )
-                break
+        # Also retain the old RVA-direct observation as a diagnostic only.
+        # CP377 proved that this input is a PE file image, so these bytes are
+        # not the guest instructions and must never authorize codegen.
+        rva_offset = 0x8234E438 - image_base
+        rva_observation = "out-of-file"
+        if rva_offset + len(EXPECTED_DISPATCH_WORDS) * 4 <= len(image):
+            rva_words = struct.unpack_from(
+                ">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, rva_offset
+            )
+            rva_observation = ", ".join(f"{word:08X}" for word in rva_words)
         raise ValueError(
             "USA switch instruction sequence mismatch at 8234E438; "
-            "loaded-RVA words="
+            "section-correct PE-raw words="
             + ", ".join(f"{word:08X}" for word in dispatch_words)
-            + "; PE-raw diagnostic="
-            + raw_observation
+            + "; invalid RVA-direct diagnostic="
+            + rva_observation
         )
     if 0x8234E438 + (len(EXPECTED_DISPATCH_WORDS) - 1) * 4 != SWITCH:
         raise ValueError("switch metadata does not identify the final bctr instruction")
     if dispatch_section != ".text":
         raise ValueError(f"USA switch dispatcher unexpectedly resides in {dispatch_section}")
 
-    old_offset, old_section = loaded_image_offset(image, image_base, sections, 0x82342A5C, 4)
+    old_offset, old_section = pe_file_offset(image, image_base, sections, 0x82342A5C, 4)
     old_word = struct.unpack_from(">I", image, old_offset)[0]
     if old_word != 0x9181FFF8:
         raise ValueError(f"old mistaken address 82342A5C changed unexpectedly: {old_word:08X}")
     if old_section != ".text":
         raise ValueError("old mistaken switch address is not in .text")
 
-    table_offset, table_section = loaded_image_offset(image, image_base, sections, SWITCH_TABLE, 44)
+    table_offset, table_section = pe_file_offset(image, image_base, sections, SWITCH_TABLE, 44)
     table = struct.unpack_from(">22H", image, table_offset)
     if table != SWITCH_DELTAS:
         raise ValueError(
