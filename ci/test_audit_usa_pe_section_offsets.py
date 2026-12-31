@@ -66,21 +66,15 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unaligned"):
             observe_guest_instruction(image,sections,0x82000000,0x82001002)
 
-    def test_cli_serializes_retracted_address_observations(self):
+    def test_cli_serializes_retracted_non_bl_callsite_words(self):
         fixture={
-            "status":"PASS_SECTION_CORRECT_PE_FILE_IMAGE",
+            "status":"PASS_CONFIRMED_PE_SECTION_OFFSET_DEFECT_CP363_CP376",
             "prior_window_count":17,
-            "prior_hashes_matching_correct_pe_file_bytes":0,
-            "prior_windows":[{"correct_pe_file_sha256":"a"*64}],
+            "prior_hashes_matching_wrong_rva_bytes":16,
+            "prior_hashes_matching_correct_file_bytes":0,
             "sphere_vftable":{"targets":[0x82001000]*16},
             "direct_bl_instruction_count":3,
-            "retracted_address_observations":{
-                "0x824ED2F8":{
-                    "instruction_word":"0x60000000",
-                    "decoded_bl_target":None,
-                    "semantic_claim":"WITHDRAWN_RAW_PE_OFFSET_AUDIT",
-                }
-            },
+            "retracted_callsite_words":{"0x824ED2F8":"0x81230010"},
         }
         with tempfile.TemporaryDirectory() as directory:
             image=Path(directory)/"basefile.bin"
@@ -93,10 +87,10 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
                     status=audit_module.main()
             self.assertEqual(status,0)
             written=json.loads(report.read_text(encoding="utf-8"))
-            self.assertEqual(written["retracted_address_observations"],fixture["retracted_address_observations"])
+            self.assertEqual(written["retracted_callsite_words"],fixture["retracted_callsite_words"])
             summary=json.loads(stdout.getvalue())
-            self.assertEqual(summary["retracted_address_observations"],fixture["retracted_address_observations"])
-            self.assertTrue(summary["section_raw_offsets_are_authoritative"])
+            self.assertEqual(summary["retracted_non_bl_words"],fixture["retracted_callsite_words"])
+            self.assertEqual(summary["wrong_offset_matches"],16)\n            self.assertEqual(summary["correct_offset_matches"],0)
 
     def test_relative_bl_displacement(self):
         self.assertEqual(ppc_bl_target(0x48000009,0x1000),0x1008)
