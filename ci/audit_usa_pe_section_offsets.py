@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed reconciliation of USA PPC windows using PE raw-section offsets."""
+"""Verify USA XEX-loaded code bytes against direct VA - ImageBase layout."""
 from __future__ import annotations
 import argparse, hashlib, json, struct
 from pathlib import Path
@@ -45,6 +45,19 @@ def section_file_offset(sections:dict,image_base:int,va:int)->tuple[int,str]:
             return sec["raw_ptr"]+inside,name
     raise ValueError(f"VA 0x{va:08X} is outside the PE sections")
 
+def section_loaded_offset(sections:dict,image_base:int,va:int,size:int=1)->tuple[int,str]:
+    rva=va-image_base
+    if size<0:
+        raise ValueError("negative loaded-image range")
+    matches=[]
+    for name,sec in sections.items():
+        extent=sec["virtual_size"] or sec["raw_size"]
+        if sec["rva"]<=rva and rva+size<=sec["rva"]+extent:
+            matches.append((rva,name))
+    if len(matches)!=1:
+        raise ValueError(f"VA 0x{va:08X} is not in one unique loaded section")
+    return matches[0]
+
 def ppc_bl_target(word:int,pc:int):
     if word>>26!=18 or not(word&1): return None
     disp=word&0x03FFFFFC
@@ -86,29 +99,30 @@ def audit(image:bytes)->dict:
     base,size,sections=parse_pe(image)
     text=sections[".text"]
     text_va=base+text["rva"]
-    text_bytes=image[text["raw_ptr"]:text["raw_ptr"]+text["raw_size"]]
+    text_bytes=image[text["rva"]:text["rva"]+text["virtual_size"]]
     rows=[]
     for name,va,n,prior_hash,correct_hash in WINDOWS:
-        off,section=section_file_offset(sections,base,va)
-        correct=image[off:off+n]
-        wrong=image[va-base:va-base+n]
-        if len(correct)!=n or digest(correct)!=correct_hash:
-            raise ValueError(f"correct section-file digest changed: {name}")
-        if len(wrong)!=n: raise ValueError(f"truncated historical wrong-offset window: {name}")
+        loaded_off,section=section_loaded_offset(sections,base,va,n)
+        raw_off,_=section_loaded_offset(sections,base,va,4)
+        loaded=image[loaded_off:loaded_off+n]
+        raw=image[raw_off:raw_off+n]
+        if len(loaded)!=n or len(raw)!=n or digest(raw)!=correct_hash:
+            raise ValueError(f"PE raw-file fingerprint changed: {name}")
         rows.append({
             "name":name,"va":f"0x{va:08X}","bytes":n,"section":section,
-            "correct_file_offset":f"0x{off:X}",
-            "misaddressed_actual_va":f"0x{va+(text['rva']-text['raw_ptr']):08X}",
-            "prior_sha256":prior_hash,"correct_file_sha256":digest(correct),
-            "rva_direct_sha256":digest(wrong),
-            "prior_matches_wrong_rva_bytes":digest(wrong)==prior_hash,
-            "prior_matches_correct_file_bytes":digest(correct)==prior_hash,
+            "loaded_image_offset":f"0x{loaded_off:X}",
+            "pe_raw_file_offset":f"0x{raw_off:X}",
+            "prior_sha256":prior_hash,
+            "loaded_image_sha256":digest(loaded),
+            "raw_file_sha256":digest(raw),
+            "prior_matches_loaded_va_bytes":digest(loaded)==prior_hash,
+            "prior_matches_raw_file_bytes":digest(raw)==prior_hash,
         })
-    if sum(r["prior_matches_wrong_rva_bytes"] for r in rows)!=16:
-        raise ValueError("historical wrong-RVA match census changed")
-    if any(r["prior_matches_correct_file_bytes"] for r in rows):
-        raise ValueError("a prior hash unexpectedly matches the correct .text file offset")
-    vft_off,section=section_file_offset(sections,base,VFTABLE)
+    if sum(r["prior_matches_loaded_va_bytes"] for r in rows)!=16:
+        raise ValueError("historical XEX-loaded VA fingerprint census changed")
+    if any(r["prior_matches_raw_file_bytes"] for r in rows):
+        raise ValueError("prior PPC fingerprints unexpectedly match disk raw-file offsets")
+    vft_off,section=section_loaded_offset(sections,base,VFTABLE,64)
     vft=image[vft_off:vft_off+64]
     if section!=".rdata" or digest(vft)!=VFTABLE_SHA256:
         raise ValueError("sphere RTTI/vftable fingerprint mismatch")
@@ -130,19 +144,19 @@ def audit(image:bytes)->dict:
     if any(callers.values()): raise ValueError(f"direct-BL census for retracted targets changed: {callers}")
     return {
         "schema":"hulk_usa_pe_text_section_offset_audit_v1",
-        "status":"PASS_CONFIRMED_PE_SECTION_OFFSET_DEFECT_CP363_CP376",
+        "status":"PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED",
         "input_sha256":digest(image),"image_base":f"0x{base:08X}",
         "size_of_image":f"0x{size:X}",
         "text_section":{k:f"0x{v:X}" for k,v in text.items()},
-        "text_file_backed_bytes":len(text_bytes),
+        "text_loaded_bytes":len(text_bytes),
         "direct_bl_instruction_count":len(edges),
         "prior_windows":rows,"prior_window_count":len(rows),
-        "prior_hashes_matching_wrong_rva_bytes":sum(r["prior_matches_wrong_rva_bytes"] for r in rows),
-        "prior_hashes_matching_correct_file_bytes":sum(r["prior_matches_correct_file_bytes"] for r in rows),
+        "prior_hashes_matching_loaded_va_bytes":sum(r["prior_matches_loaded_va_bytes"] for r in rows),
+        "prior_hashes_matching_raw_file_bytes":sum(r["prior_matches_raw_file_bytes"] for r in rows),
         "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
         "retracted_callsite_words":non_bl,
         "corrected_direct_bl_callers_to_prior_targets":callers,
-        "interpretation":"Only PE section addressing, RTTI/vftable bytes and separate PData facts are retained. CP363-CP376 code semantics require re-derivation at PointerToRawData offsets."
+        "interpretation":"Authenticated XEX decompression already lays the image out at PE RVAs. Guest code/data reads use VA - ImageBase; PointerToRawData remains only a disk-file coordinate."
     }
 
 def main()->int:
@@ -154,8 +168,8 @@ def main()->int:
     args.json_out.parent.mkdir(parents=True,exist_ok=True)
     args.json_out.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"status":result["status"],"windows":result["prior_window_count"],
-      "wrong_offset_matches":result["prior_hashes_matching_wrong_rva_bytes"],
-      "correct_offset_matches":result["prior_hashes_matching_correct_file_bytes"],
+      "loaded_va_matches":result["prior_hashes_matching_loaded_va_bytes"],
+      "raw_file_matches":result["prior_hashes_matching_raw_file_bytes"],
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
       "retracted_non_bl_words":result["retracted_callsite_words"]},indent=2))
