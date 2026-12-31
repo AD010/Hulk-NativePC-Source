@@ -192,6 +192,102 @@ def _read_config_hooks(path: Path) -> list[dict]:
     return hooks
 
 
+
+def direct_bl_callers(pe: PEFileImage, target: int) -> list[int]:
+    """Find section-correct PPC I-form BL callers of a guest VA."""
+    text = pe.section(".text")
+    start = pe.image_base + text.virtual_address
+    raw = pe.read_va(start, text.file_backed_extent)
+    callers = []
+    for offset in range(0, len(raw) - 3, 4):
+        word = int.from_bytes(raw[offset:offset + 4], "big")
+        if (word >> 26) != 18 or not (word & 1) or (word & 2):
+            continue
+        displacement = word & 0x03FFFFFC
+        if displacement & 0x02000000:
+            displacement -= 0x04000000
+        pc = start + offset
+        if pc + displacement == target:
+            callers.append(pc)
+    return callers
+
+
+def data_pointer_references(pe: PEFileImage, target: int) -> list[dict[str, str]]:
+    """Find aligned big-endian pointer references in non-code PE sections."""
+    references = []
+    for name in (".rdata", ".data", ".xidata"):
+        try:
+            section = pe.section(name)
+            start = pe.image_base + section.virtual_address
+            raw = pe.read_va(start, section.file_backed_extent)
+        except PEFormatError:
+            continue
+        for offset in range(0, len(raw) - 3, 4):
+            if int.from_bytes(raw[offset:offset + 4], "big") == target:
+                references.append({"section": name, "va": f"0x{start + offset:08X}"})
+    return references
+
+
+def analyze_unwindless_leaf(
+    decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
+    required_pcs: set[int],
+) -> dict[str, object]:
+    """Admit an unwindless leaf candidate only with bounded code and references."""
+    text = pe.section(".text")
+    text_start = pe.image_base + text.virtual_address
+    text_end = text_start + text.file_backed_extent
+    next_starts = [row["start"] for row in rows if row["start"] > owner]
+    bound = min(next_starts[0] if next_starts else text_end, text_end)
+    if owner < text_start or owner >= bound:
+        raise AuditError(f"unwindless owner 0x{owner:08X} is outside a bounded .text gap")
+    code = pe.read_va(owner, min(0x400, bound - owner))
+    instructions = list(decoder.disasm(code, owner))
+    if not instructions or instructions[0].address != owner:
+        raise AuditError(f"unwindless owner 0x{owner:08X} does not decode at function entry")
+    calls = []
+    terminal = None
+    decoded_addresses = set()
+    for instruction in instructions:
+        decoded_addresses.add(instruction.address)
+        if instruction.mnemonic in {"bl", "bctrl", "bcl", "bclrl"}:
+            calls.append({
+                "pc": f"0x{instruction.address:08X}",
+                "instruction": f"{instruction.mnemonic} {instruction.op_str}".strip(),
+            })
+        if instruction.mnemonic == "blr":
+            terminal = instruction.address
+            break
+        if instruction.mnemonic in {"b", "ba", "bctr"}:
+            break
+    if terminal is None:
+        raise AuditError(f"unwindless owner 0x{owner:08X} has no bounded BLR return")
+    if calls:
+        raise AuditError(f"unwindless owner 0x{owner:08X} contains calls: {calls[:4]!r}")
+    end = terminal + 4
+    missing = sorted(pc for pc in required_pcs if pc not in decoded_addresses or not (owner <= pc < end))
+    if missing:
+        raise AuditError(
+            f"unwindless owner 0x{owner:08X} does not contain required hook PCs: "
+            + ",".join(f"0x{pc:08X}" for pc in missing)
+        )
+    callers = direct_bl_callers(pe, owner)
+    references = data_pointer_references(pe, owner)
+    if not callers and not references:
+        raise AuditError(
+            f"unwindless owner 0x{owner:08X} has no section-correct BL caller "
+            "or data-pointer reference"
+        )
+    return {
+        "owner_kind": "unwindless_leaf_candidate",
+        "end": end,
+        "return_pc": terminal,
+        "instruction_count": sum(1 for item in instructions if item.address < end),
+        "direct_bl_callers": [f"0x{pc:08X}" for pc in callers],
+        "data_pointer_references": references,
+        "instruction_addresses": decoded_addresses,
+    }
+
+
 def audit(mapped_image: Path, config_path: Path) -> dict:
     image = mapped_image.read_bytes()
     image_sha = hashlib.sha256(image).hexdigest()
@@ -229,26 +325,22 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     for group_name, owner_address, expected in GROUPS:
         owner_row = pdata_owner(rows, owner_address)
-        if owner_row is None or owner_row["start"] != owner_address:
-            actual = None if owner_row is None else owner_row["start"]
-            probes = []
-            for legacy_pc in sorted(expected):
-                candidate_pc = legacy_pc
-                probes.append(
-                    describe_pdata_context(rows, legacy_pc)
-                    + " | "
-                    + describe_pdata_context(rows, candidate_pc)
-                    + " | "
-                    + describe_pc_bytes(pe, decoder, legacy_pc)
-                    + " | "
-                    + describe_pc_bytes(pe, decoder, candidate_pc)
-                )
+        leaf = None
+        if owner_row is not None and owner_row["start"] != owner_address:
             raise AuditError(
-                f"{group_name} PData owner mismatch: expected "
-                f"0x{owner_address:08X}, got "
-                + ("none" if actual is None else f"0x{actual:08X}")
-                + "; evidence: " + " || ".join(probes[:4])
+                f"{group_name} owner 0x{owner_address:08X} lies inside PData "
+                f"function 0x{owner_row['start']:08X}..0x{owner_row['end']:08X}"
             )
+        if owner_row is None:
+            required_group_pcs = {pc for pc in expected if pc in required_pcs}
+            leaf = analyze_unwindless_leaf(
+                decoder, pe, rows, owner_address, required_group_pcs
+            )
+            owner_kind = str(leaf["owner_kind"])
+            owner_end = int(leaf["end"])
+        else:
+            owner_kind = "pdata_function"
+            owner_end = owner_row["end"]
 
         verified = []
         local_context_anomalies = []
@@ -256,11 +348,18 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             pc = legacy_pc
             expected_at_pc = expected_text
             row = pdata_owner(rows, pc)
-            if row is None or row["start"] != owner_address:
-                raise AuditError(
-                    f"{group_name} address 0x{pc:08X} is not owned by "
-                    f"PData function 0x{owner_address:08X}"
-                )
+            if owner_kind == "pdata_function":
+                if row is None or row["start"] != owner_address:
+                    raise AuditError(
+                        f"{group_name} address 0x{pc:08X} is not owned by "
+                        f"PData function 0x{owner_address:08X}"
+                    )
+            elif pc in required_pcs:
+                if not (owner_address <= pc < owner_end) or row is not None:
+                    raise AuditError(
+                        f"{group_name} hook/resume 0x{pc:08X} is outside its "
+                        "unwindless leaf candidate or overlaps a PData function"
+                    )
             try:
                 mnemonic, operands = _decode_one(decoder, pe, pc)
             except AuditError as exc:
@@ -298,14 +397,20 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             decoded_sites[pc] = {
                 "expected": expected_text,
                 "decoded": actual_text,
-                "pdata_owner": f"0x{row['start']:08X}..0x{row['end']:08X}",
+                "owner_kind": owner_kind,
+                "function_owner": f"0x{owner_address:08X}..0x{owner_end:08X}",
+                "pdata_owner": None if row is None else f"0x{row['start']:08X}..0x{row['end']:08X}",
             }
             verified.append(f"0x{pc:08X}")
 
         group_reports.append({
             "name": group_name,
             "owner": f"0x{owner_address:08X}",
-            "pdata_end": f"0x{owner_row['end']:08X}",
+            "owner_kind": owner_kind,
+            "function_end": f"0x{owner_end:08X}",
+            "pdata_end": None if owner_row is None else f"0x{owner_row['end']:08X}",
+            "direct_bl_callers": [] if leaf is None else leaf["direct_bl_callers"],
+            "data_pointer_references": [] if leaf is None else leaf["data_pointer_references"],
             "instruction_count": len(verified),
             "verified_instructions": verified,
             "non_hook_context_anomalies": local_context_anomalies,
@@ -335,10 +440,19 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             if address is None:
                 continue
             row = pdata_owner(rows, address)
-            if row is None or row["start"] != expected_owner:
+            group = next(item for item in group_reports if item["owner"] == f"0x{expected_owner:08X}")
+            if group["owner_kind"] == "pdata_function":
+                if row is None or row["start"] != expected_owner:
+                    raise AuditError(
+                        f"{name} {label} 0x{address:08X} is outside its expected "
+                        f"PData owner 0x{expected_owner:08X}"
+                    )
+            elif row is not None or not (
+                expected_owner <= address < int(str(group["function_end"]), 16)
+            ):
                 raise AuditError(
-                    f"{name} {label} 0x{address:08X} is outside its expected "
-                    f"PData owner 0x{expected_owner:08X}"
+                    f"{name} {label} 0x{address:08X} is outside its "
+                    f"unwindless leaf candidate 0x{expected_owner:08X}..{group['function_end']}"
                 )
         if site not in decoded_sites:
             raise AuditError(f"{name} hook PC has no independently decoded instruction")
@@ -348,19 +462,25 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "name": name,
             "pc": f"0x{site:08X}",
             "resume_pc": None if resume is None else f"0x{resume:08X}",
+            "owner_kind": decoded_sites[site]["owner_kind"],
+            "function_owner": decoded_sites[site]["function_owner"],
             "pdata_owner": decoded_sites[site]["pdata_owner"],
             "instruction": decoded_sites[site]["decoded"],
         })
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_PE_FILE_IMAGE_SECTION_MAPPING_AND_PDATA",
+        "status": "PASS_PE_FILE_IMAGE_SECTION_MAPPING_WITH_EXPLICIT_OWNER_KINDS",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
         "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
         "source_layout": "decrypted_pe_file_image_section_raw_offsets",
         "pdata_function_count": len(rows),
+        "owner_kind_counts": {
+            kind: sum(1 for group in group_reports if group["owner_kind"] == kind)
+            for kind in ("pdata_function", "unwindless_leaf_candidate")
+        },
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
         "context_anomaly_count": len(context_anomalies),
@@ -374,7 +494,7 @@ def format_hook_summary(hook: dict[str, object]) -> str:
     """Format a verified guest-VA hook record for CI logs."""
     return (
         f"[HULK/TU1-HOOK] {hook['name']} "
-        f"PC={hook['pc']} owner={hook['pdata_owner']}"
+        f"PC={hook['pc']} owner={hook['function_owner']} kind={hook['owner_kind']}"
     )
 
 
