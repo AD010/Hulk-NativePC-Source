@@ -111,6 +111,26 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("hulk-nativepc-build-diagnostics-sanitized.log", workflow)
         self.assertIn("raw log remains private.", workflow)
 
+    def test_owner_registry_and_vm_pool_candidate_sources_are_provenance_quarantined(self):
+        paths = (
+            "eor_ordered_table_insert.h",
+            "eor_original_owner_registry_table.h",
+            "eor_original_owner_registry_lifecycle.h",
+            "eor_original_owner_registry_teardown.h",
+            "eor_original_owner_registry_storage.h",
+            "eor_original_owner_registry_guarded.h",
+            "eor_original_owner_registry.h",
+            "eor_original_vm_heap_backend.h",
+            "eor_original_vm_pool_lifecycle.h",
+            "eor_original_vm_pool_sweep.h",
+            "eor_original_vm_value_heap.h",
+        )
+        for name in paths:
+            source = (ROOT / "native_port" / "src" / name).read_text(encoding="utf-8")
+            self.assertIn("SOURCE-PROVENANCE QUARANTINE (CP377/CP382", source, name)
+            self.assertIn("synthetic regression coverage only", source, name)
+            self.assertIn("not the retail executable", source, name)
+
     def test_cp377_pe_file_offsets_are_used_and_legacy_ppc_claims_withdrawn(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.assertNotIn(
