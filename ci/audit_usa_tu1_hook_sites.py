@@ -259,8 +259,18 @@ def analyze_unwindless_leaf(
             break
         if instruction.mnemonic in {"b", "ba", "bctr"}:
             break
+    callers = direct_bl_callers(pe, owner)
+    references = data_pointer_references(pe, owner)
     if terminal is None:
-        raise AuditError(f"unwindless owner 0x{owner:08X} has no bounded BLR return")
+        preview = " | ".join(
+            f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
+            for item in instructions[:48]
+        )
+        raise AuditError(
+            f"unwindless owner 0x{owner:08X} has no bounded BLR return; "
+            f"direct_bl_callers={[f'0x{pc:08X}' for pc in callers[:8]]!r}; "
+            f"data_refs={references[:8]!r}; disassembly={preview}"
+        )
     if calls:
         raise AuditError(f"unwindless owner 0x{owner:08X} contains calls: {calls[:4]!r}")
     end = terminal + 4
@@ -270,8 +280,6 @@ def analyze_unwindless_leaf(
             f"unwindless owner 0x{owner:08X} does not contain required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
         )
-    callers = direct_bl_callers(pe, owner)
-    references = data_pointer_references(pe, owner)
     if not callers and not references:
         raise AuditError(
             f"unwindless owner 0x{owner:08X} has no section-correct BL caller "
