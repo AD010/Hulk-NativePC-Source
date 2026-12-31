@@ -75,7 +75,7 @@ class PEFileImageTests(unittest.TestCase):
         raw_data = make_pe_file_image(
             image_size=0x3000, text_virtual_size=0x800, text_raw_size=0x1000
         )
-        raw_data[0xC00:0x1400] = b"PAD!" * 0x100
+        raw_data[0xC00:0x1400] = b"PAD!" * 0x200
         raw = bytes(raw_data)
         pe = PEFileImage.parse(raw, expected_base=BASE)
         self.assertEqual(pe.file_offset(BASE + 0x17FF, 1), 0xBFF)
