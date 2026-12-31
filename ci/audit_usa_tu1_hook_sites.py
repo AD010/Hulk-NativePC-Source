@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Verify TU1 guest PCs in the authenticated, XEX-loaded USA image.
+"""Verify candidate TU1 guest PCs in the decrypted USA PE file image.
 
-The decrypted XEX basefile is already laid out at PE virtual addresses.
-Runtime reads therefore use VA - ImageBase; PointerToRawData is a disk-file
-coordinate and must not be applied to this loaded buffer.
+All guest VA reads use PEFileImage's section-aware PointerToRawData mapping.
+The decompressed XEX basefile is not a loaded image; RVA-direct reads are invalid.
 """
 from __future__ import annotations
 
@@ -143,8 +142,8 @@ def describe_pdata_context(rows: list[dict[str, int]], address: int) -> str:
 
 def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
     try:
-        offset = pe.loaded_offset(address, 4)
-        raw = pe.read_loaded_va(address, 4)
+        offset = pe.file_offset(address, 4)
+        raw = pe.read_va(address, 4)
         decoded = list(decoder.disasm(raw, address, count=1))
         instruction = (
             f"{decoded[0].mnemonic} {decoded[0].op_str}".strip()
@@ -152,7 +151,7 @@ def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
             else "undecodable"
         )
         return (
-            f"pc=0x{address:08X} loaded_offset=0x{offset:X} "
+            f"pc=0x{address:08X} pe_file_offset=0x{offset:X} "
             f"raw={raw.hex().upper()} decoded='{instruction}'"
         )
     except (AuditError, PEFormatError) as exc:
@@ -160,13 +159,13 @@ def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
 
 
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
-    loaded_offset = pe.loaded_offset(address, 4)
+    pe_file_offset = pe.file_offset(address, 4)
     raw = pe.read_loaded_va(address, 4)
     decoded = list(decoder.disasm(raw, address, count=1))
     if len(decoded) != 1 or decoded[0].size != 4:
         raise AuditError(
             f"PPC instruction did not decode at 0x{address:08X}: "
-            f"loaded_offset=0x{loaded_offset:X} raw={raw.hex().upper()}"
+            f"pe_file_offset=0x{pe_file_offset:X} raw={raw.hex().upper()}"
         )
     item = decoded[0]
     return item.mnemonic.lower(), item.op_str
@@ -210,9 +209,9 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         if actual_text != EXPECTED_TEXT:
             raise AuditError(f"Unexpected USA .text geometry: {actual_text!r}")
         pdata_section = pe.section(".pdata")
-        pdata_raw = pe.read_loaded_va(
+        pdata_raw = pe.read_va(
             pe.image_base + pdata_section.virtual_address,
-            pdata_section.mapped_extent,
+            pdata_section.file_backed_extent,
         )
         rows = parse_pdata_bytes(pdata_raw)
     except PEFormatError as exc:
@@ -355,12 +354,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA",
+        "status": "PASS_PE_FILE_IMAGE_SECTION_MAPPING_AND_PDATA",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
         "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
-        "source_layout": "xex_loaded_base_relative",
+        "source_layout": "decrypted_pe_file_image_section_raw_offsets",
         "pdata_function_count": len(rows),
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
@@ -403,7 +402,7 @@ def main() -> int:
         f"PASS hooks={report['hook_count']} "
         f"instructions={report['verified_instruction_count']} "
         f"pdata={report['pdata_function_count']} "
-        f"loaded-addressing={report['source_layout']} "
+        f"section-addressing={report['source_layout']} "
         f"context-anomalies={report['context_anomaly_count']}"
     )
     for anomaly in report["context_anomalies"]:
