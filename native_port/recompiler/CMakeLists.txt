@@ -291,6 +291,12 @@ endforeach()
 configure_file("src/sdk/hulk_6534_save_slot.h"
     "${SDK}/runtime/xam/hulk_6534_save_slot.h" COPYONLY)
 execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_nativepc_boot_preflight.py"
+    RESULT_VARIABLE nativepc_boot_save_fixture_status)
+if(NOT nativepc_boot_save_fixture_status EQUAL 0)
+    message(FATAL_ERROR "Hulk kernel boot/save patch composition regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534_saves.py" "${SDK}"
     RESULT_VARIABLE save_patch_status)
 if(NOT save_patch_status EQUAL 0)

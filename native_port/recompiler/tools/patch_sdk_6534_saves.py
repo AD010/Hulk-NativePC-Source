@@ -33,13 +33,24 @@ def normalize_symbolic_link_name(source):
         raise ValueError("Mixed old/new kernel symbolic-link helper names")
     return SYMBOLIC_LINK_NEW_RE.sub(SYMBOLIC_LINK_OLD, source)
 
+SYMBOLIC_LINK_CALL_OLD_RE = re.compile(r"(?<![A-Za-z0-9_])CreateSymbolicLink(?=\\s*\\()")
+SYMBOLIC_LINK_CALL_NEW_RE = re.compile(r"(?<![A-Za-z0-9_])CreateKernelSymbolicLink(?=\\s*\\()")
+
+
 def patch_boot(source):
-    # CMake configures this SDK more than once. The later AV-pack preflight
-    # patch is applied after this patcher, so remove that exact, validated
-    # downstream transformation before checking the pinned upstream bytes.
-    # No heuristic deletion is allowed: malformed or edited preflight code is
-    # rejected by patch_source() before its one exact NEW block is reversed.
-    original = source.replace("\r\n", "\n").replace("\r", "\n")
+    """Install the save-safe Win32 symbolic-link name without breaking reconfigure.
+
+    The old implementation ran normalize_symbolic_link_name() over the whole
+    file before checking the upstream hash. That also rewrote the #undef line,
+    destroying the exact anchor it then required. Validate the pristine or
+    fully patched state first, reverse only our exact downstream changes, and
+    hash the reconstructed upstream source before applying the patch again.
+    """
+    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+
+    # The AV-pack preflight is applied after this patcher by CMake. Reverse only
+    # its exact complete edit so this earlier patch can revalidate its source.
+    original = source
     if BOOT_PREFLIGHT_MARKER in original:
         if patch_boot_preflight_source(original) != original:
             raise ValueError("Unexpected or non-idempotent USA boot preflight patch")
@@ -49,18 +60,38 @@ def patch_boot(source):
     elif BOOT_PREFLIGHT_NEW in original:
         raise ValueError("USA boot preflight block exists without its marker")
 
-    # Normalize our own patch first so the exact upstream hash remains pinned
-    # on repeat configure runs. The old undef existed only to defend the old
-    # helper name from windows.h's UNICODE alias; it is no longer needed.
-    if original.count(BOOT_UNDEF_NEW) == 1:
-        original = original.replace(BOOT_UNDEF_NEW, BOOT_UNDEF_OLD)
-    original = normalize_symbolic_link_name(original)
-    if blob_hash(original) != BOOT_PIN or original.count(BOOT_UNDEF_OLD) != 1:
+    undef_old = original.count(BOOT_UNDEF_OLD)
+    undef_new = original.count(BOOT_UNDEF_NEW)
+    call_old = len(SYMBOLIC_LINK_CALL_OLD_RE.findall(original))
+    call_new = len(SYMBOLIC_LINK_CALL_NEW_RE.findall(original))
+
+    if (undef_old, undef_new, call_old, call_new) == (1, 0, 1, 0):
+        pristine = original
+    elif (undef_old, undef_new, call_old, call_new) == (0, 1, 0, 1):
+        pristine = original.replace(BOOT_UNDEF_NEW, BOOT_UNDEF_OLD, 1)
+        pristine = SYMBOLIC_LINK_CALL_NEW_RE.sub(SYMBOLIC_LINK_OLD, pristine, count=1)
+    else:
+        raise ValueError(
+            "Kernel boot source is neither pristine nor fully patched "
+            f"(undef_old={undef_old}, undef_new={undef_new}, "
+            f"old_calls={call_old}, new_calls={call_new})"
+        )
+
+    if blob_hash(pristine) != BOOT_PIN:
         raise ValueError("Unexpected pinned kernel boot source")
-    original = original.replace(BOOT_UNDEF_OLD, BOOT_UNDEF_NEW)
-    if len(SYMBOLIC_LINK_OLD_RE.findall(original)) != 1:
-        raise ValueError("Unexpected kernel boot symbolic-link call")
-    return SYMBOLIC_LINK_OLD_RE.sub(SYMBOLIC_LINK_NEW, original)
+    if (pristine.count(BOOT_UNDEF_OLD) != 1 or
+            len(SYMBOLIC_LINK_CALL_OLD_RE.findall(pristine)) != 1):
+        raise ValueError("Pinned kernel boot source helper/undef cardinality mismatch")
+
+    updated = pristine.replace(BOOT_UNDEF_OLD, BOOT_UNDEF_NEW, 1)
+    updated, replaced = SYMBOLIC_LINK_CALL_OLD_RE.subn(SYMBOLIC_LINK_NEW, updated, count=1)
+    if replaced != 1:
+        raise ValueError("Kernel boot symbolic-link call replacement failed")
+    if (updated.count(BOOT_UNDEF_NEW) != 1 or updated.count(BOOT_UNDEF_OLD) != 0 or
+            len(SYMBOLIC_LINK_CALL_OLD_RE.findall(updated)) != 0 or
+            len(SYMBOLIC_LINK_CALL_NEW_RE.findall(updated)) != 1):
+        raise ValueError("Kernel boot symbolic-link patch failed exact postconditions")
+    return updated
 
 PAIRS = [
   [

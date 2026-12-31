@@ -85,6 +85,11 @@ class NativeSaveAndBootPreflightCompositionTests(unittest.TestCase):
         self.assertEqual(preflight_twice, preflight_once)
         self.assertEqual(preflight_twice.count(MARKER), 1)
         self.assertIn("CreateKernelSymbolicLink(link, target);", preflight_twice)
+        self.assertNotIn("#undef CreateSymbolicLink", preflight_twice)
+        self.assertEqual(preflight_twice.count(native_save_patcher.BOOT_UNDEF_NEW), 1)
+        self.assertEqual(preflight_twice.count(native_save_patcher.BOOT_UNDEF_OLD), 0)
+        self.assertEqual(len(native_save_patcher.SYMBOLIC_LINK_CALL_NEW_RE.findall(preflight_twice)), 1)
+        self.assertEqual(len(native_save_patcher.SYMBOLIC_LINK_CALL_OLD_RE.findall(preflight_twice)), 0)
 
     def test_save_patch_rejects_a_modified_downstream_preflight(self):
         with self._with_pinned_fixture_hash():
