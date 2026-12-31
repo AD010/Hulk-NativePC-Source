@@ -228,7 +228,7 @@ function Write-SafeNativeHavokCtestFailures {
         }
         $next = $detailText.IndexOf('Test: ', $start + $marker.Length, [StringComparison]::Ordinal)
         $block = if ($next -gt $start) { $detailText.Substring($start, $next - $start) } else { $detailText.Substring($start) }
-        $blockLines = @($block -split '\r?\n')
+        $blockLines = @($block -split '\r\n|\n|\r')
         $outputIndex = -1
         for ($index = 0; $index -lt $blockLines.Count; $index++) {
             if ($blockLines[$index] -match '^\s*Output:\s*$') { $outputIndex = $index; break }
@@ -657,8 +657,8 @@ try {
         $cmakeStdout = $stdoutTask.GetAwaiter().GetResult()
         $cmakeStderr = $stderrTask.GetAwaiter().GetResult()
         $cmakeOutput = [System.Collections.Generic.List[string]]::new()
-        $cmakeStdoutLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')
-        $cmakeStderrLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')
+        $cmakeStdoutLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r\n|\n|\r')
+        $cmakeStderrLines = [System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r\n|\n|\r')
         foreach ($line in $cmakeStdoutLines) {
             if (-not [string]::IsNullOrWhiteSpace($line)) {
                 [void]$cmakeOutput.Add('[stdout] ' + $line)
