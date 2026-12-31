@@ -50,6 +50,10 @@ USA_INDEX_ARCHIVE_PATHS = frozenset({
     'assets/data/index.ind', 'assets/assets/index.ind',
     'assets/data/xenon/index.ind', 'assets/data/xenon/usenglish/index.ind',
     'assets/data/xenon/ukenglish/index.ind',
+    # OriginalArchiveLocations also accepts localized index paths directly
+    # below Data/Assets, with the full archive family kept in the parent.
+    'data/usenglish/index.ind', 'data/ukenglish/index.ind',
+    'assets/usenglish/index.ind', 'assets/ukenglish/index.ind',
 })
 USA_INDEX_BASENAMES = frozenset({
     'index.ind', 'index(1).ind', 'index(2).ind', 'index(3).ind',
