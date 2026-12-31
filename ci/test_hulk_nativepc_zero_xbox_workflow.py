@@ -111,7 +111,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("hulk-nativepc-build-diagnostics-sanitized.log", workflow)
         self.assertIn("raw log remains private.", workflow)
 
-    def test_cp383_raw_pe_claims_are_withdrawn_and_loaded_va_evidence_is_retained(self):
+    def test_cp377_pe_file_offsets_are_used_and_legacy_ppc_claims_withdrawn(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.assertNotIn(
             "      - name: Run section-correct USA PE import, indexed-UP and owner audits",
@@ -119,11 +119,13 @@ class NativePcWorkflowTests(unittest.TestCase):
         )
         self.assertIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
         self.assertIn("'CP383 PPC32BE disassembly'", workflow)
-        self.assertIn("Run authenticated XEX loaded-VA and TU1 audits", workflow)
+        self.assertIn("Run authenticated USA PE file-image and TU1 audits", workflow)
         self.assertIn("python -m pip install --disable-pip-version-check 'capstone==5.0.9'", workflow)
         self.assertIn("CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs", workflow)
         self.assertIn("bytes.fromhex('60000000')", workflow)
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
+        self.assertIn("PASS_PE_FILE_IMAGE_SECTION_MAPPING_AND_PDATA", workflow)
+        self.assertIn("decrypted_pe_file_image_section_raw_offsets", workflow)
         self.assertIn("python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit", workflow)
         self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)
         self.assertIn("$heap.all_observations_complete -ne $true", workflow)
