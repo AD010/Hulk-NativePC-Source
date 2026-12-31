@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Verify TU1 hook VAs against the authenticated, section-mapped USA PE image.
+"""Verify TU1 hook PCs against the authenticated, section-mapped USA PE image.
 
-The file-image correction changes only the file offset used to read bytes:
-PointerToRawData + (RVA - Section.VirtualAddress). It does not relocate PPC
-virtual addresses, relative branch destinations, or absolute .pdata function
-ranges. This audit verifies the original VA contract against mapped source
-bytes and unchanged .pdata records before codegen is allowed.
+The old TU1 PCs came from a PE file-image reader that treated .text RVA as a
+raw-file offset. This audit derives the real displacement from the PE headers,
+then requires every expected PPC instruction, its .pdata owner, all hook/resume
+addresses, and every relative branch target to match before codegen is allowed.
 """
 from __future__ import annotations
 
@@ -62,6 +61,13 @@ def normalize_instruction(text: str) -> str:
     return re.sub(r"\s+", "", value)
 
 
+def relocate_expected_instruction(text: str, delta: int) -> str:
+    value = text.strip()
+    match = re.fullmatch(r"(b|bl)\s+(0x[0-9a-fA-F]+)", value)
+    if match:
+        return f"{match.group(1)} 0x{int(match.group(2), 16) + delta:08X}"
+    return value
+
 
 def parse_pdata_bytes(raw: bytes) -> list[dict[str, int]]:
     if not raw or len(raw) % 8:
@@ -116,6 +122,16 @@ def pdata_owner(rows: list[dict[str, int]], address: int) -> dict[str, int] | No
     return rows[index]
 
 
+def _expected_at(address: int, delta: int) -> str | None:
+    matches = []
+    for _name, _owner, instructions in GROUPS:
+        if address in instructions:
+            matches.append(instructions[address])
+    if len(matches) != 1:
+        return None
+    return relocate_expected_instruction(matches[0], delta)
+
+
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
     file_offset = pe.file_offset(address, 4)
     raw = pe.read_va(address, 4)
@@ -127,16 +143,6 @@ def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
         )
     item = decoded[0]
     return item.mnemonic.lower(), item.op_str
-
-
-def required_hook_pcs() -> set[int]:
-    """Return only PCs where the guest runtime actually redirects execution."""
-    return {
-        address
-        for _name, site, resume, _owner in HOOKS
-        for address in (site, resume)
-        if address is not None
-    }
 
 
 def _read_config_hooks(path: Path) -> list[dict]:
@@ -185,101 +191,38 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
     decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
     decoder.detail = True
     decoded_sites: dict[int, dict] = {}
-    context_anomalies: list[dict[str, str]] = []
-    required_pcs = required_hook_pcs()
     group_reports = []
 
-    for group_name, owner_address, expected in GROUPS:
-        owner_row = pdata_owner(rows, owner_address)
-        if owner_row is None or owner_row["start"] != owner_address:
+    for group_name, old_owner, expected in GROUPS:
+        corrected_owner = old_owner + delta
+        owner_row = pdata_owner(rows, corrected_owner)
+        if owner_row is None or owner_row["start"] != corrected_owner:
             actual = None if owner_row is None else owner_row["start"]
             raise AuditError(
-                f"{group_name} PData owner mismatch: expected "
-                f"0x{owner_address:08X}, got "
+                f"{group_name} corrected owner mismatch: expected "
+                f"0x{corrected_owner:08X}, got "
                 + ("none" if actual is None else f"0x{actual:08X}")
             )
 
         verified = []
-        local_context_anomalies = []
-        for pc, expected_text in sorted(expected.items()):
+        for old_pc, expected_text in sorted(expected.items()):
+            pc = old_pc + delta
             row = pdata_owner(rows, pc)
-            if row is None or row["start"] != owner_address:
+            if row is None or row["start"] != corrected_owner:
                 raise AuditError(
-                    f"{group_name} address 0x{pc:08X} is not owned by "
-                    f"PData function 0x{owner_address:08X}"
+                    f"{group_name} instruction 0x{pc:08X} is not owned by "
+                    f"the corrected PData function 0x{corrected_owner:08X}"
                 )
-            try:
-                mnemonic, operands = _decode_one(decoder, pe, pc)
-            except AuditError as exc:
-                if pc in required_pcs:
-                    # A previous revision shifted these TU1 PCs while repairing
-                    # PE raw-section addressing. Probe the +RVA/raw delta as
-                    # evidence only; never accept or install the alternate PC
-                    # until its instruction and PData ownership are reviewed.
-                    alternate_pc = pc + delta
-                    alternate_row = pdata_owner(rows, alternate_pc)
-                    current_row = pdata_owner(rows, pc)
-                    try:
-                        alternate_offset = pe.file_offset(alternate_pc, 4)
-                        alternate_raw = pe.read_va(alternate_pc, 4)
-                        alternate_mnemonic, alternate_operands = _decode_one(
-                            decoder, pe, alternate_pc
-                        )
-                        alternate_decoded = (
-                            f"{alternate_mnemonic} {alternate_operands}".strip()
-                        )
-                        alternate_evidence = (
-                            f"file_offset=0x{alternate_offset:X} "
-                            f"raw={alternate_raw.hex().upper()} "
-                            f"decoded='{alternate_decoded}'"
-                        )
-                    except (AuditError, PEFormatError) as alternate_exc:
-                        alternate_evidence = f"unavailable: {alternate_exc}"
-                    current_owner = (
-                        "none" if current_row is None
-                        else f"0x{current_row['start']:08X}..0x{current_row['end']:08X}"
-                    )
-                    alternate_owner = (
-                        "none" if alternate_row is None
-                        else f"0x{alternate_row['start']:08X}..0x{alternate_row['end']:08X}"
-                    )
-                    raise AuditError(
-                        f"{exc}; diagnostic +text-delta PC=0x{alternate_pc:08X} "
-                        f"{alternate_evidence}; PData owner at original PC="
-                        f"{current_owner}; PData owner at delta PC={alternate_owner}; "
-                        f"expected owner=0x{owner_address:08X}"
-                    ) from exc
-                anomaly = {
-                    "group": group_name,
-                    "pc": f"0x{pc:08X}",
-                    "expected": expected_text,
-                    "status": "non_hook_context_not_decodable",
-                    "detail": str(exc),
-                }
-                context_anomalies.append(anomaly)
-                local_context_anomalies.append(anomaly)
-                continue
-
+            mnemonic, operands = _decode_one(decoder, pe, pc)
             actual_text = f"{mnemonic} {operands}".strip()
-            if normalize_instruction(actual_text) != normalize_instruction(expected_text):
-                if pc in required_pcs:
-                    raise AuditError(
-                        f"{group_name} hook/resume instruction mismatch at 0x{pc:08X}: "
-                        f"expected '{expected_text}', decoded '{actual_text}'"
-                    )
-                anomaly = {
-                    "group": group_name,
-                    "pc": f"0x{pc:08X}",
-                    "expected": expected_text,
-                    "decoded": actual_text,
-                    "status": "non_hook_context_instruction_mismatch",
-                }
-                context_anomalies.append(anomaly)
-                local_context_anomalies.append(anomaly)
-                continue
-
+            relocated = relocate_expected_instruction(expected_text, delta)
+            if normalize_instruction(actual_text) != normalize_instruction(relocated):
+                raise AuditError(
+                    f"{group_name} instruction mismatch at 0x{pc:08X}: "
+                    f"expected '{relocated}', decoded '{actual_text}'"
+                )
             decoded_sites[pc] = {
-                "expected": expected_text,
+                "expected": relocated,
                 "decoded": actual_text,
                 "pdata_owner": f"0x{row['start']:08X}..0x{row['end']:08X}",
             }
@@ -287,11 +230,11 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
         group_reports.append({
             "name": group_name,
-            "verified_owner": f"0x{owner_address:08X}",
+            "legacy_owner": f"0x{old_owner:08X}",
+            "corrected_owner": f"0x{corrected_owner:08X}",
             "pdata_end": f"0x{owner_row['end']:08X}",
             "instruction_count": len(verified),
             "verified_instructions": verified,
-            "non_hook_context_anomalies": local_context_anomalies,
         })
 
     config_hooks = _read_config_hooks(config_path)
@@ -301,8 +244,10 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         raise AuditError("game.toml TU1 hook inventory differs from the audited seven hooks")
 
     hook_reports = []
-    for name, site, resume, expected_owner in HOOKS:
+    for name, old_site, old_resume, old_owner in HOOKS:
         config_hook = actual_by_name[name]
+        site = old_site + delta
+        resume = None if old_resume is None else old_resume + delta
         if config_hook.get("at") != site:
             raise AuditError(
                 f"{name} game.toml PC mismatch: expected 0x{site:08X}, "
@@ -314,6 +259,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                 + ("none" if resume is None else f"0x{resume:08X}")
                 + f", got {config_hook.get('on_true')!r}"
             )
+        expected_owner = old_owner + delta
         for label, address in (("hook", site), ("resume", resume)):
             if address is None:
                 continue
@@ -329,7 +275,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             raise AuditError(f"{name} resume PC has no independently decoded instruction")
         hook_reports.append({
             "name": name,
-            "source_pc": f"0x{site:08X}",
+            "legacy_pc": f"0x{old_site:08X}",
             "verified_pc": f"0x{site:08X}",
             "resume_pc": None if resume is None else f"0x{resume:08X}",
             "pdata_owner": decoded_sites[site]["pdata_owner"],
@@ -338,17 +284,15 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_HOOK_ENTRY_RESUME_PDATA",
+        "status": "PASS_CORRECTED_PE_SECTION_AND_PDATA",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
         "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
-        "text_rva_raw_displacement": f"0x{delta:X}",
+        "derived_pc_delta": f"0x{delta:X}",
         "pdata_function_count": len(rows),
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
-        "context_anomaly_count": len(context_anomalies),
-        "context_anomalies": context_anomalies,
         "groups": group_reports,
         "hooks": hook_reports,
     }
@@ -378,19 +322,12 @@ def main() -> int:
         f"PASS hooks={report['hook_count']} "
         f"instructions={report['verified_instruction_count']} "
         f"pdata={report['pdata_function_count']} "
-        f"text-rva-raw-displacement={report['text_rva_raw_displacement']} "
-        f"context-anomalies={report['context_anomaly_count']}"
+        f"section-delta={report['derived_pc_delta']}"
     )
-    for anomaly in report["context_anomalies"]:
-        print(
-            f"[HULK/TU1-CONTEXT] {anomaly['group']} "
-            f"PC={anomaly['pc']} status={anomaly['status']} "
-            f"expected={anomaly['expected']}"
-        )
     for hook in report["hooks"]:
         print(
             f"[HULK/TU1-HOOK] {hook['name']} "
-            f"PC={hook['verified_pc']} "
+            f"{hook['legacy_pc']} -> {hook['verified_pc']} "
             f"owner={hook['pdata_owner']}"
         )
     return 0

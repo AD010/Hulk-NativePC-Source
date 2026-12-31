@@ -111,7 +111,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("native[:2] == binding[:2]", step)
         self.assertIn("python ci/test_audit_usa_tu1_hook_sites.py", step)
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", step)
-        self.assertIn("$tu1HookAudit.text_rva_raw_displacement -ne '0xBA00'", step)
+        self.assertIn("$tu1HookAudit.derived_pc_delta -ne '0xBA00'", step)
         self.assertIn("$tu1HookAudit.pdata_function_count -ne 31053", step)
         self.assertNotIn("capstone.__version__ == '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)

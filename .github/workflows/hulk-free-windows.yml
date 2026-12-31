@@ -685,9 +685,9 @@ jobs:
           python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
           if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
           $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
-          if ($tu1HookAudit.status -ne 'PASS_HOOK_ENTRY_RESUME_PDATA' -or
+          if ($tu1HookAudit.status -ne 'PASS_CORRECTED_PE_SECTION_AND_PDATA' -or
               $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $tu1HookAudit.text_rva_raw_displacement -ne '0xBA00' -or
+              $tu1HookAudit.derived_pc_delta -ne '0xBA00' -or
               $tu1HookAudit.pdata_function_count -ne 31053 -or
               $tu1HookAudit.hook_count -ne 7 -or
               $tu1HookAudit.groups.Count -ne 4 -or
@@ -698,8 +698,7 @@ jobs:
           Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
             '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; .text RVA/raw displacement=' + $tu1HookAudit.text_rva_raw_displacement +
-            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
+            '; corrected guest-PC displacement=' + $tu1HookAudit.derived_pc_delta)
 
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA PE audits and private report SHA checks passed.'
