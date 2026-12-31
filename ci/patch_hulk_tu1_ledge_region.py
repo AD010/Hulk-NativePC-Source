@@ -3,14 +3,14 @@
 from patch_hulk_tu1_water_origin import PIN, FUNC, ADDRESS, ASM
 import re
 
-OWNER = 0x82288580
+OWNER = 0x82293F80
 MARKER = 'HULK_TU1_LEDGE_REGION_V1'
-EXPECTED = {0x822885A0:'bl 0x826bd808', 0x822885A4:'li r5,1',
-    0x822885A8:'addi r3,r1,112', 0x822885AC:'lwz r4,164(r31)',
-    0x822885B0:'lfs f30,272(r1)', 0x822885B4:'lfs f29,276(r1)',
-    0x822885B8:'lfs f28,280(r1)', 0x822885BC:'bl 0x825f6938',
-    0x8228870C:'li r3,0', 0x82288710:'b 0x822887c8',
-    0x822887C8:'addi r1,r1,384'}
+EXPECTED = {0x82293FA0:'bl 0x826C9208', 0x82293FA4:'li r5,1',
+    0x82293FA8:'addi r3,r1,112', 0x82293FAC:'lwz r4,164(r31)',
+    0x82293FB0:'lfs f30,272(r1)', 0x82293FB4:'lfs f29,276(r1)',
+    0x82293FB8:'lfs f28,280(r1)', 0x82293FBC:'bl 0x82602338',
+    0x8229410C:'li r3,0', 0x82294110:'b 0x822941C8',
+    0x822941C8:'addi r1,r1,384'}
 
 def patch(source):
     lines=source.splitlines(); owner=address=None; found={}; owners=0
@@ -38,15 +38,15 @@ def patch(source):
         if len(matches)!=1:raise ValueError('Unsupported translated regional operand')
         return matches[0]
     regs=[]
-    for a,z,n,offset in [(0x822885B0,0x822885B4,30,272),(0x822885B4,0x822885B8,29,276),(0x822885B8,0x822885BC,28,280)]:
+    for a,z,n,offset in [(0x82293FB0,0x82293FB4,30,272),(0x82293FB4,0x82293FB8,29,276),(0x82293FB8,0x82293FBC,28,280)]:
         _,load=operand(a,z,r'([A-Za-z_]\w*(?:\.\w+)*)\.u32\s*=\s*(?:PPC|REX(?:_MM)?)_LOAD_U32\(\s*(?:ctx\.)?r1\.u32\s*\+\s*'+str(offset)+r'\s*\)\s*;')
         at,reg=operand(a,z,r'((?:ctx\.)?f'+str(n)+r'\.f64)\s*=\s*double\(\s*'+re.escape(load[1])+r'\.f32\s*\)\s*;')
         regs.append(reg[1])
-    _,zero=operand(0x8228870C,0x82288710,r'((?:ctx\.)?r3\.[su](?:32|64))\s*=\s*0\s*;')
+    _,zero=operand(0x8229410C,0x82294110,r'((?:ctx\.)?r3\.[su](?:32|64))\s*=\s*0\s*;')
     # The original zero-return branch already restores the exact stack and
     # nonvolatile registers. Reuse its generated target, not a raw return.
-    hi=found[0x82288710]+1
-    matches=[re.search(r'\bgoto\s+(loc_822887[cC]8)\s*;',line) for line in lines[hi:hi+10]]
+    hi=found[0x82294110]+1
+    matches=[re.search(r'\bgoto\s+(loc_822941C8)\s*;',line) for line in lines[hi:hi+10]]
     targets=[m[1] for m in matches if m]
     if len(targets)!=1 or sum(line.strip()==targets[0]+':' for line in lines)!=1:raise ValueError('Original return label unavailable')
     x,y,z=regs

@@ -25,12 +25,12 @@ class Tu1HookAuditTests(unittest.TestCase):
 
     def test_relative_branch_destinations_remain_guest_virtual_addresses(self):
         self.assertEqual(
-            normalize_instruction("bl 0x826bd808"),
-            normalize_instruction("bl 0x826BD808"),
+            normalize_instruction("bl 0x826C9208"),
+            normalize_instruction("bl 0x826C9208"),
         )
         self.assertEqual(
-            normalize_instruction("b 0x8228e590"),
-            normalize_instruction("b 0x8228E590"),
+            normalize_instruction("b 0x82299F90"),
+            normalize_instruction("b 0x82299F90"),
         )
 
 
@@ -38,26 +38,26 @@ class Tu1HookAuditTests(unittest.TestCase):
         from audit_usa_tu1_hook_sites import required_hook_pcs
 
         required = required_hook_pcs()
-        self.assertNotIn(0x8228D7A0, required)
-        self.assertNotIn(0x8228D7A4, required)
-        self.assertIn(0x8228D7A8, required)
-        self.assertIn(0x8228D7AC, required)
-        self.assertIn(0x8228E3C0, required)
-        self.assertIn(0x822885BC, required)
+        self.assertNotIn(0x822991A0, required)
+        self.assertNotIn(0x822991A4, required)
+        self.assertIn(0x822991A8, required)
+        self.assertIn(0x822991AC, required)
+        self.assertIn(0x82299DC0, required)
+        self.assertIn(0x82293FBC, required)
 
     def test_parses_and_owns_pdata_functions(self):
-        first = struct.pack(">II", 0x8228D760, (0x40 << 8) | 8)
-        second = struct.pack(">II", 0x8228E000, (0x80 << 8) | 12)
+        first = struct.pack(">II", 0x82299160, (0x40 << 8) | 8)
+        second = struct.pack(">II", 0x82299A00, (0x80 << 8) | 12)
         rows = parse_pdata_bytes(first + second)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(pdata_owner(rows, 0x8228D7A8)["start"], 0x8228D760)
-        self.assertEqual(pdata_owner(rows, 0x8228E000)["start"], 0x8228E000)
-        self.assertIsNone(pdata_owner(rows, 0x8228D900))
+        self.assertEqual(pdata_owner(rows, 0x822991A8)["start"], 0x82299160)
+        self.assertEqual(pdata_owner(rows, 0x82299A00)["start"], 0x82299A00)
+        self.assertIsNone(pdata_owner(rows, 0x82299300))
 
     def test_rejects_overlapping_or_malformed_intervals(self):
         overlap = (
-            struct.pack(">II", 0x8228D760, (0x80 << 8) | 8)
-            + struct.pack(">II", 0x8228D900, (0x20 << 8) | 4)
+            struct.pack(">II", 0x82299160, (0x80 << 8) | 8)
+            + struct.pack(">II", 0x82299300, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "Overlapping"):
             parse_pdata_bytes(overlap)
@@ -78,26 +78,26 @@ class Tu1HookAuditTests(unittest.TestCase):
                 return iter(())
 
         with self.assertRaisesRegex(
-            AuditError, r"0x8228D7A0: pe_file_offset=0x281DA0 raw=FFFFFFFF"
+            AuditError, r"0x822991A0: pe_file_offset=0x28D7A0 raw=FFFFFFFF"
         ):
-            _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
+            _decode_one(EmptyDecoder(), FakePe(), 0x822991A0)
 
     def test_hook_summary_uses_the_guest_pc_field_from_json_report(self):
         hook = {
             "name": "HulkTUWaterOrigin",
-            "pc": "0x8228D7A8",
-            "pdata_owner": "0x8228D760",
+            "pc": "0x822991A8",
+            "pdata_owner": "0x82299160",
         }
         self.assertEqual(
             format_hook_summary(hook),
-            "[HULK/TU1-HOOK] HulkTUWaterOrigin PC=0x8228D7A8 owner=0x8228D760",
+            "[HULK/TU1-HOOK] HulkTUWaterOrigin PC=0x822991A8 owner=0x82299160",
         )
 
     def test_zero_terminator_must_be_final(self):
         raw = (
-            struct.pack(">II", 0x8228D760, (0x20 << 8) | 4)
+            struct.pack(">II", 0x82299160, (0x20 << 8) | 4)
             + b"\0" * 8
-            + struct.pack(">II", 0x8228E000, (0x20 << 8) | 4)
+            + struct.pack(">II", 0x82299A00, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "after terminator"):
             parse_pdata_bytes(raw)

@@ -10,15 +10,15 @@ from pathlib import Path
 import re
 
 PIN = '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0'
-OWNER = 0x8228D760
+OWNER = 0x82299160
 MARKER = 'HULK_TU1_WATER_ORIGIN_V1'
 FUNC = re.compile(r'^\s*DEFINE_REX_FUNC\(sub_([0-9a-fA-F]{8})\)')
 ADDRESS = re.compile(r'^\s*(?:loc_([0-9a-fA-F]{8}):|// Block: 0x([0-9a-fA-F]{8}))\s*$')
 ASM = re.compile(r'^\s*// ([a-z][a-z0-9_.+-]*(?:\s+.*?)?)\s*$')
 # Verified contiguous USA PPC operations. Decimal operands are codegen's
 # own assembly comments; accept optional spaces, not alternate registers.
-EXPECTED = {0x8228D7A0: 'stfs f11,216(r31)', 0x8228D7A4: 'lfs f11,84(r11)',
-            0x8228D7A8: 'stfs f11,220(r31)', 0x8228D7AC: 'lfs f11,88(r11)'}
+EXPECTED = {0x822991A0: 'stfs f11,216(r31)', 0x822991A4: 'lfs f11,84(r11)',
+            0x822991A8: 'stfs f11,220(r31)', 0x822991AC: 'lfs f11,88(r11)'}
 STORE = re.compile(r'(\b(?:PPC|REX(?:_MM)?)_STORE_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:220|0[xX][dD][cC])\s*,\s*)([A-Za-z_]\w*(?:\.\w+)*\.u32)(\s*\)\s*;)')
 
 
@@ -48,7 +48,7 @@ def patch(source):
             address += 4
     if owners != 1 or set(found) != set(EXPECTED):
         raise ValueError('USA vertical-origin instruction sequence absent or ambiguous')
-    start, end = found[0x8228D7A8]+1, found[0x8228D7AC]
+    start, end = found[0x822991A8]+1, found[0x822991AC]
     if not start < end <= start+12:
         raise ValueError('Unsupported store translation range')
     marked = [i for i,line in enumerate(lines) if MARKER in line]
@@ -62,7 +62,7 @@ def patch(source):
         raise ValueError('Unsupported original translated vertical-origin store')
     i,m = matches[0]
     value = m[2]
-    replacement = m[1] + '(std::bit_cast<float>(static_cast<uint32_t>(' + value + ')) > -1.0f ? 0xc0a00000u : ' + value + ')' + m[3]
+    replacement = m[1] + '(std::bit_cast<float>(static_cast<uint32_t>(' + value + ')) > -1.0f ? 0xC0A00000u : ' + value + ')' + m[3]
     lines[i] = lines[i][:m.start()] + replacement + lines[i][m.end():] + ' // '+MARKER
     return '#include <bit>\n#include <cstdint>\n'+'\n'.join(lines)+'\n'
 
@@ -77,7 +77,7 @@ def main():
     candidates=[]
     for path in args.generated.glob('*_recomp.*.cpp'):
         source=path.read_text(encoding='utf-8')
-        if re.search(r'DEFINE_REX_FUNC\(sub_8228[dD]760\)',source) or MARKER in source:
+        if re.search(r'DEFINE_REX_FUNC\(sub_82299160\)',source) or MARKER in source:
             candidates.append((path,source))
     if len(candidates)!=1:
         print('TU1 origin fix unavailable: expected one USA generated function');return

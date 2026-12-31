@@ -6,12 +6,12 @@ from pathlib import Path
 import re
 from patch_hulk_tu1_water_origin import PIN,FUNC,ADDRESS,ASM
 
-OWNER=0x8228DD18
+OWNER=0x82299718
 MARKER='HULK_TU1_WATER_EXIT_V1'
-EXPECTED={0x8228E388:'stb r9,138(r11)',0x8228E38C:'lwz r4,164(r31)',
-          0x8228E390:'stb r8,241(r31)',0x8228E394:'mr r3,r4',
-          0x8228E39C:'lwz r11,164(r31)',0x8228E3B8:'mr r3,r31',
-          0x8228E3BC:'bl 0x82155750',0x8228E3C0:'b 0x8228e590'}
+EXPECTED={0x82299D88:'stb r9,138(r11)',0x82299D8C:'lwz r4,164(r31)',
+          0x82299D90:'stb r8,241(r31)',0x82299D94:'mr r3,r4',
+          0x82299D9C:'lwz r11,164(r31)',0x82299DB8:'mr r3,r31',
+          0x82299DBC:'bl 0x82161150',0x82299DC0:'b 0x82299F90'}
 
 
 def patch(source):
@@ -39,9 +39,9 @@ def patch(source):
         ms=[(i,m) for i,m in ms if m]
         if len(ms)!=1:raise ValueError('Unsupported water transition operand')
         return ms[0]
-    _,load=match(0x8228E38C,0x8228E390,r'\b((?:PPC|REX(?:_MM)?)_LOAD_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:164|0[xX][aA]4)\s*\))')
-    _,store=match(0x8228E390,0x8228E394,r'\b((?:PPC|REX(?:_MM)?)_STORE_U8)\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:241|0[xX][fF]1)\s*,\s*(?:ctx\.)?r8\.u(?:8|32|64)\s*\)\s*;')
-    i,_=match(0x8228E3BC,0x8228E3C0,r'\b(?:sub_|__imp__sub_)82155750\(\s*ctx\s*,\s*base\s*\)\s*;')
+    _,load=match(0x82299D8C,0x82299D90,r'\b((?:PPC|REX(?:_MM)?)_LOAD_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:164|0[xX][aA]4)\s*\))')
+    _,store=match(0x82299D90,0x82299D94,r'\b((?:PPC|REX(?:_MM)?)_STORE_U8)\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:241|0[xX][fF]1)\s*,\s*(?:ctx\.)?r8\.u(?:8|32|64)\s*\)\s*;')
+    i,_=match(0x82299DBC,0x82299DC0,r'\b(?:sub_|__imp__sub_)82161150\(\s*ctx\s*,\s*base\s*\)\s*;')
     marker='  '+store[1]+'('+load[1]+' + 1005u, 0u); // '+MARKER
     marked=[j for j,line in enumerate(lines) if MARKER in line]
     if marked:
@@ -58,7 +58,7 @@ def main():
     candidates=[]
     for path in args.generated.glob('*_recomp.*.cpp'):
         source=path.read_text(encoding='utf-8')
-        if re.search(r'DEFINE_REX_FUNC\(sub_8228[dD][dD]18\)',source) or MARKER in source:candidates.append((path,source))
+        if re.search(r'DEFINE_REX_FUNC\(sub_82299718\)',source) or MARKER in source:candidates.append((path,source))
     if len(candidates)!=1:print('TU1 water exit unavailable: expected one USA generated function');return
     path,source=candidates[0]
     try:updated=patch(source)

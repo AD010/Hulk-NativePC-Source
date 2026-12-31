@@ -10,17 +10,17 @@ from pathlib import Path
 import re
 from patch_hulk_tu1_water_origin import PIN, FUNC, ADDRESS, ASM
 
-OWNER=0x8228DD18
+OWNER=0x82299718
 MARKER='HULK_TU1_WATER_TRAJECTORY_V1'
 EXPECTED={
-    0x8228E254:'lfs f0,84(r4)', 0x8228E258:'fsubs f12,f11,f0',
-    0x8228E264:'fmuls f0,f12,f0', 0x8228E268:'lfs f12,4648(r11)',
-    0x8228E2E0:'lfs f13,192(r31)', 0x8228E2E4:'lfs f10,220(r31)',
-    0x8228E2E8:'fmuls f12,f12,f0', 0x8228E2EC:'fnmsubs f0,f12,f0,f31',
-    0x8228E2F0:'fmuls f0,f0,f13', 0x8228E2F4:'stfs f0,196(r31)',
-    0x8228E2F8:'fsubs f13,f11,f0', 0x8228E2FC:'stfs f13,200(r31)',
-    0x8228E300:'lwz r11,0(r4)', 0x8228E304:'fadds f29,f10,f0',
-    0x8228E308:'lwz r11,264(r11)'}
+    0x82299C54:'lfs f0,84(r4)', 0x82299C58:'fsubs f12,f11,f0',
+    0x82299C64:'fmuls f0,f12,f0', 0x82299C68:'lfs f12,4648(r11)',
+    0x82299CE0:'lfs f13,192(r31)', 0x82299CE4:'lfs f10,220(r31)',
+    0x82299CE8:'fmuls f12,f12,f0', 0x82299CEC:'fnmsubs f0,f12,f0,f31',
+    0x82299CF0:'fmuls f0,f0,f13', 0x82299CF4:'stfs f0,196(r31)',
+    0x82299CF8:'fsubs f13,f11,f0', 0x82299CFC:'stfs f13,200(r31)',
+    0x82299D00:'lwz r11,0(r4)', 0x82299D04:'fadds f29,f10,f0',
+    0x82299D08:'lwz r11,264(r11)'}
 
 def freg(n):return r'((?:ctx\.)?f'+str(n)+r'\.f64)'
 
@@ -46,7 +46,7 @@ def patch(source):
         lo,hi=found[a]+1,found[z]
         if not lo<hi<=lo+12:raise ValueError('Unsupported translated instruction range')
         return range(lo,hi)
-    regions=[region(0x8228E264,0x8228E268),region(0x8228E2F0,0x8228E2F4),region(0x8228E2F4,0x8228E2F8),region(0x8228E304,0x8228E308)]
+    regions=[region(0x82299C64,0x82299C68),region(0x82299CF0,0x82299CF4),region(0x82299CF4,0x82299CF8),region(0x82299D04,0x82299D08)]
     marked=[i for i,line in enumerate(lines) if MARKER in line]
     if marked:
         if len(marked)!=4 or any(sum(i in rg for i in marked)!=1 for rg in regions):raise ValueError('Incomplete trajectory patch')
@@ -56,14 +56,14 @@ def patch(source):
         matches=[(i,m) for i,m in matches if m]
         if len(matches)!=1:raise ValueError('Unsupported trajectory operand translation')
         return matches[0]
-    _,actor=match(0x8228E254,0x8228E258,r'\b((?:PPC|REX(?:_MM)?)_LOAD_U32\(\s*(?:ctx\.)?r4\.u32\s*\+\s*(?:84|0[xX]54)\s*\))')
-    i,scale=match(0x8228E264,0x8228E268,freg(0)+r'\s*=\s*double\(float\('+freg(12)+r'\s*\*\s*'+freg(0)+r'\)\)\s*;')
-    j,target=match(0x8228E2F0,0x8228E2F4,freg(0)+r'\s*=\s*double\(float\('+freg(0)+r'\s*\*\s*'+freg(13)+r'\)\)\s*;')
-    k,store=match(0x8228E2F4,0x8228E2F8,r'\b((?:PPC|REX(?:_MM)?)_STORE_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:196|0[xX][cC]4)\s*,\s*)([A-Za-z_]\w*(?:\.\w+)*\.u32)(\s*\)\s*;)')
-    _,store_float=match(0x8228E2F4,0x8228E2F8,r'([A-Za-z_]\w*(?:\.\w+)*)\.f32\s*=\s*float\('+freg(0)+r'\)\s*;')
-    _,error=match(0x8228E2F8,0x8228E2FC,freg(13)+r'\s*=\s*double\(float\('+freg(11)+r'\s*-\s*'+freg(0)+r'\)\)\s*;')
-    _,error_store=match(0x8228E2FC,0x8228E300,r'\b(?:PPC|REX(?:_MM)?)_STORE_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:200|0[xX][cC]8)\s*,\s*[A-Za-z_]\w*(?:\.\w+)*\.u32\s*\)\s*;')
-    l,height=match(0x8228E304,0x8228E308,freg(29)+r'\s*=\s*double\(float\('+freg(10)+r'\s*\+\s*'+freg(0)+r'\)\)\s*;')
+    _,actor=match(0x82299C54,0x82299C58,r'\b((?:PPC|REX(?:_MM)?)_LOAD_U32\(\s*(?:ctx\.)?r4\.u32\s*\+\s*(?:84|0[xX]54)\s*\))')
+    i,scale=match(0x82299C64,0x82299C68,freg(0)+r'\s*=\s*double\(float\('+freg(12)+r'\s*\*\s*'+freg(0)+r'\)\)\s*;')
+    j,target=match(0x82299CF0,0x82299CF4,freg(0)+r'\s*=\s*double\(float\('+freg(0)+r'\s*\*\s*'+freg(13)+r'\)\)\s*;')
+    k,store=match(0x82299CF4,0x82299CF8,r'\b((?:PPC|REX(?:_MM)?)_STORE_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:196|0[xX][cC]4)\s*,\s*)([A-Za-z_]\w*(?:\.\w+)*\.u32)(\s*\)\s*;)')
+    _,store_float=match(0x82299CF4,0x82299CF8,r'([A-Za-z_]\w*(?:\.\w+)*)\.f32\s*=\s*float\('+freg(0)+r'\)\s*;')
+    _,error=match(0x82299CF8,0x82299CFC,freg(13)+r'\s*=\s*double\(float\('+freg(11)+r'\s*-\s*'+freg(0)+r'\)\)\s*;')
+    _,error_store=match(0x82299CFC,0x82299D00,r'\b(?:PPC|REX(?:_MM)?)_STORE_U32\(\s*(?:ctx\.)?r31\.u32\s*\+\s*(?:200|0[xX][cC]8)\s*,\s*[A-Za-z_]\w*(?:\.\w+)*\.u32\s*\)\s*;')
+    l,height=match(0x82299D04,0x82299D08,freg(29)+r'\s*=\s*double\(float\('+freg(10)+r'\s*\+\s*'+freg(0)+r'\)\)\s*;')
     if len({scale[1],scale[3],target[1],target[2],store_float[2],error[3],height[3]})!=1 or store_float[1]+'.u32'!=store[2] or target[3]!=error[1]:
         raise ValueError('Inconsistent translated FPR ownership')
     def replace(at,m,text):lines[at]=lines[at][:m.start()]+text+lines[at][m.end():]+' // '+MARKER
@@ -83,7 +83,7 @@ def main():
     candidates=[]
     for path in args.generated.glob('*_recomp.*.cpp'):
         source=path.read_text(encoding='utf-8')
-        if re.search(r'DEFINE_REX_FUNC\(sub_8228[dD][dD]18\)',source) or MARKER in source:candidates.append((path,source))
+        if re.search(r'DEFINE_REX_FUNC\(sub_82299718\)',source) or MARKER in source:candidates.append((path,source))
     if len(candidates)!=1:print('TU1 trajectory fix unavailable: expected one USA generated function');return
     path,source=candidates[0]
     try:updated=patch(source)

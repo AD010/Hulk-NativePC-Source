@@ -27,13 +27,13 @@ EXPECTED_TEXT = (0x1B2000, 0xBAF523, 0x1A6600, 0xBAF600)
 EXPECTED_PDATA_COUNT = 31053
 
 HOOKS = (
-    ("HulkTUWaterOrigin", 0x8228D7A8, 0x8228D7AC, origin.OWNER),
-    ("HulkTUWaterScale", 0x8228E264, 0x8228E268, trajectory.OWNER),
-    ("HulkTUWaterTarget", 0x8228E2F0, 0x8228E2F4, trajectory.OWNER),
-    ("HulkTUWaterActor", 0x8228E2F4, 0x8228E2F8, trajectory.OWNER),
-    ("HulkTUWaterHeight", 0x8228E304, 0x8228E308, trajectory.OWNER),
-    ("HulkTUWaterExit", 0x8228E3C0, None, water_exit.OWNER),
-    ("HulkTULedgeRegion", 0x822885BC, 0x8228870C, ledge.OWNER),
+    ("HulkTUWaterOrigin", 0x822991A8, 0x822991AC, origin.OWNER),
+    ("HulkTUWaterScale", 0x82299C64, 0x82299C68, trajectory.OWNER),
+    ("HulkTUWaterTarget", 0x82299CF0, 0x82299CF4, trajectory.OWNER),
+    ("HulkTUWaterActor", 0x82299CF4, 0x82299CF8, trajectory.OWNER),
+    ("HulkTUWaterHeight", 0x82299D04, 0x82299D08, trajectory.OWNER),
+    ("HulkTUWaterExit", 0x82299DC0, None, water_exit.OWNER),
+    ("HulkTULedgeRegion", 0x82293FBC, 0x8229410C, ledge.OWNER),
 )
 
 GROUPS = (
