@@ -59,4 +59,4 @@ class HulkXConfigPatchTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0]] + [arg for arg in sys.argv[1:] if not arg.startswith("-")])
+    unittest.main(argv=[sys.argv[0]])
