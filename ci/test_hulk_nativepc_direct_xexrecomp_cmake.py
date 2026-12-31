@@ -287,17 +287,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
-if __name__=="__main__":
-    unittest.main(verbosity=2)
-",builder)
-        image_test=(ROOT/"ci"/"eor_native_havok_packfile_image_test.cpp").read_text(encoding="utf-8")
-        self.assertIn("[HULK/HAVOK-IMAGE-ASSERT]",image_test)
-        self.assertIn("[HULK/HAVOK-IMAGE-EXCEPTION]",image_test)
-        self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
-        self.assertEqual(builder.count("Write-Host '[HULK/NATIVEPC-SESSION] configure original-ARC + AOT + Vulkan host graph'"),1)
-        workflow=WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
-
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
