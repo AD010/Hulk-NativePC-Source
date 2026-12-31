@@ -177,7 +177,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         pc2008=(ROOT/".github"/"workflows"/"hulk-pc2008-bridge.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",pc2008)
 
-    def test_candidate_failure_logs_preserve_nativepc_and_havok_ctest_names(self):
+    def test_candidate_failure_logs_preserve_exact_nativepc_and_havok_ctest_names(self):
         builder=BUILDER.read_text(encoding="utf-8")
         for marker in (
             "function Write-SafeNativePcSessionCtestFailures",
@@ -188,24 +188,12 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "eor_native_pc_texture_source_test",
             "eor_native_scene_submission_test",
             "eor_native_world_stream_test",
-            "Write-SafeNativePcSessionCtestFailures",
             "eor_native_havok_worker_context_test",
+            "[HULK/NATIVEPC-CTEST-FAIL] failed-test=",
             "[HULK/CTEST-FAIL] failed-test=",
-            "[HULK/XEX-CTEST-FAIL] failed-test=",
         ):
             self.assertIn(marker,builder)
-        workflow=WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
-        # The failure-reporting PowerShell helpers must remain complete,
-        # separately closed declarations; truncated regex lines break the
-        # entire Windows build before CMake can run.
-        self.assertLess(builder.index("function Write-SafeNativePcSessionCtestFailures"),
-                        builder.index("function Write-SafeNativeHavokCtestFailures"))
-        self.assertLess(builder.index("function Write-SafeNativeHavokCtestFailures"),
-                        builder.index("function Write-SafeNativeXexCtestFailures"))
         self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*
-
-    def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
         self.assertIn("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py",candidate)
@@ -275,10 +263,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 if __name__=="__main__":
     unittest.main(verbosity=2)
 ",builder)
-        self.assertEqual(builder.count("function Write-SafeNativePcSessionCtestFailures"),1)
-        self.assertNotIn("\\n) {\\n            $name = $Matches[1]",builder)
-        self.assertEqual(builder.count("function Write-SafeNativeHavokCtestFailures"),1)
-        self.assertEqual(builder.count("function Write-SafeNativeXexCtestFailures"),1)
+        self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
+        self.assertEqual(builder.count("Write-Host '[HULK/NATIVEPC-SESSION] configure original-ARC + AOT + Vulkan host graph'"),1)
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
 
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")

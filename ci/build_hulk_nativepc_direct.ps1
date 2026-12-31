@@ -153,21 +153,7 @@ function Write-SafeNativePcSessionCtestFailures {
     )
     $reported = @()
     foreach ($line in Get-Content -LiteralPath $failedLog -ErrorAction Stop) {
-        if ($line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$') {
-            $name = $Matches[1]
-            if ($allowed -contains $name) { $reported += $name }
-        }
-    }
-    if ($reported.Count) {
-        foreach ($name in ($reported | Sort-Object -Unique)) {
-            Write-Host ("[HULK/NATIVEPC-CTEST-FAIL] failed-test=" + $name)
-        }
-    } else {
-        Write-Host '[HULK/NATIVEPC-CTEST-FAIL] failed-test=unclassified'
-    }
-}
-
-function Write-SafeNativeHavokCtestFailures {
+        if ($line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*
     $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
     if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
         Write-Host '[HULK/CTEST-FAIL] failed-test=unavailable'
@@ -720,6 +706,20 @@ try {
 } finally {
     if ($StagedProjectAssets -and (Test-Path -LiteralPath $XexAssets)) {
         Remove-Item -LiteralPath $XexAssets -Recurse -Force
+    }
+}
+
+) {
+            $name = $Matches[1]
+            if ($allowed -contains $name) { $reported += $name }
+        }
+    }
+    if ($reported.Count) {
+        foreach ($name in ($reported | Sort-Object -Unique)) {
+            Write-Host ("[HULK/NATIVEPC-CTEST-FAIL] failed-test=" + $name)
+        }
+    } else {
+        Write-Host '[HULK/NATIVEPC-CTEST-FAIL] failed-test=unclassified'
     }
 }
 
