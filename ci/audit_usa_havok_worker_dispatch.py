@@ -125,6 +125,96 @@ def _direct_bl_edges(code: bytes, start_va: int) -> list[dict[str, str]]:
     return edges
 
 
+
+
+def parse_embedded_pdata(pe: PEFileImage) -> tuple[list[dict], dict]:
+    """Decode the file-backed USA .pdata records and verify ordered intervals."""
+    section = pe.section(".pdata")
+    if section.raw_pointer != section.virtual_address:
+        raise AuditError(
+            "Pinned USA .pdata raw pointer/RVA identity changed; "
+            "do not use the retained CP378 PData evidence"
+        )
+    if section.raw_size == 0 or section.raw_size % 8:
+        raise AuditError("USA .pdata section is not a non-empty 8-byte record array")
+    raw = pe.read_va(pe.image_base + section.virtual_address, section.raw_size)
+    rows: list[dict] = []
+    used = 0
+    for offset in range(0, len(raw), 8):
+        start, packed = struct.unpack_from(">II", raw, offset)
+        if start == 0 and packed == 0:
+            if any(raw[offset:]):
+                raise AuditError("Non-zero bytes after USA .pdata terminator")
+            break
+        if start == 0 or packed == 0 or start & 3:
+            raise AuditError(f"Invalid USA .pdata record at section offset 0x{offset:X}")
+        length_words = (packed >> 8) & 0x003FFFFF
+        prolog_words = packed & 0xFF
+        flags = packed >> 30
+        if length_words == 0 or prolog_words > length_words:
+            raise AuditError(f"Invalid USA .pdata size/prolog at section offset 0x{offset:X}")
+        end = start + length_words * 4
+        if end > 0x100000000 or end <= start:
+            raise AuditError("USA .pdata function extent overflow")
+        rows.append({
+            "address": start,
+            "end": end,
+            "prolog_words": prolog_words,
+            "flags": flags,
+            "classification": "special_helper" if flags in (0, 2) else "ordinary",
+        })
+        used = offset + 8
+    if not rows:
+        raise AuditError("USA .pdata contains no function records")
+    if used and any(raw[used:]):
+        raise AuditError("Unexpected non-zero USA .pdata trailing data")
+    rows.sort(key=lambda row: row["address"])
+    for previous, current in zip(rows, rows[1:]):
+        if current["address"] < previous["end"]:
+            raise AuditError("Overlapping USA .pdata function intervals")
+    report = {
+        "rva": f"0x{section.virtual_address:X}",
+        "raw_pointer": f"0x{section.raw_pointer:X}",
+        "raw_size": section.raw_size,
+        "raw_section_sha256": hashlib.sha256(raw).hexdigest(),
+        "used_record_bytes": used,
+        "used_records_sha256": hashlib.sha256(raw[:used]).hexdigest(),
+        "function_count": len(rows),
+        "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
+    }
+    return rows, report
+
+
+def pdata_owner(rows: list[dict], address: int) -> dict | None:
+    """Find a PData half-open function interval using binary search."""
+    low, high = 0, len(rows)
+    while low < high:
+        middle = (low + high) // 2
+        if rows[middle]["address"] <= address:
+            low = middle + 1
+        else:
+            high = middle
+    index = low - 1
+    if index < 0 or address >= rows[index]["end"]:
+        return None
+    return rows[index]
+
+
+def render_pdata_owner(row: dict | None) -> str | None:
+    if row is None:
+        return None
+    return f"0x{row['address']:08X}..0x{row['end']:08X}"
+
+
+def annotate_pdata_edges(edges: list[dict], rows: list[dict]) -> None:
+    for edge in edges:
+        site = int(edge["site"], 16)
+        target = int(edge["target"], 16)
+        edge["source_pdata_owner"] = render_pdata_owner(pdata_owner(rows, site))
+        edge["target_pdata_owner"] = render_pdata_owner(pdata_owner(rows, target))
+
+
+
 def verify_image(image: bytes) -> dict:
     if len(image) != IMAGE_SIZE:
         raise AuditError(
@@ -146,6 +236,12 @@ def verify_image(image: bytes) -> dict:
         if actual_text != expected_text:
             raise AuditError(
                 f"Pinned USA .text raw-section geometry changed: {actual_text!r}"
+            )
+        pdata_rows, pdata_report = parse_embedded_pdata(pe)
+        if pdata_report["function_count"] != 31053:
+            raise AuditError(
+                "Pinned USA .pdata function count changed: "
+                f"{pdata_report['function_count']} != 31053"
             )
         loaded = pe.reconstruct_loaded_image()
     except PEFormatError as exc:
@@ -201,6 +297,23 @@ def verify_image(image: bytes) -> dict:
             if candidate["kind"] == "code"
             else []
         )
+        annotate_pdata_edges(edges, pdata_rows)
+        start_owner = pdata_owner(pdata_rows, start_va)
+        end_owner = pdata_owner(pdata_rows, end_va - 4)
+        exact_owner = (
+            start_owner
+            if start_owner is not None
+            and start_owner["address"] == start_va
+            and start_owner["end"] == end_va
+            else None
+        )
+        containing_owners = [
+            row for row in pdata_rows
+            if row["address"] <= start_va and end_va <= row["end"]
+        ]
+        single_containing_owner = (
+            containing_owners[0] if len(containing_owners) == 1 else None
+        )
         fingerprints.append({
             "candidate": candidate["name"],
             "kind": candidate["kind"],
@@ -211,6 +324,15 @@ def verify_image(image: bytes) -> dict:
             "corrected_sha256": hashlib.sha256(code).hexdigest(),
             "direct_bl_edges": edges,
             "direct_bl_edge_count": len(edges),
+            "pdata": {
+                "start_owner": render_pdata_owner(start_owner),
+                "end_minus_4_owner": render_pdata_owner(end_owner),
+                "single_containing_owner": render_pdata_owner(single_containing_owner),
+                "exact_function_extent_match": exact_owner is not None,
+                "candidate_matches_pdata_start": start_owner is not None and start_owner["address"] == start_va,
+                "candidate_matches_pdata_end": start_owner is not None and start_owner["end"] == end_va,
+                "containing_owner_count": len(containing_owners),
+            },
             "legacy_sha256_retracted": candidate["legacy_sha256_retracted"],
             "semantic_status": "UNVERIFIED_REVALIDATION_REQUIRED",
         })
@@ -226,6 +348,7 @@ def verify_image(image: bytes) -> dict:
             "reconstructed_loaded_image_sha256": hashlib.sha256(loaded).hexdigest(),
             "reconstructed_loaded_image_size_bytes": len(loaded),
             "sections": pe.section_manifest(),
+            "pdata": pdata_report,
         },
         "retracted_legacy_claims": {
             "status": RETRACTED_EVIDENCE_STATUS,
@@ -249,6 +372,16 @@ def verify_image(image: bytes) -> dict:
             "section_offset_mapping": True,
             "loaded_image_reconstruction": True,
             "candidate_windows_fingerprinted": len(fingerprints),
+            "candidate_windows_with_start_pdata_owner": sum(
+                item["pdata"]["start_owner"] is not None for item in fingerprints
+            ),
+            "candidate_windows_with_exact_pdata_extent": sum(
+                item["pdata"]["exact_function_extent_match"] for item in fingerprints
+            ),
+            "direct_bl_edges_with_pdata_destination_owner": sum(
+                edge["target_pdata_owner"] is not None
+                for item in fingerprints for edge in item["direct_bl_edges"]
+            ),
             "legacy_dispatch_semantics_confirmed": False,
             "all_checks_passed": False,
         },
