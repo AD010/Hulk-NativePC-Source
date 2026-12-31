@@ -68,7 +68,7 @@ class Tu1HookAuditTests(unittest.TestCase):
         class FakePe:
             def file_offset(self, address, size):
                 self.asserted = (address, size)
-                return address - 0x82000000
+                return 0x1A6600 + (address - 0x82000000 - 0x1B2000)
 
             def read_va(self, address, size):
                 return bytes.fromhex("FFFFFFFF")
@@ -78,7 +78,7 @@ class Tu1HookAuditTests(unittest.TestCase):
                 return iter(())
 
         with self.assertRaisesRegex(
-            AuditError, r"0x8228D7A0: pe_file_offset=0x28D7A0 raw=FFFFFFFF"
+            AuditError, r"0x8228D7A0: pe_file_offset=0x1B3DA0 raw=FFFFFFFF"
         ):
             _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
 
