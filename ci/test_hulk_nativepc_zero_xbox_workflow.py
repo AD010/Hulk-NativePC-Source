@@ -60,7 +60,22 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("eor_havok_dataset_entry_test", host)
         self.assertIn("eor_native_havok_solver_export_test", host)
         self.assertIn("eor_havok_(packfile|dataset_entry|native_object_sidecars)_test", host)
-        self.assertNotIn("default.xex", host)
+
+        # The host-only job may consume the authenticated USA XEX transiently
+        # to regenerate metadata-only class registrations. It must delete both
+        # input images before any host build/package stage; the resulting
+        # zero-Xbox runtime/package must not contain either input.
+        catalog_start = host.index("      - name: Generate authenticated USA class registry table")
+        catalog_end = host.index("      - name: Configure isolated Win32 Vulkan", catalog_start)
+        catalog_step = host[catalog_start:catalog_end]
+        host_without_catalog_input = host[:catalog_start] + host[catalog_end:]
+        self.assertIn("default.xex", catalog_step)
+        self.assertIn("restore_usa_mapped_image.py", catalog_step)
+        self.assertIn("generate_usa_native_class_catalog.py", catalog_step)
+        self.assertIn("Remove-Item -LiteralPath $mapped -Force", catalog_step)
+        self.assertIn("Remove-Item -LiteralPath $xex -Force", catalog_step)
+        self.assertIn("callbacks remain opaque PPC tokens", catalog_step)
+        self.assertNotIn("default.xex", host_without_catalog_input)
         self.assertNotIn("AllowTransitionalXexGuest", host)
 
         self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
