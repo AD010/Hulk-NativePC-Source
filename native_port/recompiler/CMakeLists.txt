@@ -221,6 +221,15 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT eor_source_scope_test_status EQUAL 0)
     message(FATAL_ERROR "Direct XEX USA EoR shader/item source-scope regression failed")
 endif()
+# Keep the original USA switch address tied to the exact bctr, not its function
+# prologue. The build-time PE audit verifies the actual halfword table bytes.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_hulk_indirect_dispatch_codegen.py"
+    --config-only
+    RESULT_VARIABLE usa_indirect_dispatch_config_status)
+if(NOT usa_indirect_dispatch_config_status EQUAL 0)
+    message(FATAL_ERROR "USA original indirect-dispatch configuration regression failed")
+endif()
 # Exercise the real patched shader functions before the expensive host build.
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
