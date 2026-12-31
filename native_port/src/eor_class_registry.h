@@ -5,8 +5,9 @@
 #include <string_view>
 
 namespace hulk::eor::reflection {
-// Native equivalent of the original raw class-name CRC, PC 005FF000 /
-// USA 826B4600. Not the separate uppercase/normalized resource-name CRC.
+// PC/checkpoint class-registry key: IEEE CRC32 over the raw ASCII class
+// name. This is not the USA metadata+0x10 digest generated at 0x826C0000
+// (which uses a separate .data lookup table), nor the resource-name CRC.
 // Original name strings are ASCII and NUL-terminated. Reject unsupported
 // high bytes rather than reproducing the signed-table-index overread.
 inline constexpr std::optional<uint32_t> ClassNameHash(std::string_view name) noexcept {
