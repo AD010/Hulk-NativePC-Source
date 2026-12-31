@@ -78,7 +78,7 @@ class Tu1HookAuditTests(unittest.TestCase):
                 return iter(())
 
         with self.assertRaisesRegex(
-            AuditError, r"0x8228D7A0: pe_file_offset=0x1B3DA0 raw=FFFFFFFF"
+            AuditError, r"0x8228D7A0: pe_file_offset=0x281DA0 raw=FFFFFFFF"
         ):
             _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
 
