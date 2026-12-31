@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Protect the direct XEXRecomp QA candidate's real delayed-code DLL and CPU floor."""
 from pathlib import Path
+import tomllib
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -285,6 +286,18 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("eor_native_original_class_catalog_test",cmake)
         self.assertIn("OriginalClasses() const",header)
         self.assertIn("NativeOriginalArcGameRuntime::OriginalClasses() const",impl)
+
+    def test_tu1_water_origin_hook_seeds_its_verified_usa_function_owner(self):
+        config=tomllib.loads((ROOT/"native_port"/"recompiler"/"config"/"game.toml").read_text(encoding="utf-8"))
+        functions={entry["at"] for entry in config.get("function",[])}
+        water_hooks=[entry for entry in config.get("hook",[]) if entry.get("call")=="HulkTUWaterOrigin"]
+        self.assertEqual(len(water_hooks),1)
+        self.assertEqual(water_hooks[0]["at"],0x8228D7A8)
+        self.assertIn(0x8228D760,functions)
+        patch=(ROOT/"ci"/"patch_hulk_tu1_water_origin.py").read_text(encoding="utf-8")
+        self.assertIn("OWNER = 0x8228D760",patch)
+        self.assertIn("0x8228D7A8: 'stfs f11,220(r31)'",patch)
+        self.assertIn("0x8228D7AC: 'lfs f11,88(r11)'",patch)
 
     def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
         direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")

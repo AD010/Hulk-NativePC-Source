@@ -181,6 +181,13 @@ at = 0x825F84C0
 [[function]]
 at = 0x825F8A50
 
+# Seed the complete USA PPC function containing HulkTUWaterOrigin.
+# The hook at 0x8228D7A8 is an interior instruction; without its owner
+# codegen reports that the hook is not inside a recompiled function.
+# The owner address is independently pinned by ci/patch_hulk_tu1_water_origin.py.
+[[function]]
+at = 0x8228D760
+
 # Source-matched equivalents of the existing USA TU1 codegen patches.
 # Use the original epilogue for the regional rejection; do not return
 # from the middle of a PPC stack frame.
