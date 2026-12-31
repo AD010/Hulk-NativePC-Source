@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify USA XEX-loaded code bytes against direct VA - ImageBase layout."""
+"""Verify USA decrypted PE file-image code bytes with section-correct raw offsets."""
 from __future__ import annotations
 import argparse, hashlib, json, struct
 from pathlib import Path
@@ -33,17 +33,6 @@ HISTORICAL_EXPECTED_WORDS={0x824ED2F8:0x81230010,0x824F4E34:0x38E100C0}
 ZERO_DIRECT_BL_TARGETS=[0x824ED338,0x824ED278,0x828E4F38,0x824F6578,0x824CE160,0x824CC9B8,0x824CCA38,0x824CCBB0]
 
 def digest(data:bytes)->str: return hashlib.sha256(data).hexdigest()
-
-def section_file_offset(sections:dict,image_base:int,va:int)->tuple[int,str]:
-    rva=va-image_base
-    for name,sec in sections.items():
-        extent=sec["virtual_size"] or sec["raw_size"]
-        if sec["rva"]<=rva<sec["rva"]+extent:
-            inside=rva-sec["rva"]
-            if inside>=sec["raw_size"]:
-                raise ValueError(f"VA 0x{va:08X} is not file-backed in {name}")
-            return sec["raw_ptr"]+inside,name
-    raise ValueError(f"VA 0x{va:08X} is outside the PE sections")
 
 def section_loaded_offset(sections:dict,image_base:int,va:int,size:int=1)->tuple[int,str]:
     """Return the RVA in a reconstructed loaded image; do not index a PE file with it."""
@@ -93,7 +82,7 @@ def observe_guest_instruction(image:bytes,sections:dict,image_base:int,va:int)->
             "decoded_bl_target":None if target is None else f"0x{target:08X}"}
 
 def parse_pe(image:bytes):
-    if digest(image)!=IMAGE_SHA256: raise ValueError("USA XEX-loaded basefile SHA-256 mismatch")
+    if digest(image)!=IMAGE_SHA256: raise ValueError("USA decrypted PE file-image SHA-256 mismatch")
     if image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=struct.unpack_from("<I",image,0x3C)[0]
     if image[pe:pe+4]!=b"PE\0\0": raise ValueError("invalid PE signature")
