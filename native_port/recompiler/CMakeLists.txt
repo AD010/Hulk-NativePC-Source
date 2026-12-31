@@ -46,21 +46,9 @@ file(MAKE_DIRECTORY "${SDK}/xdk/6534")
 foreach(name layout signatures)
     configure_file("profile/6534/${name}.toml" "${SDK}/xdk/6534/${name}.toml" COPYONLY)
 endforeach()
-file(MAKE_DIRECTORY "${SDK}/runtime/xex")
-configure_file("src/sdk/hulk_pe_file_image.h"
-    "${SDK}/runtime/xex/hulk_pe_file_image.h" COPYONLY)
-execute_process(COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xex_pe_mapping.py" "${SDK}"
-    RESULT_VARIABLE xex_pe_mapping_patch_status)
-if(NOT xex_pe_mapping_patch_status EQUAL 0)
-    message(FATAL_ERROR "Pinned XEX PE file-image mapping patch rejected")
-endif()
-execute_process(COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xex_pe_mapping.py" "${SDK}"
-    RESULT_VARIABLE xex_pe_mapping_test_status)
-if(NOT xex_pe_mapping_test_status EQUAL 0)
-    message(FATAL_ERROR "Pinned XEX PE file-image mapping regression failed")
-endif()
+# The pinned XEX SDK already receives a basefile laid out at PE VirtualAddress.
+# Never copy PointerToRawData into RVA a second time: guest code and .pdata
+# would no longer describe the same loaded image.
 # The fetched SDK is a private build dependency; do not change upstream.
 configure_file("src/sdk/hulk_6534_predication.h"
     "${SDK}/runtime/xdk/hulk_6534_predication.h" COPYONLY)
@@ -1083,7 +1071,6 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
     find_package(Threads REQUIRED)
     set(HULK_XEX_ABI_TEST_TARGETS)
     foreach(_test IN ITEMS
-        pe_file_image_map_test
         event_test
         indexed_up_test
         fence_delivery_test
@@ -1101,10 +1088,6 @@ if(HULK_XEX_BUILD_RUNTIME AND BUILD_TESTING)
         target_include_directories(${_target} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../src"
             "${CMAKE_CURRENT_SOURCE_DIR}/compat")
-        if(_test STREQUAL "pe_file_image_map_test")
-            target_include_directories(${_target} PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk")
-        endif()
         if(_test STREQUAL "gpu_hash_test")
             target_sources(${_target} PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/common/hulk_xex_gpu_hash.cpp")

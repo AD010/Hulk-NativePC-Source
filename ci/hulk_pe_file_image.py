@@ -183,6 +183,33 @@ class PEFileImage:
         offset = self.file_offset(va, size)
         return self.data[offset:offset + size]
 
+    def loaded_offset(self, va: int, size: int) -> int:
+        """Resolve a VA in an XEX image already laid out at PE RVAs."""
+        if size < 0 or va < self.image_base:
+            raise PEFormatError(f"Invalid loaded-image VA range: {va:#x}+{size}")
+        rva = va - self.image_base
+        if rva > self.size_of_image or size > self.size_of_image - rva:
+            raise PEFormatError(f"Loaded-image VA range exceeds SizeOfImage: {va:#x}+{size}")
+        if rva < self.size_of_headers:
+            if rva + size > self.size_of_headers or rva + size > len(self.data):
+                raise PEFormatError(f"Loaded-image header range unavailable: {va:#x}+{size}")
+            return rva
+        matches = [
+            section for section in self.sections
+            if section.virtual_address <= rva
+            and rva + size <= section.virtual_address + section.mapped_extent
+        ]
+        if len(matches) != 1:
+            raise PEFormatError(f"Loaded-image VA is outside one section: {va:#x}+{size}")
+        if rva > len(self.data) or size > len(self.data) - rva:
+            raise PEFormatError(f"Loaded-image bytes unavailable: {va:#x}+{size}")
+        return rva
+
+    def read_loaded_va(self, va: int, size: int) -> bytes:
+        """Read a guest VA from the decompressed XEX basefile (VA - ImageBase)."""
+        offset = self.loaded_offset(va, size)
+        return self.data[offset:offset + size]
+
     def reconstruct_loaded_image(self) -> bytes:
         """Copy headers and file-backed sections from raw offsets to their RVAs."""
         loaded = bytearray(self.size_of_image)
