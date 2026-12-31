@@ -104,6 +104,7 @@ def validate(pe,rows):
   if not 0<=r["flags"]<=0xffff:raise ValueError("registration word overflow")
   for cb in r["cbs"]:
    if cb&3 or pe.sec(cb).name not in(".xidata",".text"):raise ValueError(f"bad PPC callback token 0x{cb:08X}")
+   pe.offset(cb,1)
   names.add(r["name"]);metas.add(r["meta"]);hashes.add(r["crc"]);calls.add(r["call"]);by[r["meta"]]=r
  roots=[r for r in rows if r["meta"]==r["parent"]]
  if len(roots)!=1 or roots[0]["name"]!="EStorable":raise ValueError("expected one EStorable root")
