@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Read-only USA PPC PData/function-boundary and direct-BL audit.
+"""Read-only USA PE-file PData/function-boundary and candidate direct-BL audit.
 
-The restored XEX image is already laid out at PE RVAs. The embedded .pdata
-function-range records are read at their RVA, never at PointerToRawData. An
-external SHA-pinned PData CSV is optional and must exactly match the embedded
-records. The audit emits metadata only; it never writes game bytes.
+The restored XEX basefile is a decrypted PE file image, not a loaded image.
+Every section read uses PointerToRawData + (RVA - section RVA). An external
+SHA-pinned PData CSV is optional and must exactly match embedded .pdata.
+Legacy PPC instruction expectations from RVA-direct reads are quarantined.
 """
 from __future__ import annotations
 import argparse, csv, hashlib, json, struct
 from pathlib import Path
 
-USA_MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+USA_PE_FILE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+USA_MAPPED_SHA256 = USA_PE_FILE_SHA256  # legacy constant name; bytes are a PE file image
 USA_MAPPED_SIZE = 21_594_112
 USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
 USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
@@ -101,22 +102,28 @@ def u32(data: bytes, off: int) -> int:
     if off < 0 or off+4 > len(data): raise ValueError("truncated PE32 field")
     return struct.unpack_from("<I",data,off)[0]
 
-def read_loaded_u32be(image: bytes, image_base: int, address: int) -> int:
-    """Read one big-endian word by VA from an already RVA-mapped PE image."""
-    offset=address-image_base
-    if offset<0 or offset>len(image)-4:
-        raise ValueError(f"loaded-image address outside mapped image: 0x{address:08X}")
-    return struct.unpack_from(">I",image,offset)[0]
+def read_pe_u32be(image: bytes, image_base: int, sections: dict, address: int) -> int:
+    """Read one big-endian PPC word through the owning PE section's raw offset."""
+    rva=address-image_base
+    for name,(_,_,record) in sections.items():
+        if record["rva"]<=rva and rva+4<=record["rva"]+record["size"]:
+            within=rva-record["rva"]
+            if within+4>record["raw_size"]:
+                raise ValueError(f"PE VA is not file-backed in {name}: 0x{address:08X}")
+            offset=record["raw_ptr"]+within
+            if offset<0 or offset>len(image)-4:
+                raise ValueError(f"PE file offset outside USA image: 0x{address:08X}")
+            return struct.unpack_from(">I",image,offset)[0]
+    raise ValueError(f"PE VA outside file-backed sections: 0x{address:08X}")
 
 
 def mapped_sections(image: bytes):
-    """Read sections from the authenticated XEX-restored mapped image.
+    """Read section metadata and file-backed bytes from the decrypted PE image.
 
-    restore_usa_mapped_image.py decrypts/decompresses XEX basic blocks into
-    the PE image address layout. Code and PData are already stored at RVA
-    offsets (VA - ImageBase); PointerToRawData still describes the original
-    PE layout and can point at zero-filled space in this mapped artifact.
-    Never copy PointerToRawData bytes over the restored .text/.pdata ranges.
+    The XEX basic-block restore yields a PE file image. Section content is at
+    PointerToRawData; VA-to-file translation is section-specific. The legacy
+    function name is retained for callers, but returned section bytes are raw
+    file-backed data, never RVA-indexed slices of this file.
     """
     if len(image)<0x40 or image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=u32(image,0x3c)
@@ -141,8 +148,9 @@ def mapped_sections(image: bytes):
         name=image[at:at+8].split(b"\0",1)[0].decode("ascii","strict")
         virtual_size,rva,raw_size,raw_ptr=struct.unpack_from("<IIII",image,at+8)
         extent=virtual_size or raw_size
-        if not rva or not extent or rva+extent>size or rva+extent>len(image):
-            raise ValueError(f"invalid mapped PE virtual section extent: {name}")
+        if (not rva or not extent or rva+extent>size or raw_size<=0 or
+                raw_ptr+raw_size>len(image)):
+            raise ValueError(f"invalid PE file/virtual section extent: {name}")
         if name in sections: raise ValueError(f"duplicate section: {name}")
         sections[name]={"rva":rva,"size":extent,"raw_size":raw_size,
                         "raw_ptr":raw_ptr,"mapped_size":extent}
@@ -154,22 +162,27 @@ def mapped_sections(image: bytes):
         if current[0]<previous[1]:
             raise ValueError(f"overlapping mapped PE sections: {previous[2]} / {current[2]}")
     result={}
+    raw_spans=[]
     for name,record in sections.items():
-        section_start=record["rva"]
-        data=image[section_start:section_start+record["size"]]
-        if len(data)!=record["size"]:
-            raise ValueError(f"truncated mapped PE section: {name}")
-        result[name]=(base+section_start,data,record)
+        section_start=record["raw_ptr"]
+        data=image[section_start:section_start+record["raw_size"]]
+        if len(data)!=record["raw_size"]:
+            raise ValueError(f"truncated PE raw section: {name}")
+        raw_spans.append((section_start,section_start+record["raw_size"],name))
+        result[name]=(base+record["rva"],data,record)
+    raw_spans.sort()
+    for previous,current in zip(raw_spans,raw_spans[1:]):
+        if current[0]<previous[1]:
+            raise ValueError(f"overlapping PE raw sections: {previous[2]} / {current[2]}")
     return base,size,result
 
 
 def reconstruct_loaded_image(image: bytes):
-    """Validate and return the already RVA-mapped image produced from XEX.
+    """Legacy-named identity check for the decrypted PE file image.
 
-    The output of restore_usa_mapped_image.py is not an on-disk raw PE. It has
-    PE headers plus decrypted section bytes laid out at their RVAs. Preserve
-    the exact restored artifact length, including its trailing basic-block
-    region, rather than creating a second and incorrect raw-to-RVA copy.
+    No loaded-image reconstruction occurs here. The raw PE section pointers
+    remain authoritative; this function validates the authenticated input
+    while preserving the original file bytes.
     """
     base,size,sections=mapped_sections(image)
     image_sha=digest(image)
@@ -183,6 +196,7 @@ def reconstruct_loaded_image(image: bytes):
 
 
 def mapped_text(image: bytes):
+    """Legacy name: return section-correct file-backed .text bytes."""
     base,size,sections=mapped_sections(image)
     mapped_base,mapped_image,mapped_sha=reconstruct_loaded_image(image)
     if mapped_base!=base or len(mapped_image)!=len(image):
@@ -453,21 +467,21 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         raise ValueError("restored RVA-mapped USA image identity/length changed")
     cylinder_initial_bits=None
     if base<=USA_CYLINDER_FINISH_GLOBAL_VA<=base+size-4:
-        cylinder_initial_bits=read_loaded_u32be(
-            loaded_image,base,USA_CYLINDER_FINISH_GLOBAL_VA)
-    if image_sha==USA_MAPPED_SHA256 and cylinder_initial_bits!=USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS:
-        raise ValueError("USA cylinder finish global initial word differs from the loaded PE")
+        cylinder_initial_bits=read_pe_u32be(
+            loaded_image,base,sections,USA_CYLINDER_FINISH_GLOBAL_VA)
+    # The former RVA-direct global read is withdrawn; record only the
+    # section-backed observation until its semantic role is re-audited.
     text_va,text,_=sections[".text"]
     rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
     embedded_records_sha=digest(pdata_section[:pdata_used])
     csv_sha=None
-    pdata_source="mapped PE .pdata"
+    pdata_source="decrypted PE file-image .pdata"
     if pdata_csv is not None:
         if expected_pdata and digest(pdata_csv)!=expected_pdata: raise ValueError("PData CSV SHA-256 mismatch")
         csv_rows=parse_pdata(pdata_csv,None)
         if csv_rows!=rows: raise ValueError("external PData CSV differs from embedded USA .pdata")
         csv_sha=digest(pdata_csv)
-        pdata_source="mapped PE .pdata + SHA-pinned external CSV parity"
+        pdata_source="decrypted PE file-image .pdata + SHA-pinned external CSV parity"
 
     starts={row["address"] for row in rows}
     labels=[]
@@ -522,8 +536,8 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
 
     return {
         "schema":"hulk_usa_segment_manager_pdata_audit_v3",
-        "mapped_image_sha256":image_sha,
-        "mapped_image_bytes":len(image),
+        "pe_file_image_sha256":image_sha,
+        "pe_file_image_bytes":len(image),
         "text_section_sha256":digest(text),
         "cylinder_finish_global_va":f"0x{USA_CYLINDER_FINISH_GLOBAL_VA:08X}",
         "cylinder_finish_global_initial_bits":None if cylinder_initial_bits is None else f"0x{cylinder_initial_bits:08X}",
@@ -540,21 +554,23 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "watched_pdata_function_calls":[evidence(x) for x in WATCHED_STARTS],
         "up_related_function_graph":[evidence(x) for x in UP_WATCHED_STARTS],
         "eor_disputed_address_ownership":verify_eor_disputed_address_ownership(rows,text,text_va),
-        "verified_up_helper_bl_edges":verify_expected_bl_edges(rows,text,text_va),
-        "verified_up_helper_bl_edges_all_match":all(
+        "candidate_up_helper_bl_edges":verify_expected_bl_edges(rows,text,text_va),
+        "candidate_up_helper_bl_edges_all_match":all(
             x["verified"] for x in verify_expected_bl_edges(rows,text,text_va)),
-        "verified_up_helper_non_bl_instructions":verify_expected_non_bl_instructions(rows,text,text_va),
-        "verified_up_helper_non_bl_instructions_all_match":all(
+        "candidate_up_helper_non_bl_instructions":verify_expected_non_bl_instructions(rows,text,text_va),
+        "candidate_up_helper_non_bl_instructions_all_match":all(
             x["verified"] for x in verify_expected_non_bl_instructions(rows,text,text_va)),
-        "confirmed_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
+        "candidate_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
         "xdk_kind_coverage":{
             "enum":{str(k):v for k,v in XDK_KIND_ENUM.items()},
             "verified_direct_bl_entry_kinds":sorted({x["kind"] for x in XDK_ENTRY_SPECS}),
             "not_yet_mapped_to_a_verified_direct_bl_entry":sorted(
                 set(XDK_KIND_ENUM)-{x["kind"] for x in XDK_ENTRY_SPECS}),
         },
+        "source_provenance_status":"LEGACY_RVA_DIRECT_PPC_EXPECTATIONS_WITHDRAWN_CP377",
         "scope":[
-            "PData ownership and direct PPC I-form BL edges only.",
+            "PData ownership and direct PPC I-form BL edges are recomputed from section-correct PE file bytes.",
+            "Historical RVA-direct instruction expectations are comparison-only and are not source proof.",
             "XDK kind names follow the repository capture enum; caller links are checked against mapped BL instructions and PData owners.",
             "No semantic API names or argument names are inferred from these addresses.",
             "Indirect bctrl routes, runtime object state, function-pointer initialization and ABI ownership remain unresolved.",
