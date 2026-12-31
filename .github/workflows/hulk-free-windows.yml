@@ -19,10 +19,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Pushes supersede older push builds; manual long-running QA/release dispatches
-  # get isolated groups and cannot be cancelled by an unrelated push.
+  # Keep the active Windows candidate build alive when a newer commit is pushed.
+  # GitHub may replace a pending run in this group, but never cancels the in-flight run.
   group: hulk-nativepc-windows-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   native_host:
     name: Win64 Vulkan host and native CPU validation (no game EXE)
@@ -643,3 +643,28 @@ jobs:
           gh release upload hulk-ci-input-on-publish $logCopy --repo AD010/hulk-cloud
           if ($LASTEXITCODE -ne 0) { Write-Warning 'Private QA diagnostic upload failed' }
           else { Write-Host '[HULK/XEXRECOMP-QA] Raw diagnostic log saved only in private hulk-cloud.' }
+
+      - name: Preserve sanitized build diagnostics as a downloadable Actions artifact
+        if: failure()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceLog = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-qa-private-build.log'
+          if (-not (Test-Path -LiteralPath $sourceLog -PathType Leaf)) { exit 0 }
+          $sanitizedLog = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-build-diagnostics-sanitized.log'
+          $content = Get-Content -LiteralPath $sourceLog -Raw
+          $content = $content -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+          $content = $content -replace '(?i)(Authorization:\s*Bearer\s+)\S+', '$1<redacted>'
+          $content = $content -replace '(?i)gh[pousr]_[A-Za-z0-9_]{20,}', '<redacted-token>'
+          $content = $content -replace '(?i)([?&](?:token|access_token|auth)=)[^&\s]+', '$1<redacted>'
+          if ($content.Length -gt 30000) { $content = $content.Substring(0,30000) + "\n<log truncated>" }
+          Set-Content -LiteralPath $sanitizedLog -Value $content -Encoding utf8
+          Write-Host '[HULK/DIAGNOSTIC-ARTIFACT] sanitized candidate log prepared; raw log remains private.'
+      - name: Upload sanitized build diagnostic artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hulk-nativepc-build-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/hulk-nativepc-build-diagnostics-sanitized.log
+          if-no-files-found: warn
+          retention-days: 7
