@@ -50,6 +50,9 @@ using namespace hulk::eor::world;
 // original USA ARC runtime + the complete AOT/effect/reflection/sampler bank.
 // Taking these addresses forces the real composition object and its transitive
 // archive/Vulkan dependencies into the same native link graph.
+using OriginalClassCatalogAccessor = const hulk::eor::reflection::OriginalClassCatalog& (NativeOriginalArcGameRuntime::*)() const;
+OriginalClassCatalogAccessor volatile g_original_classes=&NativeOriginalArcGameRuntime::OriginalClasses;
+
 using SessionFactory = NativePcGameSession* (*)(
     const std::filesystem::path&,const std::filesystem::path&,
     Diligent::IRenderDevice*,Diligent::IDeviceContext*);
@@ -95,5 +98,5 @@ int main() {
           !g_session_destroy || !g_session_request || !g_session_tick ||
           !g_session_shutdown || !g_session_archive_runtime ||
           !g_session_aot_package || !g_session_dataset_groups ||
-          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata) ? 1 : 0;
+          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata || !g_original_classes) ? 1 : 0;
 }

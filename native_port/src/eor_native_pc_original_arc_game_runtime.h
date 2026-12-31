@@ -8,6 +8,7 @@
 #include "eor_diligent_archive_texture_residency.h"
 #include "eor_dataset_document.h"
 #include "eor_native_dataset_archive.h"
+#include "eor_original_class_catalog.h"
 #include "eor_bruce_breakable_quickdata.h"
 #include "eor_dataset_reference_list.h"
 #include "eor_havok_dataset_ingest.h"
@@ -51,6 +52,7 @@ class NativeOriginalArcGameRuntime final {
   [[nodiscard]] std::size_t ModelCount() const noexcept;
   [[nodiscard]] std::size_t TextureCount() const noexcept;
   [[nodiscard]] std::size_t StreamTextureCount() const noexcept;
+  [[nodiscard]] const hulk::eor::reflection::OriginalClassCatalog& OriginalClasses() const;
   // Exact indexed bytes from the DATASETS.ARC family selected with a SHA-pinned USA IND.
   // This does not claim to decompress or semantically decode Dataset bodies.
   std::size_t DatasetResourceCount() const noexcept;

@@ -44,6 +44,7 @@ struct NativeOriginalArcGameRuntime::State {
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
   std::unique_ptr<dataset::OriginalDatasetArchive> dataset_archive;
+  hulk::eor::reflection::OriginalClassCatalog original_classes;
   std::unique_ptr<havok::NativeHavokStore> havok_store;
   // Mirrors the USA cylinder-finish static across all Dataset resources.
   // The load API is const but may be called by parallel resource readers.
@@ -189,6 +190,13 @@ std::size_t NativeOriginalArcGameRuntime::TextureCount() const noexcept {
 
 std::size_t NativeOriginalArcGameRuntime::StreamTextureCount() const noexcept {
   return state_?state_->stream_texture_count:0u;
+}
+
+const hulk::eor::reflection::OriginalClassCatalog&
+NativeOriginalArcGameRuntime::OriginalClasses() const {
+  if(!state_ || state_->stopped.load(std::memory_order_acquire))
+    throw std::logic_error("Original USA class catalog is unavailable after runtime shutdown");
+  return state_->original_classes;
 }
 
 std::size_t NativeOriginalArcGameRuntime::DatasetResourceCount() const noexcept {

@@ -147,6 +147,7 @@ function Write-SafeNativePcSessionCtestFailures {
         'eor_native_pc_original_arc_runtime_test',
         'eor_native_pc_archive_source_test',
         'eor_native_dataset_reference_resolver_test',
+        'eor_native_original_class_catalog_test',
         'eor_native_pc_texture_source_test',
         'eor_native_scene_submission_test',
         'eor_native_world_stream_test'
@@ -401,6 +402,27 @@ try {
     # full AOT metadata package, and their link/stream/scene contract tests.
     # The graph has no XEX guest, ReXGlue, NativeX, or PPC code generation.
     $NativePcSource = Join-Path $RepoRoot 'native_port'
+    # Reuse the USA XEX authenticated above. Restore its PE file image and
+    # regenerate the 715-class catalog through PE PointerToRawData mapping.
+    $NativeClassCatalogMapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-class-catalog-mapped.bin'
+    $NativeClassCatalogInclude = Join-Path $NativePcSource 'src/eor_native_original_class_catalog_data.inc'
+    try {
+        Invoke-CheckedWithSafeDiagnostics 'python' @(
+            (Join-Path $RepoRoot 'ci/restore_usa_mapped_image.py'),$GameXex,$NativeClassCatalogMapped
+        ) -FailureLabel 'USA class catalog PE restoration'
+        Invoke-CheckedWithSafeDiagnostics 'python' @(
+            (Join-Path $RepoRoot 'ci/generate_usa_native_class_catalog.py'),
+            '--mapped-image',$NativeClassCatalogMapped,'--output',$NativeClassCatalogInclude
+        ) -FailureLabel 'USA native class catalog generation'
+        if (-not (Test-Path -LiteralPath $NativeClassCatalogInclude -PathType Leaf)) {
+            throw 'USA native class catalog include was not generated.'
+        }
+        Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations authenticated; PPC callbacks remain opaque tokens.'
+    } finally {
+        if (Test-Path -LiteralPath $NativeClassCatalogMapped -PathType Leaf) {
+            Remove-Item -LiteralPath $NativeClassCatalogMapped -Force
+        }
+    }
     $NativePcGraphBuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-session-graph'
     if (Test-Path -LiteralPath $NativePcGraphBuildDir) {
         Remove-Item -LiteralPath $NativePcGraphBuildDir -Recurse -Force
@@ -433,6 +455,7 @@ try {
         'eor_native_pc_original_arc_runtime_test',
         'eor_native_pc_archive_source_test',
         'eor_native_dataset_reference_resolver_test',
+        'eor_native_original_class_catalog_test',
         'eor_native_pc_texture_source_test',
         'eor_native_scene_submission_test',
         'eor_native_world_stream_test'
@@ -442,7 +465,7 @@ try {
     try {
         Invoke-CheckedWithSafeDiagnostics 'ctest' @(
             '--test-dir',$NativePcGraphBuildDir,
-            '-R','^(eor_native_pc_game_runtime_link_test|eor_native_pc_original_arc_runtime_test|eor_native_pc_archive_source_test|eor_native_dataset_reference_resolver_test|eor_native_pc_texture_source_test|eor_native_scene_submission_test|eor_native_world_stream_test)$',
+            '-R','^(eor_native_pc_game_runtime_link_test|eor_native_pc_original_arc_runtime_test|eor_native_pc_archive_source_test|eor_native_dataset_reference_resolver_test|eor_native_original_class_catalog_test|eor_native_pc_texture_source_test|eor_native_scene_submission_test|eor_native_world_stream_test)$',
             '--output-on-failure'
         ) -FailureLabel 'NativePC original-ARC session CTest'
     } catch {

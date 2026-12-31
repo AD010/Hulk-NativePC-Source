@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','python','subst')) {
+          foreach ($tool in @('clang-cl','clang++','cmake','ctest','ninja','python','subst','gh')) {
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing required NativePC source-gate tool: $tool" }
           }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
@@ -64,6 +64,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Canonical source-gate regression failed.' }
           python ci/test_main_branch_policy.py
           if ($LASTEXITCODE -ne 0) { throw 'Single-main branch policy regression failed.' }
+          python ci/test_generate_usa_native_class_catalog.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog PE-mapping regression failed.' }
           python ci/test_import_gamma_decomp_archive.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
           python ci/test_crosswalk_gamma_decomp.py
@@ -87,6 +89,33 @@ jobs:
           path: dcore
           submodules: recursive
           persist-credentials: false
+      - name: Generate authenticated USA class registry table
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private USA XEX token is unavailable.' }
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-input'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir $root --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned USA XEX download for class catalog failed.' }
+          $xex = Join-Path $root 'default.xex'
+          $sha = (Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash.ToUpperInvariant()
+          if ($sha -cne '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0') { throw 'USA XEX SHA mismatch for class catalog.' }
+          python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
+          if ($LASTEXITCODE -ne 0) { throw 'Python cryptography installation failed.' }
+          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-mapped.bin'
+          try {
+            python ci/restore_usa_mapped_image.py $xex $mapped
+            if ($LASTEXITCODE -ne 0) { throw 'USA PE restoration for class catalog failed.' }
+            python ci/generate_usa_native_class_catalog.py --mapped-image $mapped --output native_port/src/eor_native_original_class_catalog_data.inc
+            if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation failed.' }
+          } finally {
+            if (Test-Path -LiteralPath $mapped -PathType Leaf) { Remove-Item -LiteralPath $mapped -Force }
+            if (Test-Path -LiteralPath $xex -PathType Leaf) { Remove-Item -LiteralPath $xex -Force }
+          }
+          Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations loaded; callbacks remain opaque PPC tokens.'
       - name: Configure isolated Win32 Vulkan and NativePC resource graphs
         shell: pwsh
         run: |
@@ -111,13 +140,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_mesh_upload_backend hulk_eor_native_pc_gpu eor_havok_packfile_test eor_havok_dataset_entry_test eor_havok_native_object_sidecars_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_worker_context_test eor_native_havok_solver_export_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test eor_native_pc_game_data_test eor_native_pc_game_runtime_link_test hulk_eor_native_pc_archive_runtime eor_native_pc_archive_source_test eor_native_pc_texture_source_test eor_native_pc_original_arc_runtime_test eor_bruce_breakable_quickdata_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test --parallel 4
+          cmake --build B:\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host hulk_eor_native_mesh_upload_backend hulk_eor_native_pc_gpu eor_havok_packfile_test eor_havok_dataset_entry_test eor_havok_native_object_sidecars_test eor_native_havok_heap_test eor_native_havok_backend_test eor_native_havok_packfile_image_test eor_native_havok_scheduler_test eor_native_havok_fixed_provider_test eor_native_havok_thread_memory_test eor_native_havok_worker_context_test eor_native_havok_solver_export_test eor_native_havok_motion_accumulator_test eor_native_havok_job_queue_test eor_native_pc_game_data_test eor_native_pc_game_runtime_link_test hulk_eor_native_pc_archive_runtime eor_native_pc_archive_source_test eor_native_dataset_reference_resolver_test eor_native_original_class_catalog_test eor_native_pc_texture_source_test eor_native_pc_original_arc_runtime_test eor_bruce_breakable_quickdata_test eor_native_pc_aot_shader_bank_test eor_native_pc_achievement_store_test eor_native_lod_test eor_native_scene_submission_test eor_native_world_stream_test --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'Native Win32/Vulkan host, package-GPU path or CPU regression build failed.' }
       - name: Run NativePC host and CPU regression suite
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_havok_(packfile|dataset_entry|native_object_sidecars)_test|eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure
+          ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_havok_(packfile|dataset_entry|native_object_sidecars)_test|eor_native_original_class_catalog_test|eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan-host/CPU regression suite failed.' }
       - name: Package zero-Xbox host outputs as a private validation ZIP
         shell: pwsh
@@ -290,6 +319,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
           python ci/test_verify_gamma_stub_targets.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
+          python ci/test_generate_usa_native_class_catalog.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog PE-mapping regression failed.' }
           python ci/test_hulk_pe_file_image.py
           if ($LASTEXITCODE -ne 0) { throw 'Strict USA PE file-image mapping regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
