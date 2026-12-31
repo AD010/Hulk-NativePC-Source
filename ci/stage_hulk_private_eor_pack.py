@@ -298,17 +298,26 @@ def verify_original_archive_family(file_hashes):
             # Record one pinned full-USA index that authorizes this same
             # archive directory. Duplicate index filenames with identical
             # SHA values in the same directory are harmless and accepted.
-            matching_indices = [
-                name for name, digest in file_hashes.items()
-                if digest == USA_INDEX_SHA256 and
-                _portable_data_location(name) is not None and
-                _portable_data_location(name)[0] == root and
-                _portable_data_location(name)[1].as_posix().rsplit('/', 1)[0].casefold()
-                    == parent
-            ]
+            matching_indices = []
+            for index_name, index_root, index_relative in index_matches:
+                if index_root != root:
+                    continue
+                index_parent = index_relative.parent
+                same_directory = index_parent.as_posix().casefold() == parent
+                localized_parent = (
+                    index_parent.name.casefold() in {'usenglish', 'ukenglish'} and
+                    index_parent.parent.as_posix().casefold() == parent
+                )
+                if same_directory or localized_parent:
+                    matching_indices.append(index_name)
             if not matching_indices:
                 continue
-            candidate_files[matching_indices[0]] = USA_INDEX_SHA256
+            for index_name in matching_indices:
+                # Preserve the actual portable root (Data/game/assets), not
+                # a hard-coded alias, in the returned manifest cache keys.
+                suffix = index_name.split('/', 1)[1]
+                portable_name = root + '/' + suffix
+                candidate_files[portable_name] = USA_INDEX_SHA256
             complete_families.append(candidate_files)
 
     if not complete_families:
