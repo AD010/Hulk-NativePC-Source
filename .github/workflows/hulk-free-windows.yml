@@ -535,33 +535,45 @@ jobs:
           $layoutName = "Hulk-USA-PE-File-Image-Offset-Audit-$shortSha-$runId.json"
           $tu1Name = "Hulk-USA-TU1-PE-File-Image-$shortSha-$runId.json"
           $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
+          $cp382Name = "Hulk-USA-Owner-Registry-PE-382-$shortSha-$runId.json"
+          $cp383Name = "Hulk-USA-Owner-Registry-PPC32BE-383-$shortSha-$runId.json"
           $withdrawalName = "Hulk-USA-RVA-Direct-Audit-Retraction-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
           $layoutUpload = Join-Path $researchRoot $layoutName
           $tu1Upload = Join-Path $researchRoot $tu1Name
           $pdataUpload = Join-Path $researchRoot $pdataName
+          $cp382Upload = Join-Path $researchRoot $cp382Name
+          $cp383Upload = Join-Path $researchRoot $cp383Name
           $withdrawalUpload = Join-Path $researchRoot $withdrawalName
           Copy-Item -LiteralPath $sectionOffsetReport -Destination $layoutUpload -Force
           Copy-Item -LiteralPath $tu1HookReport -Destination $tu1Upload -Force
           Copy-Item -LiteralPath $usaPdataAudit -Destination $pdataUpload -Force
+          Copy-Item -LiteralPath $cp382Report -Destination $cp382Upload -Force
+          Copy-Item -LiteralPath $cp383Report -Destination $cp383Upload -Force
           [ordered]@{
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'decrypted_pe_file_image_section_raw_offsets'
-            source_xex_basefile_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-            withdrawn_sets = @('CP377-CP378 Havok worker dispatch', 'CP381 XAM/XboxKrnl imports and indexed-UP',
-              'CP382 owner registry/VM pools', 'CP383 PPC32BE disassembly',
-              'previous full-USA EndVertices and segment-manager semantic claims')
-            reason = 'Those analyses treated the decrypted PE file image as a loaded image and read instructions at VA - ImageBase, ignoring section-specific PointerToRawData.'
-            replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit', '15 disputed-address byte/PData observations with semantic_role_assignment=none')
+            source_pe_file_image_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
+            withdrawn_sets = @('CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
+              'CP90 storage claims dependent on CP87-89', 'CP91 guarded-registration source claims',
+              'CP92 owner-registry-on-pool source claims', 'previous full-USA EndVertices and segment-manager semantic claims')
+            reason = 'The decrypted PE file image was incorrectly treated as loaded memory. Prior instruction reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
+            replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit',
+              'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory',
+              '15 disputed-address byte/PData observations with semantic_role_assignment=none')
+            cp382_status = $cp382.status
+            cp382_counts = $cp382.counts
+            cp383_status = $cp383.status
+            cp383_counts = $cp383.counts
             gameplay_semantics_certified = $false
-          } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
+          } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $withdrawalUpload --repo AD010/hulk-cloud --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private XEX loaded-VA/TU1 report upload failed.' }
+          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $withdrawalUpload --repo AD010/hulk-cloud --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private section-correct USA PE/TU1/CP382/CP383 report upload failed.' }
           $verifyDir = Join-Path $researchRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$withdrawalName)) {
+          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$cp382Name,$cp383Name,$withdrawalName)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
             if ($LASTEXITCODE -ne 0) { throw "Private audit report re-download failed: $assetName" }
             $original = (Get-FileHash -LiteralPath (Join-Path $researchRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
