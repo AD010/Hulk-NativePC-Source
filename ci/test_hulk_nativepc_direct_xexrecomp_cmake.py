@@ -191,6 +191,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "eor_native_havok_worker_context_test",
             "[HULK/NATIVEPC-CTEST-FAIL] failed-test=",
             "[HULK/CTEST-FAIL] failed-test=",
+            "Testing/Temporary/LastTest.log",
+            "[HULK/CTEST-DIAGNOSTIC] ",
+            "HAVOK-IMAGE-ASSERT",
+            "HAVOK-IMAGE-EXCEPTION",
         ):
             self.assertIn(marker,builder)
         self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$'",builder)
