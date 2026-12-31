@@ -54,6 +54,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
           python ci/test_hulk_nativepc_source_contracts.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC architecture/source-contract regression failed.' }
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA portable install/archive-family regression failed.' }
           python ci/test_package_hulk_nativepc_host_validation.py
           if ($LASTEXITCODE -ne 0) { throw 'Private NativePC host-validation ZIP regression failed.' }
           python native_port/recompiler/tools/test_zero_xbox_gate.py
@@ -277,6 +279,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake CPU-floor/package contract regression failed' }
+          python ci/test_verify_hulk_release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Original USA portable install/archive-family regression failed.' }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'Unified NativePC workflow/CMake graph regression failed' }
           & pwsh.exe -NoProfile -File 'ci/test_hulk_native_process_capture.ps1'

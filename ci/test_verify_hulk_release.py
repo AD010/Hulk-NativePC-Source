@@ -173,10 +173,18 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         digest = lambda data: hashlib.sha256(data).hexdigest()
         files = {name: CONFIG.encode() if name.endswith('.toml') else b'test'
                  for name in CORE}
+        game_models = b'original models archive'
+        game_textures = b'original textures archive'
+        game_streams = b'original texture streams archive'
+        game_datasets = b'original datasets archive'
         files.update({
             bank_name: bank,
             private_pack.PC_UI_PATH: ui,
             'Data/INDEX.IND': game_index,
+            'Data/MODELS.ARC': game_models,
+            'Data/TEXTURES.ARC': game_textures,
+            'Data/TEXSTREA.ARC': game_streams,
+            'Data/DATASETS.ARC': game_datasets,
             'Data/test.arc': game_arc,
         })
         manifest = {'schema': 1, 'source_commit': source_sha,
@@ -187,7 +195,13 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
                 private_pack, BANKS={bank_name: (len(bank), digest(bank))},
                 PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
-                USA_INDEX_SHA256=digest(game_index)):
+                USA_INDEX_SHA256=digest(game_index),
+                USA_GAME_ARCHIVE_SHA256={
+                    'models.arc': digest(game_models),
+                    'textures.arc': digest(game_textures),
+                    'datasets.arc': digest(game_datasets),
+                },
+                USA_TEXTURE_STREAM_SHA256=digest(game_streams)):
             path = Path(tmp) / 'final.zip'
 
             def write(entries):
@@ -273,6 +287,35 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                 write(optional_files)
                 self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                                  set(optional_files))
+            # A valid USA index alone cannot authorize an incomplete or split archive family.
+            for broken in (
+                    {name: data for name, data in files.items() if name != 'Data/TEXSTREA.ARC'},
+                    {name: data for name, data in files.items() if name != 'Data/TEXSTREA.ARC'}
+            ):
+                broken_manifest = {
+                    **manifest,
+                    'files_sha256': {
+                        name: digest(data) for name, data in broken.items()
+                        if name != 'build_manifest.json'
+                    },
+                }
+                broken['build_manifest.json'] = json.dumps(broken_manifest).encode()
+                write(broken)
+                with self.assertRaisesRegex(ValueError, 'Original USA archive family'):
+                    private_pack.verify_final_release(path, source_sha, source_tree)
+            split_family = {**files, 'Data/Xenon/TEXSTREA.ARC': files['Data/TEXSTREA.ARC']}
+            del split_family['Data/TEXSTREA.ARC']
+            split_manifest = {
+                **manifest,
+                'files_sha256': {
+                    name: digest(data) for name, data in split_family.items()
+                    if name != 'build_manifest.json'
+                },
+            }
+            split_family['build_manifest.json'] = json.dumps(split_manifest).encode()
+            write(split_family)
+            with self.assertRaisesRegex(ValueError, 'missing same-directory TEXSTREAMS.ARC'):
+                private_pack.verify_final_release(path, source_sha, source_tree)
             write(files)
             with self.assertRaises(ValueError):
                 private_pack.verify_final_release(path, 'c' * 40, source_tree)
@@ -302,6 +345,45 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'authenticated bank'):
                 private_pack.verify_final_release(path, source_sha, source_tree)
 
+    def test_original_game_install_requires_complete_pinned_same_directory_archive_family(self):
+        index = b'USA index'
+        models = b'MODELS'
+        textures = b'TEXTURES'
+        streams = b'TEXSTREAMS'
+        datasets = b'DATASETS'
+        digest = lambda value: hashlib.sha256(value).hexdigest()
+        family = {
+            'Data/INDEX.IND': digest(index),
+            'Data/MODELS.ARC': digest(models),
+            'Data/TEXTURES.ARC': digest(textures),
+            'Data/TEXSTREA.ARC': digest(streams),
+            'Data/DATASETS.ARC': digest(datasets),
+        }
+        with patch.multiple(
+                private_pack,
+                USA_INDEX_SHA256=digest(index),
+                USA_GAME_ARCHIVE_SHA256={
+                    'models.arc': digest(models),
+                    'textures.arc': digest(textures),
+                    'datasets.arc': digest(datasets),
+                },
+                USA_TEXTURE_STREAM_SHA256=digest(streams)):
+            self.assertEqual(
+                set(private_pack.verify_original_archive_family(family)),
+                set(family),
+            )
+            missing = {name: value for name, value in family.items()
+                       if name != 'Data/DATASETS.ARC'}
+            with self.assertRaisesRegex(ValueError, 'missing same-directory DATASETS.ARC'):
+                private_pack.verify_original_archive_family(missing)
+            wrong = {**family, 'Data/TEXTURES.ARC': digest(b'wrong texture archive')}
+            with self.assertRaisesRegex(ValueError, 'fingerprint mismatch: TEXTURES.ARC'):
+                private_pack.verify_original_archive_family(wrong)
+            split = {**family, 'Data/Xenon/TEXSTREA.ARC': family['Data/TEXSTREA.ARC']}
+            del split['Data/TEXSTREA.ARC']
+            with self.assertRaisesRegex(ValueError, 'missing same-directory TEXSTREAMS.ARC'):
+                private_pack.verify_original_archive_family(split)
+
     def test_append_pipeline_stages_game_folder_and_manifest_without_flattening(self):
         source_sha, source_tree = 'a' * 40, 'b' * 40
         bank_name, bank, ui = 'eor_offline/test.bin', b'bank', b'ui'
@@ -316,6 +398,14 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             game_root.mkdir()
             (game_root / 'DATA').mkdir()
             (game_root / 'DATA' / 'INDEX.IND').write_bytes(game_index)
+            game_models = b'original models archive'
+            game_textures = b'original textures archive'
+            game_streams = b'original texture streams archive'
+            game_datasets = b'original datasets archive'
+            (game_root / 'DATA' / 'MODELS.ARC').write_bytes(game_models)
+            (game_root / 'DATA' / 'TEXTURES.ARC').write_bytes(game_textures)
+            (game_root / 'DATA' / 'TEXSTREA.ARC').write_bytes(game_streams)
+            (game_root / 'DATA' / 'DATASETS.ARC').write_bytes(game_datasets)
             (game_root / 'DATA' / 'test.arc').write_bytes(b'original archive fixture')
             ui_file.write_bytes(ui)
             with zipfile.ZipFile(runtime_zip, 'w') as archive:
@@ -326,7 +416,13 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             with patch.multiple(
                     private_pack, BANKS={bank_name: (len(bank), digest(bank))},
                     PC_UI_SIZE=len(ui), PC_UI_SHA=digest(ui),
-                    USA_INDEX_SHA256=digest(game_index)):
+                    USA_INDEX_SHA256=digest(game_index),
+                USA_GAME_ARCHIVE_SHA256={
+                    'models.arc': digest(game_models),
+                    'textures.arc': digest(game_textures),
+                    'datasets.arc': digest(game_datasets),
+                },
+                USA_TEXTURE_STREAM_SHA256=digest(game_streams)):
                 private_pack.append_private_pack(
                     runtime_zip, pack_zip, source_sha, source_tree, ui_file,
                     game_root=game_root)

@@ -51,7 +51,25 @@ USA_INDEX_ARCHIVE_PATHS = frozenset({
     'assets/data/xenon/index.ind', 'assets/data/xenon/usenglish/index.ind',
     'assets/data/xenon/ukenglish/index.ind',
 })
+USA_INDEX_BASENAMES = frozenset({
+    'index.ind', 'index(1).ind', 'index(2).ind', 'index(3).ind',
+})
+USA_INDEX_ARCHIVE_PATHS = USA_INDEX_ARCHIVE_PATHS | frozenset(
+    path.rsplit('/', 1)[0] + '/' + basename
+    for path in USA_INDEX_ARCHIVE_PATHS
+    for basename in USA_INDEX_BASENAMES
+)
 FORBIDDEN_GAME_SUFFIXES = frozenset({'.xex', '.xbe', '.iso', '.xiso'})
+
+USA_GAME_ARCHIVE_SHA256 = {
+    'models.arc': 'dca8e25e645da7d855642c6d04aa88db37a0bc051d29478d8b5db621c198188c',
+    'textures.arc': 'fa6506b73759d2b359db70a11d25ebce7da3ee530c59aff43d4b260b2c040b8e',
+    'datasets.arc': '4ee64338b1623a5011791573ebab119238517f117c5be86136369a7257dfcede',
+}
+USA_TEXTURE_STREAM_ARCHIVE_NAMES = frozenset({
+    'texstreams.arc', 'texstream.arc', 'texstrea.arc',
+})
+USA_TEXTURE_STREAM_SHA256 = '4e49b38f7357f37b8563653e928a034ec3bdb3f77bf533ec0acad5e5a4c76229'
 
 
 def verify_pc_ui_bank(data):
@@ -190,7 +208,81 @@ def valid_portable_game_data_name(name):
     return valid_game_archive_name(canonical)
 
 
-def collect_game_files(game_root):
+
+def _portable_data_location(name):
+    if not isinstance(name, str) or '/' not in name:
+        return None
+    root, relative = name.split('/', 1)
+    if root.casefold() not in {'data', 'game', 'assets'} or not relative:
+        return None
+    path = PurePosixPath(relative)
+    if not path.parts or path.is_absolute():
+        return None
+    return root.casefold(), path
+
+
+def verify_original_archive_family(file_hashes):
+    """Require one exact USA global IND and all runtime ARC files beside it."""
+    index_matches = []
+    for name, digest in file_hashes.items():
+        location = _portable_data_location(name)
+        if location is None:
+            continue
+        _, relative = location
+        candidate_key = ('game/' + relative.as_posix()).casefold()
+        if (candidate_key in USA_INDEX_ARCHIVE_PATHS and
+                relative.name.casefold() in USA_INDEX_BASENAMES and
+                digest == USA_INDEX_SHA256):
+            index_matches.append((name, location[0], relative))
+
+    if len(index_matches) != 1:
+        raise ValueError(
+            'Final USA INDEX.IND fingerprint missing or invalid, or more than one full-USA index is present'
+        )
+
+    index_name, root, index_relative = index_matches[0]
+    index_parent = index_relative.parent
+    family_hashes = {index_name: file_hashes[index_name]}
+
+    requirements = [
+        (filename.upper(), frozenset({filename}), expected)
+        for filename, expected in USA_GAME_ARCHIVE_SHA256.items()
+    ]
+    requirements.append((
+        'TEXSTREAMS.ARC',
+        USA_TEXTURE_STREAM_ARCHIVE_NAMES,
+        USA_TEXTURE_STREAM_SHA256,
+    ))
+
+    for label, basenames, expected_sha in requirements:
+        matches = []
+        for name, digest in file_hashes.items():
+            location = _portable_data_location(name)
+            if location is None:
+                continue
+            candidate_root, relative = location
+            if (candidate_root == root and relative.parent == index_parent and
+                    relative.name.casefold() in basenames):
+                matches.append((name, digest))
+        if not matches:
+            raise ValueError(
+                'Original USA archive family is incomplete: missing same-directory ' + label
+            )
+        if len(matches) != 1:
+            raise ValueError(
+                'Original USA archive family is ambiguous: multiple same-directory ' + label
+            )
+        name, actual_sha = matches[0]
+        if actual_sha != expected_sha:
+            raise ValueError(
+                'Original USA archive fingerprint mismatch: ' + label
+            )
+        family_hashes[name] = actual_sha
+
+    return family_hashes
+
+
+def collect_game_files(game_root, *, return_family_hashes=False):
     """Return safe archive-name -> file-path entries without loading game data into RAM."""
     root_arg = Path(game_root)
     if root_arg.is_symlink() or not root_arg.is_dir():
@@ -225,12 +317,17 @@ def collect_game_files(game_root):
             if source.stat().st_size <= 0:
                 raise ValueError('Empty portable game file: ' + archive_name)
             result[archive_name] = source
-    index_files = [
-        (name, source) for name, source in result.items()
-        if ('game/' + name.split('/', 1)[1]).casefold() in USA_INDEX_ARCHIVE_PATHS
-    ]
-    if not any(sha256_file(source) == USA_INDEX_SHA256 for _, source in index_files):
-        raise ValueError('Portable game directory is missing the authenticated USA INDEX.IND')
+    family_names = set(USA_GAME_ARCHIVE_SHA256) | set(USA_TEXTURE_STREAM_ARCHIVE_NAMES)
+    candidate_hashes = {}
+    for name, source in result.items():
+        relative = name.split('/', 1)[1]
+        candidate_key = ('game/' + relative).casefold()
+        if (candidate_key in USA_INDEX_ARCHIVE_PATHS or
+                PurePosixPath(relative).name.casefold() in family_names):
+            candidate_hashes[name] = sha256_file(source)
+    family_hashes = verify_original_archive_family(candidate_hashes)
+    if return_family_hashes:
+        return result, family_hashes
     return result
 
 
@@ -243,7 +340,7 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     if pc_ui_bank is None:
         raise ValueError('Final private game ZIP requires the authenticated PC UI bank')
     data[PC_UI_PATH] = verify_pc_ui_bank(Path(pc_ui_bank).read_bytes())
-    game_files = collect_game_files(game_root)
+    game_files, game_family_hashes = collect_game_files(game_root, return_family_hashes=True)
     release = Path(release)
     verify(release, embedded_guest_sync=embedded_guest_sync)
     with zipfile.ZipFile(release) as z:
@@ -258,7 +355,10 @@ def append_private_pack(release, pack, source_sha=None, source_tree=None, pc_ui_
     if set(game_files) & (set(names) | set(data)):
         raise ValueError('Portable game files collide with runtime or authenticated bank paths')
     fingerprints.update({n: hashlib.sha256(payload).hexdigest() for n, payload in data.items()})
-    fingerprints.update({n: sha256_file(path) for n, path in game_files.items()})
+    fingerprints.update({
+        n: game_family_hashes.get(n) or sha256_file(path)
+        for n, path in game_files.items()
+    })
     if source_sha:
         data['build_manifest.json'] = (json.dumps({
             'schema': 1, 'source_commit': source_sha, 'source_tree': source_tree,
@@ -353,7 +453,7 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
         expected = set(names)
         if not isinstance(fingerprints, dict) or set(fingerprints) != expected - {'build_manifest.json'}:
             raise ValueError('Final manifest file inventory mismatch')
-        usa_index_verified = False
+        game_data_hashes = {}
         for name in sorted(fingerprints):
             digest = hashlib.sha256()
             with z.open(name) as stream:
@@ -362,18 +462,13 @@ def verify_final_release(path, source_sha, source_tree, *, embedded_guest_sync=F
             actual = digest.hexdigest()
             if actual != fingerprints[name]:
                 raise ValueError('Final manifest fingerprint mismatch: ' + name)
-            canonical_game_name = (
-                'game/' + name.split('/', 1)[1]
-                if name.split('/', 1)[0].casefold() in {'assets', 'data'} else name
-            )
-            if canonical_game_name.casefold() in USA_INDEX_ARCHIVE_PATHS and actual == USA_INDEX_SHA256:
-                usa_index_verified = True
+            if name.split('/', 1)[0].casefold() == data_root:
+                game_data_hashes[name] = actual
             if name in BANKS and actual != BANKS[name][1]:
                 raise ValueError('Final authenticated bank fingerprint mismatch: ' + name)
             if name == PC_UI_PATH and actual != PC_UI_SHA:
                 raise ValueError('Final authenticated PC UI fingerprint mismatch')
-        if not usa_index_verified:
-            raise ValueError('Final USA INDEX.IND fingerprint missing or invalid')
+        verify_original_archive_family(game_data_hashes)
     return sorted(expected)
 
 
