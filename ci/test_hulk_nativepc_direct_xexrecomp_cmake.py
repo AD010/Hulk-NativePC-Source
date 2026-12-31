@@ -304,13 +304,13 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
 
 
-    def test_usa_indirect_dispatch_audit_reads_xex_loaded_guest_vas(self):
+    def test_usa_indirect_dispatch_audit_reads_section_correct_pe_file_offsets(self):
         audit=(ROOT/"native_port"/"recompiler"/"tools"/"test_hulk_indirect_dispatch_codegen.py").read_text(encoding="utf-8")
-        self.assertIn("def loaded_image_offset(",audit)
-        self.assertIn("offset, name = matches[0]",audit)
-        self.assertIn("VA - ImageBase",audit)
-        self.assertNotIn("def pe_section_offset(",audit)
-        self.assertNotIn("raw_pointer + (rva - virtual_address)",audit)
+        self.assertIn("def pe_file_offset(",audit)
+        self.assertIn("raw_pointer + within",audit)
+        self.assertIn("PointerToRawData + (RVA - VirtualAddress)",audit)
+        self.assertNotIn("def loaded_image_offset(",audit)
+        self.assertNotIn("image_base + RVA",audit)
 
     def test_usa_class_catalog_is_generated_and_integrated(self):
         builder=BUILDER.read_text(encoding="utf-8")
@@ -320,7 +320,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("section_loaded_offset",generator)
+        self.assertIn("section_file_offset",generator)\n        self.assertIn("s.raw_ptr+within",generator)\n        self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
         self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
         self.assertIn("src/eor_original_class_catalog.cpp",cmake)
@@ -452,15 +452,16 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
-    def test_xex_audit_never_reads_disk_raw_offsets_from_loaded_basefile(self):
+    def test_xex_audit_uses_section_correct_pe_file_offsets(self):
         audit=(ROOT/"ci"/"audit_usa_pe_section_offsets.py").read_text(encoding="utf-8")
-        self.assertIn("disk_raw_off,_=section_file_offset(sections,base,va)",audit)
-        self.assertIn("loaded_off,section=section_loaded_offset(sections,base,va,n)",audit)
-        self.assertNotIn("image[raw_off:raw_off+n]",audit)
-        self.assertIn("off,_=section_loaded_offset(sections,image_base,va,4)",audit)
-        self.assertIn("historical_disk_pe_raw_sha256",audit)
-        self.assertIn('result["retracted_address_observations"]',audit)
-        self.assertNotIn('result["retracted_callsite_words"]',audit)
+        self.assertIn("def section_file_offset(",audit)
+        self.assertIn("sec[\"raw_ptr\"]+within",audit)
+        self.assertIn("image[file_off:file_off+n]",audit)
+        self.assertIn('text["raw_ptr"]:text["raw_ptr"]+text["raw_size"]',audit)
+        self.assertIn("prior_hashes_matching_wrong_rva_bytes",audit)
+        self.assertIn("prior_hashes_matching_correct_file_bytes",audit)
+        self.assertIn('result["retracted_callsite_words"]',audit)
+        self.assertNotIn("image[loaded_off:loaded_off+n]",audit)
 
     def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
