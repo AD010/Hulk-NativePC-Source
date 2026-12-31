@@ -54,15 +54,15 @@ class NativePcBootPreflightTests(unittest.TestCase):
 
 
 BOOT_FIXTURE = (
-    "#ifdef _WIN32\\n"
-    + native_save_patcher.BOOT_UNDEF_OLD + "\\n"
-    + "namespace kernel {\\n"
-    + "void Boot() {\\n"
-    + "    CreateSymbolicLink(link, target);\\n"
-    + "    BindImportVariables(img);\\n"
-    + "    MountDefaults(game_dir, data_dir);\\n"
-    + "}\\n"
-    + "} // namespace kernel\\n"
+    "#ifdef _WIN32\n"
+    + native_save_patcher.BOOT_UNDEF_OLD + "\n"
+    + "namespace kernel {\n"
+    + "void Boot() {\n"
+    + "    CreateSymbolicLink(link, target);\n"
+    + "    BindImportVariables(img);\n"
+    + "    MountDefaults(game_dir, data_dir);\n"
+    + "}\n"
+    + "} // namespace kernel\n"
 )
 
 
