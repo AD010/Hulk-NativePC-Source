@@ -19,6 +19,14 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
         self.assertEqual(offset,0x4CC9B8)
         self.assertNotEqual(offset,section_file_offset(sections,0x82000000,0x824CC9B8)[0])
 
+    def test_disk_file_coordinate_is_not_xex_loaded_coordinate(self):
+        sections={".text":{"rva":0x1B2000,"virtual_size":0xBAF523,"raw_size":0xBAF600,"raw_ptr":0x1A6600}}
+        file_off,_=section_file_offset(sections,0x82000000,0x824CC9B8)
+        loaded_off,_=section_loaded_offset(sections,0x82000000,0x824CC9B8,4)
+        self.assertEqual(file_off,0x4C0FB8)
+        self.assertEqual(loaded_off,0x4CC9B8)
+        self.assertNotEqual(file_off,loaded_off)
+
     def test_virtual_zero_fill_exists_only_in_loaded_image_coordinate_space(self):
         sections={".text":{"rva":0x1000,"virtual_size":0x2000,
                            "raw_size":0x1000,"raw_ptr":0x400}}

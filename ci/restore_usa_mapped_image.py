@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Restore the authenticated USA XEX payload to its decrypted loaded PE image.
+"""Restore the authenticated USA XEX payload to the decompressed XEX basefile.
 
-The XEX basefile is already laid out at PE VirtualAddress RVAs; no second
-PointerToRawData-to-RVA copy is performed. The output stays private and temporary.
+XEXRecomp's pinned loader consumes these bytes at guest VA - ImageBase. The
+basefile is already in that layout; PointerToRawData is linked-PE metadata and
+must not be applied a second time. The output remains private and temporary.
 """
 from __future__ import annotations
 
@@ -73,14 +74,14 @@ def restore(data: bytes) -> bytes:
         position += encrypted_size
     output.extend(decryptor.finalize())
 
-    mapped = bytes(output)
+    basefile_image = bytes(output)
     if (
-        len(mapped) != MAPPED_SIZE
-        or mapped[:2] != b"MZ"
-        or hashlib.sha256(mapped).hexdigest() != MAPPED_SHA256
+        len(basefile_image) != MAPPED_SIZE
+        or basefile_image[:2] != b"MZ"
+        or hashlib.sha256(basefile_image).hexdigest() != MAPPED_SHA256
     ):
-        raise ValueError("restored mapped USA image failed exact identity check")
-    return mapped
+        raise ValueError("restored USA XEX basefile failed exact identity check")
+    return basefile_image
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,11 +97,11 @@ def main(argv: list[str] | None = None) -> int:
         mapped = restore(source.read_bytes())
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(mapped)
-        print(f"restored_pe_size={len(mapped)}")
-        print(f"restored_pe_sha256={hashlib.sha256(mapped).hexdigest()}")
-        # Legacy aliases retained for existing diagnostic consumers.
-        print(f"mapped_size={len(mapped)}")
-        print(f"mapped_sha256={hashlib.sha256(mapped).hexdigest()}")
+        print(f"restored_xex_basefile_size={len(basefile_image)}")
+        print(f"restored_xex_basefile_sha256={hashlib.sha256(basefile_image).hexdigest()}")
+        # Legacy CLI aliases retained; this is not a second PE section remap.
+        print(f"mapped_size={len(basefile_image)}")
+        print(f"mapped_sha256={hashlib.sha256(basefile_image).hexdigest()}")
         return 0
     except (OSError, ValueError, struct.error) as exc:
         print(f"error: {exc}", file=sys.stderr)

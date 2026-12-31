@@ -398,7 +398,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("PointerToRawData",generator)
+        self.assertIn("section_loaded_offset",generator)
+        self.assertNotIn("section_file_offset",generator)
         self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
         self.assertIn("src/eor_original_class_catalog.cpp",cmake)
@@ -434,17 +435,25 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
-    def test_full_pe_reports_are_preserved_before_strict_tu1_gate(self):
+    def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
-        report_upload=candidate.index("gh release upload hulk-ci-input-on-publish $importUpload")
-        report_sha_verify=candidate.index("private report re-download SHA-256 verified")
-        tu1_audit=candidate.index("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped")
-        mapped_cleanup=candidate.index("Remove-Item -LiteralPath $mapped -Force")
-        self.assertLess(report_upload,report_sha_verify)
-        self.assertLess(report_sha_verify,tu1_audit)
-        self.assertLess(tu1_audit,mapped_cleanup)
-        self.assertIn("CP383 full-USA PData-owned PPC32BE disassembly failed.",candidate)
+        audit_step=candidate.index("Run authenticated XEX loaded-VA and TU1 audits")
+        layout_audit=candidate.index("ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport",audit_step)
+        tu1_audit=candidate.index("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport",audit_step)
+        withdrawal=candidate.index("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT",audit_step)
+        upload=candidate.index("gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $withdrawalUpload",audit_step)
+        verify=candidate.index("private report re-download SHA-256 verified",upload)
+        cleanup=candidate.index("Remove-Item -LiteralPath $mapped -Force",verify)
+        self.assertLess(layout_audit,tu1_audit)
+        self.assertLess(tu1_audit,withdrawal)
+        self.assertLess(withdrawal,upload)
+        self.assertLess(upload,verify)
+        self.assertLess(verify,cleanup)
+        self.assertNotIn("audit_usa_havok_worker_dispatch.py --mapped-image $mapped",candidate)
+        self.assertNotIn("audit_usa_segment_manager_targets.py --mapped-image $mapped",candidate)
+        self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py",candidate)
+        self.assertNotIn("CP383 full-USA PData-owned PPC32BE disassembly failed.",candidate)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

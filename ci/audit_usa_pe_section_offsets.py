@@ -65,7 +65,7 @@ def ppc_bl_target(word:int,pc:int):
     return (disp if word&2 else pc+disp)&0xFFFFFFFF
 
 def parse_pe(image:bytes):
-    if digest(image)!=IMAGE_SHA256: raise ValueError("USA PE file-image SHA-256 mismatch")
+    if digest(image)!=IMAGE_SHA256: raise ValueError("USA XEX-loaded basefile SHA-256 mismatch")
     if image[:2]!=b"MZ": raise ValueError("missing MZ header")
     pe=struct.unpack_from("<I",image,0x3C)[0]
     if image[pe:pe+4]!=b"PE\0\0": raise ValueError("invalid PE signature")
@@ -103,7 +103,7 @@ def audit(image:bytes)->dict:
     rows=[]
     for name,va,n,prior_hash,correct_hash in WINDOWS:
         loaded_off,section=section_loaded_offset(sections,base,va,n)
-        raw_off,_=section_loaded_offset(sections,base,va,4)
+        raw_off,_=section_file_offset(sections,base,va)
         loaded=image[loaded_off:loaded_off+n]
         raw=image[raw_off:raw_off+n]
         if len(loaded)!=n or len(raw)!=n or digest(raw)!=correct_hash:
@@ -130,7 +130,7 @@ def audit(image:bytes)->dict:
     if targets!=EXPECTED_VFTABLE: raise ValueError("sphere vftable target table changed")
     non_bl={}
     for va,want in NON_BL.items():
-        off,_=section_file_offset(sections,base,va)
+        off,_=section_loaded_offset(sections,base,va,4)
         word=struct.unpack_from(">I",image,off)[0]
         if word!=want or ppc_bl_target(word,va) is not None:
             raise ValueError(f"disputed callsite changed from the verified non-BL instruction: 0x{va:08X}")
