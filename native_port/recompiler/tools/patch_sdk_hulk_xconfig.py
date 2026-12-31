@@ -49,6 +49,7 @@ FUNCTION_NEW = """KERNEL_EXPORT(0x10, ExGetXConfigSetting) {
                 if (a[4]) W16(a[4], 0);
                 return kBufferTooSmall;
             }
+            LOGR("ExGetXConfigSetting category 3 setting 10 -> %08X (size=%u)", kVideoFlags, size);
             W32(a[2], kVideoFlags);
         } else if (size != 0u) {
             if (a[4]) W16(a[4], 0);

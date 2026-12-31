@@ -22,6 +22,7 @@ class HulkXConfigPatchTests(unittest.TestCase):
         self.assertIn(LANGUAGE_NEW, out)
         self.assertIn("constexpr uint32_t kVideoFlags = 0x00040000u;", out)
         self.assertIn("constexpr uint32_t kInvalidParameter3 = 0xC00000F1u;", out)
+        self.assertIn('LOGR("ExGetXConfigSetting category 3 setting 10 -> %08X (size=%u)", kVideoFlags, size);', out)
         self.assertIn("W32(a[2], kVideoFlags);", out)
         self.assertIn("if (size < 4u)", out)
         self.assertIn("return kBufferTooSmall;", out)

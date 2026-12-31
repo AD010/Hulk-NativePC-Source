@@ -1,28 +1,70 @@
 #!/usr/bin/env python3
-"""Map the Windows desktop output to an XAVPACK value accepted by the USA title."""
+"""Apply source-backed Windows desktop XAM values and boot diagnostics."""
+from __future__ import annotations
+
 from pathlib import Path
 import sys
 
 SOURCE = Path("runtime/xam/xam.cpp")
 AVPACK_VALUES_ACCEPTED_BY_USA_STARTUP = (3, 6, 8, 4)
 HDMI_AVPACK = 8
-OLD = "XAM_EXPORT(0x3CB, XGetAVPack) { return 1; }  // component, high definition"
-NEW = "XAM_EXPORT(0x3CB, XGetAVPack) { return 8; }  // NativePC digital desktop output: HDMI"
-SIGNATURE = "XAM_EXPORT(0x3CB, XGetAVPack)"
+
+OLD_LANGUAGE = "XAM_EXPORT(0x3CD, XGetLanguage) { return app::BootLanguage(); }"
+NEW_LANGUAGE = """XAM_EXPORT(0x3CD, XGetLanguage) {
+    const auto language = app::BootLanguage();
+    LOGR("XGetLanguage -> %u", uint32_t(language));
+    return language;
+}"""
+
+OLD_AVPACK = "XAM_EXPORT(0x3CB, XGetAVPack) { return 1; }  // component, high definition"
+LEGACY_NEW_AVPACK = "XAM_EXPORT(0x3CB, XGetAVPack) { return 8; }  // NativePC digital desktop output: HDMI"
+NEW_AVPACK = """XAM_EXPORT(0x3CB, XGetAVPack) {
+    constexpr uint32_t kNativePcHdmiAvPack = 8;
+    LOGR("XGetAVPack -> %u (NativePC digital desktop HDMI)", kNativePcHdmiAvPack);
+    return kNativePcHdmiAvPack;
+}  // NativePC digital desktop output: HDMI"""
+
+OLD_TERMINATE = "XAM_EXPORT(0x1A9, XamLoaderTerminateTitle) { Shutdown(0); }"
+NEW_TERMINATE = """XAM_EXPORT(0x1A9, XamLoaderTerminateTitle) {
+    LOGR("XamLoaderTerminateTitle invoked; clean title shutdown follows");
+    Shutdown(0);
+}"""
+
+def _replace_exact(source: str, old: str, new: str, label: str) -> str:
+    count = source.count(old)
+    if count != 1:
+        raise ValueError(f"Pinned XAM {label} anchor mismatch (found {count}, expected 1)")
+    return source.replace(old, new, 1)
 
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
-    if source.count(NEW) == 1 and source.count(SIGNATURE) == 1:
-        return source
-    if source.count(OLD) != 1 or source.count(SIGNATURE) != 1:
-        raise ValueError(
-            "Pinned XGetAVPack source anchor mismatch "
-            f"(old={source.count(OLD)}, signature={source.count(SIGNATURE)}, expected 1 each)"
-        )
-    result = source.replace(OLD, NEW, 1)
-    if result.count(NEW) != 1 or result.count(SIGNATURE) != 1:
-        raise ValueError("XGetAVPack replacement failed its uniqueness check")
-    return result
+
+    if source.count(NEW_LANGUAGE) == 1 and source.count(OLD_LANGUAGE) == 0:
+        pass
+    elif source.count(OLD_LANGUAGE) == 1 and source.count(NEW_LANGUAGE) == 0:
+        source = _replace_exact(source, OLD_LANGUAGE, NEW_LANGUAGE, "XGetLanguage")
+    else:
+        raise ValueError("Pinned XGetLanguage source anchor mismatch or partial patch")
+
+    if source.count(NEW_AVPACK) == 1 and source.count(OLD_AVPACK) == 0 and source.count(LEGACY_NEW_AVPACK) == 0:
+        pass
+    elif source.count(LEGACY_NEW_AVPACK) == 1 and source.count(NEW_AVPACK) == 0 and source.count(OLD_AVPACK) == 0:
+        source = _replace_exact(source, LEGACY_NEW_AVPACK, NEW_AVPACK, "XGetAVPack legacy NativePC mapping")
+    elif source.count(OLD_AVPACK) == 1 and source.count(NEW_AVPACK) == 0 and source.count(LEGACY_NEW_AVPACK) == 0:
+        source = _replace_exact(source, OLD_AVPACK, NEW_AVPACK, "XGetAVPack")
+    else:
+        raise ValueError("Pinned XGetAVPack source anchor mismatch or partial patch")
+
+    if source.count(NEW_TERMINATE) == 1 and source.count(OLD_TERMINATE) == 0:
+        pass
+    elif source.count(OLD_TERMINATE) == 1 and source.count(NEW_TERMINATE) == 0:
+        source = _replace_exact(source, OLD_TERMINATE, NEW_TERMINATE, "XamLoaderTerminateTitle")
+    else:
+        raise ValueError("Pinned XamLoaderTerminateTitle source anchor mismatch or partial patch")
+
+    if source.count(NEW_LANGUAGE) != 1 or source.count(NEW_AVPACK) != 1 or source.count(NEW_TERMINATE) != 1:
+        raise ValueError("XAM diagnostic patch did not install exactly one of each handler")
+    return source
 
 def patch_sdk(root: Path) -> None:
     path = root / SOURCE
@@ -31,7 +73,7 @@ def patch_sdk(root: Path) -> None:
     original = path.read_text(encoding="utf-8")
     updated = patch_source(original)
     if patch_source(updated) != updated:
-        raise ValueError("XGetAVPack patch is not idempotent")
+        raise ValueError("XAM startup diagnostic patch is not idempotent")
     if updated != original:
         path.write_text(updated, encoding="utf-8", newline="\n")
 
@@ -39,7 +81,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sdk_nativepc_avpack.py SDK_ROOT")
     patch_sdk(Path(sys.argv[1]))
-    print("[HULK/NATIVEPC] USA startup AV-pack mapped to digital HDMI value 8")
+    print("[HULK/NATIVEPC] XGetAVPack=8; XGetLanguage and title-termination diagnostics enabled")
 
 if __name__ == "__main__":
     main()
