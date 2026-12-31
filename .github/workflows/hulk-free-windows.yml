@@ -568,27 +568,7 @@ jobs:
           $env:PYTHONPATH = $capstoneRoot + [System.IO.Path]::PathSeparator + $env:PYTHONPATH
           python -c "import capstone; from importlib.metadata import version; from pathlib import Path; root=Path(r'$capstoneRoot').resolve(); module=Path(capstone.__file__).resolve(); dist=version('capstone'); native=tuple(capstone.cs_version()); binding=tuple(capstone.version_bind()); print('[HULK/CP383-CAPSTONE] distribution=' + dist + '; module=' + str(module) + '; embedded=' + str(capstone.__version__) + '; native=' + str(native) + '; binding=' + str(binding)); raise SystemExit(0 if dist == '5.0.9' and root in module.parents and native[:2] == binding[:2] else 1)"
           if ($LASTEXITCODE -ne 0) { throw 'CP383 did not import the pinned Capstone 5.0.9 distribution and matching native API from the isolated directory.' }
-          python ci/test_audit_usa_tu1_hook_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 corrected-section/PData hook-audit regression failed.' }
-          $tu1HookReport = Join-Path $researchRoot 'usa-tu1-hook-sites-audit.json'
-          python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
-          $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
-          if ($tu1HookAudit.status -ne 'PASS_HOOK_ENTRY_RESUME_PDATA' -or
-              $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $tu1HookAudit.text_rva_raw_displacement -ne '0xBA00' -or
-              $tu1HookAudit.pdata_function_count -ne 31053 -or
-              $tu1HookAudit.hook_count -ne 7 -or
-              $tu1HookAudit.groups.Count -ne 4 -or
-              $tu1HookAudit.verified_instruction_count -le 0 -or
-              $tu1HookAudit.hooks.Count -ne 7) {
-            throw 'USA TU1 hook audit did not verify all seven hooks against the pinned PE/PData identity.'
-          }
-          Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
-            '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
-            '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; .text RVA/raw displacement=' + $tu1HookAudit.text_rva_raw_displacement +
-            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
+
           python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
           Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'
@@ -699,6 +679,28 @@ jobs:
             if ($originalHash -cne $downloadHash) { throw "Private source-audit report SHA-256 mismatch: $assetName" }
             Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
           }
+          python ci/test_audit_usa_tu1_hook_sites.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 corrected-section/PData hook-audit regression failed.' }
+          $tu1HookReport = Join-Path $researchRoot 'usa-tu1-hook-sites-audit.json'
+          python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
+          $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
+          if ($tu1HookAudit.status -ne 'PASS_HOOK_ENTRY_RESUME_PDATA' -or
+              $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $tu1HookAudit.text_rva_raw_displacement -ne '0xBA00' -or
+              $tu1HookAudit.pdata_function_count -ne 31053 -or
+              $tu1HookAudit.hook_count -ne 7 -or
+              $tu1HookAudit.groups.Count -ne 4 -or
+              $tu1HookAudit.verified_instruction_count -le 0 -or
+              $tu1HookAudit.hooks.Count -ne 7) {
+            throw 'USA TU1 hook audit did not verify all seven hooks against the pinned PE/PData identity.'
+          }
+          Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
+            '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
+            '; PData functions=' + $tu1HookAudit.pdata_function_count +
+            '; .text RVA/raw displacement=' + $tu1HookAudit.text_rva_raw_displacement +
+            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
+
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA PE audits and private report SHA checks passed.'
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'

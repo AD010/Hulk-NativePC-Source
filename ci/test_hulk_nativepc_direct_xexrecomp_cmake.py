@@ -434,5 +434,17 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
+    def test_full_pe_reports_are_preserved_before_strict_tu1_gate(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        report_upload=candidate.index("gh release upload hulk-ci-input-on-publish $importUpload")
+        report_sha_verify=candidate.index("private report re-download SHA-256 verified")
+        tu1_audit=candidate.index("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped")
+        mapped_cleanup=candidate.index("Remove-Item -LiteralPath $mapped -Force")
+        self.assertLess(report_upload,report_sha_verify)
+        self.assertLess(report_sha_verify,tu1_audit)
+        self.assertLess(tu1_audit,mapped_cleanup)
+        self.assertIn("CP383 full-USA PData-owned PPC32BE disassembly failed.",candidate)
+
 if __name__=="__main__":
     unittest.main(verbosity=2)
