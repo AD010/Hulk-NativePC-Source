@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate USA class metadata from the already XEX-loaded image at VA - ImageBase."""
+"""Generate USA class metadata from the decrypted PE file image using section raw offsets."""
 import argparse,hashlib,re,struct,zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,11 +11,17 @@ class Section:
  def virtual_end(self):return self.rva+(self.vs or self.raw_size)
  @property
  def file_end(self):return self.raw_ptr+self.raw_size
-def section_loaded_offset(s,base,va,size=1):
- o=va-base
- if size<0 or o<s.rva or o+size>s.virtual_end or o+size>0x140E200:
-  raise ValueError(f"VA 0x{va:08X} outside loaded {s.name} bytes")
- return o
+def section_file_offset(s,base,va,size=1):
+ rva=va-base
+ if size<=0 or rva<s.rva or rva+size>s.virtual_end:
+  raise ValueError(f"VA 0x{va:08X} outside PE {s.name} virtual bytes")
+ within=rva-s.rva
+ if within+size>s.raw_size:
+  raise ValueError(f"VA 0x{va:08X} is not file-backed in {s.name}")
+ offset=s.raw_ptr+within
+ if offset+size>s.file_end:
+  raise ValueError(f"VA 0x{va:08X} exceeds {s.name} raw file extent")
+ return offset
 class Pe:
  def __init__(self,data):
   if hashlib.sha256(data).hexdigest()!=SHA:raise ValueError("USA PE SHA mismatch")
@@ -44,7 +50,7 @@ class Pe:
  def offset(self,va,n=1,expected=None):
   s=self.sec(va)
   if expected and s.name!=expected:raise ValueError(f"VA 0x{va:08X} is in {s.name}, expected {expected}")
-  o=section_loaded_offset(s,self.base,va,n)
+  o=section_file_offset(s,self.base,va,n)
   if o+n>len(self.data):raise ValueError("PE read past EOF")
   return o,s
  def read(self,va,n,expected=None):
@@ -78,7 +84,7 @@ def setup(pe,pc):
   else:regs[ra]=regs.get(rd)
  return regs
 def scan(pe):
- s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.data[s.rva:s.rva+s.vs];out=[]
+ s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.data[s.raw_ptr:s.raw_ptr+s.raw_size];out=[]
  for off in range(0,len(raw)-3,4):
   pc=start+off;w=struct.unpack_from(">I",raw,off)[0]
   if bl(w,pc)!=TARGET:continue
