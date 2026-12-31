@@ -326,6 +326,7 @@ def analyze_unwindless_leaf(
         "return_pc": terminal,
         "instruction_count": sum(1 for item in instructions if item.address < end),
         "direct_bl_callers": [f"0x{pc:08X}" for pc in callers],
+        "direct_branch_references": branches,
         "data_pointer_references": references,
         "instruction_addresses": decoded_addresses,
     }
@@ -453,6 +454,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "function_end": f"0x{owner_end:08X}",
             "pdata_end": None if owner_row is None else f"0x{owner_row['end']:08X}",
             "direct_bl_callers": [] if leaf is None else leaf["direct_bl_callers"],
+            "direct_branch_references": [] if leaf is None else leaf["direct_branch_references"],
             "data_pointer_references": [] if leaf is None else leaf["data_pointer_references"],
             "instruction_count": len(verified),
             "verified_instructions": verified,
