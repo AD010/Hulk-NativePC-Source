@@ -289,12 +289,13 @@ jobs:
           python ci/test_crosswalk_gamma_decomp.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
           python ci/test_verify_gamma_stub_targets.py
-          python ci/test_hulk_pe_file_image.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
+          python ci/test_hulk_pe_file_image.py
+          if ($LASTEXITCODE -ne 0) { throw 'Strict USA PE file-image mapping regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
           python ci/test_audit_usa_pe_section_offsets.py
           if ($LASTEXITCODE -ne 0) { throw 'USA PE section-offset regression failed.' }
-          if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
           python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
