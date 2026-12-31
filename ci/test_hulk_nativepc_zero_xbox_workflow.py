@@ -106,6 +106,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
         self.assertIn("'CP383 PPC32BE disassembly'", workflow)
         self.assertIn("Run authenticated XEX loaded-VA and TU1 audits", workflow)
+        self.assertIn("python -m pip install --disable-pip-version-check 'capstone==5.0.9'", workflow)
+        self.assertIn("import capstone; assert capstone.__version__ == '5.0.9'", workflow)
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
         self.assertIn("python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit", workflow)
         self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)

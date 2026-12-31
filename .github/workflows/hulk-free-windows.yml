@@ -401,6 +401,11 @@ jobs:
             throw 'Authenticated decompressed XEX basefile was not preserved for loaded-VA audits.'
           }
 
+          python -m pip install --disable-pip-version-check 'capstone==5.0.9'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone PPC disassembler installation failed.' }
+          python -c "import capstone; assert capstone.__version__ == '5.0.9'"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone PPC disassembler import/version verification failed.' }
+
           python ci/test_audit_usa_pe_section_offsets.py
           if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA/raw-file coordinate regression failed.' }
           python ci/test_audit_usa_tu1_hook_sites.py
