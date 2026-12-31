@@ -90,7 +90,8 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
             self.assertEqual(written["retracted_callsite_words"],fixture["retracted_callsite_words"])
             summary=json.loads(stdout.getvalue())
             self.assertEqual(summary["retracted_non_bl_words"],fixture["retracted_callsite_words"])
-            self.assertEqual(summary["wrong_offset_matches"],16)\n            self.assertEqual(summary["correct_offset_matches"],0)
+            self.assertEqual(summary["wrong_offset_matches"],16)
+            self.assertEqual(summary["correct_offset_matches"],0)
 
     def test_relative_bl_displacement(self):
         self.assertEqual(ppc_bl_target(0x48000009,0x1000),0x1008)
