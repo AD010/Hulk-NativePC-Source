@@ -41,17 +41,18 @@ FUNCTION_NEW = """KERNEL_EXPORT(0x10, ExGetXConfigSetting) {
     }
     if (category == kUserCategory && setting == kUserVideoFlags) {
         // XCONFIG_USER_VIDEO_FLAGS (category 3, setting 10) is a DWORD.
-        // Match the established Xenia XConfig default: 0x00040000 (1080i).
-        constexpr uint32_t kVideoFlags1080i = 0x00040000u;
+        // Match Xenia's XCONFIG_USER_VIDEO_FLAGS DWORD exactly.
+        constexpr uint32_t kVideoFlags = 0x00040000u;
+        constexpr uint32_t kInvalidParameter3 = 0xC00000F1u;
         if (a[2]) {
             if (size < 4u) {
                 if (a[4]) W16(a[4], 0);
                 return kBufferTooSmall;
             }
-            W32(a[2], kVideoFlags1080i);
+            W32(a[2], kVideoFlags);
         } else if (size != 0u) {
             if (a[4]) W16(a[4], 0);
-            return kInvalidParameter;
+            return kInvalidParameter3;
         }
         if (a[4]) W16(a[4], 4);
         return kSuccess;
@@ -79,7 +80,7 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 def patch_source(source: str) -> str:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     if VIDEO_MARKER in source:
-        if source.count(VIDEO_MARKER) == 1 and source.count("kVideoFlags1080i = 0x00040000u") == 1:
+        if source.count(VIDEO_MARKER) == 1 and source.count("kVideoFlags = 0x00040000u") == 1:
             return source
         raise ValueError("partial or conflicting USA XConfig video-flags patch")
     source = replace_once(source, LANGUAGE_OLD, LANGUAGE_NEW, "XConfig language/video constants")
