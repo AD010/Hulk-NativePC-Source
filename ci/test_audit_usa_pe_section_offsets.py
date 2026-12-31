@@ -4,14 +4,16 @@ from audit_usa_pe_section_offsets import ppc_bl_target, section_file_offset
 
 class UsaPeSectionOffsetTests(unittest.TestCase):
     def test_file_offset_uses_pointer_to_raw_data(self):
-        sections={".text":{"rva":0x1B2000,"virtual_size":0x1000,"raw_size":0x1000,"raw_ptr":0x1A6600}}
+        sections={".text":{"rva":0x1B2000,"virtual_size":0xBAF523,
+                           "raw_size":0xBAF600,"raw_ptr":0x1A6600}}
         offset,name=section_file_offset(sections,0x82000000,0x824CC9B8)
         self.assertEqual(name,".text")
-        self.assertEqual(offset,0x4C0FB8)
+        self.assertEqual(offset,0x4CFFB8)
         self.assertNotEqual(offset,0x824CC9B8-0x82000000)
 
     def test_virtual_zero_fill_is_not_file_backed(self):
-        sections={".text":{"rva":0x1000,"virtual_size":0x2000,"raw_size":0x1000,"raw_ptr":0x400}}
+        sections={".text":{"rva":0x1000,"virtual_size":0x2000,
+                           "raw_size":0x1000,"raw_ptr":0x400}}
         with self.assertRaisesRegex(ValueError,"not file-backed"):
             section_file_offset(sections,0x82000000,0x82002000)
 
