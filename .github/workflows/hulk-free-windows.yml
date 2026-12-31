@@ -308,392 +308,175 @@ jobs:
           if ($actual -cne $env:HULK_PINNED_XEX_SHA256) { throw "USA XEX SHA-256 mismatch: $actual" }
           Write-Host '[HULK/XEXRECOMP-QA] Exact USA XEX input authenticated.'
 
-      - name: Verify Project GAMMA decompilation metadata and NativePC address crosswalk
+      - name: Verify Project GAMMA metadata and authenticate XEX basefile layout
         shell: pwsh
         env:
           HULK_PRIVATE_REPO_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:HULK_PRIVATE_REPO_TOKEN)) {
-            throw 'Private research token was not injected into the USA PE audit step.'
+            throw 'Private research token was not injected into the NativePC audit step.'
           }
           $env:GH_TOKEN = $env:HULK_PRIVATE_REPO_TOKEN
           $archive = Join-Path $env:RUNNER_TEMP 'hulk2008-x360-decomp-2026-12-28.zip'
           $uri = 'https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/hulk2008-x360-decomp-2026-12-28.zip'
           Invoke-WebRequest -Uri $uri -OutFile $archive
-          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Project GAMMA decompilation archive download failed.' }
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Project GAMMA archive download failed.' }
           $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           $expected = '96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6'
-          if ($actual -cne $expected) { throw "Project GAMMA decompilation archive SHA-256 mismatch: $actual" }
+          if ($actual -cne $expected) { throw "Project GAMMA archive SHA-256 mismatch: $actual" }
+
           python ci/test_import_gamma_decomp_archive.py
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata importer regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'GAMMA metadata importer tests failed.' }
           python ci/test_crosswalk_gamma_decomp.py
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'GAMMA NativePC address-crosswalk tests failed.' }
           python ci/test_verify_gamma_stub_targets.py
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'GAMMA stub-target decoder tests failed.' }
           python ci/test_generate_usa_native_class_catalog.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog PE-mapping regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog loaded-VA regression failed.' }
           python ci/test_hulk_pe_file_image.py
-          if ($LASTEXITCODE -ne 0) { throw 'Strict USA PE file-image mapping regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'PE raw-file versus XEX loaded-VA regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic PData allocator audit tests failed.' }
           python ci/test_audit_usa_pe_section_offsets.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA PE section-offset regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA/raw-file coordinate tests failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic Havok worker audit tests failed.' }
           python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices loaded-XEX address-space audit regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic EndVertices audit tests failed.' }
+
           python ci/import_gamma_decomp_archive.py $archive
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation metadata validation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA metadata validation failed.' }
           python ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA decompilation crosswalk against current NativePC addresses failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA crosswalk validation failed.' }
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
           if ($LASTEXITCODE -ne 0) { throw 'Python cryptography dependency installation failed.' }
           python ci/test_restore_usa_mapped_image.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA mapped-image restoration regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX basefile restore regression failed.' }
+
           $xex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
           $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
           python ci/restore_usa_mapped_image.py $xex $mapped
-          if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX mapped-image restoration failed.' }
-          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-section-offset-audit.json'
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile restoration failed.' }
+
+          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-loaded-layout.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA XEX loaded-image RVA audit failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX loaded-VA fingerprint/layout audit failed.' }
           $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
           if ($sectionOffsetAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED' -or
               $sectionOffsetAudit.prior_window_count -ne 17 -or
               $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16 -or
               $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes -ne 0) {
-            throw 'USA XEX loaded-image RVA evidence changed or is incomplete.'
+            throw 'USA XEX guest-VA layout/fingerprint census is incomplete.'
           }
-          Write-Host ('[HULK/USA-PE-OFFSETS] windows=' + $sectionOffsetAudit.prior_window_count +
-            '; prior hashes matching loaded VA bytes=' + $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes +
-            '; prior hashes matching PE raw offsets=' + $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes +
+          Write-Host ('[HULK/USA-XEX-LOADED] windows=' + $sectionOffsetAudit.prior_window_count +
+            '; prior fingerprints at guest VAs=' + $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes +
+            '; prior fingerprints at disk raw offsets=' + $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes +
             '; direct BL=' + $sectionOffsetAudit.direct_bl_instruction_count)
-          $endVerticesReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-endvertices-callsite-audit.json'
-          python native_port/recompiler/tools/verify_endvertices_call_sites.py $mapped --json $endVerticesReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices helper/call-site/PData audit failed.' }
-          $endVertices = Get-Content -LiteralPath $endVerticesReport -Raw | ConvertFrom-Json
-          if (@('PASS','CANDIDATE','INCONCLUSIVE','UNMAPPED') -notcontains $endVertices.status -or
-              $endVertices.source_layout -ne 'xex_loaded_base_relative' -or
-              $endVertices.candidate_count -lt 0) {
-            throw 'USA EndVertices audit report is malformed or used the wrong loaded-XEX layout.'
-          }
-          if ($endVertices.status -eq 'PASS') {
-            Write-Host ('[HULK/USA-ENDVERTICES] strict fixture-level map verified; helper=' + $endVertices.helper.va)
-          } else {
-            Write-Warning ('[HULK/USA-ENDVERTICES] source identity remains ' + $endVertices.status +
-              '; candidate signatures=' + $endVertices.candidate_count +
-              '; direct-BL callsites=' + $endVertices.call_sites.Count +
-              '; this is diagnostic only and does not certify the XDK method ABI.')
-          }
-          Write-Host ('[HULK/USA-ENDVERTICES] status=' + $endVertices.status +
-            '; candidates=' + $endVertices.candidate_count +
-            '; direct-BL callsites=' + $endVertices.call_sites.Count +
-            '; source layout=' + $endVertices.source_layout)
-          $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-verified-stubs.json'
+
+          $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-stub-metadata.json'
           python ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped --root $env:GITHUB_WORKSPACE --json-out $stubReport
-          if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA stub-target instruction verification against the USA image failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'GAMMA stub metadata/source-compatibility audit failed.' }
           $verified = Get-Content -LiteralPath $stubReport -Raw | ConvertFrom-Json
-          $stub = $verified.stub_verification
           if ($verified.source_compatibility.compatible -eq $true) {
-            Write-Host ("[HULK/GAMMA-DECOMP] verified-branch-edges=" + $stub.verified_stub_edges + " of " + $stub.gamma_jump_stub_rows)
+            Write-Host ('[HULK/GAMMA-DECOMP] source compatible; candidate edge records=' + $verified.stub_verification.gamma_jump_stub_rows)
           } else {
-            Write-Host ("[HULK/GAMMA-DECOMP] instruction-verification=SKIPPED_SOURCE_XEX_MISMATCH; GAMMA=" + $verified.source_compatibility.gamma_source_xex_sha256 + "; NativePC=" + $verified.source_compatibility.pinned_nativepc_xex_sha256 + "; metadata-only leads retained")
+            Write-Host '[HULK/GAMMA-DECOMP] source mismatch; branch-semantic verification skipped; metadata only.'
           }
-          $usaWorkerAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
-          python ci/audit_usa_havok_worker_dispatch.py --mapped-image $mapped --output $usaWorkerAudit
-          if ($LASTEXITCODE -ne 0) { throw 'USA XEX-loaded Havok worker instruction audit failed.' }
-          $workerAudit = Get-Content -LiteralPath $usaWorkerAudit -Raw | ConvertFrom-Json
-          if ($workerAudit.verification.all_checks_passed -ne $true -or
-              $workerAudit.tasks.Count -ne 14 -or
-              $workerAudit.subtype_2.executor -ne $null) {
-            throw 'USA Havok worker loop, 15 dispatch slots, 14 task bodies or subtype-2 semantics failed.'
-          }
-          if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or
-              $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) {
-            throw 'Static worker identity must not be reported as native scheduler or Havok gameplay integration.'
-          }
-          Write-Host '[HULK/HAVOK-WORKER] loaded-XEX worker loop, 15 dispatch slots, 14 task bodies and subtype-2 no-executor path verified; native integration remains open.'
-          $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
-          python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
-          if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
-          $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
-          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $pdata.mapped_image_bytes -ne 21594112 -or
-              $pdata.size_of_image -ne '0x140E200') {
-            throw 'USA authenticated XEX-loaded image identity/size mismatch.'
-          }
-          if ($pdata.cylinder_finish_global_va -ne '0x82E28F90' -or
-              $pdata.cylinder_finish_global_initial_bits -ne '0xBF800000') {
-            throw 'USA cylinder finish global initial value differs from the verified loaded XEX image.'
-          }
-          Write-Host ("[HULK/USA-PE] loaded-XEX SHA=" + $pdata.mapped_image_sha256 +
-            "; bytes=" + $pdata.mapped_image_bytes + "; SizeOfImage=" + $pdata.size_of_image +
-            "; .text RVA SHA=" + $pdata.text_section_sha256)
-          Write-Host ("[HULK/USA-HAVOK] cylinder finish global VA=" + $pdata.cylinder_finish_global_va + "; initial bits=" + $pdata.cylinder_finish_global_initial_bits)
-          $up = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288DE90' }
-          if (-not $up -or -not $up.pdata_exact_start -or $up.pdata_owner -ne '0x8288DE90..0x8288DF30') { throw 'USA UP-related function boundary differs from the authenticated PData record.' }
-          # Read the restored RVA-mapped USA .text, then require the
-          # single authenticated DE90 BL and three exact non-BL instruction words.
-          $upBlReport = @($pdata.verified_up_helper_bl_edges)
-          $upOutgoingBl = @($up.direct_bl_targets)
-          if ($upBlReport.Count -ne 1 -or $pdata.verified_up_helper_bl_edges_all_match -ne $true) {
-            throw 'USA DE90 direct-BL instruction/target/PData ownership differs from the authenticated raw PE.'
-          }
-          $upBl = $upBlReport[0]
-          if ($upBl.callsite -ne '0x8288DE90' -or
-              $upBl.decoded_target -ne '0x82891E28' -or
-              $upBl.caller_pdata_owner -ne '0x8288DE90..0x8288DF30' -or
-              $upBl.target_pdata_owner -ne '0x82891C38..0x82891ED4') {
-            throw 'USA DE90 BL or exact destination PData owner changed.'
-          }
-          if ($pdata.verified_up_helper_non_bl_instructions.Count -ne 3 -or
-              $pdata.verified_up_helper_non_bl_instructions_all_match -ne $true) {
-            throw 'USA DE90 ADDI/LI non-BL instruction guards differ from the authenticated loaded XEX image.'
-          }
-          $expectedUpBlSummary = ($upBlReport | ForEach-Object { $_.callsite + '->' + $_.decoded_target + ' owner=' + $_.target_pdata_owner }) -join ';'
-          Write-Host ("[HULK/USA-PDATA] verified DE90 BL=" + $expectedUpBlSummary)
-          Write-Host ("[HULK/USA-PDATA] full DE90 outgoing BL graph=" + ($upOutgoingBl | ConvertTo-Json -Depth 5 -Compress))
-          # Preserve incoming caller evidence for both user-pointer Draw entrypoints.
-          $upDrawCallers = @($up.direct_bl_callers)
-          $upDrawCallerOwners = @($up.direct_bl_caller_owners)
-          Write-Host ("[HULK/USA-PDATA] DE90 UP draw incoming direct-BL callers=" +
-            ($upDrawCallers -join ',') + "; caller owners=" +
-            ($upDrawCallerOwners | ConvertTo-Json -Depth 4 -Compress))
-          $vertexUp = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D908' }
-          if (-not $vertexUp) { throw 'USA DrawVerticesUP PData evidence is missing.' }
-          $vertexUpCallers = @($vertexUp.direct_bl_callers)
-          $vertexUpCallerOwners = @($vertexUp.direct_bl_caller_owners)
-          Write-Host ("[HULK/USA-PDATA] D908 vertex-UP incoming direct-BL callers=" +
-            ($vertexUpCallers -join ',') + "; caller owners=" +
-            ($vertexUpCallerOwners | ConvertTo-Json -Depth 4 -Compress))
-          $d950 = $pdata.up_related_function_graph | Where-Object { $_.function_start -eq '0x8288D950' }
-          if (-not $d950 -or $d950.pdata_owner -ne '0x8288D950..0x8288DE80') { throw 'USA D950 helper PData boundary differs from the authenticated USA image.' }
-          $d950Callers = @($d950.direct_bl_callers)
-          Write-Host ("[HULK/USA-PDATA] D950 observed incoming direct-BL callsites=" + ($d950Callers -join ','))
-          $heap = $pdata.eor_disputed_address_ownership
-          if (-not $heap -or $heap.addresses.Count -ne 15 -or
-              $heap.semantic_role_assignment -ne 'none') {
-            throw 'USA disputed-address observation set is incomplete or assigned semantic roles.'
-          }
-          $unreadable = @($heap.addresses | Where-Object { -not $_.instruction_word })
-          if ($unreadable.Count -ne 0 -or $heap.all_observations_verified -ne $true) {
-            throw 'USA disputed-address audit could not read every loaded-image instruction word.'
-          }
-          $historicalMatches = @($heap.addresses | Where-Object {
-            $_.matches_historical_expectation -eq $true
-          }).Count
-          Write-Host ("[HULK/USA-ADDRESS-MAP] observations=" + $heap.addresses.Count +
-            "; historical matches=" + $historicalMatches +
-            "; historical CP283/284 expectations are diagnostic only; no allocator roles inferred.")
-          foreach ($observation in $heap.addresses) {
-            Write-Host ("[HULK/USA-ADDRESS] address=" + $observation.address +
-              "; word=" + $observation.instruction_word +
-              "; pdata-owner=" + $observation.pdata_owner +
-              "; historical-match=" + $observation.matches_historical_expectation)
-          }
-          $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
-          $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
-          Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; exact UP BL edges=" + $upBlReport.Count + "; all outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950Callers.Count + "; non-BL assertions=" + $pdata.verified_up_helper_non_bl_instructions.Count)
-      - name: Run section-correct USA PE import, indexed-UP and owner audits
+          Write-Warning '[HULK/RE-AUDIT] CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT: CP377/378, CP381/382/383 and previous full-USA Havok/owner-registry/UP/EndVertices semantic claims are not accepted from raw-PE-offset reads of this XEX basefile.'
+          Write-Host '[HULK/RE-AUDIT] Only direct XEX loaded-VA layout and independently decoded TU1 hooks may be promoted by the next gate.'
+
+      - name: Run authenticated XEX loaded-VA and TU1 audits
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
-          if (-not (Test-Path -LiteralPath $mapped -PathType Leaf)) { throw 'Authenticated USA PE file image was not preserved for CP381/382.' }
-          # CP381/382 run only against the already restored, SHA-authenticated USA PE file image.
-          # Fetch exact private research sources; never fetch or publish game-derived binaries.
-          if (-not $env:GH_TOKEN) { throw 'Private research source access token is unavailable.' }
+          if (-not $env:GH_TOKEN) { throw 'Private research source token is unavailable.' }
           $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
           if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
-            throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
+            throw 'Refusing to store source-audit reports outside private hulk-cloud.'
           }
-          $privateResearchRef = '604f77d360f98121746aefbe011b920176403a1d'
-          $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
-          $cp381Root = Join-Path $researchRoot 'cp381'
-          $cp382Root = Join-Path $researchRoot 'cp382'
-          New-Item -ItemType Directory -Force -Path $cp381Root,$cp382Root | Out-Null
-          function Save-PrivateResearchFile([string]$relativePath,[string]$destination) {
-            $apiPath = "repos/AD010/hulk-cloud/contents/$relativePath" + "?ref=$privateResearchRef"
-            $encoded = gh api $apiPath --jq '.content'
-            if ($LASTEXITCODE -ne 0 -or -not $encoded) {
-              throw "Private research source download failed: $relativePath"
-            }
-            $encodedText = [string]::Join('',@($encoded)).Trim()
-            try {
-              $bytes = [Convert]::FromBase64String($encodedText)
-            } catch {
-              throw "Private research source base64 is invalid: $relativePath"
-            }
-            [System.IO.File]::WriteAllBytes($destination,$bytes)
+          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
+          if (-not (Test-Path -LiteralPath $mapped -PathType Leaf)) {
+            throw 'Authenticated decompressed XEX basefile was not preserved for loaded-VA audits.'
           }
-          $cp381Prefix = 'research/2026-12-31/usa_pe_import_up_reaudit_381/'
-          $cp382Prefix = 'research/2026-12-31/usa_owner_registry_pe_reaudit_382/'
-          Save-PrivateResearchFile ($cp381Prefix + 'hulk_pe_file_image.py') (Join-Path $cp381Root 'hulk_pe_file_image.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_imports_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_indexed_up_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'test_usa_pe_import_up_reaudit_381.py') (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'hulk_pe_file_image.py') (Join-Path $cp382Root 'hulk_pe_file_image.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_pe_file_image_382.py') (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_pe_reaudit_382.py') (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_ppc32be_disassembly_383.py') (Join-Path $cp382Root 'audit_usa_owner_registry_ppc32be_disassembly_383.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_ppc32be_disassembly_383.py') (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
-          Write-Host '[HULK/PE-RESEARCH] Pinned CP381/CP382/CP383 source files downloaded from private hulk-cloud.'
-          python (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 synthetic USA PE import/indexed-UP regression failed.' }
-          python (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
-          if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic USA PE owner-registry regression failed.' }
-          # Isolate the exact Capstone wheel used for the PPC32BE audit.
-          # The hosted image may already contain an older capstone module on
-          # PYTHONPATH; a target install keeps that module from shadowing 5.0.9.
-          $capstoneRoot = Join-Path $researchRoot 'capstone-5.0.9'
-          if (Test-Path -LiteralPath $capstoneRoot) {
-            Remove-Item -LiteralPath $capstoneRoot -Recurse -Force
-          }
-          New-Item -ItemType Directory -Force -Path $capstoneRoot | Out-Null
-          python -m pip install --disable-pip-version-check --no-deps --target $capstoneRoot 'capstone==5.0.9'
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 isolated installation failed.' }
-          $env:PYTHONPATH = $capstoneRoot + [System.IO.Path]::PathSeparator + $env:PYTHONPATH
-          python -c "import capstone; from importlib.metadata import version; from pathlib import Path; root=Path(r'$capstoneRoot').resolve(); module=Path(capstone.__file__).resolve(); dist=version('capstone'); native=tuple(capstone.cs_version()); binding=tuple(capstone.version_bind()); print('[HULK/CP383-CAPSTONE] distribution=' + dist + '; module=' + str(module) + '; embedded=' + str(capstone.__version__) + '; native=' + str(native) + '; binding=' + str(binding)); raise SystemExit(0 if dist == '5.0.9' and root in module.parents and native[:2] == binding[:2] else 1)"
-          if ($LASTEXITCODE -ne 0) { throw 'CP383 did not import the pinned Capstone 5.0.9 distribution and matching native API from the isolated directory.' }
 
-          python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
-          if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
-          Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'
-
-          $importReport = Join-Path $researchRoot 'usa-imports-cp381.json'
-          $upReport = Join-Path $researchRoot 'usa-indexed-up-cp381.json'
-          $ownerReport = Join-Path $researchRoot 'usa-owner-registry-cp382.json'
-          $disassemblyReport = Join-Path $researchRoot 'usa-owner-registry-ppc32be-cp383.json'
-          python (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py') $mapped --json-out $importReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA .xidata import-veneer audit failed.' }
-          python (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py') $mapped --json-out $upReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA indexed-UP reference audit failed.' }
-          python (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $ownerReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP382 full-USA owner-registry/VM-pool PData re-audit failed.' }
-          python (Join-Path $cp382Root 'audit_usa_owner_registry_ppc32be_disassembly_383.py') $mapped --json-out $disassemblyReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP383 full-USA PData-owned PPC32BE disassembly failed.' }
-
-          $importAudit = Get-Content -LiteralPath $importReport -Raw | ConvertFrom-Json
-          $upAudit = Get-Content -LiteralPath $upReport -Raw | ConvertFrom-Json
-          $ownerAudit = Get-Content -LiteralPath $ownerReport -Raw | ConvertFrom-Json
-          $disassemblyAudit = Get-Content -LiteralPath $disassemblyReport -Raw | ConvertFrom-Json
-          $expectedPeSha = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-          if ($importAudit.status -ne 'CANDIDATE_INVENTORY_ONLY' -or
-              $importAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $importAudit.source.pdata.record_count -ne 31053 -or
-              $importAudit.source.pdata.rva -ne '0xC1800' -or
-              $importAudit.source.pdata.raw_pointer -ne '0xC1800') {
-            throw 'CP381 import audit has invalid source identity/PData geometry or an unexpected status.'
-          }
-          if ($upAudit.status -ne 'CANDIDATE_EVIDENCE_ONLY' -or
-              $upAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $upAudit.source.pdata.record_count -ne 31053 -or
-              $upAudit.counts.targets -ne 2 -or
-              $upAudit.counts.targets_with_pdata_owner -lt 1) {
-            throw 'CP381 indexed-UP audit has invalid source identity/PData coverage or an unexpected status.'
-          }
-          if ($ownerAudit.status -ne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
-              $ownerAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $ownerAudit.source.pdata.function_count -ne 31053 -or
-              $ownerAudit.source.text.raw_pointer -ne '0x1A6600' -or
-              $ownerAudit.source.text.rva -ne '0x1B2000' -or
-              $ownerAudit.counts.source_leads -ne 31 -or
-              $ownerAudit.counts.corrected_code_windows_fingerprinted -lt 1) {
-            throw 'CP382 owner-registry audit has invalid source identity/PData windows or an unexpected status.'
-          }
-          if ($disassemblyAudit.status -ne 'STATIC_DISASSEMBLY_ONLY' -or
-              $disassemblyAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $disassemblyAudit.source.reconstructed_loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
-              $disassemblyAudit.source.pdata.function_count -ne 31053 -or
-              $disassemblyAudit.decoder.version -ne '5.0.9' -or
-              $disassemblyAudit.decoder.binding_version -ne '5.0.9' -or
-              $disassemblyAudit.decoder.architecture -ne 'PowerPC' -or
-              $disassemblyAudit.decoder.mode -ne '32-bit big-endian' -or
-              $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
-              $disassemblyAudit.counts.unique_pdata_windows -ne 23 -or
-              $disassemblyAudit.counts.disassembled_instructions -ne 1199 -or
-              $disassemblyAudit.counts.undecoded_words -ne 485 -or
-              $disassemblyAudit.counts.indirect_control_transfers -ne 12) {
-            throw 'CP383 disassembly audit has invalid PE/PData identity, decoder metadata or code coverage.'
-          }
-          Write-Host ('[HULK/CP381-IMPORT] structural .xidata veneers=' + $importAudit.counts.structural_xidata_veneers +
-            '; direct branch refs=' + $importAudit.counts.direct_branch_references +
-            '; non-executable data refs=' + $importAudit.counts.exact_nonexec_data_references +
-            '; signed-lis/addi/ori refs=' + $importAudit.counts.lis_low_references)
-          Write-Host ('[HULK/CP381-UP] target leads=' + $upAudit.counts.targets +
-            '; PData owners=' + $upAudit.counts.targets_with_pdata_owner +
-            '; direct branch edges=' + $upAudit.counts.direct_branch_edges +
-            '; pointer refs=' + $upAudit.counts.data_pointer_references +
-            '; split-immediate refs=' + $upAudit.counts.split_immediate_references +
-            '; XIDATA veneers=' + $upAudit.counts.xidata_veneer_references)
-          Write-Host ('[HULK/CP382-OWNER] candidate leads=' + $ownerAudit.counts.source_leads +
-            '; PData-owned leads=' + $ownerAudit.counts.leads_with_pdata_owner +
-            '; code windows=' + $ownerAudit.counts.corrected_code_windows_fingerprinted +
-            '; direct branch edges=' + $ownerAudit.counts.direct_branch_edges)
-          Write-Host ('[HULK/CP383-DISASM] loaded_image=' + $disassemblyAudit.source.reconstructed_loaded_image_sha256 + '; windows=' + $disassemblyAudit.counts.unique_pdata_windows +
-            '; instructions=' + $disassemblyAudit.counts.disassembled_instructions +
-            '; undecoded words=' + $disassemblyAudit.counts.undecoded_words +
-            '; indirect control transfers=' + $disassemblyAudit.counts.indirect_control_transfers +
-            '; Capstone=' + $disassemblyAudit.decoder.version)
-
-          # Upload only sanitized source-analysis JSON to the private repository.
-          # The PE, XEX and ARC/IND resources remain temporary and are never uploaded.
-          $shortSha = $env:GITHUB_SHA.Substring(0,12)
-          $runId = $env:GITHUB_RUN_ID
-          $importName = "Hulk-USA-PE-CP381-Imports-$shortSha-$runId.json"
-          $upName = "Hulk-USA-PE-CP381-IndexedUP-$shortSha-$runId.json"
-          $ownerName = "Hulk-USA-PE-CP382-OwnerRegistry-$shortSha-$runId.json"
-          $disassemblyName = "Hulk-USA-PE-CP383-OwnerRegistry-Disassembly-$shortSha-$runId.json"
-          $importUpload = Join-Path $researchRoot $importName
-          $upUpload = Join-Path $researchRoot $upName
-          $ownerUpload = Join-Path $researchRoot $ownerName
-          $disassemblyUpload = Join-Path $researchRoot $disassemblyName
-          Copy-Item -LiteralPath $importReport -Destination $importUpload -Force
-          Copy-Item -LiteralPath $upReport -Destination $upUpload -Force
-          Copy-Item -LiteralPath $ownerReport -Destination $ownerUpload -Force
-          Copy-Item -LiteralPath $disassemblyReport -Destination $disassemblyUpload -Force
-          gh release upload hulk-ci-input-on-publish $importUpload $upUpload $ownerUpload $disassemblyUpload --repo AD010/hulk-cloud --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private CP381/CP382 source-audit report upload failed.' }
-          $verifyDir = Join-Path $researchRoot 'redownload-verify'
-          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($importName,$upName,$ownerName,$disassemblyName)) {
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Private source-audit report re-download failed: $assetName" }
-            $originalPath = Join-Path $researchRoot $assetName
-            $downloadPath = Join-Path $verifyDir $assetName
-            $originalHash = (Get-FileHash -LiteralPath $originalPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            $downloadHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($originalHash -cne $downloadHash) { throw "Private source-audit report SHA-256 mismatch: $assetName" }
-            Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
-          }
+          python ci/test_audit_usa_pe_section_offsets.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA/raw-file coordinate regression failed.' }
           python ci/test_audit_usa_tu1_hook_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 loaded-XEX/PData hook-audit regression failed.' }
-          $tu1HookReport = Join-Path $researchRoot 'usa-tu1-hook-sites-audit.json'
+          if ($LASTEXITCODE -ne 0) { throw 'TU1 retail guest-VA/PData regression failed.' }
+
+          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-loaded-layout.json'
+          python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
+          if ($LASTEXITCODE -ne 0) { throw 'Full USA XEX loaded-VA layout audit failed.' }
+          $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
+          if ($sectionOffsetAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED' -or
+              $sectionOffsetAudit.input_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $sectionOffsetAudit.prior_window_count -ne 17 -or
+              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16 -or
+              $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes -ne 0) {
+            throw 'USA XEX basefile loaded-VA audit did not match its pinned identity and fingerprint census.'
+          }
+
+          $tu1HookReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-tu1-guest-va.json'
           python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
-          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 guest instructions or PData ownership failed loaded-XEX VA verification.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 retail guest-VA instructions/PData audit failed.' }
           $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
           if ($tu1HookAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA' -or
-              $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $tu1HookAudit.source_layout -ne 'xex_loaded_base_relative' -or
+              $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $tu1HookAudit.pdata_function_count -ne 31053 -or
               $tu1HookAudit.hook_count -ne 7 -or
               $tu1HookAudit.groups.Count -ne 4 -or
               $tu1HookAudit.verified_instruction_count -le 0 -or
               $tu1HookAudit.hooks.Count -ne 7) {
-            throw 'USA TU1 hook audit did not verify all seven guest hooks against the pinned XEX/PData identity.'
+            throw 'USA TU1 audit did not verify all seven hooks at retail VAs with PData ownership.'
           }
-          Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
-            '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
+          Write-Host ('[HULK/TU1-GUEST-VA] hooks=' + $tu1HookAudit.hook_count +
+            '; instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; address space=' + $tu1HookAudit.source_layout +
-            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
+            '; layout=' + $tu1HookAudit.source_layout)
+
+          $shortSha = $env:GITHUB_SHA.Substring(0,12)
+          $runId = $env:GITHUB_RUN_ID
+          $layoutName = "Hulk-USA-XEX-Loaded-Layout-$shortSha-$runId.json"
+          $tu1Name = "Hulk-USA-TU1-Guest-VA-$shortSha-$runId.json"
+          $withdrawalName = "Hulk-USA-Raw-PE-Audit-Withdrawal-$shortSha-$runId.json"
+          $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
+          New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
+          $layoutUpload = Join-Path $researchRoot $layoutName
+          $tu1Upload = Join-Path $researchRoot $tu1Name
+          $withdrawalUpload = Join-Path $researchRoot $withdrawalName
+          Copy-Item -LiteralPath $sectionOffsetReport -Destination $layoutUpload -Force
+          Copy-Item -LiteralPath $tu1HookReport -Destination $tu1Upload -Force
+          [ordered]@{
+            status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
+            source_layout = 'xex_loaded_base_relative'
+            source_xex_basefile_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
+            withdrawn_sets = @('CP377-CP378 Havok worker dispatch', 'CP381 XAM/XboxKrnl imports and indexed-UP',
+              'CP382 owner registry/VM pools', 'CP383 PPC32BE disassembly',
+              'previous full-USA EndVertices and segment-manager semantic claims')
+            reason = 'Those analyses treated the decrypted XEX basefile as a raw PE file and applied PointerToRawData to already guest-VA-positioned bytes.'
+            replacement_evidence = @('XEX loaded-VA layout audit', 'TU1 retail-VA instruction/PData audit')
+            gameplay_semantics_certified = $false
+          } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
+
+          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $withdrawalUpload --repo AD010/hulk-cloud --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private XEX loaded-VA/TU1 report upload failed.' }
+          $verifyDir = Join-Path $researchRoot 'redownload-verify'
+          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
+          foreach ($assetName in @($layoutName,$tu1Name,$withdrawalName)) {
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Private audit report re-download failed: $assetName" }
+            $original = (Get-FileHash -LiteralPath (Join-Path $researchRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
+            $downloaded = (Get-FileHash -LiteralPath (Join-Path $verifyDir $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
+            if ($original -cne $downloaded) { throw "Private audit report SHA-256 mismatch: $assetName" }
+            Write-Host ("[HULK/PRIVATE-AUDIT] private report re-download SHA-256 verified: " + $assetName + " " + $original)
+          }
 
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA loaded-XEX audits and private report SHA checks passed.'
-          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, loaded-XEX address-space, Havok and owner-registry candidate audits verified.'
+          Write-Host '[HULK/RE-AUDIT] Full USA XEX loaded-VA/TU1 audits passed; withdrawn raw-PE-offset reports remain marked untrusted.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
