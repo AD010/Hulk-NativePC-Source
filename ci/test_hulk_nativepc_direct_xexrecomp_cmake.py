@@ -193,11 +193,102 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "[HULK/CTEST-FAIL] failed-test=",
             "Testing/Temporary/LastTest.log",
             "[HULK/CTEST-DIAGNOSTIC] ",
-            "HAVOK-IMAGE-ASSERT",
-            "HAVOK-IMAGE-EXCEPTION",
         ):
             self.assertIn(marker,builder)
-        self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*$'",builder)
+        self.assertIn(r"$line -match '^\s*\d+\s*:\s*([A-Za-z0-9_]+)\s*        self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
+        self.assertEqual(builder.count("Write-Host '[HULK/NATIVEPC-SESSION] configure original-ARC + AOT + Vulkan host graph'"),1)
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
+
+    def test_candidate_workflow_runs_this_contract_before_private_download(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        self.assertIn("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py",candidate)
+        test_call=candidate.index("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py")
+        smoke_call=candidate.index("ci/test_hulk_native_process_capture.ps1")
+        download=candidate.index("Download and authenticate original USA XEX")
+        self.assertLess(test_call,smoke_call)
+        self.assertLess(smoke_call,download)
+
+
+    def test_candidate_workflow_authenticates_and_crosswalks_project_gamma_decompilation(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        self.assertIn("workflow_dispatch:",workflow)
+        self.assertIn("hulk2008-x360-decomp-2026-12-28.zip",candidate)
+        self.assertIn("https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/",candidate)
+        self.assertIn("96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6",candidate)
+        self.assertIn("ci/test_import_gamma_decomp_archive.py",candidate)
+        self.assertIn("ci/test_crosswalk_gamma_decomp.py",candidate)
+        self.assertIn("ci/test_verify_gamma_stub_targets.py",candidate)
+        self.assertIn("ci/import_gamma_decomp_archive.py $archive",candidate)
+        self.assertIn("ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE",candidate)
+        gamma=candidate.index("Verify Project GAMMA decompilation metadata and NativePC address crosswalk")
+        xex=candidate.index("Download and authenticate original USA XEX")
+        eor=candidate.index("Authenticate private EoR banks and PC UI bank")
+        self.assertLess(xex,gamma)
+        self.assertLess(gamma,eor)
+        gamma_step=candidate[gamma:eor]
+        self.assertNotIn("addresses.bin",gamma_step)
+        self.assertIn("Get-FileHash -LiteralPath $archive -Algorithm SHA256",gamma_step)
+        self.assertIn("ci/test_restore_usa_mapped_image.py",gamma_step)
+        self.assertIn("ci/restore_usa_mapped_image.py $xex $mapped",gamma_step)
+        self.assertIn("ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped",gamma_step)
+        self.assertIn("cryptography>=44,<48",gamma_step)
+        self.assertIn("Remove-Item -LiteralPath $mapped -Force",gamma_step)
+
+
+
+    def test_usa_class_catalog_is_generated_and_integrated(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        cmake=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
+        header=(ROOT/"native_port"/"src"/"eor_native_pc_original_arc_game_runtime.h").read_text(encoding="utf-8")
+        impl=(ROOT/"native_port"/"src"/"eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
+        generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
+        self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
+        self.assertIn("eor_native_original_class_catalog_data.inc",builder)
+        self.assertIn("PointerToRawData",generator)
+        self.assertIn("TARGET=0x826CEFC0",generator)
+        self.assertIn("COUNT=715",generator)
+        self.assertIn("src/eor_original_class_catalog.cpp",cmake)
+        self.assertIn("eor_native_original_class_catalog_test",cmake)
+        self.assertIn("OriginalClasses() const",header)
+        self.assertIn("NativeOriginalArcGameRuntime::OriginalClasses() const",impl)
+
+    def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
+        direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")
+        parent=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
+        builder=BUILDER.read_text(encoding="utf-8")
+
+        # The active Windows builder configures the separate TGP482 project,
+        # pins its exact revision, and selects the direct XEXRecomp runtime.
+        self.assertIn("Join-Path $RepoRoot 'native_port/recompiler'",builder)
+        self.assertIn("'-S',$XexProject",builder)
+        self.assertIn("set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)",direct)
+        self.assertIn("GIT_REPOSITORY https://github.com/TGP482/Xbox360XEXRecomp.git",direct)
+        self.assertIn("GIT_TAG ${HULK_XEX_SDK_REV}",direct)
+        self.assertIn("set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL",direct)
+        self.assertIn('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."',direct)
+
+        # The parent project's direct Vulkan-only branch returns before the
+        # guarded legacy ReXGlue executable section is even evaluated.
+        direct_branch=parent.index("if(HULK_NATIVE_EOR_VULKAN_ONLY)")
+        legacy_guard=parent.index("option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME",direct_branch)
+        direct_return=parent.index("return()",direct_branch,legacy_guard)
+        legacy_include=parent.index("include(generated/rexglue.cmake)",legacy_guard)
+        self.assertLess(direct_branch,direct_return)
+        self.assertLess(direct_return,legacy_guard)
+        self.assertLess(legacy_guard,legacy_include)
+        self.assertIn("if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)",parent[legacy_guard:legacy_include])
+        self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)
+",builder)
+        image_test=(ROOT/"ci"/"eor_native_havok_packfile_image_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("[HULK/HAVOK-IMAGE-ASSERT]",image_test)
+        self.assertIn("[HULK/HAVOK-IMAGE-EXCEPTION]",image_test)
         self.assertEqual(builder.count("Write-Host '[HULK/DIRECT-STAGE] entered-builder'"),1)
         self.assertEqual(builder.count("Write-Host '[HULK/NATIVEPC-SESSION] configure original-ARC + AOT + Vulkan host graph'"),1)
         workflow=WORKFLOW.read_text(encoding="utf-8")
