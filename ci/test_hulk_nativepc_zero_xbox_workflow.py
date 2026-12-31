@@ -106,7 +106,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.binding_version -ne '5.0.9'", step)
         self.assertIn(
-            "38f37f01ed4102ba4d9ed58023e0c68913ff94c7050c515f547fe5a1923938f1",
+            "26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05",
             step,
         )
         for expected in (
