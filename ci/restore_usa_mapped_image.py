@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Restore the authenticated USA XEX payload to the decompressed XEX basefile.
+"""Restore the authenticated USA XEX payload to its decrypted PE file image.
 
-XEXRecomp's pinned loader consumes these bytes at guest VA - ImageBase. The
-basefile is already in that layout; PointerToRawData is linked-PE metadata and
-must not be applied a second time. The output remains private and temporary.
+The decompressed XEX basefile retains PE file layout. Code/data reads by guest
+VA must resolve the owning section's PointerToRawData and RVA; the output is
+not a loaded image and must not be indexed directly at VA - ImageBase.
+The output remains private and temporary.
 """
 from __future__ import annotations
 
