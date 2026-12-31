@@ -177,11 +177,11 @@ def audit(image:bytes)->dict:
         "input_sha256":digest(image),"image_base":f"0x{base:08X}",
         "size_of_image":f"0x{size:X}",
         "text_section":{k:f"0x{v:X}" for k,v in text.items()},
-        "text_loaded_bytes":len(text_bytes),
+        "text_file_backed_bytes":len(text_bytes),
         "direct_bl_instruction_count":len(edges),
         "prior_windows":rows,"prior_window_count":len(rows),
         "prior_hashes_matching_correct_pe_file_bytes":sum(r["prior_matches_correct_pe_file_bytes"] for r in rows),
-        "historical_disk_raw_hashes_recorded":sum(bool(r["historical_disk_pe_raw_sha256"]) for r in rows),
+        "corrected_raw_hashes_recorded":sum(bool(item[4]) for item in WINDOWS),
         "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
         "retracted_address_observations":historical_address_observations,
         "corrected_direct_bl_callers_to_prior_targets":callers,
@@ -198,7 +198,7 @@ def main()->int:
     args.json_out.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"status":result["status"],"windows":result["prior_window_count"],
       "correct_pe_file_hashes":len([row for row in result["prior_windows"] if row["correct_pe_file_sha256"]]),
-      "disk_raw_offsets_diagnostic_only":True,
+      "section_raw_offsets_are_authoritative":True,
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
       "retracted_address_observations":result["retracted_address_observations"]},indent=2))
