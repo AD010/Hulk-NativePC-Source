@@ -137,7 +137,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)
         self.assertIn("$heap.all_observations_complete -ne $true", workflow)
         self.assertIn("$pdata.pdata_function_count -ne 31053", workflow)
-        self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py --mapped-image $mapped", workflow)
+        self.assertIn("audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $cp382Report", workflow)
+        self.assertIn("audit_usa_owner_registry_ppc32be_disassembly_383.py') $mapped --json-out $cp383Report", workflow)
         self.assertNotIn("audit_usa_ppc32be_disassembly_383.py --mapped-image $mapped", workflow)
 
     def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
