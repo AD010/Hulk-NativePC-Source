@@ -143,10 +143,16 @@ void TestOriginalFinishMetadataCatalog() {
             ++pending;
     }
     assert(kNativeHavokOriginalFinishMetadata.size()==18u);
-    assert(verified==14u&&pending==4u);
+    // Five original classes deliberately remain opaque until their complex
+    // finish contracts are recovered from correctly mapped USA code.
+    assert(verified==13u&&pending==5u);
     const auto* cylinder=FindNativeHavokOriginalFinishMetadata(
         "hkpCylinderShape",0x3E463C3Au);
     assert(cylinder&&cylinder->disposition==
+           NativeHavokFinishDisposition::OriginalComplexContractPending);
+    const auto* sphere=FindNativeHavokOriginalFinishMetadata(
+        "hkpSphereShape",0x0795D9FAu);
+    assert(sphere&&sphere->disposition==
            NativeHavokFinishDisposition::OriginalComplexContractPending);
     const auto* ragdoll=FindNativeHavokOriginalFinishMetadata(
         "hkpRagdollConstraintData",0x802F9DFDu);
