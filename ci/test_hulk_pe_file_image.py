@@ -79,7 +79,7 @@ class PEFileImageTests(unittest.TestCase):
         raw = bytes(raw_data)
         pe = PEFileImage.parse(raw, expected_base=BASE)
         self.assertEqual(pe.file_offset(BASE + 0x17FF, 1), 0xBFF)
-        with self.assertRaisesRegex(PEFormatError, "outside one unambiguous PE section"):
+        with self.assertRaisesRegex(PEFormatError, "outside one unambiguous section"):
             pe.read_va(BASE + 0x1800, 1)
         loaded = pe.reconstruct_loaded_image()
         self.assertEqual(loaded[0x1000:0x1800], raw[0x400:0xC00])
