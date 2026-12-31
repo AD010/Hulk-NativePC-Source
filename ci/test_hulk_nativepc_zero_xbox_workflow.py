@@ -118,7 +118,7 @@ class NativePcWorkflowTests(unittest.TestCase):
             workflow,
         )
         self.assertIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
-        self.assertIn("'CP383 PPC32BE disassembly'", workflow)
+        self.assertIn("CP383 static PPC32BE disassembly with direct/indirect transfer inventory", workflow)
         self.assertIn("Run authenticated USA PE file-image and TU1 audits", workflow)
         self.assertIn("python -m pip install --disable-pip-version-check 'capstone==5.0.9'", workflow)
         self.assertIn("CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs", workflow)
