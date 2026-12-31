@@ -61,6 +61,17 @@ class Source final : public ModelSource {
     return src;
   }
 };
+class FailOnceSource final : public ModelSource {
+ public:
+  explicit FailOnceSource(std::shared_ptr<std::atomic<int>> attempts)
+      :attempts_(std::move(attempts)) {}
+  std::optional<model::LoadedNativeGeometry> Load(uint32_t hash) override {
+    if(attempts_->fetch_add(1,std::memory_order_relaxed)==0)return std::nullopt;
+    return Source{}.Load(hash);
+  }
+ private:
+  std::shared_ptr<std::atomic<int>> attempts_;
+};
 struct FakeGpu final : model::NativeMeshUploadBackend {
   uint64_t serial=0;
   std::vector<uint64_t> freed;
@@ -270,6 +281,26 @@ void CheckUrgentReadBypassesFullSpeculativeWindow() {
   });
   assert(gpu.serial<=18u);
 }
+void CheckSourceOnlyRetryActuallyRequeues() {
+  FakeGpu gpu;
+  auto attempts=std::make_shared<std::atomic<int>>(0);
+  NativeWorldStream stream(std::make_unique<FailOnceSource>(attempts),gpu,{});
+  stream.RequestSourceVerifiedModels(std::array<uint32_t,1>{99u});
+  RetryUntil([&]{return stream.Failed(99u);});
+  assert(attempts->load(std::memory_order_relaxed)==1);
+  stream.RetryFailed(99u);
+  std::shared_ptr<const model::UploadedOriginalModel> published;
+  RetryUntil([&]{
+    try {
+      return stream.TickAndPublishSourceVerifiedModel(
+          [&](const auto& resident){published=resident;});
+    } catch(...) { return false; }
+  });
+  assert(attempts->load(std::memory_order_relaxed)==2);
+  assert(published && published->original_resource_hash==99u);
+  assert(stream.ResidentShared(99u)==published);
+  assert(!stream.Failed(99u));
+}
 void CheckBoundedPublicationBatch() {
   FakeGpu gpu;
   NativeWorldStream stream(std::make_unique<Source>(),gpu,{});
@@ -353,6 +384,7 @@ int main() {
   CheckRapidCameraJump();
   CheckSharedGpuResidentLifetime();
   CheckSourceVerifiedWorldModels();
+  CheckSourceOnlyRetryActuallyRequeues();
   CheckSourceReadAheadAndBoundedUpload();
   CheckCurrentDrawOvertakesStagedPrefetch();
   CheckUrgentReadBypassesFullSpeculativeWindow();
