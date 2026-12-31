@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate USA class metadata from the decrypted PE file image using section raw offsets."""
+"""Generate USA class metadata from PE file bytes via PointerToRawData + (VA - ImageBase - section RVA)."""
 import argparse,hashlib,re,struct,zlib
 from dataclasses import dataclass
 from pathlib import Path
