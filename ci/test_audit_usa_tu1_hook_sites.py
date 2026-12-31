@@ -8,6 +8,7 @@ from audit_usa_tu1_hook_sites import (
     normalize_instruction,
     parse_pdata_bytes,
     pdata_owner,
+    format_hook_summary,
 )
 
 
@@ -80,6 +81,17 @@ class Tu1HookAuditTests(unittest.TestCase):
             AuditError, r"0x8228D7A0: loaded_offset=0x28D7A0 raw=FFFFFFFF"
         ):
             _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
+
+    def test_hook_summary_uses_the_guest_pc_field_from_json_report(self):
+        hook = {
+            "name": "HulkTUWaterOrigin",
+            "pc": "0x8228D7A8",
+            "pdata_owner": "0x8228D760",
+        }
+        self.assertEqual(
+            format_hook_summary(hook),
+            "[HULK/TU1-HOOK] HulkTUWaterOrigin PC=0x8228D7A8 owner=0x8228D760",
+        )
 
     def test_zero_terminator_must_be_final(self):
         raw = (

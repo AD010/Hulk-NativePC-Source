@@ -371,6 +371,14 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
     }
 
 
+def format_hook_summary(hook: dict[str, object]) -> str:
+    """Format a verified guest-VA hook record for CI logs."""
+    return (
+        f"[HULK/TU1-HOOK] {hook['name']} "
+        f"PC={hook['pc']} owner={hook['pdata_owner']}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mapped-image", required=True, type=Path)
@@ -405,11 +413,7 @@ def main() -> int:
             f"expected={anomaly['expected']}"
         )
     for hook in report["hooks"]:
-        print(
-            f"[HULK/TU1-HOOK] {hook['name']} "
-            f"PC={hook['verified_pc']} "
-            f"owner={hook['pdata_owner']}"
-        )
+        print(format_hook_summary(hook))
     return 0
 
 
