@@ -109,7 +109,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("Preserve sanitized build diagnostics as a downloadable Actions artifact", workflow)
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertIn("hulk-nativepc-build-diagnostics-sanitized.log", workflow)
-        self.assertIn("Raw log remains private", workflow)
+        self.assertIn("raw log remains private.", workflow)
 
     def test_cp383_raw_pe_claims_are_withdrawn_and_loaded_va_evidence_is_retained(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
