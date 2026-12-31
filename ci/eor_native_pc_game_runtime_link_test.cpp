@@ -68,6 +68,12 @@ using SessionRequest=void (NativePcGameSession::*)(
     std::span<const std::uint32_t>,bool);
 SessionRequest volatile g_session_request=&NativePcGameSession::RequestWorldModels;
 using SessionTick=bool (NativePcGameSession::*)();
+using SessionClassCatalog=const hulk::eor::reflection::OriginalClassCatalog& (NativePcGameSession::*)() const;
+SessionClassCatalog volatile g_session_class_catalog=&NativePcGameSession::OriginalClasses;
+using SessionFailedModel=bool (NativePcGameSession::*)(std::uint32_t) const;
+SessionFailedModel volatile g_session_failed_model=&NativePcGameSession::FailedWorldModel;
+using SessionRetryModel=void (NativePcGameSession::*)(std::uint32_t);
+SessionRetryModel volatile g_session_retry_model=&NativePcGameSession::RetryFailedWorldModel;
 SessionTick volatile g_session_tick=&NativePcGameSession::TickSourceVerifiedModels;
 using SessionShutdown=void (NativePcGameSession::*)() noexcept;
 SessionShutdown volatile g_session_shutdown=&NativePcGameSession::ShutdownAfterGpuCompletion;
@@ -98,5 +104,7 @@ int main() {
           !g_session_destroy || !g_session_request || !g_session_tick ||
           !g_session_shutdown || !g_session_archive_runtime ||
           !g_session_aot_package || !g_session_dataset_groups ||
-          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata || !g_original_classes) ? 1 : 0;
+          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata ||
+          !g_session_class_catalog || !g_session_failed_model ||
+          !g_session_retry_model || !g_original_classes) ? 1 : 0;
 }
