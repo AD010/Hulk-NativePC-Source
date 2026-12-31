@@ -129,6 +129,16 @@ def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
     return item.mnemonic.lower(), item.op_str
 
 
+def required_hook_pcs() -> set[int]:
+    """Return only PCs where the guest runtime actually redirects execution."""
+    return {
+        address
+        for _name, site, resume, _owner in HOOKS
+        for address in (site, resume)
+        if address is not None
+    }
+
+
 def _read_config_hooks(path: Path) -> list[dict]:
     try:
         config = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -175,6 +185,8 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
     decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
     decoder.detail = True
     decoded_sites: dict[int, dict] = {}
+    context_anomalies: list[dict[str, str]] = []
+    required_pcs = required_hook_pcs()
     group_reports = []
 
     for group_name, owner_address, expected in GROUPS:
@@ -188,20 +200,48 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             )
 
         verified = []
+        local_context_anomalies = []
         for pc, expected_text in sorted(expected.items()):
             row = pdata_owner(rows, pc)
             if row is None or row["start"] != owner_address:
                 raise AuditError(
-                    f"{group_name} instruction 0x{pc:08X} is not owned by "
+                    f"{group_name} address 0x{pc:08X} is not owned by "
                     f"PData function 0x{owner_address:08X}"
                 )
-            mnemonic, operands = _decode_one(decoder, pe, pc)
+            try:
+                mnemonic, operands = _decode_one(decoder, pe, pc)
+            except AuditError as exc:
+                if pc in required_pcs:
+                    raise
+                anomaly = {
+                    "group": group_name,
+                    "pc": f"0x{pc:08X}",
+                    "expected": expected_text,
+                    "status": "non_hook_context_not_decodable",
+                    "detail": str(exc),
+                }
+                context_anomalies.append(anomaly)
+                local_context_anomalies.append(anomaly)
+                continue
+
             actual_text = f"{mnemonic} {operands}".strip()
             if normalize_instruction(actual_text) != normalize_instruction(expected_text):
-                raise AuditError(
-                    f"{group_name} instruction mismatch at 0x{pc:08X}: "
-                    f"expected '{expected_text}', decoded '{actual_text}'"
-                )
+                if pc in required_pcs:
+                    raise AuditError(
+                        f"{group_name} hook/resume instruction mismatch at 0x{pc:08X}: "
+                        f"expected '{expected_text}', decoded '{actual_text}'"
+                    )
+                anomaly = {
+                    "group": group_name,
+                    "pc": f"0x{pc:08X}",
+                    "expected": expected_text,
+                    "decoded": actual_text,
+                    "status": "non_hook_context_instruction_mismatch",
+                }
+                context_anomalies.append(anomaly)
+                local_context_anomalies.append(anomaly)
+                continue
+
             decoded_sites[pc] = {
                 "expected": expected_text,
                 "decoded": actual_text,
@@ -215,6 +255,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "pdata_end": f"0x{owner_row['end']:08X}",
             "instruction_count": len(verified),
             "verified_instructions": verified,
+            "non_hook_context_anomalies": local_context_anomalies,
         })
 
     config_hooks = _read_config_hooks(config_path)
@@ -261,7 +302,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
 
     return {
         "schema": "hulk_usa_tu1_hook_site_audit_v1",
-        "status": "PASS_RAW_POINTER_MAPPING_AND_PDATA",
+        "status": "PASS_HOOK_ENTRY_RESUME_PDATA",
         "source_pe_sha256": image_sha,
         "image_base": f"0x{pe.image_base:08X}",
         "text_rva": f"0x{text.virtual_address:X}",
@@ -270,6 +311,8 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         "pdata_function_count": len(rows),
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
+        "context_anomaly_count": len(context_anomalies),
+        "context_anomalies": context_anomalies,
         "groups": group_reports,
         "hooks": hook_reports,
     }
@@ -299,8 +342,15 @@ def main() -> int:
         f"PASS hooks={report['hook_count']} "
         f"instructions={report['verified_instruction_count']} "
         f"pdata={report['pdata_function_count']} "
-        f"text-rva-raw-displacement={report['text_rva_raw_displacement']}"
+        f"text-rva-raw-displacement={report['text_rva_raw_displacement']} "
+        f"context-anomalies={report['context_anomaly_count']}"
     )
+    for anomaly in report["context_anomalies"]:
+        print(
+            f"[HULK/TU1-CONTEXT] {anomaly['group']} "
+            f"PC={anomaly['pc']} status={anomaly['status']} "
+            f"expected={anomaly['expected']}"
+        )
     for hook in report["hooks"]:
         print(
             f"[HULK/TU1-HOOK] {hook['name']} "

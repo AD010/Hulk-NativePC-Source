@@ -574,19 +574,21 @@ jobs:
           python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
           if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
           $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
-          if ($tu1HookAudit.status -ne 'PASS_RAW_POINTER_MAPPING_AND_PDATA' -or
+          if ($tu1HookAudit.status -ne 'PASS_HOOK_ENTRY_RESUME_PDATA' -or
               $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $tu1HookAudit.text_rva_raw_displacement -ne '0xBA00' -or
               $tu1HookAudit.pdata_function_count -ne 31053 -or
               $tu1HookAudit.hook_count -ne 7 -or
               $tu1HookAudit.groups.Count -ne 4 -or
-              $tu1HookAudit.verified_instruction_count -le 0) {
+              $tu1HookAudit.verified_instruction_count -le 0 -or
+              $tu1HookAudit.hooks.Count -ne 7) {
             throw 'USA TU1 hook audit did not verify all seven hooks against the pinned PE/PData identity.'
           }
           Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
             '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; .text RVA/raw displacement=' + $tu1HookAudit.text_rva_raw_displacement)
+            '; .text RVA/raw displacement=' + $tu1HookAudit.text_rva_raw_displacement +
+            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
           python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
           Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'

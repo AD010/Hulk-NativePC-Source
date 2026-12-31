@@ -33,6 +33,16 @@ class Tu1HookAuditTests(unittest.TestCase):
         )
 
 
+    def test_only_live_hook_and_resume_pcs_are_strict_execution_sites(self):
+        from audit_usa_tu1_hook_sites import required_hook_pcs
+
+        required = required_hook_pcs()
+        self.assertNotIn(0x8228D7A0, required)
+        self.assertNotIn(0x8228D7A4, required)
+        self.assertIn(0x8228D7A8, required)
+        self.assertIn(0x8228D7AC, required)
+        self.assertIn(0x8228E3C0, required)
+
     def test_parses_and_owns_pdata_functions(self):
         first = struct.pack(">II", 0x8228D760, (0x40 << 8) | 8)
         second = struct.pack(">II", 0x8228E000, (0x80 << 8) | 12)
