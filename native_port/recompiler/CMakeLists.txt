@@ -222,6 +222,10 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT event_patch_status EQUAL 0)
     message(FATAL_ERROR "Hulk native GPU event patch rejected")
 endif()
+# The direct blend test below compares this copied header with the shared
+# EoR source contract. Keep the SDK-side include available before running it.
+configure_file("../src/eor_original_blend.h"
+    "${SDK}/runtime/gpu/eor_original_blend.h" COPYONLY)
 if(HULK_XEX_BUILD_RUNTIME)
     execute_process(COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_blend_sdk.py" --sdk "${SDK}"
