@@ -36,6 +36,8 @@ class XexPeFileImagePatchTests(unittest.TestCase):
         self.assertEqual(patched.count(LOAD_NEW), 1)
         self.assertNotIn(LOAD_OLD, patched)
         self.assertIn("MapPeFileImageToLoadedImage", patched)
+        self.assertIn("RestoreXexImportRecordSlots", patched)
+        self.assertIn("const auto pe_file_image = memory", patched)
         self.assertIn("r.U32(security + kImageSize)", patched)
 
     def test_patch_is_idempotent(self):
@@ -57,7 +59,7 @@ class XexPeFileImagePatchTests(unittest.TestCase):
 
 def verify_sdk_tree(sdk_root: Path) -> None:
     source = (sdk_root / "runtime/xex/xex.cpp").read_text(encoding="utf-8")
-    if source.count(INCLUDE_NEW) != 1 or source.count(LOAD_NEW) != 1 or LOAD_OLD in source:
+    if source.count(INCLUDE_NEW) != 1 or source.count(LOAD_NEW) != 1 or LOAD_OLD in source or "RestoreXexImportRecordSlots" not in source:
         raise AssertionError("pinned XEX SDK did not retain the exact PE file-image mapping patch")
 
 

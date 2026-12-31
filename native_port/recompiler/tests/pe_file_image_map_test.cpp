@@ -47,6 +47,66 @@ void ExpectRejected(std::vector<std::uint8_t> input, std::size_t size) {
     assert(!error.empty());
     assert(input == original); // failure is atomic
 }
+
+void PutBe16(std::vector<std::uint8_t>& b, std::size_t at, std::uint16_t v) {
+    b.at(at) = std::uint8_t(v >> 8u);
+    b.at(at + 1u) = std::uint8_t(v);
+}
+void PutBe32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+    for (unsigned i = 0; i < 4; ++i) b.at(at + i) = std::uint8_t(v >> (24u - 8u * i));
+}
+std::vector<std::uint8_t> SyntheticXexImports() {
+    std::vector<std::uint8_t> xex(0x90u, 0);
+    std::memcpy(xex.data(), "XEX2", 4);
+    PutBe32(xex, 0x14u, 1u);
+    PutBe32(xex, 0x18u, 0x000103ffu);
+    PutBe32(xex, 0x1cu, 0x40u);
+    PutBe32(xex, 0x44u, 8u);       // module-name bytes
+    PutBe32(xex, 0x48u, 1u);       // import-library count
+    std::memcpy(xex.data() + 0x4cu, "xam.xex", 8u);
+    PutBe32(xex, 0x54u, 0x30u);    // 0x28 header + two record VAs
+    PutBe16(xex, 0x54u + 0x24u, 0u);
+    PutBe16(xex, 0x54u + 0x26u, 2u);
+    PutBe32(xex, 0x54u + 0x28u, 0x82001000u);
+    PutBe32(xex, 0x54u + 0x2cu, 0x82001004u);
+    return xex;
+}
+void RunImportOverlaySyntheticTest() {
+    auto raw = SyntheticPe();
+    raw.resize(0x1100u, 0);
+    // Retail XEX import words live in file-image slots indexed by VA-ImageBase,
+    // not at the PE section's PointerToRawData-derived loaded location.
+    raw[0x1000u] = 0x00; raw[0x1001u] = 0x00;
+    raw[0x1002u] = 0x00; raw[0x1003u] = 0x42; // data import ordinal 0x42
+    raw[0x1004u] = 0x01; raw[0x1005u] = 0x01;
+    raw[0x1006u] = 0x00; raw[0x1007u] = 0x43; // function import ordinal 0x43
+    const auto file_image = raw;
+    std::string error;
+    assert(hulk::xex_image::MapPeFileImageToLoadedImage(raw, 0x6000u, error));
+    assert(raw[0x1000u] != file_image[0x1000u] ||
+           raw[0x1001u] != file_image[0x1001u] ||
+           raw[0x1002u] != file_image[0x1002u] ||
+           raw[0x1003u] != file_image[0x1003u]);
+    const auto xex = SyntheticXexImports();
+    assert(hulk::xex_image::RestoreXexImportRecordSlots(
+        xex, file_image, raw, 0x82000000u, error));
+    assert(error.empty());
+    const auto word0 = (std::uint32_t(raw[0x1000u]) << 24u) |
+        (std::uint32_t(raw[0x1001u]) << 16u) |
+        (std::uint32_t(raw[0x1002u]) << 8u) | raw[0x1003u];
+    const auto word1 = (std::uint32_t(raw[0x1004u]) << 24u) |
+        (std::uint32_t(raw[0x1005u]) << 16u) |
+        (std::uint32_t(raw[0x1006u]) << 8u) | raw[0x1007u];
+    assert(word0 == 0x00000042u && word1 == 0x01010043u);
+
+    auto malformed = xex;
+    PutBe32(malformed, 0x54u + 0x28u, 0x83000000u);
+    const auto before = raw;
+    assert(!hulk::xex_image::RestoreXexImportRecordSlots(
+        malformed, file_image, raw, 0x82000000u, error));
+    assert(raw == before); // import overlay is failure-atomic
+}
+
 void RunSyntheticTests() {
     auto file = SyntheticPe();
     std::string error;
@@ -114,6 +174,7 @@ void RunUsaFile(const char* path) {
 }
 int main(int argc, char** argv) {
     RunSyntheticTests();
+    RunImportOverlaySyntheticTest();
     if (argc > 1) RunUsaFile(argv[1]);
     std::cout << "PE file-image mapping tests passed\n";
 }

@@ -146,4 +146,116 @@ inline bool MapPeFileImageToLoadedImage(std::vector<std::uint8_t>& file_image,
     return true;
 }
 
+
+// XEX2 import-record VAs are a separate loader overlay. Their ordinal/type
+// words are stored in the decrypted basefile at file-image offset VA-ImageBase,
+// even when the corresponding PE section has a different PointerToRawData.
+// Restore only these explicitly enumerated four-byte slots after PE section
+// mapping; never revert code/data sections to RVA-as-file-offset addressing.
+inline bool RestoreXexImportRecordSlots(
+    const std::vector<std::uint8_t>& xex_file,
+    const std::vector<std::uint8_t>& pe_file_image,
+    std::vector<std::uint8_t>& loaded_image,
+    std::uint32_t image_base,
+    std::string& error) {
+    struct Slot {
+        std::uint32_t offset;
+    };
+    const auto fail = [&error](const char* message) {
+        error = message;
+        return false;
+    };
+    const auto has = [](std::size_t size, std::uint64_t at,
+                        std::uint64_t bytes) noexcept {
+        return at <= size && bytes <= std::uint64_t(size) - at;
+    };
+    const auto be16 = [](const std::uint8_t* p) noexcept {
+        return (std::uint16_t(p[0]) << 8u) | std::uint16_t(p[1]);
+    };
+    const auto be32 = [](const std::uint8_t* p) noexcept {
+        return (std::uint32_t(p[0]) << 24u) |
+               (std::uint32_t(p[1]) << 16u) |
+               (std::uint32_t(p[2]) << 8u) |
+               std::uint32_t(p[3]);
+    };
+
+    if (xex_file.size() < 0x18u ||
+        std::memcmp(xex_file.data(), "XEX2", 4) != 0 || !image_base)
+        return fail("invalid XEX2 header or guest image base");
+
+    const std::uint32_t header_count = be32(xex_file.data() + 0x14u);
+    if (header_count > 0x10000u ||
+        !has(xex_file.size(), 0x18u, std::uint64_t(header_count) * 8u))
+        return fail("XEX2 optional-header table is truncated");
+
+    std::uint32_t import_header = 0;
+    bool found_imports = false;
+    for (std::uint32_t i = 0; i < header_count; ++i) {
+        const auto* entry = xex_file.data() + 0x18u + std::uint64_t(i) * 8u;
+        if (be32(entry) != 0x000103ffu) continue;
+        if (found_imports)
+            return fail("XEX2 contains duplicate import-library headers");
+        import_header = be32(entry + 4u);
+        found_imports = true;
+    }
+    if (!found_imports) {
+        error.clear();
+        return true;
+    }
+    if (!has(xex_file.size(), import_header, 12u))
+        return fail("XEX2 import-library header is truncated");
+
+    const auto* header = xex_file.data() + import_header;
+    const std::uint32_t names_size = be32(header + 4u);
+    const std::uint32_t library_count = be32(header + 8u);
+    std::uint64_t cursor = std::uint64_t(import_header) + 12u + names_size;
+    if (library_count > 4096u || cursor > xex_file.size())
+        return fail("XEX2 import-library names or count are invalid");
+
+    std::vector<Slot> slots;
+    for (std::uint32_t library = 0; library < library_count; ++library) {
+        if (!has(xex_file.size(), cursor, 0x28u))
+            return fail("XEX2 import-library record header is truncated");
+        const auto* record = xex_file.data() + cursor;
+        const std::uint32_t library_size = be32(record);
+        const std::uint16_t import_count = be16(record + 0x26u);
+        const std::uint64_t required =
+            0x28u + std::uint64_t(import_count) * 4u;
+        if (library_size < required ||
+            !has(xex_file.size(), cursor, library_size))
+            return fail("XEX2 import-library record array exceeds its record");
+        for (std::uint32_t i = 0; i < import_count; ++i) {
+            const std::uint32_t record_va = be32(record + 0x28u + i * 4u);
+            if (record_va < image_base || (record_va & 3u) != 0u)
+                return fail("XEX2 import-record VA is below base or unaligned");
+            const std::uint64_t offset = std::uint64_t(record_va) - image_base;
+            if (!has(pe_file_image.size(), offset, 4u) ||
+                !has(loaded_image.size(), offset, 4u))
+                return fail("XEX2 import-record slot is outside the guest image");
+            const std::uint32_t word = be32(pe_file_image.data() + offset);
+            // XEX2 encodes function records with type byte 1 and data records
+            // with type byte 0. The next byte is library/version metadata and
+            // is intentionally not constrained to zero.
+            if ((word >> 24u) > 1u)
+                return fail("XEX2 import-record source word has an unknown type");
+            slots.push_back({static_cast<std::uint32_t>(offset)});
+        }
+        cursor += library_size;
+    }
+
+    std::sort(slots.begin(), slots.end(),
+              [](const Slot& a, const Slot& b) { return a.offset < b.offset; });
+    for (std::size_t i = 1; i < slots.size(); ++i)
+        if (slots[i].offset == slots[i - 1u].offset)
+            return fail("XEX2 import libraries contain duplicate record VAs");
+
+    // All source slots are validated before the first write, so malformed
+    // metadata cannot leave a partially restored guest image.
+    for (const auto& slot : slots)
+        std::copy_n(pe_file_image.begin() + slot.offset, 4u,
+                    loaded_image.begin() + slot.offset);
+    error.clear();
+    return true;
+}
+
 } // namespace hulk::xex_image

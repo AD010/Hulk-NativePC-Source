@@ -17,8 +17,14 @@ LOAD_OLD = (
 )
 LOAD_NEW = (
     "    if (!error.empty()) return false;\n"
+    "    const auto pe_file_image = memory;\n"
     "    if (!hulk::xex_image::MapPeFileImageToLoadedImage(\n"
     "            memory, r.U32(security + kImageSize), error))\n"
+    "        return false;\n"
+    "    uint32_t import_image_base = r.U32(security + kLoadAddress);\n"
+    "    r.Header(kImageBase, import_image_base);\n"
+    "    if (!hulk::xex_image::RestoreXexImportRecordSlots(\n"
+    "            file, pe_file_image, memory, import_image_base, error))\n"
     "        return false;\n"
     "    ReadImage(r, *this);"
 )
@@ -72,7 +78,7 @@ def main() -> int:
         print("usage: patch_sdk_xex_pe_mapping.py <pinned-sdk-root>", file=sys.stderr)
         return 2
     patch_sdk(Path(sys.argv[1]))
-    print("Pinned XEX loader now maps PE PointerToRawData sections to loaded RVAs")
+    print("Pinned XEX loader maps PE sections and restores XEX import-record slots")
     return 0
 
 
