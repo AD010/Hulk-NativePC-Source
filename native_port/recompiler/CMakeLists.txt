@@ -103,6 +103,26 @@ execute_process(COMMAND "${Python3_EXECUTABLE}"
 if(NOT hulk_xconfig_sdk_test_status EQUAL 0)
     message(FATAL_ERROR "USA XConfig video-flags SDK integration regression failed")
 endif()
+# Reproduce the XEX kernel contract: XexCheckExecutablePrivilege(n) reads
+# bit n from the loaded image's XEX_HEADER_SYSTEM_FLAGS optional header.
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_hulk_privilege.py"
+    RESULT_VARIABLE hulk_privilege_fixture_status)
+if(NOT hulk_privilege_fixture_status EQUAL 0)
+    message(FATAL_ERROR "XEX system-flag privilege fixture regression failed")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_hulk_privilege.py" "${SDK}"
+    RESULT_VARIABLE hulk_privilege_patch_status)
+if(NOT hulk_privilege_patch_status EQUAL 0)
+    message(FATAL_ERROR "XEX system-flag privilege SDK patch rejected")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_hulk_privilege.py" "${SDK}"
+    RESULT_VARIABLE hulk_privilege_sdk_test_status)
+if(NOT hulk_privilege_sdk_test_status EQUAL 0)
+    message(FATAL_ERROR "XEX system-flag privilege SDK integration regression failed")
+endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_6534.py" "${SDK}"
     RESULT_VARIABLE sdk_patch_status)
