@@ -520,7 +520,7 @@ jobs:
           & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowXexRecompQaCandidate *> $log
           $exitCode = $LASTEXITCODE
           if (Test-Path -LiteralPath $log -PathType Leaf) {
-            $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|CMAKE-OUTPUT|CMAKE-POWERSHELL|TEST|DIRECT-STAGE|XEXRECOMP-QA)\]' | Select-Object -Last 120)
+            $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|CMAKE-OUTPUT|CMAKE-POWERSHELL|TEST|DIRECT-STAGE|XEXRECOMP-QA|NATIVEPC-SESSION|NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL)\]' | Select-Object -Last 120)
             foreach ($marker in $safeMarkers) { Write-Host ("[HULK/XEXRECOMP-QA-DIAGNOSTIC] " + $marker.Line) }
           }
           if ($exitCode -ne 0) { throw "Direct XEXRecomp QA build failed with exit code $exitCode; private runner log retained." }

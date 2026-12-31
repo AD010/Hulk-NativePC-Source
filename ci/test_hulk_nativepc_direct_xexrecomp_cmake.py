@@ -177,6 +177,26 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         pc2008=(ROOT/".github"/"workflows"/"hulk-pc2008-bridge.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:",pc2008)
 
+    def test_candidate_failure_logs_preserve_nativepc_and_havok_ctest_names(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        for marker in (
+            "function Write-SafeNativePcSessionCtestFailures",
+            "eor_native_pc_game_runtime_link_test",
+            "eor_native_pc_original_arc_runtime_test",
+            "eor_native_pc_archive_source_test",
+            "eor_native_dataset_reference_resolver_test",
+            "eor_native_pc_texture_source_test",
+            "eor_native_scene_submission_test",
+            "eor_native_world_stream_test",
+            "Write-SafeNativePcSessionCtestFailures",
+            "eor_native_havok_worker_context_test",
+            "[HULK/CTEST-FAIL] failed-test=",
+            "[HULK/XEX-CTEST-FAIL] failed-test=",
+        ):
+            self.assertIn(marker,builder)
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
+
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
