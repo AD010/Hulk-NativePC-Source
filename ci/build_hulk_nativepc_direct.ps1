@@ -572,7 +572,7 @@ try {
     try {
         Invoke-CheckedWithSafeDiagnostics 'ctest' @(
             '--test-dir',$NativeHavokBuildDir,
-            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|thread_memory|worker_context|solver_export|job_queue)_test,
+            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|thread_memory|worker_context|solver_export|job_queue)_test$',
             '--output-on-failure'
         ) -FailureLabel 'Native Havok core-only CTest regressions'
     } catch {
