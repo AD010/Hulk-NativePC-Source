@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify TU1 hook PCs against the authenticated, section-mapped USA PE image.
+"""Verify TU1 hook VAs against the authenticated, section-mapped USA PE image.
 
-The old TU1 PCs came from a PE file-image reader that treated .text RVA as a
-raw-file offset. This audit derives the real displacement from the PE headers,
-then requires every expected PPC instruction, its .pdata owner, all hook/resume
-addresses, and every relative branch target to match before codegen is allowed.
+The file-image correction changes only the file offset used to read bytes:
+PointerToRawData + (RVA - Section.VirtualAddress). It does not relocate PPC
+virtual addresses, relative branch destinations, or absolute .pdata function
+ranges. This audit verifies the original VA contract against mapped source
+bytes and unchanged .pdata records before codegen is allowed.
 """
 from __future__ import annotations
 
@@ -247,7 +248,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             raise AuditError(f"{name} resume PC has no independently decoded instruction")
         hook_reports.append({
             "name": name,
-            "legacy_pc": f"0x{old_site:08X}",
+            "source_pc": f"0x{site:08X}",
             "verified_pc": f"0x{site:08X}",
             "resume_pc": None if resume is None else f"0x{resume:08X}",
             "pdata_owner": decoded_sites[site]["pdata_owner"],
@@ -299,7 +300,7 @@ def main() -> int:
     for hook in report["hooks"]:
         print(
             f"[HULK/TU1-HOOK] {hook['name']} "
-            f"{hook['legacy_pc']} -> {hook['verified_pc']} "
+            f"PC={hook['verified_pc']} "
             f"owner={hook['pdata_owner']}"
         )
     return 0

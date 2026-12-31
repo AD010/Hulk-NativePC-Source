@@ -33,18 +33,18 @@ class Tu1HookAuditTests(unittest.TestCase):
 
 
     def test_parses_and_owns_pdata_functions(self):
-        first = struct.pack(">II", 0x82299160, (0x40 << 8) | 8)
-        second = struct.pack(">II", 0x82299718, (0x80 << 8) | 12)
+        first = struct.pack(">II", 0x8228D760, (0x40 << 8) | 8)
+        second = struct.pack(">II", 0x8228E000, (0x80 << 8) | 12)
         rows = parse_pdata_bytes(first + second)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(pdata_owner(rows, 0x822991A8)["start"], 0x82299160)
-        self.assertEqual(pdata_owner(rows, 0x82299718)["start"], 0x82299718)
-        self.assertIsNone(pdata_owner(rows, 0x82299600))
+        self.assertEqual(pdata_owner(rows, 0x8228D7A8)["start"], 0x8228D760)
+        self.assertEqual(pdata_owner(rows, 0x8228E000)["start"], 0x8228E000)
+        self.assertIsNone(pdata_owner(rows, 0x8228D900))
 
     def test_rejects_overlapping_or_malformed_intervals(self):
         overlap = (
-            struct.pack(">II", 0x82299160, (0x80 << 8) | 8)
-            + struct.pack(">II", 0x82299200, (0x20 << 8) | 4)
+            struct.pack(">II", 0x8228D760, (0x80 << 8) | 8)
+            + struct.pack(">II", 0x8228D800, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "Overlapping"):
             parse_pdata_bytes(overlap)
@@ -53,9 +53,9 @@ class Tu1HookAuditTests(unittest.TestCase):
 
     def test_zero_terminator_must_be_final(self):
         raw = (
-            struct.pack(">II", 0x82299160, (0x20 << 8) | 4)
+            struct.pack(">II", 0x8228D760, (0x20 << 8) | 4)
             + b"\0" * 8
-            + struct.pack(">II", 0x82299718, (0x20 << 8) | 4)
+            + struct.pack(">II", 0x8228E000, (0x20 << 8) | 4)
         )
         with self.assertRaisesRegex(AuditError, "after terminator"):
             parse_pdata_bytes(raw)
