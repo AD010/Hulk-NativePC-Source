@@ -198,9 +198,6 @@ function Write-SafeNativeHavokCtestFailures {
     } else {
         Write-Host '[HULK/CTEST-FAIL] failed-test=unclassified'
     }
-}
-
-
     # LastTestsFailed.log only names the test. LastTest.log contains the exact
     # assertion/exception output; emit only that test's bounded output block.
     $detailLog = Join-Path $BuildDir 'Testing/Temporary/LastTest.log'
@@ -239,6 +236,8 @@ function Write-SafeNativeHavokCtestFailures {
         }
         if ($emitted -eq 0) { Write-Host ('[HULK/CTEST-DIAGNOSTIC] output-empty=' + $name) }
     }
+}
+
 function Write-SafeNativeXexCtestFailures {
     $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
     if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
