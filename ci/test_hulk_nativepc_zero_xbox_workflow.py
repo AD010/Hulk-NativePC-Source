@@ -144,7 +144,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs", workflow)
         self.assertIn("bytes.fromhex('60000000')", workflow)
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
-        self.assertIn("PASS_PE_FILE_IMAGE_SECTION_MAPPING_AND_PDATA", workflow)
+        self.assertIn("PASS_PE_FILE_IMAGE_SECTION_MAPPING_WITH_EXPLICIT_OWNER_KINDS", workflow)
         self.assertIn("decrypted_pe_file_image_section_raw_offsets", workflow)
         self.assertIn("$cpResearchRef = 'a0f59a6de288f749fffd0385188e2b2ee7bad087'", workflow)
         self.assertIn("test_usa_owner_registry_pe_reaudit_382.py", workflow)
