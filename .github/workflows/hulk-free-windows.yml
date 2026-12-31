@@ -566,6 +566,25 @@ jobs:
           $env:PYTHONPATH = $capstoneRoot + [System.IO.Path]::PathSeparator + $env:PYTHONPATH
           python -c "import capstone; from importlib.metadata import version; from pathlib import Path; root=Path(r'$capstoneRoot').resolve(); module=Path(capstone.__file__).resolve(); dist=version('capstone'); native=tuple(capstone.cs_version()); binding=tuple(capstone.version_bind()); print('[HULK/CP383-CAPSTONE] distribution=' + dist + '; module=' + str(module) + '; embedded=' + str(capstone.__version__) + '; native=' + str(native) + '; binding=' + str(binding)); raise SystemExit(0 if dist == '5.0.9' and root in module.parents and native[:2] == binding[:2] else 1)"
           if ($LASTEXITCODE -ne 0) { throw 'CP383 did not import the pinned Capstone 5.0.9 distribution and matching native API from the isolated directory.' }
+          python ci/test_audit_usa_tu1_hook_sites.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 corrected-section/PData hook-audit regression failed.' }
+          $tu1HookReport = Join-Path $researchRoot 'usa-tu1-hook-sites-audit.json'
+          python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport
+          if ($LASTEXITCODE -ne 0) { throw 'USA TU1 hook instructions or PData ownership failed corrected PE section mapping.' }
+          $tu1HookAudit = Get-Content -LiteralPath $tu1HookReport -Raw | ConvertFrom-Json
+          if ($tu1HookAudit.status -ne 'PASS_CORRECTED_PE_SECTION_AND_PDATA' -or
+              $tu1HookAudit.source_pe_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $tu1HookAudit.derived_pc_delta -ne '0xBA00' -or
+              $tu1HookAudit.pdata_function_count -ne 31053 -or
+              $tu1HookAudit.hook_count -ne 7 -or
+              $tu1HookAudit.groups.Count -ne 4 -or
+              $tu1HookAudit.verified_instruction_count -le 0) {
+            throw 'USA TU1 hook audit did not verify all seven hooks against the pinned PE/PData identity.'
+          }
+          Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
+            '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
+            '; PData functions=' + $tu1HookAudit.pdata_function_count +
+            '; corrected .text displacement=' + $tu1HookAudit.derived_pc_delta)
           python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
           Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'
@@ -763,57 +782,32 @@ jobs:
             throw 'Direct NativePC builder PowerShell syntax validation failed.'
           }
           Write-Host '[HULK/POWERSHELL-SYNTAX] direct builder parse passed.'
-          & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1' -GameXex $gameXex -EorPack $eorPack -PcUiBank $pcUi -OutputZip $output -SourceSha $sourceSha -SourceTree $sourceTree -AllowXexRecompQaCandidate *> $log
+          $builderArguments = @(
+            '-NoProfile','-ExecutionPolicy','Bypass','-File','ci/build_hulk_nativepc_direct.ps1',
+            '-GameXex',$gameXex,
+            '-EorPack',$eorPack,
+            '-PcUiBank',$pcUi,
+            '-OutputZip',$output,
+            '-SourceSha',$sourceSha,
+            '-SourceTree',$sourceTree,
+            '-AllowXexRecompQaCandidate',
+            '-BuildOnly'
+          )
+          & pwsh.exe @builderArguments *> $log
           $exitCode = $LASTEXITCODE
           if (Test-Path -LiteralPath $log -PathType Leaf) {
             $safeMarkers = @(Select-String -LiteralPath $log -Pattern '^\[HULK/(?:NATIVE-COMPILE|NATIVE-COMPILE-CONTEXT|CMAKE-OUTPUT|CMAKE-POWERSHELL|TEST|DIRECT-STAGE|XEXRECOMP-QA|NATIVEPC-SESSION|NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL)\]' | Select-Object -Last 120)
             foreach ($marker in $safeMarkers) { Write-Host ("[HULK/XEXRECOMP-QA-DIAGNOSTIC] " + $marker.Line) }
           }
           if ($exitCode -ne 0) { throw "Direct XEXRecomp QA build failed with exit code $exitCode; private runner log retained." }
-          if (-not (Test-Path -LiteralPath $output -PathType Leaf)) { throw 'QA builder returned without a verified candidate ZIP' }
-          "HULK_XEXRECOMP_QA_ZIP=$output" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          Write-Host '[HULK/XEXRECOMP-QA] Win64 executable and EoR Vulkan QA candidate built; this is not the zero-Xbox product.'
+          if (Test-Path -LiteralPath $output -PathType Leaf) { throw 'BuildOnly unexpectedly created an unverified game ZIP.' }
+          Write-Host '[HULK/XEXRECOMP-QA] EXE and production Vulkan GPU-readback validation completed; no game ZIP published and no first-Present claim made.'
 
-      - name: Publish QA candidate only to the private Hulk research release and verify download
+      - name: Publish QA candidate (disabled until first Present certification)
+        if: false
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to publish candidate outside private AD010/hulk-cloud' }
-          $name = "Hulk-XEXRecomp-USA-QA-$($env:GITHUB_SHA.Substring(0,12))-$env:GITHUB_RUN_ID.zip"
-          $publish = Join-Path $env:RUNNER_TEMP $name
-          Copy-Item -LiteralPath $env:HULK_XEXRECOMP_QA_ZIP -Destination $publish
-          $expected = (Get-FileHash -LiteralPath $publish -Algorithm SHA256).Hash.ToLowerInvariant()
-          gh release upload hulk-ci-input-on-publish $publish --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private QA candidate upload failed' }
-          $verifyDir = Join-Path $env:RUNNER_TEMP 'hulk-xexrecomp-qa-download'
-          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $verifyDir --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private QA candidate re-download failed' }
-          $actual = (Get-FileHash -LiteralPath (Join-Path $verifyDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -cne $expected) { throw 'Private QA candidate bytes differ from the locally verified ZIP' }
-          Write-Host "[HULK/XEXRECOMP-QA] Private candidate downloaded and SHA-256 verified: $name"
-
-          $workerAuditPath = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit.json'
-          if (-not (Test-Path -LiteralPath $workerAuditPath -PathType Leaf)) {
-            throw 'Corrected USA Havok/PData revalidation report is missing from the authenticated static audit.'
-          }
-          $workerName = "Hulk-USA-Havok-Worker-PE-Reaudit-$($env:GITHUB_SHA.Substring(0,12))-$env:GITHUB_RUN_ID.json"
-          $workerCopy = Join-Path $env:RUNNER_TEMP $workerName
-          Copy-Item -LiteralPath $workerAuditPath -Destination $workerCopy -Force
-          $workerExpected = (Get-FileHash -LiteralPath $workerCopy -Algorithm SHA256).Hash.ToLowerInvariant()
-          gh release upload hulk-ci-input-on-publish $workerCopy --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private corrected USA Havok/PData report upload failed' }
-          $workerVerifyDir = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-audit-download'
-          New-Item -ItemType Directory -Force -Path $workerVerifyDir | Out-Null
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $workerName --dir $workerVerifyDir --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private corrected USA Havok/PData report re-download failed' }
-          $workerActual = (Get-FileHash -LiteralPath (Join-Path $workerVerifyDir $workerName) -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($workerActual -cne $workerExpected) { throw 'Private USA Havok/PData report bytes differ from the locally verified report' }
-          Write-Host ("[HULK/HAVOK-WORKER] Corrected non-code report stored privately and SHA-256 verified: " +
-            $workerName + "; sha256=" + $workerExpected)
+          Write-Host '[HULK/XEXRECOMP-QA] ZIP publication disabled until a real game launch reaches first Present.'
 
       - name: Preserve failed candidate build diagnostics in private research release
         if: failure()

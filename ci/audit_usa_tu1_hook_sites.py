@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Verify TU1 hook PCs against the authenticated, section-mapped USA PE image.
+
+The old TU1 PCs came from a PE file-image reader that treated .text RVA as a
+raw-file offset. This audit derives the real displacement from the PE headers,
+then requires every expected PPC instruction, its .pdata owner, all hook/resume
+addresses, and every relative branch target to match before codegen is allowed.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import tomllib
+
+from hulk_pe_file_image import PEFileImage, PEFormatError
+import patch_hulk_tu1_water_origin as origin
+import patch_hulk_tu1_water_trajectory as trajectory
+import patch_hulk_tu1_water_exit as water_exit
+import patch_hulk_tu1_ledge_region as ledge
+
+USA_PE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+IMAGE_BASE = 0x82000000
+MACHINE = 0x01F2
+EXPECTED_TEXT = (0x1B2000, 0xBAF523, 0x1A6600, 0xBAF600)
+EXPECTED_PDATA_COUNT = 31053
+
+HOOKS = (
+    ("HulkTUWaterOrigin", 0x8228D7A8, 0x8228D7AC, origin.OWNER),
+    ("HulkTUWaterScale", 0x8228E264, 0x8228E268, trajectory.OWNER),
+    ("HulkTUWaterTarget", 0x8228E2F0, 0x8228E2F4, trajectory.OWNER),
+    ("HulkTUWaterActor", 0x8228E2F4, 0x8228E2F8, trajectory.OWNER),
+    ("HulkTUWaterHeight", 0x8228E304, 0x8228E308, trajectory.OWNER),
+    ("HulkTUWaterExit", 0x8228E3C0, None, water_exit.OWNER),
+    ("HulkTULedgeRegion", 0x822885BC, 0x8228870C, ledge.OWNER),
+)
+
+GROUPS = (
+    ("water_origin", origin.OWNER, origin.EXPECTED),
+    ("water_trajectory", trajectory.OWNER, trajectory.EXPECTED),
+    ("water_exit", water_exit.OWNER, water_exit.EXPECTED),
+    ("ledge_region", ledge.OWNER, ledge.EXPECTED),
+)
+
+
+class AuditError(ValueError):
+    pass
+
+
+def normalize_instruction(text: str) -> str:
+    """Normalize Capstone/fixture text without changing registers or operands."""
+    value = text.strip().lower()
+    value = re.sub(
+        r"(?<![a-z0-9_])-?0x([0-9a-f]+)",
+        lambda match: str(-int(match.group(1), 16) if match.group(0).startswith("-") else int(match.group(1), 16)),
+        value,
+    )
+    return re.sub(r"\s+", "", value)
+
+
+def relocate_expected_instruction(text: str, delta: int) -> str:
+    value = text.strip()
+    match = re.fullmatch(r"(b|bl)\s+(0x[0-9a-fA-F]+)", value)
+    if match:
+        return f"{match.group(1)} 0x{int(match.group(2), 16) + delta:08X}"
+    return value
+
+
+def parse_pdata_bytes(raw: bytes) -> list[dict[str, int]]:
+    if not raw or len(raw) % 8:
+        raise AuditError(".pdata must be a non-empty array of 8-byte records")
+    rows: list[dict[str, int]] = []
+    used = 0
+    for offset in range(0, len(raw), 8):
+        start, packed = struct.unpack_from(">II", raw, offset)
+        if start == 0 and packed == 0:
+            if any(raw[offset:]):
+                raise AuditError("Non-zero .pdata bytes after terminator")
+            break
+        if not start or not packed or start & 3:
+            raise AuditError(f"Invalid .pdata record at raw offset 0x{offset:X}")
+        length_words = (packed >> 8) & 0x003FFFFF
+        prolog_words = packed & 0xFF
+        if not length_words or prolog_words > length_words:
+            raise AuditError(f"Invalid .pdata size/prolog at raw offset 0x{offset:X}")
+        end = start + length_words * 4
+        if end > 0x100000000 or end <= start:
+            raise AuditError("PData function interval overflow")
+        rows.append({
+            "start": start,
+            "end": end,
+            "length_words": length_words,
+            "prolog_words": prolog_words,
+            "flags": packed >> 30,
+        })
+        used = offset + 8
+    if not rows:
+        raise AuditError(".pdata contains no function intervals")
+    if used and any(raw[used:]):
+        raise AuditError("Unexpected non-zero .pdata trailing bytes")
+    rows.sort(key=lambda row: row["start"])
+    for previous, current in zip(rows, rows[1:]):
+        if current["start"] < previous["end"]:
+            raise AuditError("Overlapping .pdata function intervals")
+    return rows
+
+
+def pdata_owner(rows: list[dict[str, int]], address: int) -> dict[str, int] | None:
+    lo, hi = 0, len(rows)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if rows[mid]["start"] <= address:
+            lo = mid + 1
+        else:
+            hi = mid
+    index = lo - 1
+    if index < 0 or address >= rows[index]["end"]:
+        return None
+    return rows[index]
+
+
+def _expected_at(address: int, delta: int) -> str | None:
+    matches = []
+    for _name, _owner, instructions in GROUPS:
+        if address in instructions:
+            matches.append(instructions[address])
+    if len(matches) != 1:
+        return None
+    return relocate_expected_instruction(matches[0], delta)
+
+
+def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
+    raw = pe.read_va(address, 4)
+    decoded = list(decoder.disasm(raw, address, count=1))
+    if len(decoded) != 1 or decoded[0].size != 4:
+        raise AuditError(f"PPC instruction did not decode at 0x{address:08X}")
+    item = decoded[0]
+    return item.mnemonic.lower(), item.op_str
+
+
+def _read_config_hooks(path: Path) -> list[dict]:
+    try:
+        config = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise AuditError(f"Cannot parse game.toml: {exc}") from exc
+    hooks = config.get("hook", [])
+    if not isinstance(hooks, list):
+        raise AuditError("game.toml hook table is not an array")
+    return hooks
+
+
+def audit(mapped_image: Path, config_path: Path) -> dict:
+    image = mapped_image.read_bytes()
+    image_sha = hashlib.sha256(image).hexdigest()
+    if image_sha != USA_PE_SHA256:
+        raise AuditError(f"USA PE file-image SHA mismatch: {image_sha}")
+
+    try:
+        pe = PEFileImage.parse(
+            image, expected_base=IMAGE_BASE, expected_machine=MACHINE
+        )
+        text = pe.section(".text")
+        actual_text = (
+            text.virtual_address, text.virtual_size, text.raw_pointer, text.raw_size
+        )
+        if actual_text != EXPECTED_TEXT:
+            raise AuditError(f"Unexpected USA .text geometry: {actual_text!r}")
+        pdata_section = pe.section(".pdata")
+        pdata_raw = pe.read_va(
+            pe.image_base + pdata_section.virtual_address,
+            pdata_section.file_backed_extent,
+        )
+        rows = parse_pdata_bytes(pdata_raw)
+    except PEFormatError as exc:
+        raise AuditError(str(exc)) from exc
+
+    if len(rows) != EXPECTED_PDATA_COUNT:
+        raise AuditError(f"USA .pdata function count changed: {len(rows)}")
+    delta = text.virtual_address - text.raw_pointer
+    if delta != 0xBA00:
+        raise AuditError(f"Unexpected .text RVA/raw displacement: 0x{delta:X}")
+
+    from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+    decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+    decoder.detail = True
+    decoded_sites: dict[int, dict] = {}
+    group_reports = []
+
+    for group_name, old_owner, expected in GROUPS:
+        corrected_owner = old_owner + delta
+        owner_row = pdata_owner(rows, corrected_owner)
+        if owner_row is None or owner_row["start"] != corrected_owner:
+            actual = None if owner_row is None else owner_row["start"]
+            raise AuditError(
+                f"{group_name} corrected owner mismatch: expected "
+                f"0x{corrected_owner:08X}, got "
+                + ("none" if actual is None else f"0x{actual:08X}")
+            )
+
+        verified = []
+        for old_pc, expected_text in sorted(expected.items()):
+            pc = old_pc + delta
+            row = pdata_owner(rows, pc)
+            if row is None or row["start"] != corrected_owner:
+                raise AuditError(
+                    f"{group_name} instruction 0x{pc:08X} is not owned by "
+                    f"the corrected PData function 0x{corrected_owner:08X}"
+                )
+            mnemonic, operands = _decode_one(decoder, pe, pc)
+            actual_text = f"{mnemonic} {operands}".strip()
+            relocated = relocate_expected_instruction(expected_text, delta)
+            if normalize_instruction(actual_text) != normalize_instruction(relocated):
+                raise AuditError(
+                    f"{group_name} instruction mismatch at 0x{pc:08X}: "
+                    f"expected '{relocated}', decoded '{actual_text}'"
+                )
+            decoded_sites[pc] = {
+                "expected": relocated,
+                "decoded": actual_text,
+                "pdata_owner": f"0x{row['start']:08X}..0x{row['end']:08X}",
+            }
+            verified.append(f"0x{pc:08X}")
+
+        group_reports.append({
+            "name": group_name,
+            "legacy_owner": f"0x{old_owner:08X}",
+            "corrected_owner": f"0x{corrected_owner:08X}",
+            "pdata_end": f"0x{owner_row['end']:08X}",
+            "instruction_count": len(verified),
+            "verified_instructions": verified,
+        })
+
+    config_hooks = _read_config_hooks(config_path)
+    actual_by_name = {str(item.get("call", "")): item for item in config_hooks}
+    expected_names = {name for name, _site, _resume, _owner in HOOKS}
+    if len(config_hooks) != len(HOOKS) or set(actual_by_name) != expected_names:
+        raise AuditError("game.toml TU1 hook inventory differs from the audited seven hooks")
+
+    hook_reports = []
+    for name, old_site, old_resume, old_owner in HOOKS:
+        config_hook = actual_by_name[name]
+        site = old_site + delta
+        resume = None if old_resume is None else old_resume + delta
+        if config_hook.get("at") != site:
+            raise AuditError(
+                f"{name} game.toml PC mismatch: expected 0x{site:08X}, "
+                f"got {config_hook.get('at')!r}"
+            )
+        if config_hook.get("on_true") != resume:
+            raise AuditError(
+                f"{name} game.toml resume mismatch: expected "
+                + ("none" if resume is None else f"0x{resume:08X}")
+                + f", got {config_hook.get('on_true')!r}"
+            )
+        expected_owner = old_owner + delta
+        for label, address in (("hook", site), ("resume", resume)):
+            if address is None:
+                continue
+            row = pdata_owner(rows, address)
+            if row is None or row["start"] != expected_owner:
+                raise AuditError(
+                    f"{name} {label} 0x{address:08X} is outside its expected "
+                    f"PData owner 0x{expected_owner:08X}"
+                )
+        if site not in decoded_sites:
+            raise AuditError(f"{name} hook PC has no independently decoded instruction")
+        if resume is not None and resume not in decoded_sites:
+            raise AuditError(f"{name} resume PC has no independently decoded instruction")
+        hook_reports.append({
+            "name": name,
+            "legacy_pc": f"0x{old_site:08X}",
+            "verified_pc": f"0x{site:08X}",
+            "resume_pc": None if resume is None else f"0x{resume:08X}",
+            "pdata_owner": decoded_sites[site]["pdata_owner"],
+            "instruction": decoded_sites[site]["decoded"],
+        })
+
+    return {
+        "schema": "hulk_usa_tu1_hook_site_audit_v1",
+        "status": "PASS_CORRECTED_PE_SECTION_AND_PDATA",
+        "source_pe_sha256": image_sha,
+        "image_base": f"0x{pe.image_base:08X}",
+        "text_rva": f"0x{text.virtual_address:X}",
+        "text_pointer_to_raw_data": f"0x{text.raw_pointer:X}",
+        "derived_pc_delta": f"0x{delta:X}",
+        "pdata_function_count": len(rows),
+        "hook_count": len(hook_reports),
+        "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
+        "groups": group_reports,
+        "hooks": hook_reports,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mapped-image", required=True, type=Path)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "native_port/recompiler/config/game.toml",
+    )
+    parser.add_argument("--json-out", type=Path)
+    args = parser.parse_args()
+    try:
+        report = audit(args.mapped_image, args.config)
+    except (AuditError, OSError) as exc:
+        print(f"[HULK/TU1-HOOK-AUDIT] FAIL: {exc}")
+        return 1
+    serialized = json.dumps(report, indent=2) + "\n"
+    if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(serialized, encoding="utf-8")
+    print(
+        "[HULK/TU1-HOOK-AUDIT] "
+        f"PASS hooks={report['hook_count']} "
+        f"instructions={report['verified_instruction_count']} "
+        f"pdata={report['pdata_function_count']} "
+        f"section-delta={report['derived_pc_delta']}"
+    )
+    for hook in report["hooks"]:
+        print(
+            f"[HULK/TU1-HOOK] {hook['name']} "
+            f"{hook['legacy_pc']} -> {hook['verified_pc']} "
+            f"owner={hook['pdata_owner']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

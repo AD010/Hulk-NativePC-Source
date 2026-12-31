@@ -84,8 +84,14 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
         self.assertIn("DiligentGraphics/DiligentCore", candidate)
         self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
-        self.assertIn("gh release upload hulk-ci-input-on-publish", candidate)
-        self.assertIn("gh release download hulk-ci-input-on-publish", candidate)
+        self.assertIn("'-BuildOnly'", candidate)
+        self.assertIn("first-Present claim made", candidate)
+        publish_step = candidate.split(
+            "      - name: Publish QA candidate (disabled until first Present certification)",1
+        )[1]
+        self.assertIn("if: false", publish_step)
+        self.assertNotIn("gh release upload hulk-ci-input-on-publish $publish", candidate)
+        self.assertNotIn("gh release upload hulk-ci-input-on-publish $workerCopy", candidate)
         self.assertIn("default.xex", candidate)
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
@@ -102,6 +108,10 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("version('capstone')", step)
         self.assertIn("root in module.parents", step)
         self.assertIn("native[:2] == binding[:2]", step)
+        self.assertIn("python ci/test_audit_usa_tu1_hook_sites.py", step)
+        self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", step)
+        self.assertIn("$tu1HookAudit.derived_pc_delta -ne '0xBA00'", step)
+        self.assertIn("$tu1HookAudit.pdata_function_count -ne 31053", step)
         self.assertNotIn("capstone.__version__ == '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.binding_version -ne '5.0.9'", step)

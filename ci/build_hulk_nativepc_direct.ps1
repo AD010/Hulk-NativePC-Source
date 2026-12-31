@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputZip,
     [Parameter(Mandatory=$true)][string]$SourceSha,
     [Parameter(Mandatory=$true)][string]$SourceTree,
-    [switch]$AllowXexRecompQaCandidate
+    [switch]$AllowXexRecompQaCandidate,
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -181,7 +182,7 @@ function Write-SafeNativePcSessionCtestFailures {
 }
 
 function Write-SafeNativeHavokCtestFailures {
-    $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
+    $failedLog = Join-Path $NativeHavokBuildDir 'Testing/Temporary/LastTestsFailed.log'
     if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
         Write-Host '[HULK/CTEST-FAIL] failed-test=unavailable'
         return
@@ -191,7 +192,7 @@ function Write-SafeNativeHavokCtestFailures {
         'eor_native_havok_backend_test',
         'eor_native_havok_packfile_image_test',
         'eor_native_havok_scheduler_test',
-        'eor_native_havok_fixed_provider_test',
+        'eor_native_havok_solver_export_test',
         'eor_native_havok_worker_context_test',
         'eor_native_havok_thread_memory_test',
         'eor_native_havok_job_queue_test'
@@ -212,7 +213,7 @@ function Write-SafeNativeHavokCtestFailures {
     }
     # LastTestsFailed.log only names the test. LastTest.log contains the exact
     # assertion/exception output; emit only that test's bounded output block.
-    $detailLog = Join-Path $BuildDir 'Testing/Temporary/LastTest.log'
+    $detailLog = Join-Path $NativeHavokBuildDir 'Testing/Temporary/LastTest.log'
     if (-not (Test-Path -LiteralPath $detailLog -PathType Leaf)) {
         Write-Host '[HULK/CTEST-DIAGNOSTIC] last-test-log=unavailable'
         return
@@ -528,6 +529,58 @@ try {
     }
     Write-Host '[HULK/NATIVEPC-SESSION] canonical ARC runtime + AOT composition + source/archive/texture/stream/scene tests passed'
 
+    # Run native Havok CPU regressions in their own CMake graph. The XEX
+    # runtime graph attaches PPC codegen to incredible_hulk through ReXGlue;
+    # these tests must never traverse that dependency or be masked by guest codegen.
+    $NativeHavokBuildDir = Join-Path $env:RUNNER_TEMP 'hulk-native-havok-core-only'
+    if (Test-Path -LiteralPath $NativeHavokBuildDir) {
+        Remove-Item -LiteralPath $NativeHavokBuildDir -Recurse -Force
+    }
+    $nativeHavokCmakeArgs = @(
+        '-S',$NativePcSource,'-B',$NativeHavokBuildDir,'-G','Ninja',
+        '-DCMAKE_C_COMPILER=clang-cl',
+        '-DCMAKE_CXX_COMPILER=clang-cl',
+        '-DCMAKE_BUILD_TYPE=Release',
+        "-DCMAKE_C_FLAGS=$CpuBaseline",
+        "-DCMAKE_CXX_FLAGS=$CpuBaseline",
+        '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+        '-DBUILD_TESTING=ON',
+        '-DHULK_NATIVE_CORE_ONLY=ON',
+        '-DHULK_NATIVE_AVX2=OFF'
+    )
+    if ($env:HULK_SCCACHE_EXE) {
+        if (-not (Test-Path -LiteralPath $env:HULK_SCCACHE_EXE -PathType Leaf)) {
+            throw 'Configured private sccache executable is missing.'
+        }
+        $nativeHavokCmakeArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$($env:HULK_SCCACHE_EXE)"
+        $nativeHavokCmakeArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=$($env:HULK_SCCACHE_EXE)"
+    }
+    Write-Host '[HULK/NATIVE-HAVOK-CORE] configure isolated native CPU graph (no ReXGlue or PPC codegen)'
+    Invoke-CheckedWithSafeDiagnostics 'cmake' $nativeHavokCmakeArgs -FailureLabel 'Native Havok core-only CMake configure'
+    $nativeHavokTargets = @(
+        'eor_native_havok_heap_test',
+        'eor_native_havok_backend_test',
+        'eor_native_havok_packfile_image_test',
+        'eor_native_havok_scheduler_test',
+        'eor_native_havok_thread_memory_test',
+        'eor_native_havok_worker_context_test',
+        'eor_native_havok_solver_export_test',
+        'eor_native_havok_job_queue_test'
+    )
+    Write-Host '[HULK/NATIVE-HAVOK-CORE] build eight native Havok test executables independently of the guest graph'
+    Invoke-CheckedWithSafeDiagnostics 'cmake' (@('--build',$NativeHavokBuildDir,'--target') + $nativeHavokTargets + @('--parallel','2')) -FailureLabel 'Native Havok core-only build'
+    try {
+        Invoke-CheckedWithSafeDiagnostics 'ctest' @(
+            '--test-dir',$NativeHavokBuildDir,
+            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|thread_memory|worker_context|solver_export|job_queue)_test,
+            '--output-on-failure'
+        ) -FailureLabel 'Native Havok core-only CTest regressions'
+    } catch {
+        Write-SafeNativeHavokCtestFailures
+        throw
+    }
+    Write-Host '[HULK/NATIVE-HAVOK-CORE] eight native core regressions built and executed without invoking PPC codegen'
+
     $cmakeArgs = @(
         '-S',$XexProject,'-B',$BuildDir,'-G','Ninja',
         '-DCMAKE_C_COMPILER=clang-cl',
@@ -678,14 +731,6 @@ try {
     # Build the bounded validation targets and the game in one Ninja invocation;
     # --parallel 2 limits memory pressure without manually rebuilding each phase.
     $buildTargets = @(
-        'eor_native_havok_heap_test',
-        'eor_native_havok_backend_test',
-        'eor_native_havok_packfile_image_test',
-        'eor_native_havok_scheduler_test',
-        'eor_native_havok_fixed_provider_test',
-        'eor_native_havok_worker_context_test',
-        'eor_native_havok_job_queue_test',
-        'eor_native_havok_thread_memory_test',
         'hulk_cloud_vulkan_pixel_test',
         'hulk_original_target_graph_test',
         'hulk_xex_abi_tests',
@@ -697,17 +742,7 @@ try {
     # halfword switch targets and the explicit indirect-dispatch ABI entries.
     Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_indirect_dispatch_codegen.py')
 
-    try {
-        Invoke-CheckedWithSafeDiagnostics 'ctest' @(
-            '--test-dir',$BuildDir,
-            '-R','^eor_native_havok_(heap|backend|packfile_image|scheduler|fixed_provider|worker_context|thread_memory|job_queue)_test',
-            '--output-on-failure'
-        ) -FailureLabel 'Native Havok CTest regressions'
-    } catch {
-        Write-SafeNativeHavokCtestFailures
-        throw
-    }
-    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native heap, backend, immutable packfile ownership, 60 Hz scheduler, fixed-region provider, prepared worker-context ABI and per-thread cache/stack-header regressions passed.'
+    Write-Host '[HULK/NATIVE-HAVOK-OWNER] native core tests already ran in the isolated CMake graph; guest codegen cannot mask their result.'
 
     $pixelCandidates = @(Get-ChildItem -LiteralPath $BuildDir -Filter 'hulk_cloud_vulkan_pixel_test.exe' -File -Recurse)
     if ($pixelCandidates.Count -ne 1) {
@@ -751,52 +786,56 @@ try {
         throw 'A second HulkXexNative.exe product was generated.'
     }
 
-    if (Test-Path -LiteralPath $EorSource) {
-        Remove-Item -LiteralPath $EorSource -Recurse -Force
-    }
-    Invoke-Checked 'python' @(
-        'ci/stage_hulk_private_eor_pack.py',
-        '--extract-pack',$EorPack,
-        '--output-directory',$EorSource
-    )
-    Copy-Item -LiteralPath $PcUiBank -Destination (Join-Path $EorSource 'HEORPCU1.bin') -Force
-
-    if (-not $env:VCToolsRedistDir) {
-        throw 'MSVC VCToolsRedistDir is unavailable for app-local CRT staging.'
-    }
-    $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
-    foreach ($name in @('msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $crt $name) -PathType Leaf)) {
-            throw ("Required x64 VC143 CRT redistributable is missing: " + $name)
+    if (-not $BuildOnly) {
+        if (Test-Path -LiteralPath $EorSource) {
+            Remove-Item -LiteralPath $EorSource -Recurse -Force
         }
+        Invoke-Checked 'python' @(
+            'ci/stage_hulk_private_eor_pack.py',
+            '--extract-pack',$EorPack,
+            '--output-directory',$EorSource
+        )
+        Copy-Item -LiteralPath $PcUiBank -Destination (Join-Path $EorSource 'HEORPCU1.bin') -Force
+    
+        if (-not $env:VCToolsRedistDir) {
+            throw 'MSVC VCToolsRedistDir is unavailable for app-local CRT staging.'
+        }
+        $crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
+        foreach ($name in @('msvcp140.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $crt $name) -PathType Leaf)) {
+                throw ("Required x64 VC143 CRT redistributable is missing: " + $name)
+            }
+        }
+    
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputZip) | Out-Null
+        Invoke-Checked 'python' @(
+            'native_port/recompiler/tools/package_xexrecomp_qa.py',
+            '--build',$BuildDir,
+            '--crt',$crt,
+            '--project',$XexProject,
+            '--output',$OutputZip,
+            '--revision',$SourceSha,
+            '--source-tree',$SourceTree,
+            '--eor-source',$EorSource,
+            '--game-code-linkage','static_builtin'
+        )
+        Invoke-Checked 'python' @(
+            'native_port/recompiler/tools/package_xexrecomp_qa.py',
+            '--verify-archive',$OutputZip,
+            '--revision',$SourceSha,
+            '--source-tree',$SourceTree
+        )
+    
+        $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-import-audit'
+        if (Test-Path -LiteralPath $auditRoot) {
+            Remove-Item -LiteralPath $auditRoot -Recurse -Force
+        }
+        Expand-Archive -LiteralPath $OutputZip -DestinationPath $auditRoot -Force
+        Invoke-Checked 'python' @('ci/audit_hulk_runtime_imports.py',$auditRoot,'--strict')
+        Write-Host '[HULK/XEXRECOMP-QA] Direct XEXRecomp USA guest + NativePort EoR Vulkan host candidate packaged and audited; NOT zero-Xbox and NOT gameplay-certified.'
+    } else {
+        Write-Host '[HULK/XEXRECOMP-QA] BuildOnly: EXE compilation and GPU readback checks completed; no ZIP was created or published because first Present is not verified.'
     }
-
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputZip) | Out-Null
-    Invoke-Checked 'python' @(
-        'native_port/recompiler/tools/package_xexrecomp_qa.py',
-        '--build',$BuildDir,
-        '--crt',$crt,
-        '--project',$XexProject,
-        '--output',$OutputZip,
-        '--revision',$SourceSha,
-        '--source-tree',$SourceTree,
-        '--eor-source',$EorSource,
-        '--game-code-linkage','static_builtin'
-    )
-    Invoke-Checked 'python' @(
-        'native_port/recompiler/tools/package_xexrecomp_qa.py',
-        '--verify-archive',$OutputZip,
-        '--revision',$SourceSha,
-        '--source-tree',$SourceTree
-    )
-
-    $auditRoot = Join-Path $env:RUNNER_TEMP 'hulk-direct-nativepc-import-audit'
-    if (Test-Path -LiteralPath $auditRoot) {
-        Remove-Item -LiteralPath $auditRoot -Recurse -Force
-    }
-    Expand-Archive -LiteralPath $OutputZip -DestinationPath $auditRoot -Force
-    Invoke-Checked 'python' @('ci/audit_hulk_runtime_imports.py',$auditRoot,'--strict')
-    Write-Host '[HULK/XEXRECOMP-QA] Direct XEXRecomp USA guest + NativePort EoR Vulkan host candidate packaged and audited; NOT zero-Xbox and NOT gameplay-certified.'
 } finally {
     if ($StagedProjectAssets -and (Test-Path -LiteralPath $XexAssets)) {
         Remove-Item -LiteralPath $XexAssets -Recurse -Force

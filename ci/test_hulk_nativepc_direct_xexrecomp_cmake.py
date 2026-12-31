@@ -37,6 +37,27 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("'hulk_xex_abi_tests'",builder)
         self.assertIn("'hulk_cloud_vulkan_pixel_test'",builder)
         self.assertIn("AllowXexRecompQaCandidate",builder)
+        self.assertIn("$NativeHavokBuildDir",builder)
+        self.assertIn("'-DHULK_NATIVE_CORE_ONLY=ON'",builder)
+        self.assertIn("$nativeHavokTargets",builder)
+        self.assertIn("eor_native_havok_solver_export_test",builder)
+        self.assertIn("[switch]$BuildOnly",builder)
+        self.assertIn("if (-not $BuildOnly)",builder)
+        self.assertIn("no ZIP was created or published because first Present is not verified",builder)
+        targets_start=builder.index("$buildTargets = @(")
+        targets_end=builder.index("$buildArguments",targets_start)
+        xex_targets=builder[targets_start:targets_end]
+        for name in (
+            "eor_native_havok_heap_test",
+            "eor_native_havok_backend_test",
+            "eor_native_havok_packfile_image_test",
+            "eor_native_havok_scheduler_test",
+            "eor_native_havok_thread_memory_test",
+            "eor_native_havok_worker_context_test",
+            "eor_native_havok_solver_export_test",
+            "eor_native_havok_job_queue_test",
+        ):
+            self.assertNotIn("'" + name + "'",xex_targets)
         self.assertIn("$buildArguments = @('--build',$BuildDir,'--target') + $buildTargets + @('--parallel','2')",builder)
         self.assertNotIn("'--target','incredible_hulk_code'",builder)
         self.assertNotIn("'--target','hulk_xex_scan'",builder)
@@ -292,8 +313,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         functions={entry["at"] for entry in config.get("function",[])}
         water_hooks=[entry for entry in config.get("hook",[]) if entry.get("call")=="HulkTUWaterOrigin"]
         self.assertEqual(len(water_hooks),1)
-        self.assertEqual(water_hooks[0]["at"],0x8228D7A8)
-        self.assertIn(0x8228D760,functions)
+        self.assertEqual(water_hooks[0]["at"],0x822991A8)
+        self.assertIn(0x82299160,functions)
         patch=(ROOT/"ci"/"patch_hulk_tu1_water_origin.py").read_text(encoding="utf-8")
         self.assertIn("OWNER = 0x8228D760",patch)
         self.assertIn("0x8228D7A8: 'stfs f11,220(r31)'",patch)
