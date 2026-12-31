@@ -359,7 +359,7 @@ jobs:
           python ci/restore_usa_mapped_image.py $xex $mapped
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile restoration failed.' }
 
-          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-loaded-layout.json'
+          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-file-image-offset-audit.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
           if ($LASTEXITCODE -ne 0) { throw 'USA section-correct PE file-image fingerprint audit failed.' }
           $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
@@ -370,7 +370,7 @@ jobs:
             throw 'USA PE section-offset correction census is incomplete.'
           }
           Write-Host ('[HULK/USA-PE-FILE] windows=' + $sectionOffsetAudit.prior_window_count +
-            '; prior fingerprints at invalid RVA-direct offsets=' + $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes +
+            '; prior fingerprints at invalid RVA-direct offsets=' + $sectionOffsetAudit.prior_hashes_matching_wrong_rva_bytes +
             '; correct PointerToRawData offsets are authoritative' +
             '; direct BL=' + $sectionOffsetAudit.direct_bl_instruction_count)
 
@@ -383,7 +383,7 @@ jobs:
           } else {
             Write-Host '[HULK/GAMMA-DECOMP] source mismatch; branch-semantic verification skipped; metadata only.'
           }
-          Write-Warning '[HULK/RE-AUDIT] CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT: CP377/378, CP381/382/383 and previous full-USA Havok/owner-registry/UP/EndVertices semantic claims are not accepted from raw-PE-offset reads of this XEX basefile.'
+          Write-Warning '[HULK/RE-AUDIT] CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT: CP377/378, CP381/382/383 and previous full-USA Havok/owner-registry/UP/EndVertices semantic claims are not accepted from RVA-direct reads of this decrypted PE file image.'
           Write-Host '[HULK/RE-AUDIT] Only section-correct USA PE file-image observations and independently decoded TU1 hooks may be promoted by the next gate.'
 
       - name: Run authenticated USA PE file-image and TU1 audits
