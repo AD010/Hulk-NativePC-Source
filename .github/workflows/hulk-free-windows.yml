@@ -564,8 +564,8 @@ jobs:
           python -m pip install --disable-pip-version-check --no-deps --target $capstoneRoot 'capstone==5.0.9'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 isolated installation failed.' }
           $env:PYTHONPATH = $capstoneRoot + [System.IO.Path]::PathSeparator + $env:PYTHONPATH
-          python -c "import capstone; print('[HULK/CP383-CAPSTONE] version=' + capstone.__version__ + '; module=' + capstone.__file__); raise SystemExit(0 if capstone.__version__ == '5.0.9' else 1)"
-          if ($LASTEXITCODE -ne 0) { throw 'CP383 did not import the isolated Capstone 5.0.9 package.' }
+          python -c "import capstone; from importlib.metadata import version; from pathlib import Path; root=Path(r'$capstoneRoot').resolve(); module=Path(capstone.__file__).resolve(); dist=version('capstone'); native=tuple(capstone.cs_version()); binding=tuple(capstone.version_bind()); print('[HULK/CP383-CAPSTONE] distribution=' + dist + '; module=' + str(module) + '; embedded=' + str(capstone.__version__) + '; native=' + str(native) + '; binding=' + str(binding)); raise SystemExit(0 if dist == '5.0.9' and root in module.parents and native[:2] == binding[:2] else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'CP383 did not import the pinned Capstone 5.0.9 distribution and matching native API from the isolated directory.' }
           python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
           Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'
@@ -613,14 +613,17 @@ jobs:
           }
           if ($disassemblyAudit.status -ne 'STATIC_DISASSEMBLY_ONLY' -or
               $disassemblyAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $disassemblyAudit.source.reconstructed_loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
+              $disassemblyAudit.source.reconstructed_loaded_image_sha256 -ne '38f37f01ed4102ba4d9ed58023e0c68913ff94c7050c515f547fe5a1923938f1' -or
               $disassemblyAudit.source.pdata.function_count -ne 31053 -or
-              $disassemblyAudit.decoder.version -ne '5.0.7' -or
+              $disassemblyAudit.decoder.version -ne '5.0.9' -or
+              $disassemblyAudit.decoder.binding_version -ne '5.0.9' -or
               $disassemblyAudit.decoder.architecture -ne 'PowerPC' -or
               $disassemblyAudit.decoder.mode -ne '32-bit big-endian' -or
               $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
-              $disassemblyAudit.counts.unique_pdata_windows -lt 1 -or
-              $disassemblyAudit.counts.disassembled_instructions -lt 1) {
+              $disassemblyAudit.counts.unique_pdata_windows -ne 23 -or
+              $disassemblyAudit.counts.disassembled_instructions -ne 1199 -or
+              $disassemblyAudit.counts.undecoded_words -ne 485 -or
+              $disassemblyAudit.counts.indirect_control_transfers -ne 12) {
             throw 'CP383 disassembly audit has invalid PE/PData identity, decoder metadata or code coverage.'
           }
           Write-Host ('[HULK/CP381-IMPORT] structural .xidata veneers=' + $importAudit.counts.structural_xidata_veneers +
@@ -637,7 +640,7 @@ jobs:
             '; PData-owned leads=' + $ownerAudit.counts.leads_with_pdata_owner +
             '; code windows=' + $ownerAudit.counts.corrected_code_windows_fingerprinted +
             '; direct branch edges=' + $ownerAudit.counts.direct_branch_edges)
-          Write-Host ('[HULK/CP383-DISASM] windows=' + $disassemblyAudit.counts.unique_pdata_windows +
+          Write-Host ('[HULK/CP383-DISASM] loaded_image=' + $disassemblyAudit.source.reconstructed_loaded_image_sha256 + '; windows=' + $disassemblyAudit.counts.unique_pdata_windows +
             '; instructions=' + $disassemblyAudit.counts.disassembled_instructions +
             '; undecoded words=' + $disassemblyAudit.counts.undecoded_words +
             '; indirect control transfers=' + $disassemblyAudit.counts.indirect_control_transfers +
@@ -674,7 +677,7 @@ jobs:
             Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
           }
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382 USA PE audits and private report SHA checks passed.'
+          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA PE audits and private report SHA checks passed.'
           Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
 
       - name: Authenticate private EoR banks and PC UI bank

@@ -90,6 +90,33 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertNotIn("actions/upload-artifact", workflow)
 
+    def test_cp383_checks_distribution_not_stale_embedded_version_and_pins_audit(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        start = workflow.index(
+            "      - name: Run section-correct USA PE import, indexed-UP and owner audits"
+        )
+        end = workflow.find("\n      - name:", start + 1)
+        self.assertNotEqual(end, -1)
+        step = workflow[start:end]
+        self.assertIn("capstone==5.0.9", step)
+        self.assertIn("version('capstone')", step)
+        self.assertIn("root in module.parents", step)
+        self.assertIn("native[:2] == binding[:2]", step)
+        self.assertNotIn("capstone.__version__ == '5.0.9'", step)
+        self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)
+        self.assertIn("$disassemblyAudit.decoder.binding_version -ne '5.0.9'", step)
+        self.assertIn(
+            "38f37f01ed4102ba4d9ed58023e0c68913ff94c7050c515f547fe5a1923938f1",
+            step,
+        )
+        for expected in (
+            "$disassemblyAudit.counts.unique_pdata_windows -ne 23",
+            "$disassemblyAudit.counts.disassembled_instructions -ne 1199",
+            "$disassemblyAudit.counts.undecoded_words -ne 485",
+            "$disassemblyAudit.counts.indirect_control_transfers -ne 12",
+        ):
+            self.assertIn(expected, step)
+
     def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$AllowXexRecompQaCandidate", builder)
