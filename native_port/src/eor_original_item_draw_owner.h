@@ -15,9 +15,9 @@ template<class Read>
 bool VerifyUsaItemDrawCode(Read& read) {
   struct Pin {uint32_t address;size_t length;uint64_t hash;};
   constexpr std::array<Pin,3> pins{{
-    {0x82642A88u,480,0x808f65319777b5e6ull},
-    {0x82667648u,120,0x3dd4ad253a230bdfull},
-    {0x826676C0u,112,0x849996e1c3529135ull}}};
+    {0x82642A88u,480,0x463268e7d83483f1ull},
+    {0x82667648u,120,0xd34f839f3b155fd4ull},
+    {0x826676C0u,112,0x72a12b5eecbee6edull}}};
   std::array<uint8_t,480> bytes{};
   for(const auto& p:pins) {
     if(!read(p.address,bytes.data(),p.length))return false;

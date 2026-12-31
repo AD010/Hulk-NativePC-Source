@@ -3682,6 +3682,8 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
     static thread_local SourceImage image;
     if(image.base!=guest_base) {
       image={guest_base,false,false,false};
+      // These are raw-byte FNV-1a fingerprints from the section-mapped
+      // USA loaded image. Do not derive them from PE file offsets (VA-ImageBase).
       const auto fingerprint=[&](uint32_t addr,size_t size,uint64_t expected) {
         std::array<std::byte,256> bytes{};
         if(size>bytes.size() || !ReadGuest(guest_base,addr,bytes.data(),size))return false;
@@ -3691,18 +3693,18 @@ void CapturePpcDrawWithContext(Kind kind, uint32_t guest, const Context& ctx,
         return hash==expected;
       };
       const bool stream_contract=
-          fingerprint(0x826761d8u,0x58u,0xd99919991d9ed1e7ull) &&
-          fingerprint(0x82676230u,0x54u,0x5a14ce47e528bc39ull) &&
-          fingerprint(0x826623b8u,0xb0u,0x0bcf4d49a2900eefull) &&
-          fingerprint(0x8287e650u,0xf8u,0xd3c54fb668c66375ull);
-      const bool index_contract=fingerprint(0x82676190u,0x44u,0xb737e464a23a3ef2ull);
+          fingerprint(0x826761d8u,0x58u,0xd9a6beb94b40ebb3ull) &&
+          fingerprint(0x82676230u,0x54u,0xb1cc4dbda55f56f8ull) &&
+          fingerprint(0x826623b8u,0xb0u,0xa3a06d21b2949455ull) &&
+          fingerprint(0x8287e650u,0xf8u,0x848b23574c037c27ull);
+      const bool index_contract=fingerprint(0x82676190u,0x44u,0x324b2480e66dd44eull);
       image.indexed=stream_contract && index_contract &&
-                    fingerprint(0x82667648u,0x78u,0x3dd4ad253a230bdfull) &&
-                    fingerprint(0x82676288u,0x34u,0x24259fb7d422584dull);
-      image.quad=stream_contract && fingerprint(0x8268bf98u,0x64u,0x44d4d951bb925d7full) &&
-                 fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
-      image.points=stream_contract && index_contract && fingerprint(0x826676c0u,0x70u,0x849996e1c3529135ull) &&
-                   fingerprint(0x826762c0u,0x28u,0x03f51a528c7ae7400ull);
+                    fingerprint(0x82667648u,0x78u,0xd34f839f3b155fd4ull) &&
+                    fingerprint(0x82676288u,0x34u,0xc7f5b83530a2bfedull);
+      image.quad=stream_contract && fingerprint(0x8268bf98u,0x64u,0x6644db577deaebd1ull) &&
+                 fingerprint(0x826762c0u,0x28u,0x30aec5671f9f3f59ull);
+      image.points=stream_contract && index_contract && fingerprint(0x826676c0u,0x70u,0x72a12b5eecbee6edull) &&
+                   fingerprint(0x826762c0u,0x28u,0x30aec5671f9f3f59ull);
     }
     if((draw.lr==0x826676A8u && image.indexed) ||
        (draw.lr==0x8268BFE4u && image.quad) ||

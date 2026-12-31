@@ -21,10 +21,10 @@ bool VerifyOriginalPixelGroupSource(Read&& read) noexcept {
     for(size_t i=0;i<size;++i)h=(h^std::to_integer<uint8_t>(bytes[i]))*0x100000001b3ull;
     return h==expected;
   };
-  return pin(0x825f9d48u,0xd0u,0xce1b701e2f1a01fcull) &&
-         pin(0x825f89d0u,0x20u,0x6b4b08e97ab78292ull) &&
-         pin(0x825f8b20u,0x20u,0xe15fc9067f2063d5ull) &&
-         pin(0x82675dd0u,0x30u,0x999ef5f2ba055aa5ull);
+  return pin(0x825f9d48u,0xd0u,0xc8308c201f58f165ull) &&
+         pin(0x825f89d0u,0x20u,0xa1d90c6c4586b2c5ull) &&
+         pin(0x825f8b20u,0x20u,0x2a268e1fe1a4edcbull) &&
+         pin(0x82675dd0u,0x30u,0x7e05f9962b60cf51ull);
 }
 struct OriginalPixelGroupAssets {
   std::array<uint32_t,16> assets{};
