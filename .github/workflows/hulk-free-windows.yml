@@ -69,6 +69,7 @@ jobs:
           python ci/test_crosswalk_gamma_decomp.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA address crosswalk regression failed.' }
           python ci/test_verify_gamma_stub_targets.py
+          python ci/test_hulk_pe_file_image.py
           if ($LASTEXITCODE -ne 0) { throw 'Mapped USA PPC jump-stub verification regression failed.' }
           $sourceBuild = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-source-preflight'
           cmake -S native_port -B $sourceBuild -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release -DHULK_NATIVE_CORE_ONLY=ON
@@ -288,6 +289,7 @@ jobs:
           python ci/test_crosswalk_gamma_decomp.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA to NativePC address crosswalk regression failed.' }
           python ci/test_verify_gamma_stub_targets.py
+          python ci/test_hulk_pe_file_image.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
           python ci/test_audit_usa_pe_section_offsets.py
@@ -358,9 +360,18 @@ jobs:
           python ci/audit_usa_havok_worker_dispatch.py --mapped-image $mapped --output $usaWorkerAudit
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop, task-body and queue-completion instruction audit failed.' }
           $workerAudit = Get-Content -LiteralPath $usaWorkerAudit -Raw | ConvertFrom-Json
-          if ($workerAudit.verification.all_checks_passed -ne $true -or $workerAudit.tasks.Count -ne 14 -or $workerAudit.subtype_2.executor -ne $null) { throw 'USA Havok worker dispatch evidence is incomplete or subtype-2 no-executor semantics changed.' }
-          if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) { throw 'USA Havok worker audit must remain evidence-only until native integration and gameplay are independently tested.' }
-          Write-Host ("[HULK/HAVOK-WORKER] 15 dispatch slots; 14 task bodies; subtype 2 has no direct executor; FinishJob/JobPop callbacks remain separate.")
+          if ($workerAudit.verification.status -ne 'REVALIDATION_REQUIRED' -or
+              $workerAudit.verification.all_checks_passed -ne $false -or
+              $workerAudit.retracted_legacy_claims.status -ne 'RETRACTED_BY_CP377_CP378' -or
+              $workerAudit.corrected_candidate_fingerprints.Count -lt 3) {
+            throw 'USA Havok worker audit did not produce the required corrected PE-file-image revalidation record.'
+          }
+          if ($workerAudit.implementation_boundary.native_worker_loop_integrated -ne $false -or
+              $workerAudit.implementation_boundary.native_world_and_solver_verified -ne $false) {
+            throw 'USA Havok research audit must remain evidence-only until native integration and gameplay are independently tested.'
+          }
+          Write-Warning ("[HULK/HAVOK-WORKER] CP377/CP378 legacy dispatch claims remain retracted; corrected PE mapping and " +
+            $workerAudit.corrected_candidate_fingerprints.Count + " candidate-window fingerprints recorded. No worker ABI or task semantics are certified.")
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-audit.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'Embedded USA PData/function-boundary audit failed.' }
