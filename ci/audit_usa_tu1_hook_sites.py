@@ -213,18 +213,48 @@ def direct_bl_callers(pe: PEFileImage, target: int) -> list[int]:
 
 
 def data_pointer_references(pe: PEFileImage, target: int) -> list[dict[str, str]]:
-    """Find aligned big-endian pointer references in non-code PE sections."""
+    """Find absolute-VA and RVA pointer words in every file-backed PE section."""
     references = []
-    for name in (".rdata", ".data", ".xidata"):
-        try:
-            section = pe.section(name)
-            start = pe.image_base + section.virtual_address
-            raw = pe.read_va(start, section.file_backed_extent)
-        except PEFormatError:
+    values = {
+        ("big", target): "big_endian_va",
+        ("little", target): "little_endian_va",
+        ("big", target - pe.image_base): "big_endian_rva",
+        ("little", target - pe.image_base): "little_endian_rva",
+    }
+    for section in pe.sections:
+        if not section.file_backed_extent:
             continue
+        start = pe.image_base + section.virtual_address
+        raw = pe.read_va(start, section.file_backed_extent)
         for offset in range(0, len(raw) - 3, 4):
-            if int.from_bytes(raw[offset:offset + 4], "big") == target:
-                references.append({"section": name, "va": f"0x{start + offset:08X}"})
+            word = raw[offset:offset + 4]
+            for (byte_order, value), encoding in values.items():
+                if int.from_bytes(word, byte_order) == value:
+                    references.append({
+                        "section": section.name,
+                        "va": f"0x{start + offset:08X}",
+                        "encoding": encoding,
+                    })
+    return references
+
+
+def direct_branch_references(pe: PEFileImage, target: int) -> list[dict[str, object]]:
+    """Find direct PPC I-form branches to a VA, preserving LK call semantics."""
+    text = pe.section(".text")
+    start = pe.image_base + text.virtual_address
+    raw = pe.read_va(start, text.file_backed_extent)
+    references = []
+    for offset in range(0, len(raw) - 3, 4):
+        word = int.from_bytes(raw[offset:offset + 4], "big")
+        if (word >> 26) != 18:
+            continue
+        displacement = word & 0x03FFFFFC
+        if displacement & 0x02000000:
+            displacement -= 0x04000000
+        pc = start + offset
+        destination = displacement if word & 2 else pc + displacement
+        if destination == target:
+            references.append({"pc": f"0x{pc:08X}", "link": bool(word & 1)})
     return references
 
 
@@ -260,16 +290,21 @@ def analyze_unwindless_leaf(
         if instruction.mnemonic in {"b", "ba", "bctr"}:
             break
     callers = direct_bl_callers(pe, owner)
+    branches = direct_branch_references(pe, owner)
     references = data_pointer_references(pe, owner)
     if terminal is None:
+        diagnostic_end = min(text_end, owner + 0x800)
+        diagnostic_code = pe.read_va(owner, diagnostic_end - owner)
+        diagnostic_instructions = list(decoder.disasm(diagnostic_code, owner))
         preview = " | ".join(
             f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
-            for item in instructions[:48]
+            for item in diagnostic_instructions[:128]
         )
         raise AuditError(
             f"unwindless owner 0x{owner:08X} has no bounded BLR return; "
             f"direct_bl_callers={[f'0x{pc:08X}' for pc in callers[:8]]!r}; "
-            f"data_refs={references[:8]!r}; disassembly={preview}"
+            f"direct_branches={branches[:12]!r}; data_refs={references[:12]!r}; "
+            f"calls={calls[:8]!r}; disassembly={preview}"
         )
     if calls:
         raise AuditError(f"unwindless owner 0x{owner:08X} contains calls: {calls[:4]!r}")
@@ -280,7 +315,7 @@ def analyze_unwindless_leaf(
             f"unwindless owner 0x{owner:08X} does not contain required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
         )
-    if not callers and not references:
+    if not callers and not branches and not references:
         raise AuditError(
             f"unwindless owner 0x{owner:08X} has no section-correct BL caller "
             "or data-pointer reference"
