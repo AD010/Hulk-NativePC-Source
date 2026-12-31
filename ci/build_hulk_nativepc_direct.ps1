@@ -453,14 +453,14 @@ try {
     # full AOT metadata package, and their link/stream/scene contract tests.
     # The graph has no XEX guest, ReXGlue, NativeX, or PPC code generation.
     $NativePcSource = Join-Path $RepoRoot 'native_port'
-    # Reuse the USA XEX authenticated above. Restore its PE file image and
-    # regenerate the 715-class catalog through PE PointerToRawData mapping.
+    # Reuse the authenticated decompressed XEX basefile. The XEX loader has
+    # already laid it out at PE RVAs; guest-code scans read VA - ImageBase.
     $NativeClassCatalogMapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-class-catalog-mapped.bin'
     $NativeClassCatalogInclude = Join-Path $NativePcSource 'src/eor_native_original_class_catalog_data.inc'
     try {
         Invoke-CheckedWithSafeDiagnostics 'python' @(
             (Join-Path $RepoRoot 'ci/restore_usa_mapped_image.py'),$GameXex,$NativeClassCatalogMapped
-        ) -FailureLabel 'USA class catalog PE restoration'
+        ) -FailureLabel 'USA authenticated XEX basefile restoration'
         Invoke-CheckedWithSafeDiagnostics 'python' @(
             (Join-Path $NativePcSource 'recompiler/tools/test_hulk_indirect_dispatch_codegen.py'),
             '--config-only','--mapped-image',$NativeClassCatalogMapped

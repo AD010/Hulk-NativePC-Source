@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the USA indirect switch against the original PE and generated PPC."""
+"""Audit the USA indirect switch against the XEX-loaded PE image and generated PPC."""
 from __future__ import annotations
 
 import argparse
@@ -39,18 +39,28 @@ EXPECTED_DISPATCH_WORDS = (
 )
 
 
-def pe_section_offset(image: bytes, image_base: int, sections: list[tuple[str, int, int, int, int]],
-                      address: int, size: int) -> tuple[int, str]:
-    if address < image_base:
-        raise ValueError(f"VA {address:08X} is below PE image base")
+def loaded_image_offset(image: bytes, image_base: int,
+                        sections: list[tuple[str, int, int, int, int]],
+                        address: int, size: int) -> tuple[int, str]:
+    """Resolve a guest VA in the already-loaded XEX basefile as VA - ImageBase.
+
+    PointerToRawData is retained as disk-file metadata only. The decrypted
+    XEX basefile is already laid out at VirtualAddress RVAs.
+    """
+    if address < image_base or size < 0:
+        raise ValueError(f"invalid loaded-image VA range: {address:08X}+{size:X}")
     rva = address - image_base
-    for name, virtual_size, virtual_address, raw_size, raw_pointer in sections:
-        if virtual_address <= rva and rva + size <= virtual_address + raw_size:
-            offset = raw_pointer + (rva - virtual_address)
-            if offset + size > len(image):
-                raise ValueError(f"PE section {name} raw range exceeds the mapped image")
-            return offset, name
-    raise ValueError(f"VA {address:08X}+{size:X} is not backed by a PE section")
+    matches = []
+    for name, virtual_size, virtual_address, raw_size, _raw_pointer in sections:
+        extent = virtual_size or raw_size
+        if virtual_address <= rva and rva + size <= virtual_address + extent:
+            matches.append((rva, name))
+    if len(matches) != 1:
+        raise ValueError(f"VA {address:08X}+{size:X} is not in one unique loaded PE section")
+    offset, name = matches[0]
+    if offset > len(image) or size > len(image) - offset:
+        raise ValueError(f"loaded PE section {name} exceeds the authenticated XEX basefile")
+    return offset, name
 
 
 def parse_pe_sections(image: bytes) -> tuple[int, list[tuple[str, int, int, int, int]]]:
@@ -77,7 +87,7 @@ def parse_pe_sections(image: bytes) -> tuple[int, list[tuple[str, int, int, int,
         name = image[at:at + 8].split(b"\0", 1)[0].decode("ascii", errors="strict")
         virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from("<IIII", image, at + 8)
         if raw_pointer + raw_size > len(image):
-            raise ValueError(f"PE section {name} raw data exceeds the USA mapped image")
+            raise ValueError(f"PE section {name} raw-file metadata exceeds the authenticated USA basefile")
         sections.append((name, virtual_size, virtual_address, raw_size, raw_pointer))
     return image_base, sections
 
@@ -89,7 +99,7 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
         raise ValueError(f"wrong authenticated USA mapped-image digest: {digest}")
     image_base, sections = parse_pe_sections(image)
 
-    dispatch_offset, dispatch_section = pe_section_offset(
+    dispatch_offset, dispatch_section = loaded_image_offset(
         image, image_base, sections, 0x8234E438, len(EXPECTED_DISPATCH_WORDS) * 4
     )
     dispatch_words = struct.unpack_from(">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, dispatch_offset)
@@ -103,14 +113,14 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
     if dispatch_section != ".text":
         raise ValueError(f"USA switch dispatcher unexpectedly resides in {dispatch_section}")
 
-    old_offset, old_section = pe_section_offset(image, image_base, sections, 0x82342A5C, 4)
+    old_offset, old_section = loaded_image_offset(image, image_base, sections, 0x82342A5C, 4)
     old_word = struct.unpack_from(">I", image, old_offset)[0]
     if old_word != 0x9181FFF8:
         raise ValueError(f"old mistaken address 82342A5C changed unexpectedly: {old_word:08X}")
     if old_section != ".text":
         raise ValueError("old mistaken switch address is not in .text")
 
-    table_offset, table_section = pe_section_offset(image, image_base, sections, SWITCH_TABLE, 44)
+    table_offset, table_section = loaded_image_offset(image, image_base, sections, SWITCH_TABLE, 44)
     table = struct.unpack_from(">22H", image, table_offset)
     if table != SWITCH_DELTAS:
         raise ValueError(
@@ -122,7 +132,7 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
     if config_targets != SWITCH_TARGETS:
         raise ValueError("game.toml switch targets differ from the original USA table")
     print(
-        "[HULK/XEX-INDIRECT-PE] PASS: authentic USA PE, "
+        "[HULK/XEX-INDIRECT-PE] PASS: authentic XEX-loaded USA PE, "
         f"{len(table)} halfword entries, bctr={SWITCH:08X}, table={SWITCH_TABLE:08X}"
     )
 

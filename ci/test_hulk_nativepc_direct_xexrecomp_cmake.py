@@ -295,6 +295,14 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
 
 
+    def test_usa_indirect_dispatch_audit_reads_xex_loaded_guest_vas(self):
+        audit=(ROOT/"native_port"/"recompiler"/"tools"/"test_hulk_indirect_dispatch_codegen.py").read_text(encoding="utf-8")
+        self.assertIn("def loaded_image_offset(",audit)
+        self.assertIn("offset, name = matches[0]",audit)
+        self.assertIn("VA - ImageBase",audit)
+        self.assertNotIn("def pe_section_offset(",audit)
+        self.assertNotIn("raw_pointer + (rva - virtual_address)",audit)
+
     def test_usa_class_catalog_is_generated_and_integrated(self):
         builder=BUILDER.read_text(encoding="utf-8")
         cmake=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
