@@ -73,12 +73,11 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(base,BASE)
         self.assertIs(mapped,source)
         self.assertEqual(mapped_sha,hashlib.sha256(source).hexdigest())
-        self.assertEqual(mapped[TEXT_RVA:TEXT_RVA+0x100],
-                         source[TEXT_RVA:TEXT_RVA+0x100])
-        self.assertEqual(mapped[PDATA_RVA:PDATA_RVA+0x80],
-                         source[PDATA_RVA:PDATA_RVA+0x80])
-        self.assertEqual(mapped[0x400:0x500],bytes([0xA5])*0x100)
-        self.assertEqual(mapped[0x800:0x880],bytes([0x5A])*0x80)
+        self.assertEqual(mapped[TEXT_RVA:TEXT_RVA+0x100],bytes([0xA5])*0x100)
+        self.assertEqual(mapped[PDATA_RVA:PDATA_RVA+0x80],bytes([0x5A])*0x80)
+        self.assertEqual(struct.unpack_from(">I",mapped,0x400)[0],(18<<26)|0x20|1)
+        self.assertEqual(struct.unpack_from(">I",mapped,0x420)[0],0x4E800020)
+        self.assertEqual(struct.unpack_from(">II",mapped,0x800),(BASE+TEXT_RVA+0x20,0x40000403))
 
     def test_pe_word_reader_uses_section_raw_pointer_and_be_order(self):
         image=pe_fixture()
