@@ -459,7 +459,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         audit=(ROOT/"ci"/"audit_usa_pe_section_offsets.py").read_text(encoding="utf-8")
         self.assertIn("def section_file_offset(",audit)
         self.assertIn("sec[\"raw_ptr\"]+within",audit)
-        self.assertIn("image[file_off:file_off+n]",audit)
+        self.assertIn("correct=image[off:off+n]",audit)
         self.assertIn('text["raw_ptr"]:text["raw_ptr"]+text["raw_size"]',audit)
         self.assertIn("prior_hashes_matching_wrong_rva_bytes",audit)
         self.assertIn("prior_hashes_matching_correct_file_bytes",audit)
