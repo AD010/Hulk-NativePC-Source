@@ -160,7 +160,7 @@ def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
 
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
     pe_file_offset = pe.file_offset(address, 4)
-    raw = pe.read_loaded_va(address, 4)
+    raw = pe.read_va(address, 4)
     decoded = list(decoder.disasm(raw, address, count=1))
     if len(decoded) != 1 or decoded[0].size != 4:
         raise AuditError(
