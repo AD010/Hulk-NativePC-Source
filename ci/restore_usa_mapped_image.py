@@ -97,11 +97,11 @@ def main(argv: list[str] | None = None) -> int:
         mapped = restore(source.read_bytes())
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(mapped)
-        print(f"restored_xex_basefile_size={len(basefile_image)}")
-        print(f"restored_xex_basefile_sha256={hashlib.sha256(basefile_image).hexdigest()}")
+        print(f"restored_xex_basefile_size={len(mapped)}")
+        print(f"restored_xex_basefile_sha256={hashlib.sha256(mapped).hexdigest()}")
         # Legacy CLI aliases retained; this is not a second PE section remap.
-        print(f"mapped_size={len(basefile_image)}")
-        print(f"mapped_sha256={hashlib.sha256(basefile_image).hexdigest()}")
+        print(f"mapped_size={len(mapped)}")
+        print(f"mapped_sha256={hashlib.sha256(mapped).hexdigest()}")
         return 0
     except (OSError, ValueError, struct.error) as exc:
         print(f"error: {exc}", file=sys.stderr)
