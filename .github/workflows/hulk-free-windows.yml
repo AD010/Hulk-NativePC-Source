@@ -518,7 +518,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
             throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
           }
-          $privateResearchRef = '31f92996f301dbf30d253c96702898d55088172a'
+          $privateResearchRef = '830cbf2700d06a25163f0f057af38a4d9dda0960'
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
           $cp381Root = Join-Path $researchRoot 'cp381'
           $cp382Root = Join-Path $researchRoot 'cp382'
@@ -546,26 +546,36 @@ jobs:
           Save-PrivateResearchFile ($cp382Prefix + 'hulk_pe_file_image.py') (Join-Path $cp382Root 'hulk_pe_file_image.py')
           Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_pe_file_image_382.py') (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py')
           Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_pe_reaudit_382.py') (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
-          Write-Host '[HULK/PE-RESEARCH] Pinned CP381/CP382 source files downloaded from private hulk-cloud.'
+          Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_ppc32be_disassembly_383.py') (Join-Path $cp382Root 'audit_usa_owner_registry_ppc32be_disassembly_383.py')
+          Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_ppc32be_disassembly_383.py') (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
+          Write-Host '[HULK/PE-RESEARCH] Pinned CP381/CP382/CP383 source files downloaded from private hulk-cloud.'
           python (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP381 synthetic USA PE import/indexed-UP regression failed.' }
           python (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic USA PE owner-registry regression failed.' }
-          Write-Host '[HULK/PE-RESEARCH] CP381 and CP382 synthetic section/PData regressions passed.'
+          python -m pip install --disable-pip-version-check 'capstone==5.0.9'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 installation failed.' }
+          python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
+          if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
+          Write-Host '[HULK/PE-RESEARCH] CP381/CP382/CP383 synthetic section/PData/PPC regressions passed.'
 
           $importReport = Join-Path $researchRoot 'usa-imports-cp381.json'
           $upReport = Join-Path $researchRoot 'usa-indexed-up-cp381.json'
           $ownerReport = Join-Path $researchRoot 'usa-owner-registry-cp382.json'
+          $disassemblyReport = Join-Path $researchRoot 'usa-owner-registry-ppc32be-cp383.json'
           python (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py') $mapped --json-out $importReport
           if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA .xidata import-veneer audit failed.' }
           python (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py') $mapped --json-out $upReport
           if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA indexed-UP reference audit failed.' }
           python (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $ownerReport
           if ($LASTEXITCODE -ne 0) { throw 'CP382 full-USA owner-registry/VM-pool PData re-audit failed.' }
+          python (Join-Path $cp382Root 'audit_usa_owner_registry_ppc32be_disassembly_383.py') $mapped --json-out $disassemblyReport
+          if ($LASTEXITCODE -ne 0) { throw 'CP383 full-USA PData-owned PPC32BE disassembly failed.' }
 
           $importAudit = Get-Content -LiteralPath $importReport -Raw | ConvertFrom-Json
           $upAudit = Get-Content -LiteralPath $upReport -Raw | ConvertFrom-Json
           $ownerAudit = Get-Content -LiteralPath $ownerReport -Raw | ConvertFrom-Json
+          $disassemblyAudit = Get-Content -LiteralPath $disassemblyReport -Raw | ConvertFrom-Json
           $expectedPeSha = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
           if ($importAudit.status -ne 'CANDIDATE_INVENTORY_ONLY' -or
               $importAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
@@ -590,6 +600,18 @@ jobs:
               $ownerAudit.counts.corrected_code_windows_fingerprinted -lt 1) {
             throw 'CP382 owner-registry audit has invalid source identity/PData windows or an unexpected status.'
           }
+          if ($disassemblyAudit.status -ne 'STATIC_DISASSEMBLY_ONLY' -or
+              $disassemblyAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
+              $disassemblyAudit.source.reconstructed_loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
+              $disassemblyAudit.source.pdata.function_count -ne 31053 -or
+              $disassemblyAudit.decoder.version -ne '5.0.9' -or
+              $disassemblyAudit.decoder.architecture -ne 'PowerPC' -or
+              $disassemblyAudit.decoder.mode -ne '32-bit big-endian' -or
+              $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
+              $disassemblyAudit.counts.unique_pdata_windows -lt 1 -or
+              $disassemblyAudit.counts.disassembled_instructions -lt 1) {
+            throw 'CP383 disassembly audit has invalid PE/PData identity, decoder metadata or code coverage.'
+          }
           Write-Host ('[HULK/CP381-IMPORT] structural .xidata veneers=' + $importAudit.counts.structural_xidata_veneers +
             '; direct branch refs=' + $importAudit.counts.direct_branch_references +
             '; non-executable data refs=' + $importAudit.counts.exact_nonexec_data_references +
@@ -604,6 +626,11 @@ jobs:
             '; PData-owned leads=' + $ownerAudit.counts.leads_with_pdata_owner +
             '; code windows=' + $ownerAudit.counts.corrected_code_windows_fingerprinted +
             '; direct branch edges=' + $ownerAudit.counts.direct_branch_edges)
+          Write-Host ('[HULK/CP383-DISASM] windows=' + $disassemblyAudit.counts.unique_pdata_windows +
+            '; instructions=' + $disassemblyAudit.counts.disassembled_instructions +
+            '; undecoded words=' + $disassemblyAudit.counts.undecoded_words +
+            '; indirect control transfers=' + $disassemblyAudit.counts.indirect_control_transfers +
+            '; Capstone=' + $disassemblyAudit.decoder.version)
 
           # Upload only sanitized source-analysis JSON to the private repository.
           # The PE, XEX and ARC/IND resources remain temporary and are never uploaded.
@@ -612,17 +639,20 @@ jobs:
           $importName = "Hulk-USA-PE-CP381-Imports-$shortSha-$runId.json"
           $upName = "Hulk-USA-PE-CP381-IndexedUP-$shortSha-$runId.json"
           $ownerName = "Hulk-USA-PE-CP382-OwnerRegistry-$shortSha-$runId.json"
+          $disassemblyName = "Hulk-USA-PE-CP383-OwnerRegistry-Disassembly-$shortSha-$runId.json"
           $importUpload = Join-Path $researchRoot $importName
           $upUpload = Join-Path $researchRoot $upName
           $ownerUpload = Join-Path $researchRoot $ownerName
+          $disassemblyUpload = Join-Path $researchRoot $disassemblyName
           Copy-Item -LiteralPath $importReport -Destination $importUpload -Force
           Copy-Item -LiteralPath $upReport -Destination $upUpload -Force
           Copy-Item -LiteralPath $ownerReport -Destination $ownerUpload -Force
-          gh release upload hulk-ci-input-on-publish $importUpload $upUpload $ownerUpload --repo AD010/hulk-cloud --clobber
+          Copy-Item -LiteralPath $disassemblyReport -Destination $disassemblyUpload -Force
+          gh release upload hulk-ci-input-on-publish $importUpload $upUpload $ownerUpload $disassemblyUpload --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private CP381/CP382 source-audit report upload failed.' }
           $verifyDir = Join-Path $researchRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($importName,$upName,$ownerName)) {
+          foreach ($assetName in @($importName,$upName,$ownerName,$disassemblyName)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
             if ($LASTEXITCODE -ne 0) { throw "Private source-audit report re-download failed: $assetName" }
             $originalPath = Join-Path $researchRoot $assetName
