@@ -222,7 +222,7 @@ def _portable_data_location(name):
 
 
 def verify_original_archive_family(file_hashes):
-    """Require one exact USA global IND and all runtime ARC files beside it."""
+    """Require a complete pinned USA archive family in a loader-supported directory."""
     index_matches = []
     for name, digest in file_hashes.items():
         location = _portable_data_location(name)
@@ -233,17 +233,22 @@ def verify_original_archive_family(file_hashes):
         if (candidate_key in USA_INDEX_ARCHIVE_PATHS and
                 relative.name.casefold() in USA_INDEX_BASENAMES and
                 digest == USA_INDEX_SHA256):
-            index_matches.append((name, location[0], relative))
+            index_matches.append((location[0], relative))
 
-    if len(index_matches) != 1:
-        raise ValueError(
-            'Final USA INDEX.IND fingerprint missing or invalid, or more than one full-USA index is present'
-        )
+    if not index_matches:
+        raise ValueError('Final USA INDEX.IND fingerprint missing or invalid')
 
-    index_name, root, index_relative = index_matches[0]
-    index_parent = index_relative.parent
-    family_hashes = {index_name: file_hashes[index_name]}
+    # OriginalArchiveLocations also pairs an index under USENGLISH/UKENGLISH
+    # with the parent archive directory, in addition to its own directory.
+    archive_directories = set()
+    for root, relative in index_matches:
+        parent = relative.parent
+        archive_directories.add((root, parent.as_posix().casefold()))
+        if parent.name.casefold() in {'usenglish', 'ukenglish'}:
+            archive_directories.add((root, parent.parent.as_posix().casefold()))
 
+    complete_families = []
+    first_failure = None
     requirements = [
         (filename.upper(), frozenset({filename}), expected)
         for filename, expected in USA_GAME_ARCHIVE_SHA256.items()
@@ -254,33 +259,63 @@ def verify_original_archive_family(file_hashes):
         USA_TEXTURE_STREAM_SHA256,
     ))
 
-    for label, basenames, expected_sha in requirements:
-        matches = []
-        for name, digest in file_hashes.items():
-            location = _portable_data_location(name)
-            if location is None:
+    for root, parent in sorted(archive_directories):
+        family_hashes = {}
+        candidate_files = {}
+        complete = True
+        for label, basenames, expected_sha in requirements:
+            matches = []
+            for name, digest in file_hashes.items():
+                location = _portable_data_location(name)
+                if location is None:
+                    continue
+                candidate_root, relative = location
+                if (candidate_root == root and
+                        relative.parent.as_posix().casefold() == parent and
+                        relative.name.casefold() in basenames):
+                    matches.append((name, digest))
+            if not matches:
+                first_failure = first_failure or (
+                    'Original USA archive family is incomplete: missing same-directory ' + label
+                )
+                complete = False
+                break
+            if len(matches) != 1:
+                first_failure = first_failure or (
+                    'Original USA archive family is ambiguous: multiple same-directory ' + label
+                )
+                complete = False
+                break
+            name, actual_sha = matches[0]
+            if actual_sha != expected_sha:
+                first_failure = first_failure or (
+                    'Original USA archive fingerprint mismatch: ' + label
+                )
+                complete = False
+                break
+            candidate_files[name] = actual_sha
+        if complete:
+            # Record one pinned full-USA index that authorizes this same
+            # archive directory. Duplicate index filenames with identical
+            # SHA values in the same directory are harmless and accepted.
+            matching_indices = [
+                name for name, digest in file_hashes.items()
+                if digest == USA_INDEX_SHA256 and
+                _portable_data_location(name) is not None and
+                _portable_data_location(name)[0] == root and
+                _portable_data_location(name)[1].as_posix().rsplit('/', 1)[0].casefold()
+                    == parent
+            ]
+            if not matching_indices:
                 continue
-            candidate_root, relative = location
-            if (candidate_root == root and relative.parent == index_parent and
-                    relative.name.casefold() in basenames):
-                matches.append((name, digest))
-        if not matches:
-            raise ValueError(
-                'Original USA archive family is incomplete: missing same-directory ' + label
-            )
-        if len(matches) != 1:
-            raise ValueError(
-                'Original USA archive family is ambiguous: multiple same-directory ' + label
-            )
-        name, actual_sha = matches[0]
-        if actual_sha != expected_sha:
-            raise ValueError(
-                'Original USA archive fingerprint mismatch: ' + label
-            )
-        family_hashes[name] = actual_sha
+            candidate_files[matching_indices[0]] = USA_INDEX_SHA256
+            complete_families.append(candidate_files)
 
-    return family_hashes
-
+    if not complete_families:
+        raise ValueError(first_failure or 'Original USA archive family is incomplete')
+    if len(complete_families) != 1:
+        raise ValueError('Original USA archive family is ambiguous across multiple complete directories')
+    return complete_families[0]
 
 def collect_game_files(game_root, *, return_family_hashes=False):
     """Return safe archive-name -> file-path entries without loading game data into RAM."""

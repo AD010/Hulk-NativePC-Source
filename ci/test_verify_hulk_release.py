@@ -288,10 +288,13 @@ class FinalPrivateReleaseTests(unittest.TestCase):
                 self.assertEqual(set(private_pack.verify_final_release(path, source_sha, source_tree)),
                                  set(optional_files))
             # A valid USA index alone cannot authorize an incomplete or split archive family.
-            for broken in (
-                    {name: data for name, data in files.items() if name != 'Data/TEXSTREA.ARC'},
-                    {name: data for name, data in files.items() if name != 'Data/TEXSTREA.ARC'}
-            ):
+            missing_stream = {
+                name: data for name, data in files.items()
+                if name != 'Data/TEXSTREA.ARC'
+            }
+            stream_archive_volume_only = dict(missing_stream)
+            stream_archive_volume_only['Data/TEXSTREA.7z.001'] = b'archive volume, not an ARC'
+            for broken in (missing_stream, stream_archive_volume_only):
                 broken_manifest = {
                     **manifest,
                     'files_sha256': {
@@ -354,6 +357,7 @@ class FinalPrivateReleaseTests(unittest.TestCase):
         digest = lambda value: hashlib.sha256(value).hexdigest()
         family = {
             'Data/INDEX.IND': digest(index),
+            'Data/index(1).ind': digest(index),
             'Data/MODELS.ARC': digest(models),
             'Data/TEXTURES.ARC': digest(textures),
             'Data/TEXSTREA.ARC': digest(streams),
@@ -371,6 +375,17 @@ class FinalPrivateReleaseTests(unittest.TestCase):
             self.assertEqual(
                 set(private_pack.verify_original_archive_family(family)),
                 set(family),
+            )
+            localized_family = {
+                'Data/USENGLISH/INDEX.IND': digest(index),
+                'Data/MODELS.ARC': digest(models),
+                'Data/TEXTURES.ARC': digest(textures),
+                'Data/TEXSTREA.ARC': digest(streams),
+                'Data/DATASETS.ARC': digest(datasets),
+            }
+            self.assertEqual(
+                set(private_pack.verify_original_archive_family(localized_family)),
+                set(localized_family),
             )
             missing = {name: value for name, value in family.items()
                        if name != 'Data/DATASETS.ARC'}
