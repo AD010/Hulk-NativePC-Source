@@ -71,6 +71,20 @@ class PEFileImageTests(unittest.TestCase):
         with self.assertRaisesRegex(PEFormatError, "not file-backed"):
             pe.read_va(BASE + 0x2000, 1)
 
+    def test_raw_alignment_padding_beyond_virtual_size_is_not_loaded(self):
+        raw_data = make_pe_file_image(
+            image_size=0x3000, text_virtual_size=0x800, text_raw_size=0x1000
+        )
+        raw_data[0xC00:0x1400] = b"PAD!" * 0x100
+        raw = bytes(raw_data)
+        pe = PEFileImage.parse(raw, expected_base=BASE)
+        self.assertEqual(pe.file_offset(BASE + 0x17FF, 1), 0xBFF)
+        with self.assertRaisesRegex(PEFormatError, "outside one unambiguous PE section"):
+            pe.read_va(BASE + 0x1800, 1)
+        loaded = pe.reconstruct_loaded_image()
+        self.assertEqual(loaded[0x1000:0x1800], raw[0x400:0xC00])
+        self.assertEqual(loaded[0x1800:0x2000], bytes(0x800))
+
     def test_rejects_file_range_outside_backing(self):
         raw = bytes(make_pe_file_image(text_virtual_size=0x1800, text_raw_size=0x1000))
         pe = PEFileImage.parse(raw, expected_base=BASE)
