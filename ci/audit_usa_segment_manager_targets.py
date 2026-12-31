@@ -474,7 +474,7 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
     text_va,text,_=sections[".text"]
     xdk_candidate_graph=audit_xdk_entry_specs(rows,text,text_va)
-    verified_xdk_kinds=sorted({x["kind"] for x in xdk_candidate_graph if x["all_direct_callers_verified"])
+    verified_xdk_kinds=sorted({x["kind"] for x in xdk_candidate_graph if x["all_direct_callers_verified"]})
     embedded_records_sha=digest(pdata_section[:pdata_used])
     csv_sha=None
     pdata_source="decrypted PE file-image .pdata"
