@@ -46,9 +46,10 @@ def section_file_offset(sections:dict,image_base:int,va:int)->tuple[int,str]:
     raise ValueError(f"VA 0x{va:08X} is outside the PE sections")
 
 def section_loaded_offset(sections:dict,image_base:int,va:int,size:int=1)->tuple[int,str]:
+    """Return the RVA in a reconstructed loaded image; do not index a PE file with it."""
     rva=va-image_base
-    if size<0:
-        raise ValueError("negative loaded-image range")
+    if size<=0:
+        raise ValueError("invalid loaded-image range")
     matches=[]
     for name,sec in sections.items():
         extent=sec["virtual_size"] or sec["raw_size"]
@@ -56,6 +57,23 @@ def section_loaded_offset(sections:dict,image_base:int,va:int,size:int=1)->tuple
             matches.append((rva,name))
     if len(matches)!=1:
         raise ValueError(f"VA 0x{va:08X} is not in one unique loaded section")
+    return matches[0]
+
+def section_file_offset(sections:dict,image_base:int,va:int,size:int=1)->tuple[int,str]:
+    """Resolve a VA in the decrypted PE file image using section raw coordinates."""
+    rva=va-image_base
+    if size<=0:
+        raise ValueError("invalid PE file range")
+    matches=[]
+    for name,sec in sections.items():
+        extent=sec["virtual_size"] or sec["raw_size"]
+        if sec["rva"]<=rva and rva+size<=sec["rva"]+extent:
+            within=rva-sec["rva"]
+            if within+size>sec["raw_size"]:
+                raise ValueError(f"VA 0x{va:08X} is not file-backed in {name}")
+            matches.append((sec["raw_ptr"]+within,name))
+    if len(matches)!=1:
+        raise ValueError(f"VA 0x{va:08X} is not in one unique PE file section")
     return matches[0]
 
 def ppc_bl_target(word:int,pc:int):
@@ -67,10 +85,10 @@ def ppc_bl_target(word:int,pc:int):
 def observe_guest_instruction(image:bytes,sections:dict,image_base:int,va:int)->dict:
     if va & 3:
         raise ValueError(f"unaligned PPC instruction VA: 0x{va:08X}")
-    off,_=section_loaded_offset(sections,image_base,va,4)
+    off,_=section_file_offset(sections,image_base,va,4)
     word=struct.unpack_from(">I",image,off)[0]
     target=ppc_bl_target(word,va)
-    return {"va":f"0x{va:08X}","loaded_image_offset":f"0x{off:X}",
+    return {"va":f"0x{va:08X}","pe_file_offset":f"0x{off:X}",
             "instruction_word":f"0x{word:08X}",
             "decoded_bl_target":None if target is None else f"0x{target:08X}"}
 
@@ -109,27 +127,31 @@ def audit(image:bytes)->dict:
     base,size,sections=parse_pe(image)
     text=sections[".text"]
     text_va=base+text["rva"]
-    text_bytes=image[text["rva"]:text["rva"]+text["virtual_size"]]
+    text_bytes=image[text["raw_ptr"]:text["raw_ptr"]+text["virtual_size"]]
     rows=[]
     for name,va,n,prior_hash,historical_disk_raw_sha in WINDOWS:
-        loaded_off,section=section_loaded_offset(sections,base,va,n)
-        disk_raw_off,_=section_file_offset(sections,base,va)
-        loaded=image[loaded_off:loaded_off+n]
-        if len(loaded)!=n:
-            raise ValueError(f"XEX basefile guest-VA range is truncated: {name}")
-        loaded_sha=digest(loaded)
+        file_off,section=section_file_offset(sections,base,va,n)
+        file_bytes=image[file_off:file_off+n]
+        if len(file_bytes)!=n:
+            raise ValueError(f"USA PE file-image guest-VA range is truncated: {name}")
+        file_sha=digest(file_bytes)
+        if file_sha!=historical_disk_raw_sha:
+            raise ValueError(f"section-correct USA PE file fingerprint changed: {name}")
+        legacy_rva_off,_=section_loaded_offset(sections,base,va,n)
+        legacy_rva_bytes=image[legacy_rva_off:legacy_rva_off+n]
+        legacy_rva_sha=digest(legacy_rva_bytes) if len(legacy_rva_bytes)==n else ""
         rows.append({
             "name":name,"va":f"0x{va:08X}","bytes":n,"section":section,
-            "loaded_image_offset":f"0x{loaded_off:X}",
-            "disk_pe_raw_file_offset_diagnostic":f"0x{disk_raw_off:X}",
-            "prior_sha256":prior_hash,
-            "historical_disk_pe_raw_sha256":historical_disk_raw_sha,
-            "loaded_image_sha256":loaded_sha,
-            "prior_matches_loaded_va_bytes":loaded_sha==prior_hash,
+            "correct_pe_file_offset":f"0x{file_off:X}",
+            "legacy_invalid_rva_direct_offset":f"0x{legacy_rva_off:X}",
+            "prior_sha256_retracted":prior_hash,
+            "correct_pe_file_sha256":file_sha,
+            "legacy_rva_direct_sha256":legacy_rva_sha,
+            "prior_matches_correct_pe_file_bytes":prior_hash==file_sha,
         })
-    if sum(r["prior_matches_loaded_va_bytes"] for r in rows)!=16:
-        raise ValueError("historical XEX-loaded VA fingerprint census changed")
-    vft_off,section=section_loaded_offset(sections,base,VFTABLE,64)
+    if sum(r["prior_matches_correct_pe_file_bytes"] for r in rows)!=0:
+        raise ValueError("retracted RVA-direct fingerprints unexpectedly match corrected PE file bytes")
+    vft_off,section=section_file_offset(sections,base,VFTABLE,64)
     vft=image[vft_off:vft_off+64]
     if section!=".rdata" or digest(vft)!=VFTABLE_SHA256:
         raise ValueError("sphere RTTI/vftable fingerprint mismatch")
@@ -150,20 +172,20 @@ def audit(image:bytes)->dict:
     callers={f"0x{target:08X}":sum(1 for _,dest in edges if dest==target) for target in ZERO_DIRECT_BL_TARGETS}
     # Retained as a historical edge census only; prior semantic roles are withdrawn.
     return {
-        "schema":"hulk_usa_pe_text_section_offset_audit_v1",
-        "status":"PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED",
+        "schema":"hulk_usa_pe_text_section_offset_audit_v2",
+        "status":"PASS_SECTION_CORRECT_PE_FILE_IMAGE",
         "input_sha256":digest(image),"image_base":f"0x{base:08X}",
         "size_of_image":f"0x{size:X}",
         "text_section":{k:f"0x{v:X}" for k,v in text.items()},
         "text_loaded_bytes":len(text_bytes),
         "direct_bl_instruction_count":len(edges),
         "prior_windows":rows,"prior_window_count":len(rows),
-        "prior_hashes_matching_loaded_va_bytes":sum(r["prior_matches_loaded_va_bytes"] for r in rows),
+        "prior_hashes_matching_correct_pe_file_bytes":sum(r["prior_matches_correct_pe_file_bytes"] for r in rows),
         "historical_disk_raw_hashes_recorded":sum(bool(r["historical_disk_pe_raw_sha256"]) for r in rows),
         "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
         "retracted_address_observations":historical_address_observations,
         "corrected_direct_bl_callers_to_prior_targets":callers,
-        "interpretation":"Authenticated XEX decompression already lays the image out at PE RVAs. Guest code/data reads use VA - ImageBase; PointerToRawData remains only a disk-file coordinate."
+        "interpretation":"The authenticated input is a decrypted PE file image. Every guest VA read uses PointerToRawData + (VA - ImageBase - SectionRVA); RVA-direct reads are retained only as explicitly invalid historical diagnostics."
     }
 
 def main()->int:
@@ -175,7 +197,7 @@ def main()->int:
     args.json_out.parent.mkdir(parents=True,exist_ok=True)
     args.json_out.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"status":result["status"],"windows":result["prior_window_count"],
-      "loaded_va_matches":result["prior_hashes_matching_loaded_va_bytes"],
+      "correct_pe_file_hashes":len([row for row in result["prior_windows"] if row["correct_pe_file_sha256"]]),
       "disk_raw_offsets_diagnostic_only":True,
       "vftable_slots":len(result["sphere_vftable"]["targets"]),
       "direct_bl_count":result["direct_bl_instruction_count"],
