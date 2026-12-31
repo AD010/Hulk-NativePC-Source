@@ -33,8 +33,8 @@ def normalize_symbolic_link_name(source):
         raise ValueError("Mixed old/new kernel symbolic-link helper names")
     return SYMBOLIC_LINK_NEW_RE.sub(SYMBOLIC_LINK_OLD, source)
 
-SYMBOLIC_LINK_CALL_OLD_RE = re.compile(r"(?<![A-Za-z0-9_])CreateSymbolicLink(?=\\s*\\()")
-SYMBOLIC_LINK_CALL_NEW_RE = re.compile(r"(?<![A-Za-z0-9_])CreateKernelSymbolicLink(?=\\s*\\()")
+SYMBOLIC_LINK_CALL_OLD_RE = re.compile(r"(?<![A-Za-z0-9_])CreateSymbolicLink(?=\s*\()")
+SYMBOLIC_LINK_CALL_NEW_RE = re.compile(r"(?<![A-Za-z0-9_])CreateKernelSymbolicLink(?=\s*\()")
 
 
 def patch_boot(source):
@@ -46,7 +46,7 @@ def patch_boot(source):
     fully patched state first, reverse only our exact downstream changes, and
     hash the reconstructed upstream source before applying the patch again.
     """
-    source = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
 
     # The AV-pack preflight is applied after this patcher by CMake. Reverse only
     # its exact complete edit so this earlier patch can revalidate its source.
