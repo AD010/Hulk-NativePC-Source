@@ -1,3 +1,17 @@
+## CP382 continuation update — 2026-12-31 (owner-registry PPC source quarantined)
+
+- Current public NativePC main at this update: 9748c91c089db6571fc926ad37cc7396fc5808a5. No branch, worktree or fresh project copy was created.
+- New private checkpoint AD010/hulk-cloud/research/2026-12-31/usa_owner_registry_pe_reaudit_382/ records the CP87–92 owner-registry impact and adds a strict PE-section/PData re-audit tool plus synthetic tests.
+- CP87 registry_diff.py, CP88 diff.py and CP89 diff.py directly fetch PPC instruction words using struct.unpack_from(">I", image, pc - BASE)[0] from the same decrypted USA PE file image SHA aeb9ff9e... . That is invalid for .text, whose PointerToRawData differs from RVA by 0xBA00. The old CP87–89 PPC differential results, direct branch/caller claims, ABI conclusions and observer/lifecycle semantics are therefore quarantined pending a fresh section-correct disassembly.
+- CP90 storage/teardown, CP91 guarded registration and CP92 pool stress tests remain useful as tests of the C++ host models. Their prior comparison to the USA PPC oracle is not accepted until CP87–89 instruction reads are rebuilt from corrected PE bytes. CP92 explicitly performed no new PPC differential; its VM pool semantic labels also remain provisional until their own source windows are independently revalidated.
+- The existing owner-registry C++ headers and tests are preserved. They are not silently deleted, and their host-side regression outcomes are not represented as retail-USA source equivalence.
+- CP382 candidate inventory includes owner-table/tree leads 0x826B1838, 0x826B1848, 0x826B18D0, 0x826B1938, 0x826B0918, 0x826B0BE0, 0x826B0C60, 0x826B1050; association/observer leads 0x826C92D8, 0x826C9578, 0x826C93F8, 0x826C95E8, 0x826C99C8, 0x826C9688, 0x826C9458, 0x826C9790, 0x826C9830, 0x826C9938; slot references 0x826B3960/0x826B39B8; and VM pool/slab leads in 0x826B.../0x826E... . It maps each lead through the real PE section, finds its authenticated PData owner, hashes that code interval and scans direct I/B-form branches with PData target joins. This is a candidate census only; no USA owner-registry ABI or semantic match is claimed yet.
+- CP381 private import/indexed-UP re-audit tools also exist under research/2026-12-31/usa_pe_import_up_reaudit_381/, including the signed-low lis + addi correction. They have synthetic tests but the full USA input audit has not yet been run and results have not yet been promoted to public CI.
+- Latest fully completed Windows QA candidate remains run 52960731483 / source 8e60180c96361c5e8533facad6e12168a11b27dc; exact private ZIP SHA and its limitations are recorded below. The later PE/PData workflow 52974155883 and the follow-up run 52975765982 were cancelled before producing a new EXE; neither is a completed build. The newer Windows run 52976596097 is currently in progress on source 9748c91c089db6571fc926ad37cc7396fc5808a5 and must be observed before updating the successful-candidate baseline.
+- No project completion percentage is recorded. The transition candidate still is XEXRecomp + EoR Vulkan, not zero-Xbox and not gameplay-certified.
+
+---
+
 ## Current verified continuation — 2026-12-31 (CP377/378 PE remap corrected; Havok re-audit now PData-aware)
 
 - Canonical NativePC source remains the single public main branch. Current source head at this continuation update: 42f35f2278d304f4f9f75a83e57b94d0dcbe081d. No branch, worktree or parallel project line was created. pc2008_mod/ remains separate.
