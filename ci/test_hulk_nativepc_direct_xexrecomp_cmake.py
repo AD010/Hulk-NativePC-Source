@@ -465,10 +465,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn('result["retracted_callsite_words"]',audit)
         self.assertNotIn("image[loaded_off:loaded_off+n]",audit)
 
-    def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
+    def test_usa_pe_file_image_audits_precede_private_report_upload_and_cleanup(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
-        audit_step=candidate.index("Run authenticated XEX loaded-VA and TU1 audits")
+        audit_step=candidate.index("Run authenticated USA PE file-image and TU1 audits")
         layout_audit=candidate.index("ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport",audit_step)
         tu1_audit=candidate.index("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport",audit_step)
         withdrawal=candidate.index("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT",audit_step)
