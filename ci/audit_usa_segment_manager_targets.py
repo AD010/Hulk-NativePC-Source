@@ -202,6 +202,8 @@ def mapped_text(image: bytes):
     if mapped_base!=base or len(mapped_image)!=len(image):
         raise ValueError("restored mapped PE geometry differs from its headers")
     text_va,text,_=sections[".text"]
+    xdk_candidate_graph=audit_xdk_entry_specs(rows,text,text_va)
+    verified_xdk_kinds=sorted({x["kind"] for x in xdk_candidate_graph if x["all_direct_callers_verified"]})
     return base,size,text,text_va
 
 
@@ -462,13 +464,13 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
     image_sha=digest(image)
     if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
     base,size,sections=mapped_sections(image)
-    loaded_base,loaded_image,loaded_image_sha=reconstruct_loaded_image(image)
-    if loaded_base!=base or len(loaded_image)!=len(image) or loaded_image_sha!=image_sha:
-        raise ValueError("restored RVA-mapped USA image identity/length changed")
+    file_base,file_image,file_image_sha=reconstruct_loaded_image(image)
+    if file_base!=base or len(file_image)!=len(image) or file_image_sha!=image_sha:
+        raise ValueError("decrypted USA PE file-image identity/length changed")
     cylinder_initial_bits=None
     if base<=USA_CYLINDER_FINISH_GLOBAL_VA<=base+size-4:
         cylinder_initial_bits=read_pe_u32be(
-            loaded_image,base,sections,USA_CYLINDER_FINISH_GLOBAL_VA)
+            file_image,base,sections,USA_CYLINDER_FINISH_GLOBAL_VA)
     # The former RVA-direct global read is withdrawn; record only the
     # section-backed observation until its semantic role is re-audited.
     text_va,text,_=sections[".text"]
@@ -560,16 +562,17 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
         "candidate_up_helper_non_bl_instructions":verify_expected_non_bl_instructions(rows,text,text_va),
         "candidate_up_helper_non_bl_instructions_all_match":all(
             x["verified"] for x in verify_expected_non_bl_instructions(rows,text,text_va)),
-        "candidate_xdk_entry_graph":audit_xdk_entry_specs(rows,text,text_va),
+        "candidate_xdk_entry_graph":xdk_candidate_graph,
         "xdk_kind_coverage":{
             "enum":{str(k):v for k,v in XDK_KIND_ENUM.items()},
-            "verified_direct_bl_entry_kinds":sorted({x["kind"] for x in XDK_ENTRY_SPECS}),
-            "not_yet_mapped_to_a_verified_direct_bl_entry":sorted(
-                set(XDK_KIND_ENUM)-{x["kind"] for x in XDK_ENTRY_SPECS}),
+            "candidate_direct_bl_entry_kinds":sorted({x["kind"] for x in XDK_ENTRY_SPECS}),
+            "observed_verified_candidate_kinds":verified_xdk_kinds,
+            "not_yet_source_admitted_kinds":sorted(set(XDK_KIND_ENUM)-set(verified_xdk_kinds)),
         },
         "source_provenance_status":"LEGACY_RVA_DIRECT_PPC_EXPECTATIONS_WITHDRAWN_CP377",
         "scope":[
             "PData ownership and direct PPC I-form BL edges are recomputed from section-correct PE file bytes.",
+            "PData records establish extents only; they do not certify semantic function names or ABI.",
             "Historical RVA-direct instruction expectations are comparison-only and are not source proof.",
             "XDK kind names follow the repository capture enum; caller links are checked against mapped BL instructions and PData owners.",
             "No semantic API names or argument names are inferred from these addresses.",
