@@ -117,10 +117,14 @@ def pdata_owner(rows: list[dict[str, int]], address: int) -> dict[str, int] | No
 
 
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
+    file_offset = pe.file_offset(address, 4)
     raw = pe.read_va(address, 4)
     decoded = list(decoder.disasm(raw, address, count=1))
     if len(decoded) != 1 or decoded[0].size != 4:
-        raise AuditError(f"PPC instruction did not decode at 0x{address:08X}")
+        raise AuditError(
+            f"PPC instruction did not decode at 0x{address:08X}: "
+            f"file_offset=0x{file_offset:X} raw={raw.hex().upper()}"
+        )
     item = decoded[0]
     return item.mnemonic.lower(), item.op_str
 

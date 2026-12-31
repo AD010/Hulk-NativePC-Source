@@ -4,6 +4,7 @@ import unittest
 
 from audit_usa_tu1_hook_sites import (
     AuditError,
+    _decode_one,
     normalize_instruction,
     parse_pdata_bytes,
     pdata_owner,
@@ -50,6 +51,24 @@ class Tu1HookAuditTests(unittest.TestCase):
             parse_pdata_bytes(overlap)
         with self.assertRaisesRegex(AuditError, "non-empty"):
             parse_pdata_bytes(b"")
+
+    def test_decode_failure_reports_original_file_offset_and_raw_word(self):
+        class FakePe:
+            def file_offset(self, address, size):
+                self.asserted = (address, size)
+                return 0x281DA0
+
+            def read_va(self, address, size):
+                return bytes.fromhex("FFFFFFFF")
+
+        class EmptyDecoder:
+            def disasm(self, raw, address, count=1):
+                return iter(())
+
+        with self.assertRaisesRegex(
+            AuditError, r"0x8228D7A0: file_offset=0x281DA0 raw=FFFFFFFF"
+        ):
+            _decode_one(EmptyDecoder(), FakePe(), 0x8228D7A0)
 
     def test_zero_terminator_must_be_final(self):
         raw = (
