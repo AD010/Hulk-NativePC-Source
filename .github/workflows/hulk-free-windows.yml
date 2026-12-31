@@ -333,13 +333,13 @@ jobs:
           python ci/test_verify_gamma_stub_targets.py
           if ($LASTEXITCODE -ne 0) { throw 'GAMMA stub-target decoder tests failed.' }
           python ci/test_generate_usa_native_class_catalog.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog loaded-VA regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog section-correct PE file-image regression failed.' }
           python ci/test_hulk_pe_file_image.py
-          if ($LASTEXITCODE -ne 0) { throw 'PE raw-file versus XEX loaded-VA regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'PE file-image section mapping regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic PData allocator audit tests failed.' }
           python ci/test_audit_usa_pe_section_offsets.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA/raw-file coordinate tests failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA section-correct PE file-image regression failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic Havok worker audit tests failed.' }
           python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
@@ -352,12 +352,12 @@ jobs:
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
           if ($LASTEXITCODE -ne 0) { throw 'Python cryptography dependency installation failed.' }
           python ci/test_restore_usa_mapped_image.py
-          if ($LASTEXITCODE -ne 0) { throw 'USA XEX basefile restore regression failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA decrypted PE file-image restore regression failed.' }
 
           $xex = Join-Path $env:GITHUB_WORKSPACE 'native_port/game/default.xex'
           $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
           python ci/restore_usa_mapped_image.py $xex $mapped
-          if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile restoration failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA decrypted PE file-image restoration failed.' }
 
           $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-file-image-offset-audit.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
@@ -412,7 +412,7 @@ jobs:
           python ci/test_audit_usa_tu1_hook_sites.py
           if ($LASTEXITCODE -ne 0) { throw 'TU1 retail guest-VA/PData regression failed.' }
 
-          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-loaded-layout.json'
+          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-file-image-offset-audit.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
           if ($LASTEXITCODE -ne 0) { throw 'Full USA PE file-image section-offset audit failed.' }
           $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
@@ -438,20 +438,75 @@ jobs:
               $tu1HookAudit.hooks.Count -ne 7) {
             throw 'USA TU1 audit did not verify all seven hooks at retail VAs with PData ownership.'
           }
-          Write-Host ('[HULK/TU1-GUEST-VA] hooks=' + $tu1HookAudit.hook_count +
+          Write-Host ('[HULK/TU1-PE-FILE] hooks=' + $tu1HookAudit.hook_count +
             '; instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
             '; layout=' + $tu1HookAudit.source_layout)
 
+          # Fetch the private CP382/CP383 tools at an immutable research commit.
+          # They re-read owner-registry/VM-pool leads from corrected PE sections;
+          # they do not reuse CP87-92 instruction bytes or semantic conclusions.
+          $cpResearchRef = 'a0f59a6de288f749fffd0385188e2b2ee7bad087'
+          $cpRoot = Join-Path $env:RUNNER_TEMP 'hulk-cp382-383-tools'
+          New-Item -ItemType Directory -Force -Path $cpRoot | Out-Null
+          $cpPaths = @(
+            'hulk_pe_file_image.py',
+            'audit_usa_owner_registry_pe_file_image_382.py',
+            'test_usa_owner_registry_pe_reaudit_382.py',
+            'audit_usa_owner_registry_ppc32be_disassembly_383.py',
+            'test_usa_owner_registry_ppc32be_disassembly_383.py'
+          )
+          foreach ($leaf in $cpPaths) {
+            $remote = "research/2026-12-31/usa_owner_registry_pe_reaudit_382/$leaf"
+            $encoded = gh api "repos/AD010/hulk-cloud/contents/$remote?ref=$cpResearchRef" --jq '.content'
+            if ($LASTEXITCODE -ne 0 -or -not $encoded) { throw "Could not fetch pinned private CP tool: $leaf" }
+            $local = Join-Path $cpRoot $leaf
+            [IO.File]::WriteAllBytes($local,[Convert]::FromBase64String(($encoded -replace '\s','')))
+          }
+          python (Join-Path $cpRoot 'test_usa_owner_registry_pe_reaudit_382.py')
+          if ($LASTEXITCODE -ne 0) { throw 'CP382 section-correct PE mapping regressions failed.' }
+          python (Join-Path $cpRoot 'test_usa_owner_registry_ppc32be_disassembly_383.py')
+          if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regressions failed.' }
+
+          $cp382Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-owner-registry-pe-382.json'
+          python (Join-Path $cpRoot 'audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $cp382Report
+          if ($LASTEXITCODE -ne 0) { throw 'CP382 corrected owner-registry/VM-pool PData-window audit failed.' }
+          $cp382 = Get-Content -LiteralPath $cp382Report -Raw | ConvertFrom-Json
+          if ($cp382.status -ne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
+              $cp382.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $cp382.source.pdata.function_count -ne 31053 -or
+              $cp382.counts.source_leads -ne 31 -or
+              $cp382.counts.corrected_code_windows_fingerprinted -le 0) {
+            throw 'CP382 did not produce the expected authenticated section-correct source-window census.'
+          }
+          $cp383Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-owner-registry-ppc32be-383.json'
+          python (Join-Path $cpRoot 'audit_usa_owner_registry_ppc32be_disassembly_383.py') $mapped --json-out $cp383Report
+          if ($LASTEXITCODE -ne 0) { throw 'CP383 section-correct PPC32BE disassembly failed.' }
+          $cp383 = Get-Content -LiteralPath $cp383Report -Raw | ConvertFrom-Json
+          if ($cp383.status -ne 'STATIC_DISASSEMBLY_ONLY' -or
+              $cp383.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $cp383.source.source_layout -ne 'decrypted_pe_file_image_pointer_to_raw_data' -or
+              $cp383.counts.unique_pdata_windows -le 0 -or
+              $cp383.counts.disassembled_instructions -le 0) {
+            throw 'CP383 did not produce authenticated corrected PPC32BE disassembly windows.'
+          }
+          Write-Host ('[HULK/CP382] corrected windows=' + $cp382.counts.corrected_code_windows_fingerprinted +
+            '; direct branches=' + $cp382.counts.direct_branch_edges)
+          Write-Host ('[HULK/CP383] PData-owned windows=' + $cp383.counts.unique_pdata_windows +
+            '; instructions=' + $cp383.counts.disassembled_instructions +
+            '; undecoded=' + $cp383.counts.undecoded_words +
+            '; indirect transfers=' + $cp383.counts.indirect_control_transfers +
+            '; semantics remain unassigned')
+
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-heap-observations.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
-          if ($LASTEXITCODE -ne 0) { throw 'USA loaded-VA PData observation audit failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'USA section-correct PE file-image PData observation audit failed.' }
           $pdata = Get-Content -LiteralPath $usaPdataAudit -Raw | ConvertFrom-Json
-          if ($pdata.mapped_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-              $pdata.mapped_image_bytes -ne 21594112 -or
+          if ($pdata.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $pdata.pe_file_image_bytes -ne 21594112 -or
               $pdata.size_of_image -ne '0x140E200' -or
               $pdata.pdata_function_count -ne 31053) {
-            throw 'USA loaded-image/PData identity, size or record count mismatch.'
+            throw 'USA PE file-image/PData identity, size or record count mismatch.'
           }
           $heap = $pdata.eor_disputed_address_ownership
           if (-not $heap -or $heap.addresses.Count -ne 15 -or
@@ -460,7 +515,7 @@ jobs:
           }
           $unreadable = @($heap.addresses | Where-Object { -not $_.instruction_word })
           if ($unreadable.Count -ne 0 -or $heap.all_observations_complete -ne $true) {
-            throw 'USA disputed-address audit could not read every loaded-VA instruction word and complete every PData lookup.'
+            throw 'USA disputed-address audit could not read every section-correct PE file-image instruction word and complete every PData lookup.'
           }
           $historicalMatches = @($heap.addresses | Where-Object {
             $_.matches_historical_expectation -eq $true
@@ -477,10 +532,10 @@ jobs:
 
           $shortSha = $env:GITHUB_SHA.Substring(0,12)
           $runId = $env:GITHUB_RUN_ID
-          $layoutName = "Hulk-USA-XEX-Loaded-Layout-$shortSha-$runId.json"
-          $tu1Name = "Hulk-USA-TU1-Guest-VA-$shortSha-$runId.json"
+          $layoutName = "Hulk-USA-PE-File-Image-Offset-Audit-$shortSha-$runId.json"
+          $tu1Name = "Hulk-USA-TU1-PE-File-Image-$shortSha-$runId.json"
           $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
-          $withdrawalName = "Hulk-USA-Raw-PE-Audit-Withdrawal-$shortSha-$runId.json"
+          $withdrawalName = "Hulk-USA-RVA-Direct-Audit-Retraction-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
           $layoutUpload = Join-Path $researchRoot $layoutName
@@ -492,13 +547,13 @@ jobs:
           Copy-Item -LiteralPath $usaPdataAudit -Destination $pdataUpload -Force
           [ordered]@{
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
-            source_layout = 'xex_loaded_base_relative'
+            source_layout = 'decrypted_pe_file_image_section_raw_offsets'
             source_xex_basefile_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
             withdrawn_sets = @('CP377-CP378 Havok worker dispatch', 'CP381 XAM/XboxKrnl imports and indexed-UP',
               'CP382 owner registry/VM pools', 'CP383 PPC32BE disassembly',
               'previous full-USA EndVertices and segment-manager semantic claims')
-            reason = 'Those analyses treated the decrypted XEX basefile as a raw PE file and applied PointerToRawData to already guest-VA-positioned bytes.'
-            replacement_evidence = @('XEX loaded-VA layout audit', 'TU1 retail-VA instruction/PData audit', '15 disputed-address byte/PData observations with semantic_role_assignment=none')
+            reason = 'Those analyses treated the decrypted PE file image as a loaded image and read instructions at VA - ImageBase, ignoring section-specific PointerToRawData.'
+            replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit', '15 disputed-address byte/PData observations with semantic_role_assignment=none')
             gameplay_semantics_certified = $false
           } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
 
@@ -516,7 +571,7 @@ jobs:
           }
 
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/RE-AUDIT] Full USA XEX loaded-VA/TU1 audits passed; withdrawn raw-PE-offset reports remain marked untrusted.'
+          Write-Host '[HULK/RE-AUDIT] USA PE file-image, TU1 and CP382/CP383 static re-audits passed; no gameplay semantics are certified.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
