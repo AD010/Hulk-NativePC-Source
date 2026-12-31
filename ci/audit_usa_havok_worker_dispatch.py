@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Pin the USA Havok CPU worker loop, dispatch table, task bodies and completion helper.
+"""Re-fingerprint CP334-340 worker candidate ranges using correct USA PE mapping.
 
-The input is the already restored/mapped USA PE image. This verifies reverse-
-engineering identities only; it does not implement or certify the native
-worker scheduler, task handlers, Havok world, or gameplay physics.
+CP377/CP378 retracted prior PPC body hashes and dispatch conclusions because
+the original reader treated a decrypted PE file image as a loaded image.
+This audit emits corrected source-byte fingerprints only; it does not confirm
+worker dispatch semantics, task identities, an ABI, or native gameplay.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import json
 import struct
 import sys
 from pathlib import Path
+
+from hulk_pe_file_image import PEFileImage, PEFormatError
 
 IMAGE_BASE = 0x82000000
 IMAGE_SIZE = 21_594_112
@@ -29,16 +32,16 @@ QUEUE_COMPLETION = (
     "11fcab4ba82192a5ae9ce33157d156124513ebed74eba77f7621756f6d9984c4",
 )
 
-# Subtype -> branch-stub VA. The table stores internal branch stubs, not
-# function pointers; the executable BLs in those stubs identify task bodies.
+# Legacy CP335 address leads only. Their dispatch meaning is quarantined
+# until each range is re-derived from correctly addressed PE bytes.
 STUBS = (
     0x82530A88, 0x82530AA0, 0x82530BD8, 0x82530AB8, 0x82530AD0,
     0x82530B78, 0x82530AE8, 0x82530B00, 0x82530B18, 0x82530B30,
     0x82530B48, 0x82530B60, 0x82530B90, 0x82530BA8, 0x82530BC0,
 )
 
-# subtype, direct BL site, exact USA CPU task body target, body end, full body SHA-256.
-# Subtype 2 deliberately has no entry: the source worker returns to queue acquisition.
+# Legacy CP335 candidate ranges: subtype label, old callsite lead, body start/end,
+# and retracted hash from the invalid RVA-direct reader. No semantics are asserted.
 TASKS = (
     (0,  0x82530A94, 0x8253CC98, 0x8253D1D0, "84d21475ce2487122e69bb8306c61aa712de083a45960b33acb8ef26c4077a58"),
     (1,  0x82530AAC, 0x8253B5B0, 0x8253B694, "7e1d629d2bfa7145567447970e88d534823db3c209d5312ae00e874ec9baf4d4"),
@@ -77,15 +80,21 @@ class AuditError(ValueError):
     pass
 
 
-def va_slice(image: bytes, va: int, size: int) -> bytes:
-    offset = va - IMAGE_BASE
-    if offset < 0 or size < 0 or offset + size > len(image):
-        raise AuditError(f"VA range outside mapped image: 0x{va:08X}+{size}")
-    return image[offset:offset + size]
+RETRACTED_EVIDENCE_STATUS = "RETRACTED_BY_CP377_CP378"
 
 
-def read_word(image: bytes, va: int) -> int:
-    return struct.unpack(">I", va_slice(image, va, 4))[0]
+def va_slice(image: bytes | PEFileImage, va: int, size: int) -> bytes:
+    if not isinstance(image, PEFileImage):
+        try:
+            image = PEFileImage.parse(
+                image, expected_base=IMAGE_BASE, expected_machine=0x01F2
+            )
+        except PEFormatError as exc:
+            raise AuditError(str(exc)) from exc
+    try:
+        return image.read_va(va, size)
+    except PEFormatError as exc:
+        raise AuditError(str(exc)) from exc
 
 
 def decode_relative_bl(site: int, instruction: int) -> int:
@@ -96,109 +105,156 @@ def decode_relative_bl(site: int, instruction: int) -> int:
     displacement = instruction & 0x03FFFFFC
     if displacement & 0x02000000:
         displacement -= 0x04000000
-    return site + displacement
+    return (site + displacement) & 0xFFFFFFFF
+
+
+def _direct_bl_edges(code: bytes, start_va: int) -> list[dict[str, str]]:
+    edges = []
+    for offset in range(0, len(code) - 3, 4):
+        word = struct.unpack_from(">I", code, offset)[0]
+        if word >> 26 != 18 or not (word & 1):
+            continue
+        displacement = word & 0x03FFFFFC
+        if displacement & 0x02000000:
+            displacement -= 0x04000000
+        target = displacement if (word & 2) else (start_va + offset + displacement)
+        edges.append({
+            "site": f"0x{start_va + offset:08X}",
+            "target": f"0x{target & 0xFFFFFFFF:08X}",
+        })
+    return edges
 
 
 def verify_image(image: bytes) -> dict:
     if len(image) != IMAGE_SIZE:
-        raise AuditError(f"mapped image size mismatch: {len(image)} != {IMAGE_SIZE}")
+        raise AuditError(
+            f"USA PE file-image size mismatch: {len(image)} != {IMAGE_SIZE}"
+        )
     digest = hashlib.sha256(image).hexdigest()
     if digest != IMAGE_SHA256:
-        raise AuditError(f"mapped USA SHA-256 mismatch: {digest}")
+        raise AuditError(f"USA PE file-image SHA-256 mismatch: {digest}")
 
-    worker_start, worker_end, worker_sha = WORKER
-    worker_bytes = va_slice(image, worker_start, worker_end-worker_start)
-    if hashlib.sha256(worker_bytes).hexdigest() != worker_sha:
-        raise AuditError("worker-loop function extent/hash mismatch")
-
-    for va, expected in INSTRUCTIONS.items():
-        actual = read_word(image, va)
-        if actual != expected:
+    try:
+        pe = PEFileImage.parse(
+            image, expected_base=IMAGE_BASE, expected_machine=0x01F2
+        )
+        text = pe.section(".text")
+        expected_text = (0x1B2000, 0xBAF523, 0x1A6600, 0xBAF600)
+        actual_text = (
+            text.virtual_address, text.virtual_size, text.raw_pointer, text.raw_size
+        )
+        if actual_text != expected_text:
             raise AuditError(
-                f"instruction mismatch at 0x{va:08X}: "
-                f"0x{actual:08X} != 0x{expected:08X}"
+                f"Pinned USA .text raw-section geometry changed: {actual_text!r}"
             )
-    if decode_relative_bl(0x825309B4, read_word(image, 0x825309B4)) != 0x828E7EF8:
-        raise AuditError("worker queue get-next call target mismatch")
+        loaded = pe.reconstruct_loaded_image()
+    except PEFormatError as exc:
+        raise AuditError(str(exc)) from exc
 
-    table = va_slice(image, TABLE_VA, 4*len(STUBS))
-    if hashlib.sha256(table).hexdigest() != TABLE_SHA256:
-        raise AuditError("worker-loop 15-slot jump-table hash mismatch")
-    actual_stubs = struct.unpack(">15I", table)
-    if actual_stubs != STUBS:
-        raise AuditError("worker-loop 15-slot jump-table entries mismatch")
+    candidate_ranges = [
+        {
+            "name": "prior_worker_extent",
+            "kind": "code",
+            "start": WORKER[0],
+            "end": WORKER[1],
+            "legacy_sha256_retracted": WORKER[2],
+        },
+        {
+            "name": "prior_dispatch_table_extent",
+            "kind": "data",
+            "start": TABLE_VA,
+            "end": TABLE_VA + 4 * len(STUBS),
+            "legacy_sha256_retracted": TABLE_SHA256,
+        },
+    ]
+    candidate_ranges.extend(
+        {
+            "name": f"prior_task_subtype_{subtype}",
+            "kind": "code",
+            "start": target,
+            "end": end,
+            "legacy_sha256_retracted": old_hash,
+        }
+        for subtype, _callsite, target, end, old_hash in TASKS
+    )
+    candidate_ranges.append({
+        "name": "prior_queue_completion_extent",
+        "kind": "code",
+        "start": QUEUE_COMPLETION[0],
+        "end": QUEUE_COMPLETION[1],
+        "legacy_sha256_retracted": QUEUE_COMPLETION[2],
+    })
 
-    if STUBS[2] != 0x82530BD8 or read_word(image, 0x82530BD8) != 0x2F1E0000:
-        raise AuditError("subtype-2 no-executor/default stub mismatch")
-    if read_word(image, 0x82530BDC) != INSTRUCTIONS[0x82530BDC]:
-        raise AuditError("subtype-2 path no longer returns to queue loop")
-
-    checked_tasks = []
-    for subtype, callsite, target, end, expected_sha in TASKS:
-        actual_target = decode_relative_bl(callsite, read_word(image, callsite))
-        if actual_target != target:
+    text_start = IMAGE_BASE + text.virtual_address
+    text_raw_end = text_start + text.raw_size
+    fingerprints = []
+    for candidate in candidate_ranges:
+        start_va = candidate["start"]
+        end_va = candidate["end"]
+        if end_va <= start_va or start_va < text_start or end_va > text_raw_end:
             raise AuditError(
-                f"subtype {subtype} BL mismatch at 0x{callsite:08X}: "
-                f"0x{actual_target:08X} != 0x{target:08X}"
+                f"{candidate['name']} is not fully contained in file-backed .text"
             )
-        body = va_slice(image, target, end-target)
-        body_sha = hashlib.sha256(body).hexdigest()
-        if body_sha != expected_sha:
-            raise AuditError(f"subtype {subtype} task-body extent/hash mismatch")
-        checked_tasks.append({
-            "subtype": subtype,
-            "entry": f"0x{target:08X}",
-            "end_exclusive": f"0x{end:08X}",
-            "bytes": end-target,
-            "sha256": body_sha,
+        code = va_slice(pe, start_va, end_va - start_va)
+        edges = (
+            _direct_bl_edges(code, start_va)
+            if candidate["kind"] == "code"
+            else []
+        )
+        fingerprints.append({
+            "candidate": candidate["name"],
+            "kind": candidate["kind"],
+            "start": f"0x{start_va:08X}",
+            "end_exclusive": f"0x{end_va:08X}",
+            "bytes": end_va - start_va,
+            "corrected_file_offset": f"0x{pe.file_offset(start_va, end_va-start_va):X}",
+            "corrected_sha256": hashlib.sha256(code).hexdigest(),
+            "direct_bl_edges": edges,
+            "direct_bl_edge_count": len(edges),
+            "legacy_sha256_retracted": candidate["legacy_sha256_retracted"],
+            "semantic_status": "UNVERIFIED_REVALIDATION_REQUIRED",
         })
 
-    queue_start, queue_end, queue_sha = QUEUE_COMPLETION
-    queue_bytes = va_slice(image, queue_start, queue_end-queue_start)
-    actual_queue_sha = hashlib.sha256(queue_bytes).hexdigest()
-    if actual_queue_sha != queue_sha:
-        raise AuditError("common queue completion helper extent/hash mismatch")
-
     return {
-        "format": "Hulk-USA-Havok-Worker-Dispatch-Audit-v1",
-        "source": {"mapped_image_sha256": digest, "size_bytes": len(image)},
-        "worker_loop": {
-            "entry": f"0x{worker_start:08X}",
-            "end_exclusive": f"0x{worker_end:08X}",
-            "bytes": worker_end-worker_start,
-            "sha256": worker_sha,
-            "queue_offset": "0x180",
-            "queue_get_next": "0x828E7EF8",
-            "thread_context_builder": "0x8253DD20",
-            "dispatch_table": f"0x{TABLE_VA:08X}",
-            "dispatch_slots": len(STUBS),
+        "format": "Hulk-USA-Havok-Worker-Dispatch-Audit-v2",
+        "source": {
+            "pe_file_image_sha256": digest,
+            "pe_file_image_size_bytes": len(image),
+            "image_base": f"0x{pe.image_base:08X}",
+            "size_of_image": f"0x{pe.size_of_image:X}",
+            "source_layout": "decrypted_pe_file_image",
+            "reconstructed_loaded_image_sha256": hashlib.sha256(loaded).hexdigest(),
+            "reconstructed_loaded_image_size_bytes": len(loaded),
+            "sections": pe.section_manifest(),
         },
-        "tasks": checked_tasks,
-        "subtype_2": {
-            "executor": None,
-            "stub": f"0x{STUBS[2]:08X}",
-            "behavior": "returns to next queue acquisition; no direct CPU executor",
+        "retracted_legacy_claims": {
+            "status": RETRACTED_EVIDENCE_STATUS,
+            "legacy_reader": "file_image[VA - IMAGE_BASE]",
+            "reason": (
+                "USA .text PointerToRawData 0x1A6600 differs from RVA 0x1B2000; "
+                "legacy reads selected the wrong bytes."
+            ),
+            "quarantined_claims": [
+                "worker-loop body identity and hash",
+                "15-slot dispatch table and subtype mapping",
+                "14 task-body identities and call targets",
+                "queue completion helper identity",
+                "worker/task ABI and caller-graph conclusions",
+            ],
         },
-        "queue_completion": {
-            "entry": f"0x{queue_start:08X}",
-            "end_exclusive": f"0x{queue_end:08X}",
-            "bytes": queue_end-queue_start,
-            "sha256": actual_queue_sha,
-            "finish_callback_offset": "+0x48",
-            "job_pop_callback_offset": "+0x44",
-            "entry_bytes": 128,
-        },
+        "corrected_candidate_fingerprints": fingerprints,
         "verification": {
-            "worker_instruction_words": len(INSTRUCTIONS),
-            "dispatch_slots": len(STUBS),
-            "direct_task_bl_edges": len(TASKS),
-            "task_body_hashes": len(checked_tasks),
-            "queue_completion_hash": True,
-            "all_checks_passed": True,
+            "status": "REVALIDATION_REQUIRED",
+            "pe_file_image_identity": True,
+            "section_offset_mapping": True,
+            "loaded_image_reconstruction": True,
+            "candidate_windows_fingerprinted": len(fingerprints),
+            "legacy_dispatch_semantics_confirmed": False,
+            "all_checks_passed": False,
         },
         "implementation_boundary": {
             "native_worker_loop_integrated": False,
-            "all_14_task_bodies_ported": False,
+            "task_bodies_ported": False,
             "native_world_and_solver_verified": False,
             "gameplay_verified": False,
         },
