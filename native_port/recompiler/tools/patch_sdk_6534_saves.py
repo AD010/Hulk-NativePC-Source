@@ -4,6 +4,12 @@ from pathlib import Path
 import re
 import sys
 from patch_sdk_6534 import blob_hash
+from patch_sdk_nativepc_boot_preflight import (
+    MARKER as BOOT_PREFLIGHT_MARKER,
+    NEW as BOOT_PREFLIGHT_NEW,
+    OLD as BOOT_PREFLIGHT_OLD,
+    patch_source as patch_boot_preflight_source,
+)
 PIN = "644a9fabb9f5f12a8c3d0173d385df920359f93c"
 # Avoid the Windows.h UNICODE macro remapping this SDK-internal name to
 # kernel::CreateSymbolicLinkW in callers while the definition remains unsuffixed.
@@ -28,10 +34,24 @@ def normalize_symbolic_link_name(source):
     return SYMBOLIC_LINK_NEW_RE.sub(SYMBOLIC_LINK_OLD, source)
 
 def patch_boot(source):
+    # CMake configures this SDK more than once. The later AV-pack preflight
+    # patch is applied after this patcher, so remove that exact, validated
+    # downstream transformation before checking the pinned upstream bytes.
+    # No heuristic deletion is allowed: malformed or edited preflight code is
+    # rejected by patch_source() before its one exact NEW block is reversed.
+    original = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    if BOOT_PREFLIGHT_MARKER in original:
+        if patch_boot_preflight_source(original) != original:
+            raise ValueError("Unexpected or non-idempotent USA boot preflight patch")
+        if original.count(BOOT_PREFLIGHT_NEW) != 1:
+            raise ValueError("Unexpected USA boot preflight block count")
+        original = original.replace(BOOT_PREFLIGHT_NEW, BOOT_PREFLIGHT_OLD, 1)
+    elif BOOT_PREFLIGHT_NEW in original:
+        raise ValueError("USA boot preflight block exists without its marker")
+
     # Normalize our own patch first so the exact upstream hash remains pinned
     # on repeat configure runs. The old undef existed only to defend the old
     # helper name from windows.h's UNICODE alias; it is no longer needed.
-    original = source
     if original.count(BOOT_UNDEF_NEW) == 1:
         original = original.replace(BOOT_UNDEF_NEW, BOOT_UNDEF_OLD)
     original = normalize_symbolic_link_name(original)
