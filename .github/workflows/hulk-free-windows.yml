@@ -290,6 +290,8 @@ jobs:
           python ci/test_verify_gamma_stub_targets.py
           if ($LASTEXITCODE -ne 0) { throw 'Project GAMMA verified-stub branch decoder regression failed.' }
           python ci/test_audit_usa_segment_manager_targets.py
+          python ci/test_audit_usa_pe_section_offsets.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA PE section-offset regression failed.' }
           if ($LASTEXITCODE -ne 0) { throw 'USA PData allocator target audit regression failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'USA Havok worker-loop instruction audit regression failed.' }
@@ -307,6 +309,20 @@ jobs:
           $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
           python ci/restore_usa_mapped_image.py $xex $mapped
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX mapped-image restoration failed.' }
+          $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-section-offset-audit.json'
+          python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
+          if ($LASTEXITCODE -ne 0) { throw 'USA PE .text PointerToRawData reconciliation failed.' }
+          $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
+          if ($sectionOffsetAudit.status -ne 'PASS_CONFIRMED_PE_SECTION_OFFSET_DEFECT_CP363_CP376' -or
+              $sectionOffsetAudit.prior_window_count -ne 17 -or
+              $sectionOffsetAudit.prior_hashes_matching_wrong_rva_bytes -ne 16 -or
+              $sectionOffsetAudit.prior_hashes_matching_correct_file_bytes -ne 0) {
+            throw 'USA PE section-offset correction evidence changed or is incomplete.'
+          }
+          Write-Host ('[HULK/USA-PE-OFFSETS] windows=' + $sectionOffsetAudit.prior_window_count +
+            '; prior hashes at wrong RVA offsets=' + $sectionOffsetAudit.prior_hashes_matching_wrong_rva_bytes +
+            '; prior hashes at correct PE file offsets=' + $sectionOffsetAudit.prior_hashes_matching_correct_file_bytes +
+            '; direct BL=' + $sectionOffsetAudit.direct_bl_instruction_count)
           $endVerticesReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-endvertices-callsite-audit.json'
           python native_port/recompiler/tools/verify_endvertices_call_sites.py $mapped --json $endVerticesReport
           if ($LASTEXITCODE -ne 0) { throw 'USA EndVertices helper/call-site/PData audit failed.' }

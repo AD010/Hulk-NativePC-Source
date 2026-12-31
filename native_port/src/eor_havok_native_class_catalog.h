@@ -75,7 +75,8 @@ kNativeHavokOriginalFinishMetadata{{
     {"hkpRagdollConstraintData",0x802F9DFDu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,true,0x116u,0x38u},
     {"hkpRigidBody",0x3224DE76u,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
     {"hkpSimpleMeshShape",0x9040D7BAu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,20u,16u,false,0u,0u},
-    {"hkpSphereShape",0x0795D9FAu,NativeHavokFinishDisposition::OriginalSimpleContractVerified,true,3u,0u,false,0u,0u},
+    // RTTI/vftable identity is verified; CP374-CP376 code bytes were misaddressed via PE RVA offsets.
+    {"hkpSphereShape",0x0795D9FAu,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
     {"hkpStorageExtendedMeshShape",0x60233CA1u,NativeHavokFinishDisposition::OriginalComplexContractPending,false,0u,0u,false,0u,0u},
     {"hkpStorageExtendedMeshShapeMeshSubpartStorage",0x3B2F0B51u,NativeHavokFinishDisposition::OriginalSimpleContractVerified,false,0u,0u,false,0u,0u},
 }};
