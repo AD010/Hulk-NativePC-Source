@@ -518,7 +518,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
             throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
           }
-          $privateResearchRef = '6e8d90f225bdb6faecbffbab4da20d5d50f42f1c'
+          $privateResearchRef = '08c4fdb2fbbd6fd184a34ef8425ad0ad49c31fbc'
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
           $cp381Root = Join-Path $researchRoot 'cp381'
           $cp382Root = Join-Path $researchRoot 'cp382'
