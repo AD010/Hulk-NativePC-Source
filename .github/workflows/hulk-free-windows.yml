@@ -518,7 +518,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
             throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
           }
-          $privateResearchRef = '830cbf2700d06a25163f0f057af38a4d9dda0960'
+          $privateResearchRef = 'f35c01a5a9de98849a9a566bbb2af37c894071b0'
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
           $cp381Root = Join-Path $researchRoot 'cp381'
           $cp382Root = Join-Path $researchRoot 'cp382'
@@ -553,7 +553,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CP381 synthetic USA PE import/indexed-UP regression failed.' }
           python (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic USA PE owner-registry regression failed.' }
-          python -m pip install --disable-pip-version-check 'capstone==5.0.9'
+          python -m pip install --disable-pip-version-check 'capstone==5.0.7'
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 installation failed.' }
           python (Join-Path $cp382Root 'test_usa_owner_registry_ppc32be_disassembly_383.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regression failed.' }
@@ -604,7 +604,7 @@ jobs:
               $disassemblyAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
               $disassemblyAudit.source.reconstructed_loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
               $disassemblyAudit.source.pdata.function_count -ne 31053 -or
-              $disassemblyAudit.decoder.version -ne '5.0.9' -or
+              $disassemblyAudit.decoder.version -ne '5.0.7' -or
               $disassemblyAudit.decoder.architecture -ne 'PowerPC' -or
               $disassemblyAudit.decoder.mode -ne '32-bit big-endian' -or
               $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
