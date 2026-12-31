@@ -335,12 +335,12 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         functions={entry["at"] for entry in config.get("function",[])}
         water_hooks=[entry for entry in config.get("hook",[]) if entry.get("call")=="HulkTUWaterOrigin"]
         self.assertEqual(len(water_hooks),1)
-        self.assertEqual(water_hooks[0]["at"],0x8228D7A8)
-        self.assertIn(0x8228D760,functions)
+        self.assertEqual(water_hooks[0]["at"],0x822991A8)
+        self.assertIn(0x82299160,functions)
         patch=(ROOT/"ci"/"patch_hulk_tu1_water_origin.py").read_text(encoding="utf-8")
-        self.assertIn("OWNER = 0x8228D760",patch)
-        self.assertIn("0x8228D7A8: 'stfs f11,220(r31)'",patch)
-        self.assertIn("0x8228D7AC: 'lfs f11,88(r11)'",patch)
+        self.assertIn("OWNER = 0x82299160",patch)
+        self.assertIn("0x822991A8: 'stfs f11,220(r31)'",patch)
+        self.assertIn("0x822991AC: 'lfs f11,88(r11)'",patch)
 
     def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
         direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")
