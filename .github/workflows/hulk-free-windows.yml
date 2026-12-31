@@ -309,9 +309,13 @@ jobs:
       - name: Verify Project GAMMA decompilation metadata and NativePC address crosswalk
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+          HULK_PRIVATE_REPO_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:HULK_PRIVATE_REPO_TOKEN)) {
+            throw 'Private research token was not injected into the USA PE audit step.'
+          }
+          $env:GH_TOKEN = $env:HULK_PRIVATE_REPO_TOKEN
           $archive = Join-Path $env:RUNNER_TEMP 'hulk2008-x360-decomp-2026-12-28.zip'
           $uri = 'https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/hulk2008-x360-decomp-2026-12-28.zip'
           Invoke-WebRequest -Uri $uri -OutFile $archive
