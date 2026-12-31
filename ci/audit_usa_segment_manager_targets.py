@@ -202,8 +202,6 @@ def mapped_text(image: bytes):
     if mapped_base!=base or len(mapped_image)!=len(image):
         raise ValueError("restored mapped PE geometry differs from its headers")
     text_va,text,_=sections[".text"]
-    xdk_candidate_graph=audit_xdk_entry_specs(rows,text,text_va)
-    verified_xdk_kinds=sorted({x["kind"] for x in xdk_candidate_graph if x["all_direct_callers_verified"]})
     return base,size,text,text_va
 
 
@@ -473,8 +471,10 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
             file_image,base,sections,USA_CYLINDER_FINISH_GLOBAL_VA)
     # The former RVA-direct global read is withdrawn; record only the
     # section-backed observation until its semantic role is re-audited.
-    text_va,text,_=sections[".text"]
     rows,pdata_va,pdata_section,pdata_used=parse_embedded_pdata(image)
+    text_va,text,_=sections[".text"]
+    xdk_candidate_graph=audit_xdk_entry_specs(rows,text,text_va)
+    verified_xdk_kinds=sorted({x["kind"] for x in xdk_candidate_graph if x["all_direct_callers_verified"])
     embedded_records_sha=digest(pdata_section[:pdata_used])
     csv_sha=None
     pdata_source="decrypted PE file-image .pdata"
