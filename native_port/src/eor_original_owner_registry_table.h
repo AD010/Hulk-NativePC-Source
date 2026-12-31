@@ -1,4 +1,13 @@
 #pragma once
+// SOURCE-PROVENANCE QUARANTINE (CP377/CP382, 2026-12-31):
+// This is a host-side candidate model with synthetic regression coverage only.
+// Earlier CP87-92 retail PPC readers fetched instructions as image[VA-ImageBase]
+// from a decrypted PE file image. Their source semantics, code hashes, branch
+// traces and PPC-vs-C++ differential totals are withdrawn. Do not treat this
+// implementation as USA-equivalent or connect it to live NativePC object/VM
+// execution until CP382/CP383 section-correct disassembly, call graph, ABI,
+// lifetime, observer dispatch and failure behavior are independently validated.
+// The C++ tests remain evidence about this host model, not the retail executable.
 #include "eor_ordered_table_insert.h"
 
 namespace hulk::eor::owner_registry {
