@@ -39,7 +39,7 @@ def patch_boot(source):
     # downstream transformation before checking the pinned upstream bytes.
     # No heuristic deletion is allowed: malformed or edited preflight code is
     # rejected by patch_source() before its one exact NEW block is reversed.
-    original = source.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    original = source.replace("\r\n", "\n").replace("\r", "\n")
     if BOOT_PREFLIGHT_MARKER in original:
         if patch_boot_preflight_source(original) != original:
             raise ValueError("Unexpected or non-idempotent USA boot preflight patch")
