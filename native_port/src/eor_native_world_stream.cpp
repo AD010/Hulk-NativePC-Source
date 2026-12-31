@@ -49,13 +49,32 @@ bool NativeWorldStream::Failed(uint32_t hash) const {
 void NativeWorldStream::RetryFailed(uint32_t hash) {
   // Retrying is restricted to hashes previously authenticated by the
   // caller, including world models outside the player-only LOD tiers.
-  bool known=false;
+  bool lod_known=false;
   if(lod_)for (const auto& tier:lod_->Tiers())
-    if (tier.original_model_hash==hash) known=true;
-  std::lock_guard lock(mutex_);
-  if (!known && !source_known_.contains(hash))
-    throw std::invalid_argument("Unrecognized original EoR model resource hash");
-  failed_.erase(hash);
+    if (tier.original_model_hash==hash) lod_known=true;
+  bool source_owned=false;
+  {
+    std::lock_guard lock(mutex_);
+    source_owned=source_known_.contains(hash);
+    if (!lod_known && !source_owned)
+      throw std::invalid_argument("Unrecognized original EoR model resource hash");
+    if (!failed_.contains(hash))return;
+    // Source-only models have no camera/LOD Tick that would naturally
+    // enqueue them again. Re-admit them here, after removing the failure
+    // latch, so RetryFailed is an actual retry rather than a state reset.
+    if(source_owned)source_requested_.insert(hash);
+    failed_.erase(hash);
+  }
+  try {
+    // LOD assets are retried with normal urgent priority. Source-owned
+    // world assets are requeued without inventing a camera distance.
+    Queue(hash,lod_known);
+  } catch (...) {
+    std::lock_guard lock(mutex_);
+    if(source_owned)source_requested_.erase(hash);
+    failed_.insert(hash);
+    throw;
+  }
 }
 void NativeWorldStream::Queue(uint32_t hash, bool urgent) {
   if (!hash || gpu_.contains(hash)) return;
