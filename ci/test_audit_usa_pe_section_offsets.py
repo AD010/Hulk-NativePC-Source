@@ -1,6 +1,6 @@
 from __future__ import annotations
 import unittest
-from audit_usa_pe_section_offsets import ppc_bl_target, section_file_offset, section_loaded_offset
+from audit_usa_pe_section_offsets import observe_guest_instruction, ppc_bl_target, section_file_offset, section_loaded_offset
 
 class UsaPeSectionOffsetTests(unittest.TestCase):
     def test_file_offset_uses_pointer_to_raw_data(self):
@@ -37,9 +37,27 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
             (0x2000,".text"),
         )
 
-    def test_known_false_call_sites_are_not_bl(self):
-        self.assertIsNone(ppc_bl_target(0x81230010,0x824ED2F8))
+    def test_retracted_callsite_words_are_observed_without_semantic_gate(self):
+        base=0x82000000
+        sections={".text":{"rva":0x1000,"virtual_size":0x1000,"raw_size":0x1000,"raw_ptr":0x400}}
+        image=bytearray(0x3000)
+        image[0x1000:0x1004]=(0x48000001).to_bytes(4,"big")
+        observed=observe_guest_instruction(bytes(image),sections,base,base+0x1000)
+        self.assertEqual(observed["instruction_word"],"0x48000001")
+        self.assertEqual(observed["decoded_bl_target"],"0x82001000")
+        image[0x1000:0x1004]=(0x81230010).to_bytes(4,"big")
+        observed=observe_guest_instruction(bytes(image),sections,base,base+0x1000)
+        self.assertEqual(observed["instruction_word"],"0x81230010")
+        self.assertIsNone(observed["decoded_bl_target"])
         self.assertIsNone(ppc_bl_target(0x38E100C0,0x824F4E34))
+
+    def test_retracted_observation_rejects_unmapped_or_unaligned_address(self):
+        sections={".text":{"rva":0x1000,"virtual_size":0x1000,"raw_size":0x1000,"raw_ptr":0x400}}
+        image=bytes(0x3000)
+        with self.assertRaisesRegex(ValueError,"unique loaded section"):
+            observe_guest_instruction(image,sections,0x82000000,0x82002000)
+        with self.assertRaisesRegex(ValueError,"unaligned"):
+            observe_guest_instruction(image,sections,0x82000000,0x82001002)
 
     def test_relative_bl_displacement(self):
         self.assertEqual(ppc_bl_target(0x48000009,0x1000),0x1008)

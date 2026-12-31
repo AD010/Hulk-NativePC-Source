@@ -29,7 +29,7 @@ WINDOWS=[
 ("sphere_slot13",0x824ED1C8,48,"d45f88270f4f2b875b32f627cbc9afbac9723a58a45ba0f5f67f190229e6f62b","1adb1c1adeef4cd0b2bba6f3cbaa44cf20fce207e29d6619a713fbc5dcd17f29"),
 ("sphere_slot15",0x824ED1F8,16,"6161a6af6d62a82e7af47443f9d3f6d84496b56dc6b9020d258886d9a8dd9f12","9f4bcec412112c947c9c9b55c4b6c3a0818c5dda1b32c1ca29e8399b1a1932bc"),
 ]
-NON_BL={0x824ED2F8:0x81230010,0x824F4E34:0x38E100C0}
+HISTORICAL_EXPECTED_WORDS={0x824ED2F8:0x81230010,0x824F4E34:0x38E100C0}
 ZERO_DIRECT_BL_TARGETS=[0x824ED338,0x824ED278,0x828E4F38,0x824F6578,0x824CE160,0x824CC9B8,0x824CCA38,0x824CCBB0]
 
 def digest(data:bytes)->str: return hashlib.sha256(data).hexdigest()
@@ -63,6 +63,16 @@ def ppc_bl_target(word:int,pc:int):
     disp=word&0x03FFFFFC
     if disp&0x02000000: disp-=0x04000000
     return (disp if word&2 else pc+disp)&0xFFFFFFFF
+
+def observe_guest_instruction(image:bytes,sections:dict,image_base:int,va:int)->dict:
+    if va & 3:
+        raise ValueError(f"unaligned PPC instruction VA: 0x{va:08X}")
+    off,_=section_loaded_offset(sections,image_base,va,4)
+    word=struct.unpack_from(">I",image,off)[0]
+    target=ppc_bl_target(word,va)
+    return {"va":f"0x{va:08X}","loaded_image_offset":f"0x{off:X}",
+            "instruction_word":f"0x{word:08X}",
+            "decoded_bl_target":None if target is None else f"0x{target:08X}"}
 
 def parse_pe(image:bytes):
     if digest(image)!=IMAGE_SHA256: raise ValueError("USA XEX-loaded basefile SHA-256 mismatch")
@@ -125,13 +135,13 @@ def audit(image:bytes)->dict:
         raise ValueError("sphere RTTI/vftable fingerprint mismatch")
     targets=list(struct.unpack(">16I",vft))
     if targets!=EXPECTED_VFTABLE: raise ValueError("sphere vftable target table changed")
-    non_bl={}
-    for va,want in NON_BL.items():
-        off,_=section_loaded_offset(sections,base,va,4)
-        word=struct.unpack_from(">I",image,off)[0]
-        if word!=want or ppc_bl_target(word,va) is not None:
-            raise ValueError(f"disputed callsite changed from the verified non-BL instruction: 0x{va:08X}")
-        non_bl[f"0x{va:08X}"]=f"0x{word:08X}"
+    historical_address_observations={}
+    for va,historical_expected_word in HISTORICAL_EXPECTED_WORDS.items():
+        observed=observe_guest_instruction(image,sections,base,va)
+        observed["historical_expected_instruction_word"]=f"0x{historical_expected_word:08X}"
+        observed["matches_historical_expectation"]=observed["instruction_word"]==f"0x{historical_expected_word:08X}"
+        observed["semantic_claim"]="WITHDRAWN_RAW_PE_OFFSET_AUDIT"
+        historical_address_observations[f"0x{va:08X}"]=observed
     edges=[]
     for off in range(0,len(text_bytes)-3,4):
         word=struct.unpack_from(">I",text_bytes,off)[0]
@@ -151,7 +161,7 @@ def audit(image:bytes)->dict:
         "prior_hashes_matching_loaded_va_bytes":sum(r["prior_matches_loaded_va_bytes"] for r in rows),
         "historical_disk_raw_hashes_recorded":sum(bool(r["historical_disk_pe_raw_sha256"]) for r in rows),
         "sphere_vftable":{"va":f"0x{VFTABLE:08X}","sha256":digest(vft),"targets":[f"0x{x:08X}" for x in targets]},
-        "retracted_callsite_words":non_bl,
+        "retracted_address_observations":historical_address_observations,
         "corrected_direct_bl_callers_to_prior_targets":callers,
         "interpretation":"Authenticated XEX decompression already lays the image out at PE RVAs. Guest code/data reads use VA - ImageBase; PointerToRawData remains only a disk-file coordinate."
     }
