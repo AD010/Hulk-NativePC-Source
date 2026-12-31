@@ -26,7 +26,7 @@ def pe_fixture():
     pe=0x80
     image[pe:pe+4]=b"PE\0\0"
     coff=pe+4
-    struct.pack_into("<HHIIIHH",image,coff,0x01F2,2,0,0,0,0xE0,0x102)
+    struct.pack_into("<HHIIIHH",image,coff,0x01F2,3,0,0,0,0xE0,0x102)
     opt=coff+20
     struct.pack_into("<H",image,opt,0x10b)
     struct.pack_into("<I",image,opt+28,BASE)
@@ -40,12 +40,19 @@ def pe_fixture():
     sec+=40
     image[sec:sec+8]=b".pdata\0\0"
     struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
+    sec+=40
+    image[sec:sec+8]=b".data\0\0\0"
+    DATA_RVA,DATA_RAW=0x2800,0x900
+    struct.pack_into("<IIII",image,sec+8,0x100,DATA_RVA,0x100,DATA_RAW)
 
     pc=BASE+TEXT_RVA
     # The authenticated XEX restore is a decrypted PE file image. Put
     # deliberately different filler at the RVAs and real bytes at raw pointers.
     image[TEXT_RVA:TEXT_RVA+0x100]=bytes([0xA5])*0x100
     image[PDATA_RVA:PDATA_RVA+0x80]=bytes([0x5A])*0x80
+    image[DATA_RVA:DATA_RVA+0x100]=bytes([0xCC])*0x100
+    image[DATA_RAW:DATA_RAW+0x100]=bytes(0x100)
+    struct.pack_into(">I",image,DATA_RAW,0xBF800000)
     struct.pack_into(">I",image,TEXT_RAW,(18<<26)|0x20|1)
     struct.pack_into(">I",image,TEXT_RAW+0x20,0x4E800020)
     struct.pack_into(">II",image,PDATA_RAW,pc+0x20,0x40000403)
@@ -84,6 +91,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         base,size,sections=mapped_sections(image)
         self.assertEqual(read_pe_u32be(image,base,sections,BASE+TEXT_RVA),
                          (18<<26)|0x20|1)
+        self.assertEqual(read_pe_u32be(image,base,sections,BASE+0x2800),0xBF800000)
         with self.assertRaisesRegex(ValueError,"outside file-backed sections"):
             read_pe_u32be(image,base,sections,BASE+0x2800)
 
@@ -368,7 +376,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(result["historical_match_count"],1)
 
         # Different source bytes or historical owner guesses remain visible
-        # without being misreported as an incomplete read of the loaded image.
+        # without being misreported as an incomplete read of the PE file image.
         changed=bytearray(text)
         struct.pack_into(">I",changed,0x20,0x7D8802A6)
         different_word=verify_eor_disputed_address_ownership(
