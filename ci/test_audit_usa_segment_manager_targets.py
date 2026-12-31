@@ -11,7 +11,7 @@ from audit_usa_segment_manager_targets import (
     decode_i_form_branch,direct_bl_caller_owner_evidence,
     verify_expected_bl_edges,
     verify_expected_non_bl_instructions,verify_eor_disputed_address_ownership,
-    mapped_text,reconstruct_loaded_image,read_loaded_u32be,owner,parse_embedded_pdata,parse_pdata,scan_bl,
+    mapped_text,reconstruct_loaded_image,read_pe_u32be,mapped_sections,owner,parse_embedded_pdata,parse_pdata,scan_bl,
 )
 
 BASE=0x82000000
@@ -42,15 +42,14 @@ def pe_fixture():
     struct.pack_into("<IIII",image,sec+8,0x80,PDATA_RVA,0x80,PDATA_RAW)
 
     pc=BASE+TEXT_RVA
-    # restore_usa_mapped_image.py output is already in RVA layout. Deliberately
-    # put different bytes at the raw pointers so a regression to PointerToRawData
-    # is observable and cannot pass this fixture.
-    struct.pack_into(">I",image,TEXT_RVA,(18<<26)|0x20|1)
-    struct.pack_into(">I",image,TEXT_RVA+0x20,0x4E800020)
-    struct.pack_into(">II",image,PDATA_RVA,pc+0x20,0x40000403)
-    struct.pack_into(">II",image,PDATA_RVA+8,pc+0x40,0x40000404)
-    image[TEXT_RAW:TEXT_RAW+0x100]=bytes([0xA5])*0x100
-    image[PDATA_RAW:PDATA_RAW+0x80]=bytes([0x5A])*0x80
+    # The authenticated XEX restore is a decrypted PE file image. Put
+    # deliberately different filler at the RVAs and real bytes at raw pointers.
+    image[TEXT_RVA:TEXT_RVA+0x100]=bytes([0xA5])*0x100
+    image[PDATA_RVA:PDATA_RVA+0x80]=bytes([0x5A])*0x80
+    struct.pack_into(">I",image,TEXT_RAW,(18<<26)|0x20|1)
+    struct.pack_into(">I",image,TEXT_RAW+0x20,0x4E800020)
+    struct.pack_into(">II",image,PDATA_RAW,pc+0x20,0x40000403)
+    struct.pack_into(">II",image,PDATA_RAW+8,pc+0x40,0x40000404)
     return bytes(image)
 
 
@@ -60,7 +59,7 @@ P_DATA=("address,end,prolog_words,flags,classification\n"
 
 
 class SegmentManagerPdataAuditTests(unittest.TestCase):
-    def test_mapped_pe_text_uses_rva_not_pointer_to_raw_data(self):
+    def test_pe_file_text_uses_pointer_to_raw_data_not_rva(self):
         base,size,text,va=mapped_text(pe_fixture())
         self.assertEqual((base,size,va),(BASE,0x3000,BASE+TEXT_RVA))
         self.assertEqual(len(text),0x100)
@@ -68,7 +67,7 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from(">I",text,0x20)[0],0x4E800020)
         self.assertEqual(text[0x40:0x44],bytes(4))
 
-    def test_restored_mapped_image_is_not_reconstructed_from_raw_pointers(self):
+    def test_restored_pe_file_image_is_not_reconstructed_or_remapped(self):
         source=pe_fixture()
         base,mapped,mapped_sha=reconstruct_loaded_image(source)
         self.assertEqual(base,BASE)
@@ -81,18 +80,19 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(mapped[0x400:0x500],bytes([0xA5])*0x100)
         self.assertEqual(mapped[0x800:0x880],bytes([0x5A])*0x80)
 
-    def test_loaded_image_word_reader_uses_image_base_and_be_order(self):
-        loaded=bytearray(0x40)
-        struct.pack_into(">I",loaded,0x10,0xBF800000)
-        self.assertEqual(read_loaded_u32be(bytes(loaded),BASE,BASE+0x10),0xBF800000)
-        with self.assertRaisesRegex(ValueError,"outside"):
-            read_loaded_u32be(bytes(loaded),BASE,BASE+0x40)
+    def test_pe_word_reader_uses_section_raw_pointer_and_be_order(self):
+        image=pe_fixture()
+        base,size,sections=mapped_sections(image)
+        self.assertEqual(read_pe_u32be(image,base,sections,BASE+TEXT_RVA),
+                         (18<<26)|0x20|1)
+        with self.assertRaisesRegex(ValueError,"outside file-backed sections"):
+            read_pe_u32be(image,base,sections,BASE+0x2800)
 
     def test_loaded_pe_image_rejects_overlapping_virtual_sections(self):
         image=bytearray(pe_fixture())
         second=0x80+4+20+0xE0+40
         struct.pack_into("<I",image,second+12,TEXT_RVA+0x80)
-        with self.assertRaisesRegex(ValueError,"overlapping mapped PE sections"):
+        with self.assertRaisesRegex(ValueError,"overlapping PE virtual sections"):
             reconstruct_loaded_image(bytes(image))
 
     def test_embedded_pdata_decode_and_csv_parity(self):
@@ -139,14 +139,14 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(result["schema"],"hulk_usa_segment_manager_pdata_audit_v3")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertTrue(any("function-boundary metadata" in x for x in result["scope"]))
-        self.assertEqual(result["pdata_source"],"mapped PE .pdata + SHA-pinned external CSV parity")
+        self.assertEqual(result["pdata_source"],"decrypted PE file-image .pdata + SHA-pinned external CSV parity")
         self.assertIsNone(result["cylinder_finish_global_initial_bits"])
         self.assertEqual(result["cylinder_finish_global_va"],"0x82E28F90")
 
     def test_embedded_only_report_works_without_external_pdata(self):
         image=pe_fixture()
         result=audit(image,None,hashlib.sha256(image).hexdigest(),None)
-        self.assertEqual(result["pdata_source"],"mapped PE .pdata")
+        self.assertEqual(result["pdata_source"],"decrypted PE file-image .pdata")
         self.assertEqual(result["pdata_function_count"],2)
         self.assertIsNone(result["pdata_csv_sha256"])
         self.assertEqual(result["cylinder_finish_global_initial_bits"],None)
@@ -185,9 +185,10 @@ class SegmentManagerPdataAuditTests(unittest.TestCase):
         self.assertEqual(coverage["enum"]["2"],"DrawVerticesUP")
         self.assertEqual(coverage["enum"]["3"],"EndVertices")
         self.assertEqual(coverage["enum"]["4"],"DrawIndexedVerticesUP")
-        self.assertEqual(coverage["verified_direct_bl_entry_kinds"],[0,1,3])
-        self.assertEqual(coverage["not_yet_mapped_to_a_verified_direct_bl_entry"],[2,4])
-        entries={x["kind_name"]:x for x in report["confirmed_xdk_entry_graph"]}
+        self.assertEqual(coverage["candidate_direct_bl_entry_kinds"],[0,1,3])
+        self.assertEqual(coverage["observed_verified_candidate_kinds"],[])
+        self.assertEqual(coverage["not_yet_source_admitted_kinds"],[0,1,2,3,4])
+        entries={x["kind_name"]:x for x in report["candidate_xdk_entry_graph"]}
         self.assertEqual(entries["EndVertices"]["address"],"0x8288D8F8")
         self.assertNotIn("DrawVerticesUP",entries)
 
