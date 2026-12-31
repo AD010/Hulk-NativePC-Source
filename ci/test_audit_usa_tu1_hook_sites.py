@@ -9,7 +9,32 @@ from audit_usa_tu1_hook_sites import (
     parse_pdata_bytes,
     pdata_owner,
     format_hook_summary,
+    analyze_unwindless_leaf,
 )
+from hulk_pe_file_image import PEFormatError
+
+
+class FakeSection:
+    virtual_address = 0
+    file_backed_extent = 0x1100
+
+
+class FakeLeafPe:
+    def __init__(self, owner, function_code, with_caller=True):
+        self.image_base = owner - 0x1000
+        self.data = bytearray(0x1100)
+        if with_caller:
+            self.data[0xFFC:0x1000] = bytes.fromhex("48000005")
+        self.data[0x1000:0x1000 + len(function_code)] = function_code
+
+    def section(self, name):
+        if name == ".text":
+            return FakeSection()
+        raise PEFormatError(f"synthetic section absent: {name}")
+
+    def read_va(self, address, size):
+        offset = address - self.image_base
+        return bytes(self.data[offset:offset + size])
 
 
 class Tu1HookAuditTests(unittest.TestCase):
@@ -44,6 +69,47 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertIn(0x822991AC, required)
         self.assertIn(0x82299DC0, required)
         self.assertIn(0x82293FBC, required)
+
+    def test_unwindless_leaf_requires_bounded_blr_and_external_reference(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        hook_pcs = {owner + 0x40, owner + 0x44, owner + 0x48, owner + 0x4C}
+        code = (
+            bytes.fromhex("60000000") * 16
+            + bytes.fromhex("D17F00D8 C16B0054 D17F00DC C16B0058 4E800020")
+        )
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        leaf = analyze_unwindless_leaf(
+            decoder, FakeLeafPe(owner, code),
+            [{"start": owner + 0x80, "end": owner + 0xA0}],
+            owner, hook_pcs,
+        )
+        self.assertEqual(leaf["owner_kind"], "unwindless_leaf_candidate")
+        self.assertEqual(leaf["end"], owner + 0x54)
+        self.assertEqual(leaf["direct_bl_callers"], [f"0x{owner - 4:08X}"])
+
+        with self.assertRaisesRegex(AuditError, "no section-correct BL caller"):
+            analyze_unwindless_leaf(
+                decoder, FakeLeafPe(owner, code, with_caller=False),
+                [{"start": owner + 0x80, "end": owner + 0xA0}],
+                owner, hook_pcs,
+            )
+
+    def test_unwindless_leaf_rejects_functions_that_make_calls(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        code = bytes.fromhex("48000005 4E800020") + bytes(0x78)
+        with self.assertRaisesRegex(AuditError, "contains calls"):
+            analyze_unwindless_leaf(
+                decoder, FakeLeafPe(owner, code),
+                [{"start": owner + 0x80, "end": owner + 0xA0}],
+                owner, set(),
+            )
 
     def test_parses_and_owns_pdata_functions(self):
         first = struct.pack(">II", 0x82299160, (0x40 << 8) | 8)
@@ -86,11 +152,13 @@ class Tu1HookAuditTests(unittest.TestCase):
         hook = {
             "name": "HulkTUWaterOrigin",
             "pc": "0x822991A8",
-            "pdata_owner": "0x82299160",
+            "function_owner": "0x82299160..0x822991B4",
+            "owner_kind": "unwindless_leaf_candidate",
+            "pdata_owner": None,
         }
         self.assertEqual(
             format_hook_summary(hook),
-            "[HULK/TU1-HOOK] HulkTUWaterOrigin PC=0x822991A8 owner=0x82299160",
+            "[HULK/TU1-HOOK] HulkTUWaterOrigin PC=0x822991A8 owner=0x82299160..0x822991B4 kind=unwindless_leaf_candidate",
         )
 
     def test_zero_terminator_must_be_final(self):
