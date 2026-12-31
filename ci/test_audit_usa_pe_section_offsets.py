@@ -18,7 +18,7 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
         self.assertEqual(offset,0x4C0FB8)
         self.assertNotEqual(offset,0x824CC9B8-0x82000000)
 
-    def test_loaded_xex_offset_is_va_minus_image_base(self):
+    def test_loaded_rva_coordinate_is_not_a_pe_file_offset(self):
         sections={".text":{"rva":0x1B2000,"virtual_size":0xBAF523,
                            "raw_size":0xBAF600,"raw_ptr":0x1A6600}}
         offset,name=section_loaded_offset(sections,0x82000000,0x824CC9B8,4)
@@ -48,11 +48,11 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
         base=0x82000000
         sections={".text":{"rva":0x1000,"virtual_size":0x1000,"raw_size":0x1000,"raw_ptr":0x400}}
         image=bytearray(0x3000)
-        image[0x1000:0x1004]=(0x48000001).to_bytes(4,"big")
+        image[0x400:0x404]=(0x48000001).to_bytes(4,"big")
         observed=observe_guest_instruction(bytes(image),sections,base,base+0x1000)
         self.assertEqual(observed["instruction_word"],"0x48000001")
         self.assertEqual(observed["decoded_bl_target"],"0x82001000")
-        image[0x1000:0x1004]=(0x81230010).to_bytes(4,"big")
+        image[0x400:0x404]=(0x81230010).to_bytes(4,"big")
         observed=observe_guest_instruction(bytes(image),sections,base,base+0x1000)
         self.assertEqual(observed["instruction_word"],"0x81230010")
         self.assertIsNone(observed["decoded_bl_target"])
@@ -61,16 +61,17 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
     def test_retracted_observation_rejects_unmapped_or_unaligned_address(self):
         sections={".text":{"rva":0x1000,"virtual_size":0x1000,"raw_size":0x1000,"raw_ptr":0x400}}
         image=bytes(0x3000)
-        with self.assertRaisesRegex(ValueError,"unique loaded section"):
+        with self.assertRaisesRegex(ValueError,"unique PE file section"):
             observe_guest_instruction(image,sections,0x82000000,0x82002000)
         with self.assertRaisesRegex(ValueError,"unaligned"):
             observe_guest_instruction(image,sections,0x82000000,0x82001002)
 
     def test_cli_serializes_retracted_address_observations(self):
         fixture={
-            "status":"PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED",
+            "status":"PASS_SECTION_CORRECT_PE_FILE_IMAGE",
             "prior_window_count":17,
-            "prior_hashes_matching_loaded_va_bytes":16,
+            "prior_hashes_matching_correct_pe_file_bytes":0,
+            "prior_windows":[{"correct_pe_file_sha256":"a"*64}],
             "sphere_vftable":{"targets":[0x82001000]*16},
             "direct_bl_instruction_count":3,
             "retracted_address_observations":{
@@ -95,7 +96,7 @@ class UsaPeSectionOffsetTests(unittest.TestCase):
             self.assertEqual(written["retracted_address_observations"],fixture["retracted_address_observations"])
             summary=json.loads(stdout.getvalue())
             self.assertEqual(summary["retracted_address_observations"],fixture["retracted_address_observations"])
-            self.assertNotIn("retracted_non_bl_words",summary)
+            self.assertTrue(summary["section_raw_offsets_are_authoritative"])
 
     def test_relative_bl_displacement(self):
         self.assertEqual(ppc_bl_target(0x48000009,0x1000),0x1008)
