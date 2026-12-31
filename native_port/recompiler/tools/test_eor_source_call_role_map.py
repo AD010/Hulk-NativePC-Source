@@ -66,7 +66,10 @@ class EorSourceCallRoleMapTests(unittest.TestCase):
             "original.kind==Kind::DrawVerticesUP ||\n          original.kind==Kind::DrawIndexedVerticesUP",
             validation,
         )
-        self.assertIn("UP has no proven engine-level geometry/vertex pointer ownership", validation)
+        self.assertIn(
+            "UP has no proven engine-level geometry/vertex pointer ownership",
+            " ".join(validation.split()),
+        )
 
     def test_usa_up_draw_has_the_real_sdk_dispatch_and_capture_routes(self):
         patcher = (ROOT / "native_port/recompiler/tools/patch_sdk_6534.py").read_text(encoding="utf-8")
