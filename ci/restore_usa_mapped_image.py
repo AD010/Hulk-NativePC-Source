@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Restore the authenticated USA XEX payload to a decrypted PE file image.
+"""Restore the authenticated USA XEX payload to its decrypted loaded PE image.
 
-The returned bytes are not yet section-mapped into loaded virtual memory:
-.text and .pdata remain at PointerToRawData. The USA audit separately rebuilds
-loaded memory by copying file-backed sections to their VirtualAddress RVAs.
-The output stays a private temporary artifact; no game bytes are modified.
+The XEX basefile is already laid out at PE VirtualAddress RVAs; no second
+PointerToRawData-to-RVA copy is performed. The output stays private and temporary.
 """
 from __future__ import annotations
 

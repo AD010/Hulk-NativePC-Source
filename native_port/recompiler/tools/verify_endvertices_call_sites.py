@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Verify USA 6534 EndVertices helper/call sites in the decrypted PE file image.
+"""Verify USA 6534 EndVertices helper/call sites in the XEX-loaded image.
 
-The authenticated XEX restore output is a PE file image: section bytes remain
-at PointerToRawData. This audit maps VAs through section VirtualAddress and
-PointerToRawData explicitly. It must never treat an RVA as a file offset.
+The authenticated XEX restore output is already laid out at PE VirtualAddress.
+Guest reads use VA - ImageBase; PointerToRawData remains disk-file metadata.
 """
 from __future__ import annotations
 
@@ -118,7 +117,7 @@ def parse_pe_file_image(data: bytes) -> dict:
             "virtual_size": virtual_extent,
             "raw_size": raw_size,
             "raw_pointer": raw_pointer,
-            "file_size": min(virtual_extent, raw_size),
+            "loaded_size": virtual_extent,
             "characteristics": characteristics,
         })
 
@@ -132,14 +131,14 @@ def parse_pe_file_image(data: bytes) -> dict:
         raise ValueError("required .text/.pdata section is missing")
     if not by_name[".text"]["characteristics"] & IMAGE_SCN_MEM_EXECUTE:
         raise ValueError(".text is not marked executable")
-    if not by_name[".pdata"]["file_size"]:
+    if not by_name[".pdata"]["loaded_size"]:
         raise ValueError(".pdata has no file-backed bytes")
 
     pdata_end = pdata_rva + pdata_size
     pdata_section = by_name[".pdata"]
-    pdata_section_end = pdata_section["rva"] + pdata_section["file_size"]
+    pdata_section_end = pdata_section["rva"] + pdata_section["loaded_size"]
     if pdata_rva < pdata_section["rva"] or pdata_end > pdata_section_end:
-        raise ValueError("exception directory is not file-backed by the .pdata section")
+        raise ValueError("exception directory is outside loaded .pdata bytes")
 
     return {
         "machine": machine,
@@ -151,32 +150,32 @@ def parse_pe_file_image(data: bytes) -> dict:
     }
 
 
-def file_offset_for_rva(pe: dict, rva: int, size: int) -> int:
+def loaded_offset_for_rva(pe: dict, rva: int, size: int) -> int:
     if size < 0:
         raise ValueError("negative PE read size")
     matches = [
         section for section in pe["sections"]
         if section["rva"] <= rva and
-        rva - section["rva"] <= section["file_size"] and
-        size <= section["file_size"] - (rva - section["rva"])
+        rva - section["rva"] <= section["loaded_size"] and
+        size <= section["loaded_size"] - (rva - section["rva"])
     ]
     if len(matches) != 1:
-        raise ValueError(f"RVA range is not uniquely file-backed: 0x{rva:X}+0x{size:X}")
+        raise ValueError(f"RVA range is not uniquely loaded: 0x{rva:X}+0x{size:X}")
     section = matches[0]
-    return section["raw_pointer"] + (rva - section["rva"])
+    return rva
 
 
 def read_va(data: bytes, pe: dict, va: int, size: int) -> bytes:
     rva = va - pe["image_base"]
     if rva < 0 or rva > pe["size_of_image"] or size > pe["size_of_image"] - rva:
         raise ValueError(f"VA outside PE SizeOfImage: 0x{va:08X}+0x{size:X}")
-    off = file_offset_for_rva(pe, rva, size)
+    off = loaded_offset_for_rva(pe, rva, size)
     return data[off:off + size]
 
 
 def function_entries(data: bytes, pe: dict) -> dict[int, int]:
     """Read BE USA .pdata entries from the file-backed exception directory."""
-    offset = file_offset_for_rva(pe, pe["pdata_rva"], pe["pdata_size"])
+    offset = loaded_offset_for_rva(pe, pe["pdata_rva"], pe["pdata_size"])
     entries: dict[int, int] = {}
     for pos in range(offset, offset + pe["pdata_size"], 8):
         begin = u32be(data, pos)
@@ -204,7 +203,7 @@ def executable_sections(pe: dict):
     return [
         section for section in pe["sections"]
         if section["characteristics"] & IMAGE_SCN_MEM_EXECUTE
-        and section["file_size"] >= 4
+        and section["loaded_size"] >= 4
     ]
 
 
@@ -213,8 +212,8 @@ def discover_helper(data: bytes, pe: dict) -> list[int]:
     signature = b"".join(struct.pack(">I", word) for word in HELPER_WORDS)
     matches = []
     for section in executable_sections(pe):
-        raw = section["raw_pointer"]
-        size = section["file_size"]
+        raw = section["rva"]
+        size = section["loaded_size"]
         for relative in range(0, size - len(signature) + 1, 4):
             if data[raw + relative:raw + relative + len(signature)] == signature:
                 matches.append(pe["image_base"] + section["rva"] + relative)
@@ -225,9 +224,9 @@ def direct_callers(data: bytes, pe: dict, target: int) -> list[int]:
     """Scan file-backed executable sections for direct relative PPC I-form BLs."""
     callers = []
     for section in executable_sections(pe):
-        raw = section["raw_pointer"]
+        raw = section["rva"]
         start = pe["image_base"] + section["rva"]
-        for relative in range(0, section["file_size"] - 3, 4):
+        for relative in range(0, section["loaded_size"] - 3, 4):
             word = u32be(data, raw + relative)
             if (word >> 26) != 18 or not (word & 1) or (word & 2):
                 continue
@@ -337,14 +336,14 @@ def verify_image(
             "rva": f"0x{section['rva']:X}",
             "virtual_size": f"0x{section['virtual_size']:X}",
             "raw_pointer": f"0x{section['raw_pointer']:X}",
-            "file_size": f"0x{section['file_size']:X}",
+            "loaded_size": f"0x{section['loaded_size']:X}",
         }
         for section in executable_sections(pe)
     ]
     helper = candidate_reports[0] if len(candidate_reports) == 1 else None
     return {
         "status": status,
-        "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
+        "source_layout": "xex_loaded_base_relative",
         "input_sha256": actual_sha,
         "image_base": f"0x{pe['image_base']:08X}",
         "image_size": f"0x{pe['size_of_image']:X}",

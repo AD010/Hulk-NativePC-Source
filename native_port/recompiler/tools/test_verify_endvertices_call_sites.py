@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic PE-file-image regressions for the USA EndVertices instruction auditor."""
+"""Synthetic XEX-loaded-image regressions for the USA EndVertices instruction auditor."""
 from __future__ import annotations
 
 import struct
@@ -29,14 +29,14 @@ def put_be32(buffer: bytearray, offset: int, value: int) -> None:
 
 def pe_file_offset(rva: int) -> int:
     if TEXT_RVA <= rva < TEXT_RVA + TEXT_SIZE:
-        return TEXT_RAW + rva - TEXT_RVA
+        return rva
     if PDATA_RVA <= rva < PDATA_RVA + PDATA_SIZE:
-        return PDATA_RAW + rva - PDATA_RVA
+        return rva
     raise AssertionError(f"RVA outside synthetic sections: 0x{rva:X}")
 
 
 def make_pe_file_image() -> bytes:
-    data = bytearray(PDATA_RAW + PDATA_SIZE)
+    data = bytearray(PDATA_RVA + PDATA_SIZE)
     data[0:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x80)
     data[0x80:0x84] = b"PE\0\0"
@@ -82,8 +82,8 @@ def make_pe_file_image() -> bytes:
                  record["post_word"])
 
     for index, (begin, words) in enumerate(((0x82676328, 16), (0x82676508, 9))):
-        put_be32(data, PDATA_RAW + index * 8, begin)
-        put_be32(data, PDATA_RAW + index * 8 + 4, words << 8)
+        put_be32(data, PDATA_RVA + index * 8, begin)
+        put_be32(data, PDATA_RVA + index * 8 + 4, words << 8)
     return bytes(data)
 
 
@@ -107,7 +107,7 @@ class EndVerticesFileImageTests(unittest.TestCase):
     def setUp(self):
         self.image = make_pe_file_image()
 
-    def test_uses_pointer_to_raw_data_not_rva_as_file_offset(self):
+    def test_uses_loaded_va_minus_image_base_not_pointer_to_raw_data(self):
         self.assertNotEqual(TEXT_RAW, TEXT_RVA)
         self.assertNotEqual(PDATA_RAW, PDATA_RVA)
         report = verify_image(
@@ -117,7 +117,7 @@ class EndVerticesFileImageTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["source_layout"],
-                         "decrypted_pe_file_image_pointer_to_raw_data")
+                         "xex_loaded_base_relative")
         self.assertEqual(report["helper"]["words"],
                          [f"0x{x:08X}" for x in HELPER_WORDS])
         self.assertEqual(len(report["call_sites"]), 2)
@@ -160,7 +160,7 @@ class EndVerticesFileImageTests(unittest.TestCase):
 
     def test_rejects_wrong_caller_pdata_length(self):
         damaged = bytearray(self.image)
-        put_be32(damaged, PDATA_RAW + 4, 15 << 8)
+        put_be32(damaged, PDATA_RVA + 4, 15 << 8)
         with self.assertRaisesRegex(ValueError, "caller .pdata mismatch"):
             verify_image(bytes(damaged), expected_sha256=None,
                          expected_callsites=EXPECTED_CALLSITES)

@@ -111,13 +111,13 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("native[:2] == binding[:2]", step)
         self.assertIn("python ci/test_audit_usa_tu1_hook_sites.py", step)
         self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", step)
-        self.assertIn("$tu1HookAudit.derived_pc_delta -ne '0xBA00'", step)
+        self.assertIn("$tu1HookAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_AND_PDATA'", step)
         self.assertIn("$tu1HookAudit.pdata_function_count -ne 31053", step)
         self.assertNotIn("capstone.__version__ == '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.version -ne '5.0.9'", step)
         self.assertIn("$disassemblyAudit.decoder.binding_version -ne '5.0.9'", step)
         self.assertIn(
-            "26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05",
+            "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
             step,
         )
         for expected in (
