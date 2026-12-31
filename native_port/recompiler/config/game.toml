@@ -255,11 +255,11 @@ at = 0x8287C800
 [[function]]
 at = 0x8287CDF0
 
-# USA switch at 0x82342A5C loads unsigned halfword offsets from
-# 0x8201FCB8, relative to 0x82342A60. The preceding dispatch bounds
-# the input to 0..21. These are the distinct destinations in that table.
+# USA switch dispatch at 0x8234E45C loads 22 unsigned halfword offsets from
+# 0x8201FCB8, relative to 0x82342A60. The distinct destinations are the
+# verified branch targets from the original USA PE file image.
 [[switch]]
-at = 0x82342A5C
+at = 0x8234E45C
 targets = [
   0x82342A60, 0x82342AF4, 0x82342BA0, 0x82342C4C,
   0x82342CE4, 0x82342D98, 0x82342E0C, 0x82342ED8,
