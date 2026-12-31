@@ -105,8 +105,17 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
     def test_cmake_capture_splits_all_windows_line_endings(self):
         builder=BUILDER.read_text(encoding="utf-8")
-        self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
-        self.assertIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
+        splitter=r"\r\n|\n|\r"
+        self.assertIn(
+            r"[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '" + splitter + r"')",
+            builder,
+        )
+        self.assertIn(
+            r"[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '" + splitter + r"')",
+            builder,
+        )
+        self.assertNotIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStdout, '\r?\n')",builder)
+        self.assertNotIn(r"[System.Text.RegularExpressions.Regex]::Split($cmakeStderr, '\r?\n')",builder)
         self.assertIn("[System.Collections.Generic.List[string]]::new()",builder)
         self.assertIn("$cmakeOutput.Add('[stdout] ' + $line)",builder)
         self.assertIn("$cmakeOutput.Add('[stderr] ' + $line)",builder)
