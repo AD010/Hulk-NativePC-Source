@@ -125,6 +125,51 @@ def pdata_owner(rows: list[dict[str, int]], address: int) -> dict[str, int] | No
     return rows[index]
 
 
+def describe_pdata_context(rows: list[dict[str, int]], address: int) -> str:
+    """Summarize the owner and adjacent intervals without inventing an owner."""
+    starts = [row["start"] for row in rows]
+    lo = 0
+    hi = len(starts)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if starts[mid] <= address:
+            lo = mid + 1
+        else:
+            hi = mid
+    owner = pdata_owner(rows, address)
+    previous = rows[max(0, lo - 2):lo - 1]
+    following = rows[lo:lo + 2]
+
+    def label(row: dict[str, int]) -> str:
+        return f"0x{row['start']:08X}..0x{row['end']:08X}"
+
+    owner_text = "none" if owner is None else label(owner)
+    previous_text = ",".join(label(row) for row in previous) or "none"
+    following_text = ",".join(label(row) for row in following) or "none"
+    return (
+        f"pc=0x{address:08X} owner={owner_text} "
+        f"previous={previous_text} next={following_text}"
+    )
+
+
+def describe_pc_bytes(pe: PEFileImage, decoder, address: int) -> str:
+    try:
+        offset = pe.file_offset(address, 4)
+        raw = pe.read_va(address, 4)
+        decoded = list(decoder.disasm(raw, address, count=1))
+        instruction = (
+            f"{decoded[0].mnemonic} {decoded[0].op_str}".strip()
+            if len(decoded) == 1 and decoded[0].size == 4
+            else "undecodable"
+        )
+        return (
+            f"pc=0x{address:08X} file_offset=0x{offset:X} "
+            f"raw={raw.hex().upper()} decoded='{instruction}'"
+        )
+    except (AuditError, PEFormatError) as exc:
+        return f"pc=0x{address:08X} bytes-unavailable={exc}"
+
+
 def _decode_one(decoder, pe: PEFileImage, address: int) -> tuple[str, str]:
     file_offset = pe.file_offset(address, 4)
     raw = pe.read_va(address, 4)
@@ -203,10 +248,23 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         owner_row = pdata_owner(rows, owner_address)
         if owner_row is None or owner_row["start"] != owner_address:
             actual = None if owner_row is None else owner_row["start"]
+            probes = []
+            for legacy_pc in sorted(expected):
+                candidate_pc = legacy_pc + delta
+                probes.append(
+                    describe_pdata_context(rows, legacy_pc)
+                    + " | "
+                    + describe_pdata_context(rows, candidate_pc)
+                    + " | "
+                    + describe_pc_bytes(pe, decoder, legacy_pc)
+                    + " | "
+                    + describe_pc_bytes(pe, decoder, candidate_pc)
+                )
             raise AuditError(
                 f"{group_name} PData owner mismatch: expected "
                 f"0x{owner_address:08X}, got "
                 + ("none" if actual is None else f"0x{actual:08X}")
+                + "; evidence: " + " || ".join(probes[:4])
             )
 
         verified = []
