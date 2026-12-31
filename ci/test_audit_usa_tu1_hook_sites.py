@@ -72,7 +72,7 @@ class Tu1HookAuditTests(unittest.TestCase):
         class FakePe:
             def file_offset(self, address, size):
                 self.asserted = (address, size)
-                return 0x281DA0
+                return 0x28D7A0
 
             def read_va(self, address, size):
                 return bytes.fromhex("FFFFFFFF")
