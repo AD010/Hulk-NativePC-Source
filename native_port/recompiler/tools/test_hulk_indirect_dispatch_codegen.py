@@ -42,7 +42,7 @@ EXPECTED_DISPATCH_WORDS = (
 def pe_file_offset(image: bytes, image_base: int,
                     sections: list[tuple[str, int, int, int, int]],
                     address: int, size: int) -> tuple[int, str]:
-    """Resolve a guest VA in the decrypted PE file via PointerToRawData."""
+    """Resolve a guest VA using PointerToRawData + (RVA - VirtualAddress)."""
     if address < image_base or size <= 0:
         raise ValueError(f"invalid PE file VA range: {address:08X}+{size:X}")
     rva = address - image_base
