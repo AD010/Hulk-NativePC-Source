@@ -15,6 +15,7 @@ from hulk_pe_file_image import PEFormatError
 
 
 class FakeSection:
+    name = ".text"
     virtual_address = 0
     file_backed_extent = 0x1100
 
@@ -23,6 +24,7 @@ class FakeLeafPe:
     def __init__(self, owner, function_code, with_caller=True):
         self.image_base = owner - 0x1000
         self.data = bytearray(0x1100)
+        self.sections = (FakeSection(),)
         if with_caller:
             self.data[0xFFC:0x1000] = bytes.fromhex("48000005")
         self.data[0x1000:0x1000 + len(function_code)] = function_code
