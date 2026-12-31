@@ -14,7 +14,8 @@ USA_PE_FILE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6fa
 USA_MAPPED_SHA256 = USA_PE_FILE_SHA256  # legacy constant name; bytes are a PE file image
 USA_MAPPED_SIZE = 21_594_112
 USA_CYLINDER_FINISH_GLOBAL_VA = 0x82E28F90
-# Former RVA-direct value, retained only as a historical observation (not an acceptance gate).\nUSA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
+# Former RVA-direct value, retained only as a historical observation (not an acceptance gate).
+USA_CYLINDER_FINISH_GLOBAL_INITIAL_BITS = 0xBF800000
 USA_PDATA_SHA256 = "155a0ff3489e7b7172798ec066e4e2e6de0f5933311b1a85575d14f55cd83a8a"
 IMAGE_BASE = 0x82000000
 MACHINE = 0x01F2
