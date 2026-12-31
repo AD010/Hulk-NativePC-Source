@@ -123,6 +123,11 @@ std::size_t NativePcGameSession::EffectCount() const noexcept {
   return state_&&!state_->stopped&&state_->shaders?state_->shaders->EffectCount():0u;
 }
 
+const hulk::eor::reflection::OriginalClassCatalog&
+NativePcGameSession::OriginalClasses() const {
+  return OriginalArchiveRuntime().OriginalClasses();
+}
+
 NativeOriginalArcGameRuntime& NativePcGameSession::OriginalArchiveRuntime() {
   if(!UsesOriginalArcSource())
     throw std::logic_error("NativePC original-ARC runtime is unavailable or shut down");
@@ -189,6 +194,14 @@ std::shared_ptr<const model::UploadedOriginalModel>
 NativePcGameSession::ResidentModel(std::uint32_t hash) const {
   if(!UsesOriginalArcSource())return {};
   return state_->archives->ResidentModel(hash);
+}
+bool NativePcGameSession::FailedWorldModel(std::uint32_t hash) const {
+  return UsesOriginalArcSource()&&state_->archives->Failed(hash);
+}
+void NativePcGameSession::RetryFailedWorldModel(std::uint32_t hash) {
+  if(!UsesOriginalArcSource())
+    throw std::logic_error("NativePC original-ARC game session is shut down");
+  state_->archives->RetryFailed(hash);
 }
 textures::OriginalTextureBatch
 NativePcGameSession::LoadSurfaceTextureCandidates(std::uint32_t hash) const {
