@@ -247,7 +247,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
         self.assertIn("PointerToRawData",generator)
-        self.assertIn("FACTORY=0x826CEFC0",generator)
+        self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
         self.assertIn("src/eor_original_class_catalog.cpp",cmake)
         self.assertIn("eor_native_original_class_catalog_test",cmake)
