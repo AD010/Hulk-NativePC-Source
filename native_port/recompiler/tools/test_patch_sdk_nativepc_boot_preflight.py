@@ -3,6 +3,9 @@ import unittest
 from pathlib import Path
 
 from patch_sdk_nativepc_boot_preflight import MARKER, NEW, OLD, patch_sdk, patch_source
+from unittest import mock
+
+import patch_sdk_6534_saves as native_save_patcher
 
 FIXTURE = """    BindImportVariables(img);
     MountDefaults(game_dir, data_dir);"""
@@ -47,6 +50,58 @@ class NativePcBootPreflightTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), once)
         self.assertEqual(once.count(MARKER), 1)
         self.assertIn(NEW, once)
+
+
+
+BOOT_FIXTURE = (
+    "#ifdef _WIN32\\n"
+    + native_save_patcher.BOOT_UNDEF_OLD + "\\n"
+    + "namespace kernel {\\n"
+    + "void Boot() {\\n"
+    + "    CreateSymbolicLink(link, target);\\n"
+    + "    BindImportVariables(img);\\n"
+    + "    MountDefaults(game_dir, data_dir);\\n"
+    + "}\\n"
+    + "} // namespace kernel\\n"
+)
+
+
+class NativeSaveAndBootPreflightCompositionTests(unittest.TestCase):
+    def _with_pinned_fixture_hash(self):
+        def fixture_hash(source):
+            return (native_save_patcher.BOOT_PIN
+                    if source == BOOT_FIXTURE else "0" * 40)
+        return mock.patch.object(
+            native_save_patcher, "blob_hash", side_effect=fixture_hash)
+
+    def test_save_patch_and_later_preflight_patch_are_reconfigure_idempotent(self):
+        with self._with_pinned_fixture_hash():
+            save_once = native_save_patcher.patch_boot(BOOT_FIXTURE)
+            preflight_once = patch_source(save_once)
+            save_twice = native_save_patcher.patch_boot(preflight_once)
+            preflight_twice = patch_source(save_twice)
+
+        self.assertEqual(save_twice, save_once)
+        self.assertEqual(preflight_twice, preflight_once)
+        self.assertEqual(preflight_twice.count(MARKER), 1)
+        self.assertIn("CreateKernelSymbolicLink(link, target);", preflight_twice)
+
+    def test_save_patch_rejects_a_modified_downstream_preflight(self):
+        with self._with_pinned_fixture_hash():
+            save_once = native_save_patcher.patch_boot(BOOT_FIXTURE)
+            preflight_once = patch_source(save_once)
+            edited = preflight_once.replace(
+                "if (avpack != 8u)", "if (avpack != 7u)")
+            self.assertNotEqual(edited, preflight_once)
+            with self.assertRaises(ValueError):
+                native_save_patcher.patch_boot(edited)
+
+    def test_save_patch_rejects_an_orphan_preflight_block(self):
+        with self._with_pinned_fixture_hash():
+            save_once = native_save_patcher.patch_boot(BOOT_FIXTURE)
+            orphan = save_once + NEW
+            with self.assertRaises(ValueError):
+                native_save_patcher.patch_boot(orphan)
 
 
 if __name__ == "__main__":
