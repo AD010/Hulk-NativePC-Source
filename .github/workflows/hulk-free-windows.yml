@@ -499,129 +499,139 @@ jobs:
           $edgeTargets = ($up.direct_bl_targets | ForEach-Object { $_.callsite + '->' + $_.target }) -join ','
           $nonCallSites = ($pdata.verified_up_helper_non_bl_instructions | ForEach-Object { $_.address + '=' + $_.instruction_word }) -join ','
           Write-Host ("[HULK/USA-PDATA] functions=" + $pdata.pdata_function_count + "; DE90 owner=" + $up.pdata_owner + "; DE90 callers=" + $up.direct_bl_callers.Count + "; exact UP BL edges=" + $upBlReport.Count + "; all outgoing UP BL evidence=" + $edgeTargets + "; D950 callers=" + $d950Callers.Count + "; non-BL assertions=" + $pdata.verified_up_helper_non_bl_instructions.Count)
-          # CP381/382 run only against the already restored, SHA-authenticated USA PE file image.
-          # Fetch exact private research sources; never fetch or publish game-derived binaries.
-          if (-not $env:GH_TOKEN) { throw 'Private research source access token is unavailable.' }
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
-            throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
-          }
-          $privateResearchRef = '31f92996f301dbf30d253c96702898d55088172a'
-          $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
-          $cp381Root = Join-Path $researchRoot 'cp381'
-          $cp382Root = Join-Path $researchRoot 'cp382'
-          New-Item -ItemType Directory -Force -Path $cp381Root,$cp382Root | Out-Null
-          function Save-PrivateResearchFile([string]$relativePath,[string]$destination) {
-            $apiPath = "repos/AD010/hulk-cloud/contents/$relativePath" + "?ref=$privateResearchRef"
-            $encoded = gh api $apiPath --jq '.content'
-            if ($LASTEXITCODE -ne 0 -or -not $encoded) {
-              throw "Private research source download failed: $relativePath"
-            }
-            $encodedText = [string]::Join('',@($encoded)).Trim()
-            try {
-              $bytes = [Convert]::FromBase64String($encodedText)
-            } catch {
-              throw "Private research source base64 is invalid: $relativePath"
-            }
-            [System.IO.File]::WriteAllBytes($destination,$bytes)
-          }
-          $cp381Prefix = 'research/2026-12-31/usa_pe_import_up_reaudit_381/'
-          $cp382Prefix = 'research/2026-12-31/usa_owner_registry_pe_reaudit_382/'
-          Save-PrivateResearchFile ($cp381Prefix + 'hulk_pe_file_image.py') (Join-Path $cp381Root 'hulk_pe_file_image.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_imports_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_indexed_up_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py')
-          Save-PrivateResearchFile ($cp381Prefix + 'test_usa_pe_import_up_reaudit_381.py') (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'hulk_pe_file_image.py') (Join-Path $cp382Root 'hulk_pe_file_image.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_pe_file_image_382.py') (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py')
-          Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_pe_reaudit_382.py') (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
-          Write-Host '[HULK/PE-RESEARCH] Pinned CP381/CP382 source files downloaded from private hulk-cloud.'
-          python (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 synthetic USA PE import/indexed-UP regression failed.' }
-          python (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
-          if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic USA PE owner-registry regression failed.' }
-          Write-Host '[HULK/PE-RESEARCH] CP381 and CP382 synthetic section/PData regressions passed.'
+      - name: Run section-correct USA PE import, indexed-UP and owner audits
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-mapped-private.bin'
+          if (-not (Test-Path -LiteralPath $mapped -PathType Leaf)) { throw 'Authenticated USA PE file image was not preserved for CP381/382.' }
+# CP381/382 run only against the already restored, SHA-authenticated USA PE file image.
+# Fetch exact private research sources; never fetch or publish game-derived binaries.
+if (-not $env:GH_TOKEN) { throw 'Private research source access token is unavailable.' }
+$private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+if ($LASTEXITCODE -ne 0 -or $private -ne 'true') {
+  throw 'Refusing to access or publish PE audit results outside private hulk-cloud.'
+}
+$privateResearchRef = '31f92996f301dbf30d253c96702898d55088172a'
+$researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-research'
+$cp381Root = Join-Path $researchRoot 'cp381'
+$cp382Root = Join-Path $researchRoot 'cp382'
+New-Item -ItemType Directory -Force -Path $cp381Root,$cp382Root | Out-Null
+function Save-PrivateResearchFile([string]$relativePath,[string]$destination) {
+  $apiPath = "repos/AD010/hulk-cloud/contents/$relativePath" + "?ref=$privateResearchRef"
+  $encoded = gh api $apiPath --jq '.content'
+  if ($LASTEXITCODE -ne 0 -or -not $encoded) {
+    throw "Private research source download failed: $relativePath"
+  }
+  $encodedText = [string]::Join('',@($encoded)).Trim()
+  try {
+    $bytes = [Convert]::FromBase64String($encodedText)
+  } catch {
+    throw "Private research source base64 is invalid: $relativePath"
+  }
+  [System.IO.File]::WriteAllBytes($destination,$bytes)
+}
+$cp381Prefix = 'research/2026-12-31/usa_pe_import_up_reaudit_381/'
+$cp382Prefix = 'research/2026-12-31/usa_owner_registry_pe_reaudit_382/'
+Save-PrivateResearchFile ($cp381Prefix + 'hulk_pe_file_image.py') (Join-Path $cp381Root 'hulk_pe_file_image.py')
+Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_imports_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py')
+Save-PrivateResearchFile ($cp381Prefix + 'audit_usa_indexed_up_pe_file_image_381.py') (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py')
+Save-PrivateResearchFile ($cp381Prefix + 'test_usa_pe_import_up_reaudit_381.py') (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
+Save-PrivateResearchFile ($cp382Prefix + 'hulk_pe_file_image.py') (Join-Path $cp382Root 'hulk_pe_file_image.py')
+Save-PrivateResearchFile ($cp382Prefix + 'audit_usa_owner_registry_pe_file_image_382.py') (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py')
+Save-PrivateResearchFile ($cp382Prefix + 'test_usa_owner_registry_pe_reaudit_382.py') (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
+Write-Host '[HULK/PE-RESEARCH] Pinned CP381/CP382 source files downloaded from private hulk-cloud.'
+python (Join-Path $cp381Root 'test_usa_pe_import_up_reaudit_381.py')
+if ($LASTEXITCODE -ne 0) { throw 'CP381 synthetic USA PE import/indexed-UP regression failed.' }
+python (Join-Path $cp382Root 'test_usa_owner_registry_pe_reaudit_382.py')
+if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic USA PE owner-registry regression failed.' }
+Write-Host '[HULK/PE-RESEARCH] CP381 and CP382 synthetic section/PData regressions passed.'
 
-          $importReport = Join-Path $researchRoot 'usa-imports-cp381.json'
-          $upReport = Join-Path $researchRoot 'usa-indexed-up-cp381.json'
-          $ownerReport = Join-Path $researchRoot 'usa-owner-registry-cp382.json'
-          python (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py') $mapped --json-out $importReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA .xidata import-veneer audit failed.' }
-          python (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py') $mapped --json-out $upReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA indexed-UP reference audit failed.' }
-          python (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $ownerReport
-          if ($LASTEXITCODE -ne 0) { throw 'CP382 full-USA owner-registry/VM-pool PData re-audit failed.' }
+$importReport = Join-Path $researchRoot 'usa-imports-cp381.json'
+$upReport = Join-Path $researchRoot 'usa-indexed-up-cp381.json'
+$ownerReport = Join-Path $researchRoot 'usa-owner-registry-cp382.json'
+python (Join-Path $cp381Root 'audit_usa_imports_pe_file_image_381.py') $mapped --json-out $importReport
+if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA .xidata import-veneer audit failed.' }
+python (Join-Path $cp381Root 'audit_usa_indexed_up_pe_file_image_381.py') $mapped --json-out $upReport
+if ($LASTEXITCODE -ne 0) { throw 'CP381 full-USA indexed-UP reference audit failed.' }
+python (Join-Path $cp382Root 'audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $ownerReport
+if ($LASTEXITCODE -ne 0) { throw 'CP382 full-USA owner-registry/VM-pool PData re-audit failed.' }
 
-          $importAudit = Get-Content -LiteralPath $importReport -Raw | ConvertFrom-Json
-          $upAudit = Get-Content -LiteralPath $upReport -Raw | ConvertFrom-Json
-          $ownerAudit = Get-Content -LiteralPath $ownerReport -Raw | ConvertFrom-Json
-          $expectedPeSha = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-          if ($importAudit.status -ne 'CANDIDATE_INVENTORY_ONLY' -or
-              $importAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $importAudit.source.pdata.record_count -ne 31053 -or
-              $importAudit.source.pdata.rva -ne '0xC1800' -or
-              $importAudit.source.pdata.raw_pointer -ne '0xC1800') {
-            throw 'CP381 import audit has invalid source identity/PData geometry or an unexpected status.'
-          }
-          if ($upAudit.status -ne 'CANDIDATE_EVIDENCE_ONLY' -or
-              $upAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $upAudit.source.pdata.record_count -ne 31053 -or
-              $upAudit.counts.targets -ne 2 -or
-              $upAudit.counts.targets_with_pdata_owner -lt 1) {
-            throw 'CP381 indexed-UP audit has invalid source identity/PData coverage or an unexpected status.'
-          }
-          if ($ownerAudit.status -ne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
-              $ownerAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
-              $ownerAudit.source.pdata.function_count -ne 31053 -or
-              $ownerAudit.source.text.raw_pointer -ne '0x1A6600' -or
-              $ownerAudit.source.text.rva -ne '0x1B2000' -or
-              $ownerAudit.counts.source_leads -ne 31 -or
-              $ownerAudit.counts.corrected_code_windows_fingerprinted -lt 1) {
-            throw 'CP382 owner-registry audit has invalid source identity/PData windows or an unexpected status.'
-          }
-          Write-Host ('[HULK/CP381-IMPORT] structural .xidata veneers=' + $importAudit.counts.structural_xidata_veneers +
-            '; direct branch refs=' + $importAudit.counts.direct_branch_references +
-            '; non-executable data refs=' + $importAudit.counts.exact_nonexec_data_references +
-            '; signed-lis/addi/ori refs=' + $importAudit.counts.lis_low_references)
-          Write-Host ('[HULK/CP381-UP] target leads=' + $upAudit.counts.targets +
-            '; PData owners=' + $upAudit.counts.targets_with_pdata_owner +
-            '; direct branch edges=' + $upAudit.counts.direct_branch_edges +
-            '; pointer refs=' + $upAudit.counts.data_pointer_references +
-            '; split-immediate refs=' + $upAudit.counts.split_immediate_references +
-            '; XIDATA veneers=' + $upAudit.counts.xidata_veneer_references)
-          Write-Host ('[HULK/CP382-OWNER] candidate leads=' + $ownerAudit.counts.source_leads +
-            '; PData-owned leads=' + $ownerAudit.counts.leads_with_pdata_owner +
-            '; code windows=' + $ownerAudit.counts.corrected_code_windows_fingerprinted +
-            '; direct branch edges=' + $ownerAudit.counts.direct_branch_edges)
+$importAudit = Get-Content -LiteralPath $importReport -Raw | ConvertFrom-Json
+$upAudit = Get-Content -LiteralPath $upReport -Raw | ConvertFrom-Json
+$ownerAudit = Get-Content -LiteralPath $ownerReport -Raw | ConvertFrom-Json
+$expectedPeSha = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
+if ($importAudit.status -ne 'CANDIDATE_INVENTORY_ONLY' -or
+    $importAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
+    $importAudit.source.pdata.record_count -ne 31053 -or
+    $importAudit.source.pdata.rva -ne '0xC1800' -or
+    $importAudit.source.pdata.raw_pointer -ne '0xC1800') {
+  throw 'CP381 import audit has invalid source identity/PData geometry or an unexpected status.'
+}
+if ($upAudit.status -ne 'CANDIDATE_EVIDENCE_ONLY' -or
+    $upAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
+    $upAudit.source.pdata.record_count -ne 31053 -or
+    $upAudit.counts.targets -ne 2 -or
+    $upAudit.counts.targets_with_pdata_owner -lt 1) {
+  throw 'CP381 indexed-UP audit has invalid source identity/PData coverage or an unexpected status.'
+}
+if ($ownerAudit.status -ne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
+    $ownerAudit.source.pe_file_image_sha256 -ne $expectedPeSha -or
+    $ownerAudit.source.pdata.function_count -ne 31053 -or
+    $ownerAudit.source.text.raw_pointer -ne '0x1A6600' -or
+    $ownerAudit.source.text.rva -ne '0x1B2000' -or
+    $ownerAudit.counts.source_leads -ne 31 -or
+    $ownerAudit.counts.corrected_code_windows_fingerprinted -lt 1) {
+  throw 'CP382 owner-registry audit has invalid source identity/PData windows or an unexpected status.'
+}
+Write-Host ('[HULK/CP381-IMPORT] structural .xidata veneers=' + $importAudit.counts.structural_xidata_veneers +
+  '; direct branch refs=' + $importAudit.counts.direct_branch_references +
+  '; non-executable data refs=' + $importAudit.counts.exact_nonexec_data_references +
+  '; signed-lis/addi/ori refs=' + $importAudit.counts.lis_low_references)
+Write-Host ('[HULK/CP381-UP] target leads=' + $upAudit.counts.targets +
+  '; PData owners=' + $upAudit.counts.targets_with_pdata_owner +
+  '; direct branch edges=' + $upAudit.counts.direct_branch_edges +
+  '; pointer refs=' + $upAudit.counts.data_pointer_references +
+  '; split-immediate refs=' + $upAudit.counts.split_immediate_references +
+  '; XIDATA veneers=' + $upAudit.counts.xidata_veneer_references)
+Write-Host ('[HULK/CP382-OWNER] candidate leads=' + $ownerAudit.counts.source_leads +
+  '; PData-owned leads=' + $ownerAudit.counts.leads_with_pdata_owner +
+  '; code windows=' + $ownerAudit.counts.corrected_code_windows_fingerprinted +
+  '; direct branch edges=' + $ownerAudit.counts.direct_branch_edges)
 
-          # Upload only sanitized source-analysis JSON to the private repository.
-          # The PE, XEX and ARC/IND resources remain temporary and are never uploaded.
-          $shortSha = $env:GITHUB_SHA.Substring(0,12)
-          $runId = $env:GITHUB_RUN_ID
-          $importName = "Hulk-USA-PE-CP381-Imports-$shortSha-$runId.json"
-          $upName = "Hulk-USA-PE-CP381-IndexedUP-$shortSha-$runId.json"
-          $ownerName = "Hulk-USA-PE-CP382-OwnerRegistry-$shortSha-$runId.json"
-          $importUpload = Join-Path $researchRoot $importName
-          $upUpload = Join-Path $researchRoot $upName
-          $ownerUpload = Join-Path $researchRoot $ownerName
-          Copy-Item -LiteralPath $importReport -Destination $importUpload -Force
-          Copy-Item -LiteralPath $upReport -Destination $upUpload -Force
-          Copy-Item -LiteralPath $ownerReport -Destination $ownerUpload -Force
-          gh release upload hulk-ci-input-on-publish $importUpload $upUpload $ownerUpload --repo AD010/hulk-cloud --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private CP381/CP382 source-audit report upload failed.' }
-          $verifyDir = Join-Path $researchRoot 'redownload-verify'
-          New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($importName,$upName,$ownerName)) {
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Private source-audit report re-download failed: $assetName" }
-            $originalPath = Join-Path $researchRoot $assetName
-            $downloadPath = Join-Path $verifyDir $assetName
-            $originalHash = (Get-FileHash -LiteralPath $originalPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            $downloadHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($originalHash -cne $downloadHash) { throw "Private source-audit report SHA-256 mismatch: $assetName" }
-            Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
-          }
+# Upload only sanitized source-analysis JSON to the private repository.
+# The PE, XEX and ARC/IND resources remain temporary and are never uploaded.
+$shortSha = $env:GITHUB_SHA.Substring(0,12)
+$runId = $env:GITHUB_RUN_ID
+$importName = "Hulk-USA-PE-CP381-Imports-$shortSha-$runId.json"
+$upName = "Hulk-USA-PE-CP381-IndexedUP-$shortSha-$runId.json"
+$ownerName = "Hulk-USA-PE-CP382-OwnerRegistry-$shortSha-$runId.json"
+$importUpload = Join-Path $researchRoot $importName
+$upUpload = Join-Path $researchRoot $upName
+$ownerUpload = Join-Path $researchRoot $ownerName
+Copy-Item -LiteralPath $importReport -Destination $importUpload -Force
+Copy-Item -LiteralPath $upReport -Destination $upUpload -Force
+Copy-Item -LiteralPath $ownerReport -Destination $ownerUpload -Force
+gh release upload hulk-ci-input-on-publish $importUpload $upUpload $ownerUpload --repo AD010/hulk-cloud --clobber
+if ($LASTEXITCODE -ne 0) { throw 'Private CP381/CP382 source-audit report upload failed.' }
+$verifyDir = Join-Path $researchRoot 'redownload-verify'
+New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
+foreach ($assetName in @($importName,$upName,$ownerName)) {
+  gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
+  if ($LASTEXITCODE -ne 0) { throw "Private source-audit report re-download failed: $assetName" }
+  $originalPath = Join-Path $researchRoot $assetName
+  $downloadPath = Join-Path $verifyDir $assetName
+  $originalHash = (Get-FileHash -LiteralPath $originalPath -Algorithm SHA256).Hash.ToUpperInvariant()
+  $downloadHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToUpperInvariant()
+  if ($originalHash -cne $downloadHash) { throw "Private source-audit report SHA-256 mismatch: $assetName" }
+  Write-Host ("[HULK/PE-RESEARCH] private report re-download SHA-256 verified: " + $assetName + " " + $originalHash)
+}
+Remove-Item -LiteralPath $mapped -Force
+Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/GAMMA-DECOMP] SHA-pinned metadata, NativePC crosswalk, section-correct PE, Havok and owner-registry candidate audits verified.'
+          Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382 USA PE audits and private report SHA checks passed.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
