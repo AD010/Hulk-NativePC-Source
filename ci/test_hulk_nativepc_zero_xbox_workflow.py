@@ -10,6 +10,16 @@ CMAKE_PATH = ROOT / "native_port" / "CMakeLists.txt"
 
 
 class NativePcWorkflowTests(unittest.TestCase):
+    def test_native_process_capture_splits_all_windows_line_endings(self):
+        capture = (ROOT / "ci" / "hulk_native_process_capture.ps1").read_text(encoding="utf-8")
+        builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
+        splitter = r"'\r\n|\n|\r'"
+        legacy_splitter = r"'\r?\n'"
+        self.assertIn(splitter, capture)
+        self.assertNotIn(legacy_splitter, capture)
+        self.assertEqual(builder.count(splitter), 3)
+        self.assertNotIn(legacy_splitter, builder)
+
     def test_pdata_heap_gate_preserves_disputed_address_evidence_without_roles(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         audit = (ROOT / "ci" / "audit_usa_segment_manager_targets.py").read_text(encoding="utf-8")
