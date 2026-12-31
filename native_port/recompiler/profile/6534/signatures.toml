@@ -1,24 +1,26 @@
-# USA .pdata lengths and upstream masked FNV-1a hashes, independently
-# matched against all same-length functions in the pinned mapped image.
-# These identify bodies; they do not certify their HLE replacements.
+# USA .pdata extents and masked FNV-1a hashes from the correctly reconstructed
+# loaded PE image (each PointerToRawData -> VirtualAddress mapping applied).
+# Each hash matches one PData function of the listed length at the candidate
+# address and is unique among same-length PData owners. This identifies body
+# bytes; it does not prove the XDK API name, calling convention, or HLE ABI.
 [symbols]
-D3DDevice_BeginTiling = {len = 0x125, hash = "0x6EF01C4939A57CC4"}
-D3DDevice_ClearF = {len = 0x49, hash = "0x93DAD07863B91F27"}
-D3DDevice_DrawIndexedVertices = {len = 0x116, hash = "0x588791C02B396EB9"}
-D3DDevice_DrawVertices = {len = 0xFA, hash = "0xED3668C76929C325"}
-D3DDevice_EndTiling = {len = 0x130, hash = "0x368ACBB1ECD17B2D"}
-D3DDevice_Resolve = {len = 0x3B5, hash = "0x2C7F94AFC4990D46"}
-D3DDevice_SetDepthStencilSurface = {len = 0xB6, hash = "0x4B12D8D3752D48A6"}
-D3DDevice_SetRenderTarget = {len = 0xD9, hash = "0x7B1A9784D5530798"}
-D3DDevice_Swap = {len = 0x165, hash = "0x8F934FCE969C7E22"}
-D3DDevice_BeginVertices = {len = 0x128, hash = "0xFD5738DC391DECE6"}
-D3DDevice_BeginIndexedVertices = {len = 0x14C, hash = "0x58B739DE2028D535"}
-D3DDevice_DrawIndexedVerticesUP = {len = 0x28, hash = "0xD5314EED89E2EEAF"}
-D3DDevice_DrawVerticesUP = {len = 0x12, hash = "0xA8362101FD602FBD"}
-D3DDevice_SetPredication = {len = 0x5B, hash = "0xCBAD1EE7731C21D7"}
-D3DDevice_SetViewport = {len = 0x1F, hash = "0xCDE5B38BD893D863"}
-D3D_MakeSpace = {len = 0x3F, hash = "0x7F54EA09DF1D92C3"}
-D3D_WaitForGpu = {len = 0x35, hash = "0xAB27E785F056735A"}
-D3DQuery_Issue = {len = 0xA2, hash = "0x5FB1E1EE346DB5AB"}
-D3DQuery_GetData = {len = 0xEC, hash = "0xA7FBD5D2E3271616"}
-D3DQuery_Release = {len = 0x5B, hash = "0xA464659A24A19436"}
+D3DDevice_BeginTiling = {len = 0x125, hash = "0x1334A362BCA8E47A"}
+D3DDevice_ClearF = {len = 0x49, hash = "0xE78778DF7B819107"}
+D3DDevice_DrawIndexedVertices = {len = 0x116, hash = "0x6B2E4C5B5537DB36"}
+D3DDevice_DrawVertices = {len = 0xFA, hash = "0xCF552B80962576E5"}
+D3DDevice_EndTiling = {len = 0x130, hash = "0x26B22643F3F8B4FD"}
+D3DDevice_Resolve = {len = 0x3B5, hash = "0x99CA19D2CCA469A7"}
+D3DDevice_SetDepthStencilSurface = {len = 0xB6, hash = "0x77F75AEEAACB6DF2"}
+D3DDevice_SetRenderTarget = {len = 0xD9, hash = "0x0982211D8E8772D4"}
+D3DDevice_Swap = {len = 0x165, hash = "0x2985D21CBB5B8D96"}
+D3DDevice_BeginVertices = {len = 0x128, hash = "0x1EEA0CDDF07ABF30"}
+D3DDevice_BeginIndexedVertices = {len = 0x14C, hash = "0xFF973EB3A64B8A2F"}
+D3DDevice_DrawIndexedVerticesUP = {len = 0x28, hash = "0x688BE8D639BDBB10"}
+D3DDevice_DrawVerticesUP = {len = 0x12, hash = "0x875047963BBC33DC"}
+D3DDevice_SetPredication = {len = 0x5B, hash = "0xF63BB69D7FBAD4A8"}
+D3DDevice_SetViewport = {len = 0x1F, hash = "0xB6572CF8435F3BD0"}
+D3D_MakeSpace = {len = 0x3F, hash = "0xACF0D5FE23743C86"}
+D3D_WaitForGpu = {len = 0x35, hash = "0x2511558D298193FE"}
+D3DQuery_Issue = {len = 0xA2, hash = "0xD904F7CB593CF490"}
+D3DQuery_GetData = {len = 0xEC, hash = "0x52144918AC686693"}
+D3DQuery_Release = {len = 0x5B, hash = "0xBA4DF788B5768C98"}
