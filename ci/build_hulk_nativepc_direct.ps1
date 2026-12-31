@@ -723,20 +723,6 @@ try {
     }
 }
 
-) {
-            $name = $Matches[1]
-            if ($allowed -contains $name) { $reported += $name }
-        }
-    }
-    if ($reported.Count) {
-        foreach ($name in ($reported | Sort-Object -Unique)) {
-            Write-Host ("[HULK/NATIVEPC-CTEST-FAIL] failed-test=" + $name)
-        }
-    } else {
-        Write-Host '[HULK/NATIVEPC-CTEST-FAIL] failed-test=unclassified'
-    }
-}
-
 function Write-SafeNativeHavokCtestFailures {
     $failedLog = Join-Path $BuildDir 'Testing/Temporary/LastTestsFailed.log'
     if (-not (Test-Path -LiteralPath $failedLog -PathType Leaf)) {
