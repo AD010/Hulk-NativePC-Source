@@ -62,8 +62,8 @@ function Invoke-Checked {
             # Compiler output can contain thousands of routine warnings before
             # the first hard error. Never stop after the first 50 matches: that
             # used to hide the actual CMake/Ninja failure behind clang-cl /MP noise.
-            $diagnosticPattern = '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
-            $criticalPattern = '(?i)(Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $diagnosticPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $criticalPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $diagnostics = @($output | ForEach-Object { [string]$_ } |
                 Where-Object { $_ -match $diagnosticPattern })
             $critical = @($diagnostics | Where-Object {
@@ -449,6 +449,10 @@ try {
             (Join-Path $RepoRoot 'ci/restore_usa_mapped_image.py'),$GameXex,$NativeClassCatalogMapped
         ) -FailureLabel 'USA class catalog PE restoration'
         Invoke-CheckedWithSafeDiagnostics 'python' @(
+            (Join-Path $NativePcSource 'recompiler/tools/test_hulk_indirect_dispatch_codegen.py'),
+            '--config-only','--mapped-image',$NativeClassCatalogMapped
+        ) -FailureLabel 'USA original indirect switch PE-byte audit'
+        Invoke-CheckedWithSafeDiagnostics 'python' @(
             (Join-Path $RepoRoot 'ci/generate_usa_native_class_catalog.py'),
             '--mapped-image',$NativeClassCatalogMapped,'--output',$NativeClassCatalogInclude
         ) -FailureLabel 'USA native class catalog generation'
@@ -677,6 +681,9 @@ try {
     )
     $buildArguments = @('--build',$BuildDir,'--target') + $buildTargets + @('--parallel','2')
     Invoke-Checked 'cmake' $buildArguments
+    # Verify the generated PPC body itself contains the original 22-entry
+    # halfword switch targets and the explicit indirect-dispatch ABI entries.
+    Invoke-Checked 'python' @('native_port/recompiler/tools/test_hulk_indirect_dispatch_codegen.py')
 
     try {
         Invoke-CheckedWithSafeDiagnostics 'ctest' @(
