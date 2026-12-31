@@ -20,11 +20,12 @@ class HulkXConfigPatchTests(unittest.TestCase):
     def test_video_flags_are_not_silently_zeroed(self):
         out = patch_source(FIXTURE)
         self.assertIn(LANGUAGE_NEW, out)
-        self.assertIn("constexpr uint32_t kVideoFlags1080i = 0x00040000u;", out)
-        self.assertIn("W32(a[2], kVideoFlags1080i);", out)
+        self.assertIn("constexpr uint32_t kVideoFlags = 0x00040000u;", out)
+        self.assertIn("constexpr uint32_t kInvalidParameter3 = 0xC00000F1u;", out)
+        self.assertIn("W32(a[2], kVideoFlags);", out)
         self.assertIn("if (size < 4u)", out)
         self.assertIn("return kBufferTooSmall;", out)
-        self.assertIn("return kInvalidParameter;", out)
+        self.assertIn("return kInvalidParameter3;", out)
         self.assertIn("if (a[4]) W16(a[4], 4);", out)
         self.assertEqual(out.count(VIDEO_MARKER), 1)
 
