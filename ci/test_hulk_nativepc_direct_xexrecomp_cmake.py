@@ -150,6 +150,21 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         ):
             self.assertIn(marker,builder)
 
+    def test_actual_ninja_build_command_emits_msvc_errors_and_unconditional_failure_tail(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        block=builder.split("function Invoke-Checked {",1)[1].split(
+            "function Invoke-CheckedWithSafeDiagnostics",1)[0]
+        self.assertIn("$failurePattern",block)
+        self.assertIn("error\\s+[A-Z]\\d{4}",block)
+        self.assertIn("LNK\\d{4}",block)
+        self.assertIn("subcommand failed",block)
+        self.assertIn("[HULK/DIRECT-STAGE] failure-diagnostics",block)
+        self.assertIn("[HULK/DIRECT-STAGE] failure-tail",block)
+        self.assertIn("Select-Object -Last 80",block)
+        self.assertLess(block.index("$code = [int]$captured.ExitCode"),
+                        block.index("if ($code -ne 0)"))
+        self.assertIn("Invoke-Checked 'cmake' $buildArguments",builder)
+
     def test_generic_native_commands_capture_stderr_outside_powershell_error_stream(self):
         builder=(ROOT/"ci"/"build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         helper_path=ROOT/"ci"/"hulk_native_process_capture.ps1"

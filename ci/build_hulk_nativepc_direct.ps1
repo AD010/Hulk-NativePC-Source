@@ -62,30 +62,40 @@ function Invoke-Checked {
             # Compiler output can contain thousands of routine warnings before
             # the first hard error. Never stop after the first 50 matches: that
             # used to hide the actual CMake/Ninja failure behind clang-cl /MP noise.
-            $diagnosticPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|warning:|note:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
-            $criticalPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|FAILED:|ninja: error:|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            # Classify fatal compiler/linker and Ninja diagnostics independently
+            # from warnings. MSVC uses "error C####" / "LNK####", which the
+            # old "error:" matcher missed.
+            $diagnosticPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|warning:|note:|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $criticalPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $diagnostics = @($output | ForEach-Object { [string]$_ } |
                 Where-Object { $_ -match $diagnosticPattern })
             $critical = @($diagnostics | Where-Object {
                 $_ -match $criticalPattern -and $_ -notmatch '(?i)\bwarning\b|\bnote\s*:'
             })
+            Write-Host ("[HULK/DIRECT-STAGE] failure-diagnostics critical=" +
+                $critical.Count + " all=" + $diagnostics.Count + " output-lines=" + $output.Count)
             if ($critical.Count -gt 0) {
                 foreach ($line in ($critical | Select-Object -Last 80)) {
                     $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                    if ($safe.Length -gt 1200) { $safe = $safe.Substring(0,1200) + ' <truncated>' }
                     Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
                 }
             } elseif ($diagnostics.Count -gt 0) {
                 foreach ($line in ($diagnostics | Select-Object -Last 40)) {
                     $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                    if ($safe.Length -gt 1200) { $safe = $safe.Substring(0,1200) + ' <truncated>' }
                     Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
                 }
             }
-            # Always retain the final command context; this includes Ninja's
-            # terminal summary and the compiler's final note after its errors.
-            foreach ($item in ($output | Select-Object -Last 24)) {
+            # Always emit the actual tail of the failed child process. This is
+            # the Ninja command context, even when compiler output has no
+            # recognised diagnostic token or only MSVC warning codes.
+            Write-Host '[HULK/DIRECT-STAGE] failure-tail last 80 child-process lines:'
+            foreach ($item in ($output | Select-Object -Last 80)) {
                 $line = [string]$item
+                if ($line.Length -gt 1200) { $line = $line.Substring(0,1200) + ' <truncated>' }
                 $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
-                Write-Host ("[HULK/DIRECT-STAGE] failure-context " + $safe)
+                Write-Host ("[HULK/DIRECT-STAGE] failure-tail " + $safe)
             }
             throw ("Command failed with exit code " + $code + ": " + $Executable)
         }
