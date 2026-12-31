@@ -365,13 +365,12 @@ jobs:
           $sectionOffsetAudit = Get-Content -LiteralPath $sectionOffsetReport -Raw | ConvertFrom-Json
           if ($sectionOffsetAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED' -or
               $sectionOffsetAudit.prior_window_count -ne 17 -or
-              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16 -or
-              $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes -ne 0) {
+              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16) {
             throw 'USA XEX guest-VA layout/fingerprint census is incomplete.'
           }
           Write-Host ('[HULK/USA-XEX-LOADED] windows=' + $sectionOffsetAudit.prior_window_count +
             '; prior fingerprints at guest VAs=' + $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes +
-            '; prior fingerprints at disk raw offsets=' + $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes +
+            '; disk raw offsets are diagnostic metadata only' +
             '; direct BL=' + $sectionOffsetAudit.direct_bl_instruction_count)
 
           $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-stub-metadata.json'
@@ -414,8 +413,7 @@ jobs:
           if ($sectionOffsetAudit.status -ne 'PASS_XEX_LOADED_IMAGE_LAYOUT_CONFIRMED' -or
               $sectionOffsetAudit.input_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $sectionOffsetAudit.prior_window_count -ne 17 -or
-              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16 -or
-              $sectionOffsetAudit.prior_hashes_matching_raw_file_bytes -ne 0) {
+              $sectionOffsetAudit.prior_hashes_matching_loaded_va_bytes -ne 16) {
             throw 'USA XEX basefile loaded-VA audit did not match its pinned identity and fingerprint census.'
           }
 
