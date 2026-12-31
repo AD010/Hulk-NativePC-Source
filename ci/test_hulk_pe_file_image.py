@@ -44,13 +44,16 @@ def make_pe_file_image(
 
 class PEFileImageTests(unittest.TestCase):
     def test_va_maps_through_pointer_to_raw_data(self):
-        raw = bytes(make_pe_file_image())
+        raw_data = make_pe_file_image()
+        raw_data[0x520:0x528] = b"RAWOFFST"
+        raw_data[0x1120:0x1128] = b"RVA-WRNG"
+        raw = bytes(raw_data)
         pe = PEFileImage.parse(
             raw, expected_base=BASE, expected_machine=0x01F2
         )
         va = BASE + 0x1120
         self.assertEqual(pe.file_offset(va, 8), 0x520)
-        self.assertEqual(pe.read_va(va, 8), raw[0x520:0x528])
+        self.assertEqual(pe.read_va(va, 8), b"RAWOFFST")
         self.assertNotEqual(pe.read_va(va, 8), raw[0x1120:0x1128])
 
     def test_reconstruction_places_section_at_rva(self):
