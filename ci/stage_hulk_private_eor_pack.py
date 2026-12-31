@@ -315,8 +315,9 @@ def verify_original_archive_family(file_hashes):
             for index_name in matching_indices:
                 # Preserve the actual portable root (Data/game/assets), not
                 # a hard-coded alias, in the returned manifest cache keys.
+                portable_root = index_name.split('/', 1)[0]
                 suffix = index_name.split('/', 1)[1]
-                portable_name = root + '/' + suffix
+                portable_name = portable_root + '/' + suffix
                 candidate_files[portable_name] = USA_INDEX_SHA256
             complete_families.append(candidate_files)
 
