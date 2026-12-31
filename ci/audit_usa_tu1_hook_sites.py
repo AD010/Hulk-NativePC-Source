@@ -212,7 +212,43 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                 mnemonic, operands = _decode_one(decoder, pe, pc)
             except AuditError as exc:
                 if pc in required_pcs:
-                    raise
+                    # A previous revision shifted these TU1 PCs while repairing
+                    # PE raw-section addressing. Probe the +RVA/raw delta as
+                    # evidence only; never accept or install the alternate PC
+                    # until its instruction and PData ownership are reviewed.
+                    alternate_pc = pc + delta
+                    alternate_row = pdata_owner(rows, alternate_pc)
+                    current_row = pdata_owner(rows, pc)
+                    try:
+                        alternate_offset = pe.file_offset(alternate_pc, 4)
+                        alternate_raw = pe.read_va(alternate_pc, 4)
+                        alternate_mnemonic, alternate_operands = _decode_one(
+                            decoder, pe, alternate_pc
+                        )
+                        alternate_decoded = (
+                            f"{alternate_mnemonic} {alternate_operands}".strip()
+                        )
+                        alternate_evidence = (
+                            f"file_offset=0x{alternate_offset:X} "
+                            f"raw={alternate_raw.hex().upper()} "
+                            f"decoded='{alternate_decoded}'"
+                        )
+                    except (AuditError, PEFormatError) as alternate_exc:
+                        alternate_evidence = f"unavailable: {alternate_exc}"
+                    current_owner = (
+                        "none" if current_row is None
+                        else f"0x{current_row['start']:08X}..0x{current_row['end']:08X}"
+                    )
+                    alternate_owner = (
+                        "none" if alternate_row is None
+                        else f"0x{alternate_row['start']:08X}..0x{alternate_row['end']:08X}"
+                    )
+                    raise AuditError(
+                        f"{exc}; diagnostic +text-delta PC=0x{alternate_pc:08X} "
+                        f"{alternate_evidence}; PData owner at original PC="
+                        f"{current_owner}; PData owner at delta PC={alternate_owner}; "
+                        f"expected owner=0x{owner_address:08X}"
+                    ) from exc
                 anomaly = {
                     "group": group_name,
                     "pc": f"0x{pc:08X}",
