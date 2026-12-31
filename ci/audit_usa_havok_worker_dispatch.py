@@ -139,9 +139,10 @@ def parse_embedded_pdata(pe: PEFileImage) -> tuple[list[dict], dict]:
                 "Pinned USA .pdata raw pointer/RVA identity changed; "
                 "do not use the retained CP378 PData evidence"
             )
-        if section.raw_size == 0 or section.raw_size % 8:
-            raise AuditError("USA .pdata section is not a non-empty 8-byte record array")
-        raw = pe.read_va(pe.image_base + section.virtual_address, section.raw_size)
+        file_backed_size = section.file_backed_extent
+        if file_backed_size == 0 or file_backed_size % 8:
+            raise AuditError("USA .pdata virtual/file-backed extent is not a non-empty 8-byte record array")
+        raw = pe.read_va(pe.image_base + section.virtual_address, file_backed_size)
     except PEFormatError as exc:
         raise AuditError(str(exc)) from exc
     rows: list[dict] = []
@@ -181,7 +182,10 @@ def parse_embedded_pdata(pe: PEFileImage) -> tuple[list[dict], dict]:
     report = {
         "rva": f"0x{section.virtual_address:X}",
         "raw_pointer": f"0x{section.raw_pointer:X}",
+        "virtual_size": section.virtual_size,
         "raw_size": section.raw_size,
+        "file_backed_size": file_backed_size,
+        "raw_alignment_padding_bytes": section.raw_size - file_backed_size,
         "raw_section_sha256": hashlib.sha256(raw).hexdigest(),
         "used_record_bytes": used,
         "used_records_sha256": hashlib.sha256(raw[:used]).hexdigest(),
