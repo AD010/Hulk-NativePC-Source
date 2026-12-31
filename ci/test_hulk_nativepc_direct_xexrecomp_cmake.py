@@ -157,7 +157,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("R:\\hulk-diligent-core",candidate)
         self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent",candidate)
         self.assertIn("diligent-short-drive-mapped",candidate)
-        self.assertIn("pwsh.exe -NoProfile -ExecutionPolicy Bypass -File 'ci/build_hulk_nativepc_direct.ps1'",candidate)
+        self.assertIn("$builderArguments = @(",candidate)
+        self.assertIn("-BuildOnly",candidate)
+        self.assertIn("Direct XEXRecomp QA build failed with exit code",candidate)
         self.assertLess(candidate.index("Map DiligentCore to a short workspace drive"),candidate.index("Configure Visual Studio x64 environment"))
 
     def test_failed_commands_keep_errors_separate_from_warning_noise_and_always_emit_tail(self):
