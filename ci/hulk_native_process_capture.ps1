@@ -76,12 +76,12 @@ function Invoke-CapturedNativeProcess {
         $stdout = $stdoutTask.GetAwaiter().GetResult()
         $stderr = $stderrTask.GetAwaiter().GetResult()
         $output = [System.Collections.Generic.List[string]]::new()
-        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stdout, '\r?\n')) {
+        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stdout, '\r\n|\n|\r')) {
             if (-not [string]::IsNullOrWhiteSpace($line)) {
                 [void]$output.Add('[stdout] ' + $line)
             }
         }
-        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stderr, '\r?\n')) {
+        foreach ($line in [System.Text.RegularExpressions.Regex]::Split([string]$stderr, '\r\n|\n|\r')) {
             if (-not [string]::IsNullOrWhiteSpace($line)) {
                 [void]$output.Add('[stderr] ' + $line)
             }
