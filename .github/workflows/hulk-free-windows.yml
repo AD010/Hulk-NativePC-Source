@@ -698,7 +698,8 @@ jobs:
           Write-Host ('[HULK/TU1-HOOK-AUDIT] hooks=' + $tu1HookAudit.hook_count +
             '; PPC instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
-            '; corrected guest-PC displacement=' + $tu1HookAudit.derived_pc_delta)
+            '; corrected guest-PC displacement=' + $tu1HookAudit.derived_pc_delta +
+            '; non-hook context anomalies=' + $tu1HookAudit.context_anomaly_count)
 
           Remove-Item -LiteralPath $mapped -Force
           Write-Host '[HULK/PE-RESEARCH] Section-correct CP381/CP382/CP383 USA PE audits and private report SHA checks passed.'
