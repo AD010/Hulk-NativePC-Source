@@ -104,9 +104,38 @@ def audit_original_pe(path: Path, config_targets: set[int]) -> None:
     )
     dispatch_words = struct.unpack_from(">" + "I" * len(EXPECTED_DISPATCH_WORDS), image, dispatch_offset)
     if dispatch_words != EXPECTED_DISPATCH_WORDS:
+        # Preserve the distinction between the XEX-loaded RVA coordinate and
+        # the PE-on-disk PointerToRawData coordinate. The authenticated basefile
+        # is expected to be loaded-layout, but report both observations when a
+        # previously recorded instruction witness does not match; never
+        # silently switch coordinate systems or accept either candidate.
+        raw_observation = "unavailable"
+        for name, virtual_size, virtual_address, raw_size, raw_pointer in sections:
+            extent = virtual_size or raw_size
+            if virtual_address <= dispatch_offset and (
+                dispatch_offset + len(EXPECTED_DISPATCH_WORDS) * 4
+                <= virtual_address + extent
+            ):
+                within = dispatch_offset - virtual_address
+                byte_count = len(EXPECTED_DISPATCH_WORDS) * 4
+                if within + byte_count <= raw_size:
+                    raw_offset = raw_pointer + within
+                    if raw_offset + byte_count <= len(image):
+                        raw_words = struct.unpack_from(
+                            ">" + "I" * len(EXPECTED_DISPATCH_WORDS),
+                            image, raw_offset
+                        )
+                        raw_observation = (
+                            f"{name}@0x{raw_offset:X}: "
+                            + ", ".join(f"{word:08X}" for word in raw_words)
+                        )
+                break
         raise ValueError(
-            "USA switch instruction sequence mismatch at 8234E438: "
+            "USA switch instruction sequence mismatch at 8234E438; "
+            "loaded-RVA words="
             + ", ".join(f"{word:08X}" for word in dispatch_words)
+            + "; PE-raw diagnostic="
+            + raw_observation
         )
     if 0x8234E438 + (len(EXPECTED_DISPATCH_WORDS) - 1) * 4 != SWITCH:
         raise ValueError("switch metadata does not identify the final bctr instruction")
