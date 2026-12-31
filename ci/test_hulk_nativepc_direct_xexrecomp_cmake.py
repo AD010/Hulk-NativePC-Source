@@ -440,7 +440,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("disk_raw_off,_=section_file_offset(sections,base,va)",audit)
         self.assertIn("loaded_off,section=section_loaded_offset(sections,base,va,n)",audit)
         self.assertNotIn("image[raw_off:raw_off+n]",audit)
-        self.assertIn("off,_=section_loaded_offset(sections,base,va,4)",audit)
+        self.assertIn("off,_=section_loaded_offset(sections,image_base,va,4)",audit)
         self.assertIn("historical_disk_pe_raw_sha256",audit)
 
     def test_xex_loaded_va_audits_precede_private_report_upload_and_cleanup(self):
