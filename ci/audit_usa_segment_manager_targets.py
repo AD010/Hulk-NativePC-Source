@@ -30,8 +30,9 @@ WATCHED_STARTS = (
     0x824D45B0,0x824D48D0,0x824D4938,0x824D5B28,0x824D6140,
     0x824D61B8,0x824D6220,0x824D6548,0x824D65E0,0x824D76C8,
 )
-# Bounded UP/command-buffer candidate functions; these are investigation
-# targets, not asserted public XDK API names.
+# Legacy RVA-direct UP/command-buffer candidates from the pre-CP377 audit.
+# Their instruction expectations are withdrawn; corrected PE-file reads below
+# are observations only and do not assert public XDK API names.
 UP_WATCHED_STARTS = (
     0x826763C8,0x8288D458,0x8288D908,0x8288D950,
     0x8288DE90,0x8288DF30,0x8288E318,0x82891C38,0x82891E28,
@@ -50,8 +51,8 @@ UP_EXPECTED_NON_BL_INSTRUCTIONS = (
     (0x8288DE90,0x8288DF1C,0x3B000013,"li r24,0x13"),
 )
 # The addresses below were used in an earlier CP283/CP284 owner map.
-# This audit records only their exact word and containing PData interval from
-# the restored RVA-mapped image. No allocator role or ABI is inferred.
+# Their old expected words came from RVA-direct reads and are quarantined.
+# The current report records corrected PE-file bytes and PData extents only.
 EOR_DISPUTED_ADDRESS_SPECS = (
     (0x824D2EC8,0x2B0B0000,0x824D2EA8,0x824D2F78),
     (0x824D30B0,0x4E800421,0x824D3088,0x824D30C4),
@@ -70,9 +71,9 @@ EOR_DISPUTED_ADDRESS_SPECS = (
     (0x824D76C8,0x7D8802A6,0x824D76C8,0x824D779C),
 )
 
-# Exact XDK capture-kind mapping from eor_xdk_draw_capture.h. The
-# return-address/caller-owner pairs below are verified against mapped PPC BL
-# instructions and the embedded USA .pdata table.
+# Historical XDK capture-kind candidate mapping from the repository enum.
+# The old caller pairs were derived from RVA-direct bytes and are withdrawn;
+# section-correct byte matches do not independently prove API identity or ABI.
 XDK_ENTRY_SPECS = (
     {"address":0x8288D8F8,"kind":3,"kind_name":"EndVertices",
      "direct_callers":((0x82676344,0x82676328),)},
@@ -186,8 +187,8 @@ def reconstruct_loaded_image(image: bytes):
     """
     base,size,sections=mapped_sections(image)
     image_sha=digest(image)
-    if image_sha==USA_MAPPED_SHA256 and len(image)!=USA_MAPPED_SIZE:
-        raise ValueError("authenticated mapped USA image size mismatch")
+    if image_sha==USA_PE_FILE_SHA256 and len(image)!=USA_MAPPED_SIZE:
+        raise ValueError("authenticated USA PE file-image size mismatch")
     for required in (".text",".pdata"):
         _,data,_=sections[required]
         if not data:
@@ -460,7 +461,7 @@ def verify_eor_disputed_address_ownership(
 def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
           expected_pdata=USA_PDATA_SHA256):
     image_sha=digest(image)
-    if expected_image and image_sha!=expected_image: raise ValueError("mapped USA image SHA-256 mismatch")
+    if expected_image and image_sha!=expected_image: raise ValueError("USA PE file-image SHA-256 mismatch")
     base,size,sections=mapped_sections(image)
     file_base,file_image,file_image_sha=reconstruct_loaded_image(image)
     if file_base!=base or len(file_image)!=len(image) or file_image_sha!=image_sha:
@@ -574,7 +575,7 @@ def audit(image,pdata_csv=None,expected_image=USA_MAPPED_SHA256,
             "PData ownership and direct PPC I-form BL edges are recomputed from section-correct PE file bytes.",
             "PData records establish extents only; they do not certify semantic function names or ABI.",
             "Historical RVA-direct instruction expectations are comparison-only and are not source proof.",
-            "XDK kind names follow the repository capture enum; caller links are checked against mapped BL instructions and PData owners.",
+            "XDK kind names follow the repository capture enum; direct-BL and PData joins remain candidate evidence only.",
             "No semantic API names or argument names are inferred from these addresses.",
             "Indirect bctrl routes, runtime object state, function-pointer initialization and ABI ownership remain unresolved.",
             "A PData table entry is function-boundary metadata, not a callsite or proof of runtime reachability.",
