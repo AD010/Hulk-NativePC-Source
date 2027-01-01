@@ -20,7 +20,7 @@ from audit_usa_havok_worker_dispatch import (
     DATA_LEADS,
     DIRECT_CALL_TARGETS,
 )
-from hulk_pe_file_image import PEFileImage, PEFormatError
+from hulk_xex_basefile_image import XEXBasefileImage as PEFileImage, XEXBasefileError as PEFormatError
 
 
 BASE = 0x82000000
@@ -33,7 +33,7 @@ PDATA_BYTES = 0x20
 
 
 def make_pe() -> bytes:
-    data = bytearray(PDATA_RAW + PDATA_BYTES)
+    data = bytearray(0x3000)
     data[:2] = b"MZ"
     nt = 0x80
     struct.pack_into("<I", data, 0x3C, nt)
@@ -56,8 +56,8 @@ def make_pe() -> bytes:
     struct.pack_into("<IIII", data, section + 8,
                      PDATA_BYTES, PDATA_RVA, PDATA_BYTES, PDATA_RAW)
 
-    # Deliberately different bytes at raw-pointer offsets and true raw offsets.
-    data[TEXT_RVA:TEXT_RVA + TEXT_BYTES] = bytes([0xA5]) * TEXT_BYTES
+    # Raw-pointer position is a decoy; XEX guest bytes live at VA-ImageBase.
+    data[TEXT_RAW:TEXT_RAW + TEXT_BYTES] = bytes([0xA5]) * TEXT_BYTES
     code = bytearray(bytes.fromhex(
         "7D8802A6"  # mflr r12
         "9421FFF0"  # stwu r1,-16(r1)
@@ -67,10 +67,10 @@ def make_pe() -> bytes:
     code.extend(bytes.fromhex("60000000") * 4)
     code.extend(bytes.fromhex("4E800020"))  # blr at owner+0x20
     code.extend(bytes.fromhex("60000000") * 7)
-    data[TEXT_RAW:TEXT_RAW + len(code)] = code
+    data[TEXT_RVA:TEXT_RVA + len(code)] = code
 
     # One 64-byte PData interval starting at the .text RVA.
-    struct.pack_into(">II", data, PDATA_RAW, BASE + TEXT_RVA, (16 << 8) | 2)
+    struct.pack_into(">II", data, PDATA_RVA, BASE + TEXT_RVA, (16 << 8) | 2)
     return bytes(data)
 
 
@@ -82,7 +82,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         )
         self.rows, self.pdata_report = parse_pdata(self.pe)
 
-    def test_pe_pdata_and_worker_lead_are_section_correct(self):
+    def test_pdata_and_worker_lead_use_xex_guest_basefile_offsets(self):
         owner = BASE + TEXT_RVA
         row = pdata_owner(self.rows, owner + 8)
         self.assertEqual(row["start"], owner)
@@ -97,7 +97,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(lead["semantic_role"], "UNASSIGNED")
         self.assertNotEqual(self.raw[TEXT_RAW + 8:TEXT_RAW + 12], self.raw[TEXT_RVA + 8:TEXT_RVA + 12])
 
-    def test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins(self):
+    def test_ppc_window_disassembly_uses_xex_guest_basefile_bytes_and_owner_joins(self):
         owner = BASE + TEXT_RVA
         decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
         decoder.detail = True
@@ -106,7 +106,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         )
         self.assertEqual(result["file_offset"], "0x1000")
         self.assertEqual(result["code_sha256"], __import__("hashlib").sha256(
-            self.raw[TEXT_RAW:TEXT_RAW + 0x40]
+            self.raw[TEXT_RVA:TEXT_RVA + 0x40]
         ).hexdigest())
         self.assertEqual(result["undecoded_word_count"], 0)
         self.assertIn(f"0x{owner + 0x20:08X}", result["return_sites"])
@@ -116,7 +116,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(branch["target"], f"0x{owner + 0x20:08X}")
         self.assertEqual(branch["target_pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
 
-    def test_cp372_code_windows_are_redissected_from_raw_pointer_bytes(self):
+    def test_candidate_code_windows_are_redissected_from_xex_guest_bytes(self):
         owner = BASE + TEXT_RVA
         decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
         decoder.detail = True
@@ -137,7 +137,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
                 self.pe,self.rows,decoder,"crossing_copy_candidate",owner,0x44
             )
 
-    def test_cp372_direct_bl_callers_are_recounted_from_raw_text(self):
+    def test_direct_bl_callers_are_recounted_from_xex_guest_text(self):
         owner = BASE + TEXT_RVA
         callers = scan_direct_bl_callers(self.pe,self.rows,owner+0x20)
         self.assertEqual(len(callers),1)
@@ -147,7 +147,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(callers[0]["pdata_owner"],f"0x{owner:08X}..0x{owner+0x40:08X}")
         self.assertEqual(callers[0]["semantic_role"],"UNASSIGNED")
 
-    def test_candidate_data_words_are_read_from_raw_section_pointer(self):
+    def test_candidate_data_words_are_read_from_xex_guest_basefile(self):
         result = read_candidate_data(
             self.pe, self.rows, "synthetic_table", BASE + TEXT_RVA, 16
         )
