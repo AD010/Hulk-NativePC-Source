@@ -379,10 +379,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host",1
         )[0]
         self.assertIn("$baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json",audit)
-        self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING",audit)
-        self.assertIn("record_count -ne 637",audit)
-        self.assertIn("pe_raw_pointer_mismatches -ne 637",audit)
-        self.assertIn("record_count -ne 31053",audit)
+        self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING",candidate)
+        self.assertIn("record_count -ne 637",candidate)
+        self.assertIn("pe_raw_pointer_mismatches -ne 637",candidate)
+        self.assertIn("record_count -ne 31053",candidate)
         self.assertIn("STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY",audit)
         self.assertIn("--xex-basefile $basefile",audit)
         self.assertIn("candidate_count -ne 35",audit)
@@ -598,7 +598,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("$havokUpload",candidate)
         self.assertIn("$cp400Name",candidate)
         self.assertIn("$cp400Upload",candidate)
-        self.assertIn("candidate_semantic_roles_assigned = 0",candidate)
+        self.assertIn("semantic roles assigned=0; runtime integrated=false",candidate)
         self.assertNotIn("audit_usa_pe_section_offsets.py --mapped-image $mapped",candidate)
         self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py",candidate)
         self.assertNotIn("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped",candidate)
