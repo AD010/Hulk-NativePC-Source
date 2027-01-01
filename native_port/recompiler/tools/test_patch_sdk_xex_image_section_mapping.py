@@ -120,9 +120,9 @@ class XexSectionMappingTests(unittest.TestCase):
         self.assertNotEqual(CPP_MARKER, "MapBasefileToLoadedImage")
 
     def test_patched_sdk_is_idempotent_when_sdk_root_is_supplied(self):
-        if len(sys.argv) < 2:
+        if SDK_ROOT is None:
             self.skipTest("SDK root not supplied")
-        root = Path(sys.argv[1])
+        root = SDK_ROOT
         before_cpp = (root / "runtime/xex/xex.cpp").read_text(encoding="utf-8")
         before_header = (root / "runtime/xex/xex.h").read_text(encoding="utf-8")
         verify_sdk(root)
@@ -133,5 +133,7 @@ class XexSectionMappingTests(unittest.TestCase):
         verify_sdk(root)
 
 
+SDK_ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0], *sys.argv[1:]], verbosity=2)
+    unittest.main(argv=[sys.argv[0]], verbosity=2)
