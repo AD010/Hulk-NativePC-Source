@@ -17,10 +17,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         start=cmake.index("if(HULK_NATIVE_CORE_ONLY)")
         end=cmake.index("if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS)",start)
         block=cmake[start:end]
-        self.assertIn("target_link_libraries(${_native_test} PRIVATE hulk_native_core)",block)
-        self.assertIn("hulk_enable_native_host_exceptions(${_native_test})",block)
-        self.assertLess(block.index("target_link_libraries(${_native_test} PRIVATE hulk_native_core)"),
-                        block.index("hulk_enable_native_host_exceptions(${_native_test})"))
+        self.assertIn("target_link_libraries(${_test} PRIVATE hulk_native_core)",block)
+        self.assertIn("hulk_enable_native_host_exceptions(${_test})",block)
+        self.assertLess(block.index("target_link_libraries(${_test} PRIVATE hulk_native_core)"),
+                        block.index("hulk_enable_native_host_exceptions(${_test})"))
         self.assertNotIn("add_compile_options(/EHsc)",cmake)
         self.assertNotIn("set(CMAKE_CXX_FLAGS /EHsc",cmake)
 
