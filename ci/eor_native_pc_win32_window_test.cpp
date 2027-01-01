@@ -70,6 +70,8 @@ int main() {
   SendMessageW(hwnd,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits));
   Check(limits.ptMinTrackSize.x>=640 && limits.ptMinTrackSize.y>=480,
         "minimum physical client size");
+  Check(limits.ptMaxTrackSize.x>1280 && limits.ptMaxTrackSize.y>720,
+        "maximum physical client size does not clamp to desktop work area");
   Check(window.SetMouseCapture(true),"explicit raw mouse capture");
   Check(window.SetMouseCapture(false),"release raw mouse capture");
 

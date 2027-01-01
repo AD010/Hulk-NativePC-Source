@@ -482,12 +482,25 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
         auto* limits=reinterpret_cast<MINMAXINFO*>(lparam);
         RECT minimum{0,0,static_cast<LONG>(kMinimumClientWidth),
                           static_cast<LONG>(kMinimumClientHeight)};
+        RECT maximum{0,0,static_cast<LONG>(kMaximumClientExtent),
+                          static_cast<LONG>(kMaximumClientExtent)};
         const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
         const auto ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
         const auto dpi=GetDpiForWindow(hwnd);
-        if(AdjustWindowRectExForDpi(&minimum,style,FALSE,ex_style,dpi?dpi:96u)) {
+        const auto window_dpi=dpi?dpi:96u;
+        if(AdjustWindowRectExForDpi(&minimum,style,FALSE,ex_style,window_dpi)) {
           limits->ptMinTrackSize.x=minimum.right-minimum.left;
           limits->ptMinTrackSize.y=minimum.bottom-minimum.top;
+        }
+        // The system's default maximum track size is the current work area.
+        // That silently clamps a 1280x720 client to the 1024-wide virtual
+        // desktop used by some headless Windows runners (and prevents the
+        // game's supported high-resolution window sizes). Keep the logical
+        // maximum explicit and let Windows position the oversized window;
+        // fullscreen/maximize still use the monitor work area normally.
+        if(AdjustWindowRectExForDpi(&maximum,style,FALSE,ex_style,window_dpi)) {
+          limits->ptMaxTrackSize.x=maximum.right-maximum.left;
+          limits->ptMaxTrackSize.y=maximum.bottom-maximum.top;
         }
         return 0;
       }
