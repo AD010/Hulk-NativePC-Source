@@ -240,19 +240,21 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("Select-Object -Last 80",block)
         self.assertIn("failure-output-omitted=",block)
 
-    def test_xex_import_descriptors_preserve_the_original_file_image_word(self):
+    def test_xex_import_descriptors_preserve_the_original_basefile_word(self):
         patcher=(ROOT/"native_port/recompiler/tools/patch_sdk_xex_image_section_mapping.py").read_text(encoding="utf-8")
         image_format=(ROOT/"native_port/recompiler/src/common/hulk_guest_image_format.cpp").read_text(encoding="utf-8")
         audit=(ROOT/"native_port/recompiler/tools/audit_usa_import_records.py").read_text(encoding="utf-8")
-        self.assertIn("ReadImportDescriptorWord",patcher)
-        self.assertIn("im.source_word = ReadImportDescriptorWord(img, im.record)",patcher)
+        self.assertIn("im.source_word = value;",patcher)
+        self.assertIn("if (img.Read32(im.record, value))",patcher)
         self.assertIn("HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1",patcher)
+        self.assertNotIn("ReadImportDescriptorWord",patcher)
+        self.assertNotIn("MapBasefileToLoadedImage",patcher)
         self.assertIn("kVersion=2u",image_format)
         self.assertIn("x.source_word",image_format)
         self.assertIn("source_word = r.u32()",audit)
-        self.assertNotIn('struct.unpack_from(">I", memory, offset)',audit)
-        # The authenticated USA binary proves the historical missing set is still
-        # the contract; only the address-space used to read each descriptor changed.
+        self.assertIn('struct.unpack_from(">I", memory, offset)',audit)
+        self.assertIn("source_word != image_word",audit)
+        # The authenticated USA binary pins the source descriptor and missing ordinal set.
         self.assertIn("EXPECTED_MISSING = {",audit)
         self.assertIn("0x003D",audit)
     def test_actual_ninja_build_command_emits_msvc_errors_and_unconditional_failure_tail(self):
