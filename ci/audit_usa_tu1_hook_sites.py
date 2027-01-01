@@ -365,6 +365,33 @@ def has_lr_stack_prologue(decoder, pe: PEFileImage, address: int) -> bool:
     return has_lr and has_stack
 
 
+def candidate_contains_address(
+    owner_start: int,
+    owner_end: int,
+    address: int,
+    row: dict[str, int] | None,
+    split_pdata_fragments: list[dict[str, object]],
+) -> bool:
+    """Check membership using the same CFG-admitted PData fragment set.
+
+    A non-PData PC is owned by the unwindless CFG candidate when it lies in
+    its reachable span. A PC covered by PData is accepted only when its exact
+    owner interval was reached as a split fragment without an independent
+    LR/stack prologue. Merely being adjacent or inside the numeric span is
+    never sufficient for a separate PData function.
+    """
+    if not owner_start <= address < owner_end:
+        return False
+    if row is None:
+        return True
+    return any(
+        int(fragment["start"]) == row["start"]
+        and int(fragment["end"]) == row["end"]
+        and row["start"] <= address < row["end"]
+        for fragment in split_pdata_fragments
+    )
+
+
 def analyze_unwindless_function_candidate(
     decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
     required_pcs: set[int],
@@ -660,14 +687,10 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                         f"PData function 0x{owner_address:08X}"
                     )
             elif pc in required_pcs:
-                fragment_owned = (
-                    row is not None
-                    and any(
-                        int(str(fragment["start"]),16) <= pc < int(str(fragment["end"]),16)
-                        for fragment in leaf["split_pdata_fragments"]
-                    )
-                )
-                if not (owner_address <= pc < owner_end) or (row is not None and not fragment_owned):
+                if not candidate_contains_address(
+                    owner_address, owner_end, pc, row,
+                    leaf["split_pdata_fragments"],
+                ):
                     raise AuditError(
                         f"{group_name} hook/resume 0x{pc:08X} is outside its "
                         "reachable unwindless candidate or an admitted split PData fragment"
@@ -730,6 +753,9 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "direct_branch_references": [] if leaf is None else leaf["direct_branch_references"],
             "data_pointer_references": [] if leaf is None else leaf["data_pointer_references"],
             "intersecting_pdata_rows": [] if leaf is None else leaf["intersecting_pdata_rows"],
+            # Preserve the exact CFG-admitted fragments for the final hook
+            # and resume-PC ownership pass below.
+            "split_pdata_fragments": [] if leaf is None else leaf["split_pdata_fragments"],
             "instruction_count": len(verified),
             "verified_instructions": verified,
             "non_hook_context_anomalies": local_context_anomalies,
@@ -766,8 +792,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                         f"{name} {label} 0x{address:08X} is outside its expected "
                         f"PData owner 0x{expected_owner:08X}"
                     )
-            elif row is not None or not (
-                expected_owner <= address < int(str(group["function_end"]), 16)
+            elif not candidate_contains_address(
+                expected_owner,
+                int(str(group["function_end"]), 16),
+                address,
+                row,
+                group["split_pdata_fragments"],
             ):
                 raise AuditError(
                     f"{name} {label} 0x{address:08X} is outside its "

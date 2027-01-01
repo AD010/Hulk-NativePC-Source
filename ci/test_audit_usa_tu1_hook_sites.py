@@ -10,6 +10,7 @@ from audit_usa_tu1_hook_sites import (
     pdata_owner,
     format_hook_summary,
     analyze_unwindless_function_candidate,
+    candidate_contains_address,
     direct_branch_references,
 )
 from hulk_pe_file_image import PEFormatError
@@ -138,6 +139,38 @@ class Tu1HookAuditTests(unittest.TestCase):
         edge=candidate["branch_edges"][0]
         self.assertEqual(edge["target"],f"0x{owner+0x20:08X}")
         self.assertEqual(edge["crosses_pdata_fragment"],"true")
+
+
+    def test_final_hook_ownership_accepts_the_exact_reachable_split_pdata_fragment(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        address = 0x82299CF0
+        fragment = {"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}
+        row = {"start": fragment["start"], "end": fragment["end"], "flags": 0, "prolog_words": 0}
+        self.assertTrue(candidate_contains_address(owner, end, address, row, [fragment]))
+
+    def test_final_hook_ownership_rejects_a_pdata_fragment_not_in_the_cfg_report(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        address = 0x82299CF0
+        row = {"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}
+        admitted = [{"start": 0x82299CC0, "end": 0x82299CE0, "flags": 0, "prolog_words": 0}]
+        self.assertFalse(candidate_contains_address(owner, end, address, row, admitted))
+
+    def test_final_hook_ownership_rejects_a_different_pdata_owner_with_same_span(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        address = 0x82299CF0
+        row = {"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}
+        admitted = [{"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}]
+        self.assertFalse(candidate_contains_address(owner, end, address, row, admitted[:0]))
+
+    def test_unwindless_candidate_owns_only_non_pdata_addresses_in_its_reachable_span(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        self.assertTrue(candidate_contains_address(owner, end, owner + 4, None, []))
+        self.assertFalse(candidate_contains_address(owner, end, end, None, []))
+        self.assertFalse(candidate_contains_address(owner, end, owner - 4, None, []))
 
     def test_reachable_pdata_entry_with_new_prologue_is_not_folded(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
