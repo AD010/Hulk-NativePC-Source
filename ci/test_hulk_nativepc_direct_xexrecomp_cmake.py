@@ -316,6 +316,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("ci/audit_usa_havok_raw_pe_retraction_398.py",audit)
         self.assertIn("49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc",audit)
         self.assertIn("d6e76120d632584917208524390100697dbe1cbef77f8022fd2ff4df9a3767bd",audit)
+        attributes=(ROOT/".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("ci/audit_usa_havok_raw_pe_retraction_398.py text eol=lf",attributes)
         self.assertNotIn("gh api",audit[audit.index("$cp398Script ="):audit.index("$cp398Report =")])
         self.assertIn("CONFIRMED_RETRACTION_OF_SELECTED_LEGACY_HAVOK_BYTE_MATCHES",audit)
         self.assertIn("legacy_hashes_reproduced_at_wrong_flat_rva -ne 7",audit)
