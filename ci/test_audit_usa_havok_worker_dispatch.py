@@ -16,6 +16,9 @@ from audit_usa_havok_worker_dispatch import (
     read_candidate_code_window,
     read_candidate_data,
     read_candidate_lead,
+    FUNCTION_LEADS,
+    DATA_LEADS,
+    DIRECT_CALL_TARGETS,
 )
 from hulk_pe_file_image import PEFileImage, PEFormatError
 
@@ -152,6 +155,27 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(result["words"][0], "0x7D8802A6")
         self.assertEqual(result["section"], ".text")
         self.assertEqual(result["semantic_role"], "UNASSIGNED")
+
+    def test_cp398_corrected_havok_leads_are_scanned_without_semantic_promotion(self):
+        # CP398 maps the former flat-RVA byte offsets to these .text VAs.
+        # This regression keeps them in the audit scope but does not certify
+        # worker/callback semantics or a native Havok ABI.
+        self.assertIn(
+            ("cp335_corrected_section_worker_entry_candidate", 0x8253C390),
+            FUNCTION_LEADS,
+        )
+        self.assertIn(
+            ("cp340_corrected_section_queue_callback_candidate", 0x828F31E0),
+            FUNCTION_LEADS,
+        )
+        self.assertIn(
+            ("cp335_corrected_section_worker_dispatch_table_candidate", 0x8253C44C, 15 * 4),
+            DATA_LEADS,
+        )
+        self.assertIn(
+            ("cp340_corrected_section_queue_callback_target", 0x828F31E0),
+            DIRECT_CALL_TARGETS,
+        )
 
     def test_direct_branch_decoder_retains_link_and_target(self):
         pc = BASE + TEXT_RVA + 8
