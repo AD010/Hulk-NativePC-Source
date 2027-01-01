@@ -48,6 +48,13 @@ int main() {
   Check(window.ConsumeWheelDelta()==WHEEL_DELTA,"mouse wheel delta");
   Check(window.ConsumeWheelDelta()==0,"mouse wheel delta consumed once");
 
+  MINMAXINFO limits{};
+  SendMessageW(hwnd,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits));
+  Check(limits.ptMinTrackSize.x>=640 && limits.ptMinTrackSize.y>=480,
+        "minimum physical client size");
+  Check(window.SetMouseCapture(true),"explicit raw mouse capture");
+  Check(window.SetMouseCapture(false),"release raw mouse capture");
+
   Check(window.SetFullscreen(true),"borderless fullscreen enter");
   Check(window.Metrics().fullscreen,"fullscreen state");
   Check(window.SetFullscreen(false),"borderless fullscreen restore");
