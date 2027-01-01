@@ -533,6 +533,10 @@ bool NativePcWin32Window::SetMouseCapture(bool enabled) noexcept {
     failure_reason_="SetMouseCapture requires an active NativePC window";
     return false;
   }
+  if(enabled && (GetForegroundWindow()!=hwnd || !state.metrics.focused)) {
+    failure_reason_="SetMouseCapture requires the focused foreground NativePC window";
+    return false;
+  }
   if(state.mouse_captured==enabled)return true;
   if(enabled) {
     ThreadDpiContext dpi_scope;
