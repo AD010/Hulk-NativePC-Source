@@ -388,7 +388,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("candidate_count -ne 35",audit)
         self.assertIn("semantic roles assigned=0",audit)
         self.assertIn("checkpoint = 'CP400'",audit)
-        self.assertIn("status = 'CANDIDATE_BASEFILE_ADDRESS_MODEL; CP399_SECTION_MAPPING_REMAINS_CONTROLLING'",audit)
+        self.assertIn("status = 'CANDIDATE_XEX_BASEFILE_ADDRESS_MODEL; CP399_SECTION_MAPPING_REMAINS_CONTROLLING'",audit)
         self.assertIn("controlling_address_rule = 'PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]'",audit)
         self.assertIn("candidate_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'",audit)
         self.assertIn("requires_reconciliation_with_cp399 = $true",audit)
