@@ -36,6 +36,7 @@ IMAGE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29
 MACHINE = 0x01F2
 EXPECTED_TEXT = (0x1B2000, 0xBAF523, 0x1A6600, 0xBAF600)
 EXPECTED_PDATA_FUNCTIONS = 31053
+EXPECTED_CAPSTONE_VERSION = "5.0.9"
 EXPECTED_CAPSTONE = "5.0.9"
 
 # Historical CP335/336/340 addresses only. Names deliberately describe where
@@ -337,6 +338,15 @@ def audit(path: Path) -> dict[str, object]:
     except PEFormatError as exc:
         raise AuditError(str(exc)) from exc
 
+    try:
+        installed_capstone = version("capstone")
+    except PackageNotFoundError as exc:
+        raise AuditError("Capstone distribution metadata is unavailable") from exc
+    if installed_capstone != EXPECTED_CAPSTONE_VERSION:
+        raise AuditError(
+            f"Capstone version mismatch: expected {EXPECTED_CAPSTONE_VERSION}, "
+            f"got {installed_capstone}"
+        )
     decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
     decoder.detail = True
 
