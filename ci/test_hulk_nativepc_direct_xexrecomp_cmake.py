@@ -247,8 +247,15 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("im.source_word = value;",patcher)
         self.assertIn("if (img.Read32(im.record, value))",patcher)
         self.assertIn("HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1",patcher)
-        self.assertNotIn("ReadImportDescriptorWord",patcher)
-        self.assertNotIn("MapBasefileToLoadedImage",patcher)
+        # Forbidden PE remapping names are deliberately retained in the
+        # patcher's guard list; they must be absent from the emitted loader body.
+        imports_body=patcher.split("READ_IMPORTS_NEW = ",1)[1].split(
+            "\\n\\ndef git_blob_sha",1
+        )[0]
+        self.assertNotIn("ReadImportDescriptorWord",imports_body)
+        self.assertNotIn("MapBasefileToLoadedImage",imports_body)
+        self.assertIn('"ReadImportDescriptorWord"',patcher)
+        self.assertIn('"MapBasefileToLoadedImage"',patcher)
         self.assertIn("kVersion=2u",image_format)
         self.assertIn("x.source_word",image_format)
         self.assertIn("source_word = r.u32()",audit)
@@ -444,8 +451,11 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("section_file_offset",generator)
-        self.assertIn("s.raw_ptr+within",generator)
+        self.assertIn("def basefile_offset(",generator)
+        self.assertIn("offset=va-base",generator)
+        self.assertIn("basefile_offset(self.data,self.base,va,n)",generator)
+        self.assertNotIn("section_file_offset",generator)
+        self.assertNotIn("s.raw_ptr+within",generator)
         self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
         self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
