@@ -61,10 +61,32 @@ FUNCTION_LEADS = (
     ("cp335_task_body_13_lead", 0x82539B08),
     ("cp335_task_body_14_lead", 0x82539670),
     ("cp340_queue_completion_lead", 0x828E77E0),
+    # CP94/CP95 VM instance constructor/query candidates. These are raw-PE
+    # observations only; historical semantics and differential runs are withdrawn.
+    ("cp94_owner_slot_initializer_lead", 0x826B3A10),
+    ("cp94_scope_identifier_lead", 0x826BBDB0),
+    ("cp94_bound_instance_constructor_lead", 0x826BC9F8),
+    ("cp94_relative_instance_constructor_lead", 0x826BCA68),
+    ("cp95_type_equality_lead", 0x826BC068),
+    ("cp95_original_instance_formatter_lead", 0x826BBFF8),
+    ("cp95_path_identifier_lead", 0x826BC488),
+    ("cp95_metadata_size_lead", 0x826BC378),
+    ("cp95_metadata_identity_lead", 0x826BC380),
+    ("cp95_name_identity_lead", 0x826BC3D0),
+    ("cp95_type_tag_lead", 0x826BC3E0),
+    ("cp95_instance_query_caller_lead", 0x821B4728),
+    ("cp95_context_resolver_caller_lead", 0x821B47EC),
+    ("cp95_context_resolver_target_lead", 0x821B3768),
+    # CP353 shared 128-byte record-transform helper and selector-1 caller.
+    ("cp353_record_transform_helper_lead", 0x8252CD00),
+    ("cp353_selector_one_task_caller_lead", 0x8253B5B0),
 )
 
 DATA_LEADS = (
     ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
+    ("cp353_nested_type_dispatch_table_candidate", 0x8252CE00, 10 * 4),
+    ("cp94_constructor_literal_references_candidate", 0x820E60B0, 2 * 4),
+    ("cp95_ea_instance_vtable_candidate", 0x82072898, 12 * 4),
 )
 
 # CP372 object-copy/copy-primitive address leads. The old RVAdirect byte
@@ -77,6 +99,11 @@ COPY_PIPELINE_WINDOWS = (
 DIRECT_CALL_TARGETS = (
     ("cp372_object_copy_helper_target", 0x8290E270),
     ("cp372_nested_copy_primitive_target", 0x82737FD0),
+    ("cp94_bound_instance_constructor_target", 0x826BC9F8),
+    ("cp94_relative_instance_constructor_target", 0x826BCA68),
+    ("cp95_original_instance_formatter_target", 0x826BBFF8),
+    ("cp95_type_equality_target", 0x826BC068),
+    ("cp353_record_transform_helper_target", 0x8252CD00),
 )
 
 
@@ -505,15 +532,27 @@ def audit(path: Path) -> dict[str, object]:
             "cp372_object_copy_pipeline_instruction_words": True,
             "cp372_object_copy_pipeline_function_hashes": True,
             "cp372_object_copy_pipeline_caller_counts": True,
+            "cp94_vm_instance_constructor_instruction_words": True,
+            "cp94_vm_instance_constructor_function_hashes": True,
+            "cp94_vm_instance_differential_semantics": True,
+            "cp95_vm_instance_query_instruction_words": True,
+            "cp95_vm_instance_query_function_hashes": True,
+            "cp95_vm_instance_query_semantics": True,
+            "cp353_havok_record_transform_instruction_words": True,
+            "cp353_havok_record_transform_function_hashes": True,
+            "cp353_havok_record_transform_type_dispatch": True,
             "cp335_336_340_instruction_words": True,
             "cp335_336_340_function_hashes": True,
             "cp335_336_340_direct_branch_and_abi_claims": True,
-            "reason": "Prior CP335/336/340 and CP372 readers indexed decrypted PE file bytes at VA-ImageBase instead of section PointerToRawData.",
+            "reason": "Prior CP335/336/340, CP372, CP94, CP95 and CP353 readers indexed decrypted PE file bytes at VA-ImageBase instead of section PointerToRawData.",
         },
         "implementation_boundary": {
             "havok_worker_runtime_integrated": False,
             "cp372_copy_helper_semantics_admitted": False,
             "cp372_copy_caller_abi_admitted": False,
+            "cp94_instance_constructor_abi_admitted": False,
+            "cp95_instance_query_abi_admitted": False,
+            "cp353_record_transform_semantics_admitted": False,
             "task_handler_semantics_source_admitted": False,
             "native_physics_behavior_verified": False,
             "gameplay_verified": False,
