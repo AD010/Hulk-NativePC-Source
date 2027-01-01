@@ -125,6 +125,15 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(window["disassembly"]["undecoded_word_count"], 0)
         self.assertEqual(window["semantic_role"], "UNASSIGNED")
 
+    def test_cp372_window_must_not_cross_its_pdata_owner(self):
+        owner = BASE + TEXT_RVA
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        with self.assertRaisesRegex(AuditError, "crosses its PData owner boundary"):
+            read_candidate_code_window(
+                self.pe,self.rows,decoder,"crossing_copy_candidate",owner,0x44
+            )
+
     def test_cp372_direct_bl_callers_are_recounted_from_raw_text(self):
         owner = BASE + TEXT_RVA
         callers = scan_direct_bl_callers(self.pe,self.rows,owner+0x20)
