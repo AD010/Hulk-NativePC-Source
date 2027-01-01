@@ -598,15 +598,11 @@ jobs:
           # CP398 independently reproduces the selected CP335/340/341-359
           # legacy digests at the WRONG flat-RVA raw-file offsets. It is a
           # mandatory retraction gate, not a semantic recovery pass.
-          $cp398Ref = '49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc'
-          $cp398RelativePath = 'research/2027-01-01/usa_havok_raw_pe_retraction_398/reproduce_cp398.py'
-          $cp398Encoded = gh api "repos/AD010/hulk-cloud/contents/$cp398RelativePath" -f ("ref=" + $cp398Ref) --jq '.content'
-          if ($LASTEXITCODE -ne 0 -or -not $cp398Encoded) { throw 'Pinned CP398 reproduction source download failed.' }
-          $cp398Script = Join-Path $env:RUNNER_TEMP 'reproduce_cp398.py'
-          try {
-            $cp398Bytes = [Convert]::FromBase64String([string]::Join('',@($cp398Encoded)).Trim())
-          } catch { throw 'Pinned CP398 reproduction source is not valid base64.' }
-          [IO.File]::WriteAllBytes($cp398Script,$cp398Bytes)
+          # This public CI mirror is byte-identical to private canonical CP398
+          # source revision 49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc.
+          # The report remains private; only this source script is public.
+          $cp398Script = Join-Path $env:GITHUB_WORKSPACE 'ci/audit_usa_havok_raw_pe_retraction_398.py'
+          if (-not (Test-Path -LiteralPath $cp398Script -PathType Leaf)) { throw 'Pinned CP398 reproduction source is missing from the checkout.' }
           $cp398ScriptSha = (Get-FileHash -LiteralPath $cp398Script -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($cp398ScriptSha -cne 'b6f7a74920d03ac0e6eb4d0fc738f986e6d08285') { throw 'Pinned CP398 reproduction source SHA-256 mismatch.' }
           $cp398Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-cp398-havok-byte-retraction.json'
