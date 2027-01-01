@@ -428,23 +428,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         built_targets = set(re.findall(r"'([^']+)'", builder[build_start:build_end]))
 
         ctest_match = re.search(
-            r"'-R','\^\(([^']+)\)\        bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"
-        workflow = bridge_path.read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", workflow)
-        self.assertIn("pc2008_toolchain:", workflow)
-        self.assertIn("pc2008_sm3_bank_check:", workflow)
-        self.assertIn("pc2008_mod/Build-PC-ASI.ps1", workflow)
-        self.assertIn("HulkPC-ASI-x86-candidate-", workflow)
-        self.assertIn("actions/upload-artifact@v4", workflow)
-        self.assertNotIn("native_port/", workflow)
-        self.assertNotIn("default.xex", workflow.casefold())
-        self.assertNotIn("XEXRecomp", workflow)
-
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-",
+            r"'-R','^\(([^']+)\)\$'",
             builder,
         )
         self.assertIsNotNone(ctest_match, "NativePC session CTest filter is missing")
@@ -474,7 +458,6 @@ if __name__ == "__main__":
         self.assertNotIn("native_port/", workflow)
         self.assertNotIn("default.xex", workflow.casefold())
         self.assertNotIn("XEXRecomp", workflow)
-
 
 
 if __name__ == "__main__":
