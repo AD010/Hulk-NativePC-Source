@@ -107,6 +107,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("Preserve sanitized build diagnostics as a downloadable Actions artifact", workflow)
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertIn("hulk-nativepc-build-diagnostics-sanitized.log", workflow)
+        self.assertIn("NATIVE-COMPILE-FAILURE-MATCH", workflow)
+        self.assertIn("NATIVE-COMPILE-TAIL", workflow)
         self.assertIn("raw log remains private.", workflow)
 
     def test_owner_registry_and_vm_pool_candidate_sources_are_provenance_quarantined(self):
