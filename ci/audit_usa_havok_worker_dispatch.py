@@ -43,6 +43,10 @@ EXPECTED_CAPSTONE = "5.0.9"
 # an address came from, not a function's proven identity or semantic role.
 FUNCTION_LEADS = (
     ("cp335_worker_entry_lead", 0x82530990),
+    # CP398 section correction: the former flat-RVA byte offsets map to
+    # these actual .text VAs (+0xBA00). Keep roles explicitly unassigned.
+    ("cp335_corrected_section_worker_entry_candidate", 0x8253C390),
+    ("cp340_corrected_section_queue_callback_candidate", 0x828F31E0),
     ("cp336_context_constructor_lead", 0x8253DD20),
     ("cp336_row_allocator_lead", 0x824CF810),
     ("cp336_row_deallocator_lead", 0x824CF8E8),
@@ -84,6 +88,7 @@ FUNCTION_LEADS = (
 
 DATA_LEADS = (
     ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
+    ("cp335_corrected_section_worker_dispatch_table_candidate", 0x8253C44C, 15 * 4),
     ("cp353_nested_type_dispatch_table_candidate", 0x8252CE00, 10 * 4),
     ("cp94_constructor_literal_references_candidate", 0x820E60B0, 2 * 4),
     ("cp95_ea_instance_vtable_candidate", 0x82072898, 12 * 4),
@@ -104,6 +109,7 @@ DIRECT_CALL_TARGETS = (
     ("cp95_original_instance_formatter_target", 0x826BBFF8),
     ("cp95_type_equality_target", 0x826BC068),
     ("cp353_record_transform_helper_target", 0x8252CD00),
+    ("cp340_corrected_section_queue_callback_target", 0x828F31E0),
 )
 
 
