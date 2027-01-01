@@ -1175,6 +1175,12 @@ if(HULK_NATIVE_CORE_ONLY)
         eor_native_lod_test)
         add_executable(${_test} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/${_test}.cpp")
         target_link_libraries(${_test} PRIVATE hulk_native_core)
+        # These native CPU tests exercise the same checked parsers and
+        # validated state transitions as production. Their negative-path
+        # assertions intentionally catch std::invalid_argument and other
+        # standard exceptions, so clang-cl must compile them with exceptions
+        # enabled locally rather than inheriting its default no-exceptions mode.
+        hulk_enable_native_host_exceptions(${_test})
         # Keep the existing assert-based regression checks active in Release.
         if(MSVC)
             target_compile_options(${_test} PRIVATE /UNDEBUG)
