@@ -424,7 +424,7 @@ jobs:
           python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile/import/PData/Havok fingerprint audit failed.' }
           $baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json
-          if ($baseAudit.status -ne 'PASS_XEX_BASEFILE_RUNTIME_ADDRESSING' -or
+          if ($baseAudit.status -ne 'CANDIDATE_XEX_BASEFILE_ADDRESSING' -or
               $baseAudit.source.usa_xex_sha256 -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0' -or
               $baseAudit.source.basefile_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $baseAudit.imports.record_count -ne 637 -or
@@ -524,14 +524,16 @@ jobs:
           [ordered]@{
             checkpoint = 'CP400'
             date = '2027-01-02'
-            status = 'XEX_BASEFILE_RUNTIME_ADDRESSING_VERIFIED; SEMANTICS_NOT_ADMITTED'
+            status = 'CANDIDATE_XEX_BASEFILE_ADDRESS_MODEL; CP399_SECTION_MAPPING_REMAINS_CONTROLLING'
             source = [ordered]@{
               usa_xex_sha256 = $baseAudit.source.usa_xex_sha256
               basefile_sha256 = $baseAudit.source.basefile_sha256
               image_base = $baseAudit.source.image_base
               load_address = $baseAudit.source.load_address
             }
-            controlling_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'
+            controlling_address_rule = 'PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]'
+            candidate_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'
+            requires_reconciliation_with_cp399 = $true
             evidence = [ordered]@{
               xex_import_descriptors = $baseAudit.imports.record_count
               valid_base_relative_descriptors = $baseAudit.imports.base_relative_descriptors_valid
@@ -541,8 +543,7 @@ jobs:
               havok_candidate_leads = $havokWorker.candidate_count
               direct_bl_caller_sets = $havokWorker.candidate_direct_call_targets.Count
             }
-            supersedes = @('CP397', 'CP398', 'CP380 as the controlling USA guest-VA translation rule')
-            superseded_claim = 'Treating PE PointerToRawData + RVA delta as the byte source for XEX runtime guest VAs.'
+            supersedes = @()
             production_boundary = [ordered]@{
               havok_worker_runtime_integrated = $false
               finish_job_runtime_integrated = $false
