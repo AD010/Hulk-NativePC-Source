@@ -239,22 +239,41 @@ def data_pointer_references(pe: PEFileImage, target: int) -> list[dict[str, str]
 
 
 def direct_branch_references(pe: PEFileImage, target: int) -> list[dict[str, object]]:
-    """Find direct PPC I-form branches to a VA, preserving LK call semantics."""
+    """Find direct PPC I-form and B-form branches to a guest VA."""
     text = pe.section(".text")
     start = pe.image_base + text.virtual_address
     raw = pe.read_va(start, text.file_backed_extent)
     references = []
     for offset in range(0, len(raw) - 3, 4):
         word = int.from_bytes(raw[offset:offset + 4], "big")
-        if (word >> 26) != 18:
-            continue
-        displacement = word & 0x03FFFFFC
-        if displacement & 0x02000000:
-            displacement -= 0x04000000
+        opcode = word >> 26
         pc = start + offset
-        destination = displacement if word & 2 else pc + displacement
+        if opcode == 18:
+            displacement = word & 0x03FFFFFC
+            if displacement & 0x02000000:
+                displacement -= 0x04000000
+            destination = displacement if word & 2 else pc + displacement
+            form = "I"
+            conditional = False
+        elif opcode == 16:
+            displacement = word & 0x0000FFFC
+            if displacement & 0x00008000:
+                displacement -= 0x00010000
+            destination = displacement if word & 2 else pc + displacement
+            form = "B"
+            conditional = True
+        else:
+            continue
         if destination == target:
-            references.append({"pc": f"0x{pc:08X}", "link": bool(word & 1)})
+            references.append({
+                "pc": f"0x{pc:08X}",
+                "word": f"0x{word:08X}",
+                "form": form,
+                "link": bool(word & 1),
+                "conditional": conditional,
+                "branch_options": (word >> 21) & 0x1F if form == "B" else None,
+                "branch_condition": (word >> 16) & 0x1F if form == "B" else None,
+            })
     return references
 
 
@@ -275,7 +294,18 @@ def diagnose_required_pc(
     text = pe.section(".text")
     text_start = pe.image_base + text.virtual_address
     lower = max(text_start, target - 0x1000)
-    raw_text = pe.read_va(text_start, text.file_backed_extent)
+    window_start = max(text_start, target - 0x80)
+    window_end = min(text_start + text.file_backed_extent, target + 0x100)
+    window_raw = pe.read_va(window_start, window_end - window_start)
+    surrounding_instructions = [
+        {
+            "pc": f"0x{item.address:08X}",
+            "word": f"0x{int.from_bytes(window_raw[item.address-window_start:item.address-window_start+4],'big'):08X}",
+            "instruction": f"{item.mnemonic} {item.op_str}".strip(),
+        }
+        for item in decoder.disasm(window_raw, window_start)
+        if item.size == 4
+    ]
     prologue_candidates = []
     for candidate in range(lower & ~3, target, 4):
         if candidate < text_start:
@@ -310,6 +340,7 @@ def diagnose_required_pc(
         ],
         "direct_branch_references": direct_branch_references(pe,target),
         "data_pointer_references": data_pointer_references(pe,target),
+        "surrounding_instruction_window": surrounding_instructions,
         "nearby_lr_stack_prologue_candidates": [
             f"0x{pc:08X}" for pc in prologue_candidates
         ],
