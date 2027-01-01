@@ -205,7 +205,9 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   }
 
   AddReference(state); // The HWND owns a reference until WM_NCDESTROY.
-  const DWORD style=state->windowed_style|(desc.visible?WS_VISIBLE:0u);
+  // Establish exact physical client dimensions before this HWND is shown.
+  // The window may land on a monitor whose DPI differs from system DPI.
+  const DWORD style=state->windowed_style;
   HWND hwnd=CreateWindowExW(
       state->windowed_ex_style,kWindowClassName,state->title.c_str(),style,
       CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
@@ -242,6 +244,21 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
       sizeof(RAWINPUTDEVICE))!=FALSE;
   if(!state->raw_input_registered) {
     failure_reason_="RegisterRawInputDevices failed for the NativePC mouse/keyboard";
+    Shutdown();
+    return false;
+  }
+  // Use the actual HWND's monitor DPI, not the system DPI sampled before
+  // creation. ResizeClient performs AdjustWindowRectExForDpi with
+  // GetDpiForWindow and verifies the resulting client rectangle in pixels.
+  if(!ResizeClient(desc.client_width,desc.client_height)) {
+    failure_reason_="NativePC window failed to establish the requested physical client dimensions";
+    Shutdown();
+    return false;
+  }
+  // Fullscreen restoration must return to the corrected client size.
+  state->windowed_placement.length=sizeof(WINDOWPLACEMENT);
+  if(!GetWindowPlacement(hwnd,&state->windowed_placement)) {
+    failure_reason_="GetWindowPlacement failed after initial physical client sizing";
     Shutdown();
     return false;
   }
