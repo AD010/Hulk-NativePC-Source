@@ -104,6 +104,65 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertEqual(candidate["instruction_count"], 11)
         self.assertEqual(candidate["end"], owner + 0x34)
 
+    def test_reachable_pdata_fragment_without_new_prologue_is_joined(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        code = bytearray(bytes.fromhex(
+            "7D8802A6"   # mflr r12
+            "9421FFC0"   # stwu r1,-64(r1)
+            "48000018"   # b owner+0x20 (a split PData fragment)
+        ))
+        code.extend(bytes(0x20-len(code)))
+        code.extend(bytes.fromhex(
+            "38610080"   # addi r3,r1,0x80; inherited frame, no new prologue
+            "60000000"   # nop
+            "4E800020"   # blr
+        ))
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        fragment = {"start":owner+0x20,"end":owner+0x40,"flags":0,"prolog_words":0}
+        candidate = analyze_unwindless_function_candidate(
+            decoder,FakeFunctionPe(owner,bytes(code)),[fragment],owner,
+            {owner+0x20,owner+0x24},
+        )
+        self.assertEqual(candidate["owner_kind"],"unwindless_leaf_candidate")
+        self.assertEqual(candidate["return_sites"],[f"0x{owner+0x28:08X}"])
+        self.assertEqual(candidate["instruction_count"],6)
+        self.assertEqual(candidate["split_pdata_fragments"],[{
+            "start":f"0x{owner+0x20:08X}",
+            "end":f"0x{owner+0x40:08X}",
+            "flags":0,
+            "prolog_words":0,
+        }])
+        edge=candidate["branch_edges"][0]
+        self.assertEqual(edge["target"],f"0x{owner+0x20:08X}")
+        self.assertEqual(edge["crosses_pdata_fragment"],"true")
+
+    def test_reachable_pdata_entry_with_new_prologue_is_not_folded(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        code = bytearray(bytes.fromhex(
+            "7D8802A6 9421FFC0 48000018"
+        ))
+        code.extend(bytes(0x20-len(code)))
+        code.extend(bytes.fromhex(
+            "7D8802A6 9421FFF0 60000000 4E800020"
+        ))
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        fragment={"start":owner+0x20,"end":owner+0x40,"flags":0,"prolog_words":2}
+        candidate = analyze_unwindless_function_candidate(
+            decoder,FakeFunctionPe(owner,bytes(code)),[fragment],owner,set()
+        )
+        self.assertEqual(candidate["split_pdata_fragments"],[])
+        self.assertTrue(any(
+            transfer["target"]==f"0x{owner+0x20:08X}"
+            and transfer["reason"]=="branch_leaves_candidate_or_enters_other_PData"
+            for transfer in candidate["tail_transfers"]
+        ))
+
     def test_conditional_b_form_branches_are_included_in_raw_pe_xrefs(self):
         owner = 0x82299160
         image = bytearray(0x1100)
