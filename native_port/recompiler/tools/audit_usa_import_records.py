@@ -142,11 +142,16 @@ def decode_image(data: bytes, expected_sha1: str) -> dict:
             if offset < 0 or offset > len(memory) - 4:
                 raise AuditError(f"import record VA 0x{record:08X} outside guest image")
             record_type = source_word >> 24
+            image_word = struct.unpack_from(">I", memory, offset)[0]
+            if (source_word != image_word):
+                raise AuditError(
+                    f"serialized XEX import source word disagrees with retained basefile bytes at 0x{record:08X}"
+                )
             if (record_type not in (0, 1) or
                     (source_word & 0xFFFF) != ordinal or
                     (record_type == 1) != bool(function)):
                 raise AuditError(
-                    f"serialized import metadata disagrees with its source file-image descriptor at 0x{record:08X}"
+                    f"serialized import metadata disagrees with its original XEX basefile descriptor at 0x{record:08X}"
                 )
             imports.append({
                 "library": library,
