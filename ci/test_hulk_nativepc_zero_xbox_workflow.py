@@ -17,7 +17,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         legacy_splitter = r"'\r?\n'"
         self.assertIn(splitter, capture)
         self.assertNotIn(legacy_splitter, capture)
-        self.assertEqual(builder.count(splitter), 3)
+        self.assertEqual(builder.count(splitter), 5)
         self.assertNotIn(legacy_splitter, builder)
 
     def test_pdata_heap_gate_preserves_disputed_address_evidence_without_roles(self):
