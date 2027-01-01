@@ -418,6 +418,63 @@ def analyze_unwindless_function_candidate(
     branch_edges: list[dict[str, str]] = []
     local_edges: list[dict[str, str]] = []
     split_fragments: dict[tuple[int,int],dict[str,object]] = {}
+    fallthrough_edges: list[dict[str,str]] = []
+
+    def schedule_fallthrough(source: int, target: int) -> None:
+        """Follow the real sequential edge, joining only non-prologue PData splits."""
+        target_in_bound = (
+            owner <= target < code_limit
+            and text_start <= target < text_end
+        )
+        if not target_in_bound:
+            tail_transfers.append({
+                "pc": f"0x{source:08X}",
+                "target": f"0x{target:08X}",
+                "reason": "fallthrough_leaves_bounded_function_window",
+            })
+            fallthrough_edges.append({
+                "pc": f"0x{source:08X}",
+                "target": f"0x{target:08X}",
+                "local": "false",
+                "crosses_pdata_fragment": "false",
+            })
+            return
+
+        target_row = pdata_owner(rows, target)
+        split_fragment = False
+        if target_row is not None and target_row["start"] != owner:
+            key = (target_row["start"], target_row["end"])
+            already_admitted = key in split_fragments
+            # Inspect the actual PData entry, not just the fall-through PC.
+            # A new LR/stack prologue marks an independent function even
+            # when its first instructions are reached linearly in a malformed
+            # or split metadata layout.
+            split_fragment = already_admitted or not has_lr_stack_prologue(
+                decoder, pe, target_row["start"]
+            )
+            if split_fragment:
+                split_fragments[key] = {
+                    "start": target_row["start"],
+                    "end": target_row["end"],
+                    "flags": target_row["flags"],
+                    "prolog_words": target_row["prolog_words"],
+                }
+
+        fallthrough_edges.append({
+            "pc": f"0x{source:08X}",
+            "target": f"0x{target:08X}",
+            "local": "true" if split_fragment or target_row is None or target_row["start"] == owner else "false",
+            "crosses_pdata_fragment": "true" if split_fragment else "false",
+        })
+        if target_row is not None and target_row["start"] != owner and not split_fragment:
+            tail_transfers.append({
+                "pc": f"0x{source:08X}",
+                "target": f"0x{target:08X}",
+                "reason": "fallthrough_enters_independent_PData_function",
+            })
+            return
+        pending.append(target)
+
     while pending:
         pc = pending.pop()
         if pc in decoded:
@@ -455,7 +512,7 @@ def analyze_unwindless_function_candidate(
                 "instruction": f"{mnemonic} {instruction.op_str}".strip(),
                 "target": "indirect",
             })
-            pending.append(next_pc)
+            schedule_fallthrough(pc, next_pc)
             continue
         if mnemonic in {"bl", "bla", "bcl", "bcla"}:
             targets = re.findall(r"0x([0-9a-fA-F]+)", instruction.op_str)
@@ -464,7 +521,7 @@ def analyze_unwindless_function_candidate(
                 "instruction": f"{mnemonic} {instruction.op_str}".strip(),
                 "target": f"0x{int(targets[-1], 16):08X}" if targets else "indirect",
             })
-            pending.append(next_pc)
+            schedule_fallthrough(pc, next_pc)
             continue
         if mnemonic in {"bctr", "bclr"}:
             tail_transfers.append({
@@ -492,7 +549,7 @@ def analyze_unwindless_function_candidate(
             same_owner = target_row is None or target_row["start"] == owner
             split_fragment = False
             if target_in_bound and target_row is not None and target_row["start"] != owner:
-                split_fragment = not has_lr_stack_prologue(decoder,pe,target)
+                split_fragment = not has_lr_stack_prologue(decoder,pe,target_row["start"])
                 if split_fragment:
                     split_fragments[(target_row["start"],target_row["end"])] = {
                         "start":target_row["start"],
@@ -523,10 +580,10 @@ def analyze_unwindless_function_candidate(
             # The PPC b/bla form has no fallthrough; conditional branches
             # do. Capstone reports both as b-prefixed mnemonics.
             if mnemonic not in {"b", "ba"}:
-                pending.append(next_pc)
+                schedule_fallthrough(pc, next_pc)
             continue
 
-        pending.append(next_pc)
+        schedule_fallthrough(pc, next_pc)
 
     ordered = [decoded[address] for address in sorted(decoded)]
     prologue_window = ordered[:12]
@@ -606,6 +663,10 @@ def analyze_unwindless_function_candidate(
             }
             for (start,end),item in sorted(split_fragments.items())
         ],
+        "fallthrough_edges": sorted(
+            fallthrough_edges,
+            key=lambda item: int(item["pc"],16),
+        ),
         "instruction_count": len(decoded),
         "prologue": {
             "link_register_saved": has_link_save,
@@ -748,6 +809,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "return_sites": [] if leaf is None else leaf["return_sites"],
             "tail_transfers": [] if leaf is None else leaf["tail_transfers"],
             "branch_edges": [] if leaf is None else leaf["branch_edges"],
+            "fallthrough_edges": [] if leaf is None else leaf["fallthrough_edges"],
             "calls": [] if leaf is None else leaf["calls"],
             "direct_bl_callers": [] if leaf is None else leaf["direct_bl_callers"],
             "direct_branch_references": [] if leaf is None else leaf["direct_branch_references"],

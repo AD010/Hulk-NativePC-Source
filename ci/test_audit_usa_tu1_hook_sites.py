@@ -141,6 +141,67 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertEqual(edge["crosses_pdata_fragment"],"true")
 
 
+
+    def test_sequential_fallthrough_into_non_prologue_pdata_fragment_is_joined(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        code = bytes.fromhex(
+            "7D8802A6"  # mflr r12
+            "9421FFC0"  # stwu r1,-64(r1)
+            "38610080"  # addi r3,r1,0x80; split PData starts here
+            "60000000"  # nop
+            "4E800020"  # blr
+        )
+        split = {"start": owner + 0x08, "end": owner + 0x14, "flags": 0, "prolog_words": 0}
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        candidate = analyze_unwindless_function_candidate(
+            decoder, FakeFunctionPe(owner, code), [split], owner,
+            {owner + 0x08, owner + 0x0C},
+        )
+        self.assertEqual(candidate["return_sites"], [f"0x{owner + 0x10:08X}"])
+        self.assertEqual(candidate["split_pdata_fragments"], [{
+            "start": f"0x{owner + 0x08:08X}",
+            "end": f"0x{owner + 0x14:08X}",
+            "flags": 0,
+            "prolog_words": 0,
+        }])
+        edge = candidate["fallthrough_edges"][0]
+        self.assertEqual(edge["pc"], f"0x{owner + 0x04:08X}")
+        self.assertEqual(edge["target"], f"0x{owner + 0x08:08X}")
+        self.assertEqual(edge["local"], "true")
+        self.assertEqual(edge["crosses_pdata_fragment"], "true")
+
+    def test_sequential_fallthrough_does_not_merge_independent_pdata_function(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        code = bytes.fromhex(
+            "7D8802A6"  # mflr r12
+            "9421FFC0"  # stwu r1,-64(r1)
+            "7D8802A6"  # independent PData LR prologue
+            "9421FFF0"  # independent stack frame
+            "60000000"
+            "4E800020"
+        )
+        split = {"start": owner + 0x08, "end": owner + 0x18, "flags": 0, "prolog_words": 2}
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        candidate = analyze_unwindless_function_candidate(
+            decoder, FakeFunctionPe(owner, code), [split], owner, set()
+        )
+        self.assertEqual(candidate["split_pdata_fragments"], [])
+        self.assertTrue(any(
+            edge["reason"] == "fallthrough_enters_independent_PData_function"
+            for edge in candidate["tail_transfers"]
+        ))
+        self.assertTrue(any(
+            edge["crosses_pdata_fragment"] == "false"
+            and edge["local"] == "false"
+            for edge in candidate["fallthrough_edges"]
+        ))
+
     def test_final_hook_ownership_accepts_the_exact_reachable_split_pdata_fragment(self):
         owner = 0x82299718
         end = 0x82299D40
@@ -157,13 +218,13 @@ class Tu1HookAuditTests(unittest.TestCase):
         admitted = [{"start": 0x82299CC0, "end": 0x82299CE0, "flags": 0, "prolog_words": 0}]
         self.assertFalse(candidate_contains_address(owner, end, address, row, admitted))
 
-    def test_final_hook_ownership_rejects_a_different_pdata_owner_with_same_span(self):
+    def test_final_hook_ownership_rejects_a_fragment_with_mismatched_pdata_end(self):
         owner = 0x82299718
         end = 0x82299D40
         address = 0x82299CF0
         row = {"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}
-        admitted = [{"start": 0x82299CE0, "end": 0x82299D10, "flags": 0, "prolog_words": 0}]
-        self.assertFalse(candidate_contains_address(owner, end, address, row, admitted[:0]))
+        admitted = [{"start": 0x82299CE0, "end": 0x82299D08, "flags": 0, "prolog_words": 0}]
+        self.assertFalse(candidate_contains_address(owner, end, address, row, admitted))
 
     def test_unwindless_candidate_owns_only_non_pdata_addresses_in_its_reachable_span(self):
         owner = 0x82299718
