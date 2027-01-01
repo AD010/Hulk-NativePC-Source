@@ -604,7 +604,7 @@ jobs:
           $cp398Script = Join-Path $env:GITHUB_WORKSPACE 'ci/audit_usa_havok_raw_pe_retraction_398.py'
           if (-not (Test-Path -LiteralPath $cp398Script -PathType Leaf)) { throw 'Pinned CP398 reproduction source is missing from the checkout.' }
           $cp398ScriptSha = (Get-FileHash -LiteralPath $cp398Script -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($cp398ScriptSha -cne 'b6f7a74920d03ac0e6eb4d0fc738f986e6d08285') { throw 'Pinned CP398 reproduction source SHA-256 mismatch.' }
+          if ($cp398ScriptSha -cne 'd6e76120d632584917208524390100697dbe1cbef77f8022fd2ff4df9a3767bd') { throw 'Pinned CP398 reproduction source SHA-256 mismatch.' }
           $cp398Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-cp398-havok-byte-retraction.json'
           python $cp398Script $mapped --json-out $cp398Report
           if ($LASTEXITCODE -ne 0) { throw 'CP398 full-USA wrong-RVA versus section-mapped byte retraction failed.' }
