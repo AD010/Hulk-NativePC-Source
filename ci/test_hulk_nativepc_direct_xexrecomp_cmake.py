@@ -313,9 +313,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         audit=candidate.split("Run authenticated USA PE file-image and TU1 audits",1)[1].split(
             "Authenticate private EoR banks and PC UI bank",1
         )[0]
-        self.assertIn("reproduce_cp398.py",audit)
+        self.assertIn("ci/audit_usa_havok_raw_pe_retraction_398.py",audit)
         self.assertIn("49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc",audit)
         self.assertIn("b6f7a74920d03ac0e6eb4d0fc738f986e6d08285",audit)
+        self.assertNotIn("gh api",audit[audit.index("$cp398Script ="):audit.index("$cp398Report =")])
         self.assertIn("CONFIRMED_RETRACTION_OF_SELECTED_LEGACY_HAVOK_BYTE_MATCHES",audit)
         self.assertIn("legacy_hashes_reproduced_at_wrong_flat_rva -ne 7",audit)
         self.assertIn("legacy_hashes_matching_correct_bytes -ne 0",audit)
@@ -539,6 +540,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         pdata_audit=candidate.index("ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit",audit_step)
         withdrawal=candidate.index("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT",pdata_audit)
         cp398_audit=candidate.index("python $cp398Script $mapped --json-out $cp398Report",audit_step)
+        self.assertIn("$env:GITHUB_WORKSPACE 'ci/audit_usa_havok_raw_pe_retraction_398.py'",audit)
         upload=candidate.index("gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $cp398Upload $havokUpload $withdrawalUpload",audit_step)
         verify=candidate.index("private report re-download SHA-256 verified",upload)
         cleanup=candidate.index("Remove-Item -LiteralPath $mapped -Force",verify)
