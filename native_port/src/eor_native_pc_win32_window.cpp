@@ -279,7 +279,11 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   }
 
   state->windowed_placement.length=sizeof(WINDOWPLACEMENT);
-  GetWindowPlacement(hwnd,&state->windowed_placement);
+  if(!GetWindowPlacement(hwnd,&state->windowed_placement)) {
+    failure_reason_="GetWindowPlacement failed after initial physical client sizing";
+    Shutdown();
+    return false;
+  }
   std::array<RAWINPUTDEVICE,2> raw_devices{};
   // Usage page 1 / usage 2: relative mouse. Usage 6: physical keyboard.
   // Input is delivered only to the active game window; no background sink.
@@ -296,21 +300,6 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
       sizeof(RAWINPUTDEVICE))!=FALSE;
   if(!state->raw_input_registered) {
     failure_reason_="RegisterRawInputDevices failed for the NativePC mouse/keyboard";
-    Shutdown();
-    return false;
-  }
-  // Use the actual HWND's monitor DPI, not the system DPI sampled before
-  // creation. ResizeClient performs AdjustWindowRectExForDpi with
-  // GetDpiForWindow and verifies the resulting client rectangle in pixels.
-  if(!ResizeClient(desc.client_width,desc.client_height)) {
-    failure_reason_="NativePC window failed to establish the requested physical client dimensions";
-    Shutdown();
-    return false;
-  }
-  // Fullscreen restoration must return to the corrected client size.
-  state->windowed_placement.length=sizeof(WINDOWPLACEMENT);
-  if(!GetWindowPlacement(hwnd,&state->windowed_placement)) {
-    failure_reason_="GetWindowPlacement failed after initial physical client sizing";
     Shutdown();
     return false;
   }
