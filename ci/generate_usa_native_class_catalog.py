@@ -11,11 +11,14 @@ class Section:
  def virtual_end(self):return self.rva+(self.vs or self.raw_size)
  @property
  def file_end(self):return self.raw_ptr+self.raw_size
-def section_file_offset(s,base,va,size=1):
+def section_virtual_offset(s,base,va,size=1):
+ """Validate a VA range in a section's virtual extent, including zero-fill."""
  rva=va-base
  if size<=0 or rva<s.rva or rva+size>s.virtual_end:
   raise ValueError(f"VA 0x{va:08X} outside PE {s.name} virtual bytes")
- within=rva-s.rva
+ return rva-s.rva
+def section_file_offset(s,base,va,size=1):
+ within=section_virtual_offset(s,base,va,size)
  if within+size>s.raw_size:
   raise ValueError(f"VA 0x{va:08X} is not file-backed in {s.name}")
  offset=s.raw_ptr+within
@@ -47,6 +50,11 @@ class Pe:
   for s in self.sections.values():
    if s.rva<=r<s.virtual_end:return s
   raise ValueError(f"VA 0x{va:08X} outside PE")
+ def virtual_range(self,va,n=1,expected=None):
+  s=self.sec(va)
+  if expected and s.name!=expected:raise ValueError(f"VA 0x{va:08X} is in {s.name}, expected {expected}")
+  section_virtual_offset(s,self.base,va,n)
+  return s
  def offset(self,va,n=1,expected=None):
   s=self.sec(va)
   if expected and s.name!=expected:raise ValueError(f"VA 0x{va:08X} is in {s.name}, expected {expected}")
@@ -98,8 +106,10 @@ def validate(pe,rows):
  names=set();metas=set();hashes=set();calls=set();by={}
  for r in rows:
   pe.offset(r["call"],4,".text");pe.offset(r["nameva"],1,".rdata")
-  if pe.sec(r["meta"]).name!=".data" or pe.sec(r["parent"]).name!=".data" or (r["meta"]|r["parent"])&3:raise ValueError("class meta/parent not aligned in virtual .data")
-  pe.offset(r["meta"],4,".data");pe.offset(r["parent"],4,".data")
+  if (r["meta"]|r["parent"])&3:raise ValueError("class meta/parent not aligned in virtual .data")
+  # These are runtime destination addresses, not source bytes to dereference.
+  # A PE .data BSS tail is zero-filled by the loader and has no raw file offset.
+  pe.virtual_range(r["meta"],4,".data");pe.virtual_range(r["parent"],4,".data")
   if r["name"] in names or r["meta"] in metas or r["crc"] in hashes or r["call"] in calls:raise ValueError("duplicate class identity")
   if not 0<=r["flags"]<=0xffff:raise ValueError("registration word overflow")
   for cb in r["cbs"]:
