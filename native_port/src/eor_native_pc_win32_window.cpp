@@ -62,6 +62,11 @@ bool ClipToClient(HWND hwnd) noexcept {
   const RECT clip{top_left.x,top_left.y,bottom_right.x,bottom_right.y};
   return ClipCursor(&clip)!=FALSE;
 }
+bool SetWindowLongPtrChecked(HWND hwnd,int index,LONG_PTR value) noexcept {
+  SetLastError(ERROR_SUCCESS);
+  const auto previous=SetWindowLongPtrW(hwnd,index,value);
+  return previous!=0 || GetLastError()==ERROR_SUCCESS;
+}
 bool RegisterWindowClass(HINSTANCE instance,std::string& reason) noexcept {
   WNDCLASSEXW wc{};
   wc.cbSize=sizeof(wc);
@@ -567,35 +572,55 @@ bool NativePcWin32Window::ApplyFullscreen(State& state,bool enabled) noexcept {
   if(!hwnd || !IsWindow(hwnd))return false;
   ThreadDpiContext dpi_scope;
   if(!dpi_scope.Active())return false;
+
+  RECT prior_rect{};
+  if(!GetWindowRect(hwnd,&prior_rect))return false;
+  const auto prior_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+  const auto prior_ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
+  const auto restore_prior_frame=[&]() noexcept {
+    (void)SetWindowLongPtrChecked(hwnd,GWL_STYLE,prior_style);
+    (void)SetWindowLongPtrChecked(hwnd,GWL_EXSTYLE,prior_ex_style);
+    (void)SetWindowPos(hwnd,nullptr,prior_rect.left,prior_rect.top,
+        prior_rect.right-prior_rect.left,prior_rect.bottom-prior_rect.top,
+        SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+  };
+
   if(enabled) {
-    state.windowed_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
-    state.windowed_ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
+    state.windowed_style=prior_style;
+    state.windowed_ex_style=prior_ex_style;
     state.windowed_placement.length=sizeof(WINDOWPLACEMENT);
     if(!GetWindowPlacement(hwnd,&state.windowed_placement))return false;
     const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
     MONITORINFO info{sizeof(MONITORINFO)};
     if(!monitor || !GetMonitorInfoW(monitor,&info))return false;
-    const auto style=(state.windowed_style&~WS_OVERLAPPEDWINDOW)|WS_POPUP;
-    SetWindowLongPtrW(hwnd,GWL_STYLE,style);
-    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style&~WS_EX_WINDOWEDGE);
-    if(!SetWindowPos(hwnd,HWND_TOP,info.rcMonitor.left,info.rcMonitor.top,
-        info.rcMonitor.right-info.rcMonitor.left,
-        info.rcMonitor.bottom-info.rcMonitor.top,
-        SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)) {
-      SetWindowLongPtrW(hwnd,GWL_STYLE,state.windowed_style);
-      SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style);
+
+    const auto style=(prior_style&~WS_OVERLAPPEDWINDOW)|WS_POPUP;
+    const auto ex_style=prior_ex_style&~WS_EX_WINDOWEDGE;
+    if(!SetWindowLongPtrChecked(hwnd,GWL_STYLE,style) ||
+       !SetWindowLongPtrChecked(hwnd,GWL_EXSTYLE,ex_style) ||
+       !SetWindowPos(hwnd,HWND_TOP,info.rcMonitor.left,info.rcMonitor.top,
+          info.rcMonitor.right-info.rcMonitor.left,
+          info.rcMonitor.bottom-info.rcMonitor.top,
+          SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)) {
+      restore_prior_frame();
       return false;
     }
     state.fullscreen=true;
   } else {
-    SetWindowLongPtrW(hwnd,GWL_STYLE,state.windowed_style);
-    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style);
-    if(!SetWindowPlacement(hwnd,&state.windowed_placement) ||
+    const auto placement=state.windowed_placement;
+    if(!placement.length ||
+       !SetWindowLongPtrChecked(hwnd,GWL_STYLE,state.windowed_style) ||
+       !SetWindowLongPtrChecked(hwnd,GWL_EXSTYLE,state.windowed_ex_style) ||
+       !SetWindowPlacement(hwnd,&state.windowed_placement) ||
        !SetWindowPos(hwnd,nullptr,0,0,0,0,
-         SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|
-         SWP_NOACTIVATE|SWP_FRAMECHANGED))return false;
+          SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|
+          SWP_NOACTIVATE|SWP_FRAMECHANGED)) {
+      restore_prior_frame();
+      return false;
+    }
     state.fullscreen=false;
   }
+
   state.metrics.fullscreen=state.fullscreen;
   UpdateClientMetrics(state);
   return true;
