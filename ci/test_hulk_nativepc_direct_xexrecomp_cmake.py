@@ -250,7 +250,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         # Forbidden PE remapping names are deliberately retained in the
         # patcher's guard list; they must be absent from the emitted loader body.
         imports_body=patcher.split("READ_IMPORTS_NEW = ",1)[1].split(
-            "\\n\\ndef git_blob_sha",1
+            "\n\ndef git_blob_sha",1
         )[0]
         self.assertNotIn("ReadImportDescriptorWord",imports_body)
         self.assertNotIn("MapBasefileToLoadedImage",imports_body)
