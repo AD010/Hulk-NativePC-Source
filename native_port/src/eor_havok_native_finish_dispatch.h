@@ -46,11 +46,14 @@ enum class NativeHavokFinishDispatchError : std::uint8_t {
     UnmappedStateAddress
 };
 
-// USA FinishJobFunc tags 1..13 are translated into a source-verified native
-// state machine. All guest pointers are resolved through explicit caller-owned
-// host mappings. This dispatcher handles completion records only; it does not
-// claim that the surrounding Havok worker pool, task bodies, hkpWorld or solver
-// have been ported.
+// Legacy host-side FinishJobFunc candidate, currently quarantined by CP398.
+// CP398 proved that the CP335/340/341/342/343 and dependent FinishJob byte
+// hashes were produced by reading the decrypted raw PE at VA-ImageBase instead
+// of resolving the owning section's PointerToRawData. Therefore the tag map,
+// callback ABI and state transitions below are NOT source-verified and must not
+// be wired into the production game path. Existing tests validate this host
+// candidate's internal behavior only; they do not prove USA binary equivalence.
+// Re-admit only after a fresh section-correct caller/ABI/dataflow audit.
 class NativeHavokFinishDispatcher final {
 public:
     explicit NativeHavokFinishDispatcher(
