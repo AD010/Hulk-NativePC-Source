@@ -9,7 +9,7 @@ from audit_usa_tu1_hook_sites import (
     parse_pdata_bytes,
     pdata_owner,
     format_hook_summary,
-    analyze_unwindless_leaf,
+    analyze_unwindless_function_candidate,
 )
 from hulk_pe_file_image import PEFormatError
 
@@ -20,7 +20,7 @@ class FakeSection:
     file_backed_extent = 0x1100
 
 
-class FakeLeafPe:
+class FakeFunctionPe:
     def __init__(self, owner, function_code, with_caller=True):
         self.image_base = owner - 0x1000
         self.data = bytearray(0x1100)
@@ -72,45 +72,43 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertIn(0x82299DC0, required)
         self.assertIn(0x82293FBC, required)
 
-    def test_unwindless_leaf_requires_bounded_blr_and_external_reference(self):
+    def test_unwindless_nonleaf_candidate_uses_prologue_body_and_return(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
 
         owner = 0x82299160
         hook_pcs = {owner + 0x40, owner + 0x44, owner + 0x48, owner + 0x4C}
-        code = (
-            bytes.fromhex("60000000") * 16
-            + bytes.fromhex("D17F00D8 C16B0054 D17F00DC C16B0058 4E800020")
-        )
+        code = bytearray(bytes.fromhex("7D8802A6 9421FFC0 48000005"))
+        code.extend(bytes.fromhex("60000000") * ((0x40 - len(code)) // 4))
+        code.extend(bytes.fromhex("60000000") * 4)
+        code.extend(bytes.fromhex("4E800020"))
         decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
         decoder.detail = True
-        leaf = analyze_unwindless_leaf(
-            decoder, FakeLeafPe(owner, code),
-            [{"start": owner + 0x80, "end": owner + 0xA0}],
+        candidate = analyze_unwindless_function_candidate(
+            decoder, FakeFunctionPe(owner, bytes(code)),
+            [{"start": owner + 0x100, "end": owner + 0x120}],
             owner, hook_pcs,
         )
-        self.assertEqual(leaf["owner_kind"], "unwindless_leaf_candidate")
-        self.assertEqual(leaf["end"], owner + 0x54)
-        self.assertEqual(leaf["direct_bl_callers"], [f"0x{owner - 4:08X}"])
+        self.assertEqual(candidate["owner_kind"], "unwindless_nonleaf_candidate")
+        self.assertEqual(candidate["end"], owner + 0x54)
+        self.assertEqual(candidate["return_pc"], owner + 0x50)
+        self.assertTrue(candidate["prologue"]["link_register_saved"])
+        self.assertTrue(candidate["prologue"]["stack_frame_allocated"])
+        self.assertEqual(len(candidate["calls"]), 1)
+        self.assertEqual(candidate["calls"][0]["pc"], f"0x{owner + 8:08X}")
+        self.assertEqual(candidate["instruction_count"], 22)
 
-        with self.assertRaisesRegex(AuditError, "no section-correct BL caller"):
-            analyze_unwindless_leaf(
-                decoder, FakeLeafPe(owner, code, with_caller=False),
-                [{"start": owner + 0x80, "end": owner + 0xA0}],
-                owner, hook_pcs,
-            )
-
-    def test_unwindless_leaf_rejects_functions_that_make_calls(self):
+    def test_unwindless_candidate_requires_real_lr_and_stack_prologue(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
 
         owner = 0x82299160
         decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
         decoder.detail = True
-        code = bytes.fromhex("48000005 4E800020") + bytes(0x78)
-        with self.assertRaisesRegex(AuditError, "contains calls"):
-            analyze_unwindless_leaf(
-                decoder, FakeLeafPe(owner, code),
+        code = bytes.fromhex("60000000") * 16 + bytes.fromhex("4E800020")
+        with self.assertRaisesRegex(AuditError, "lacks a PPC LR/stack prologue"):
+            analyze_unwindless_function_candidate(
+                decoder, FakeFunctionPe(owner, code),
                 [{"start": owner + 0x80, "end": owner + 0xA0}],
-                owner, set(),
+                owner, {owner + 0x20},
             )
 
     def test_parses_and_owns_pdata_functions(self):
