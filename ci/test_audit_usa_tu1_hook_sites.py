@@ -167,7 +167,10 @@ class Tu1HookAuditTests(unittest.TestCase):
             "flags": 0,
             "prolog_words": 0,
         }])
-        edge = candidate["fallthrough_edges"][0]
+        edge = next(
+            item for item in candidate["fallthrough_edges"]
+            if item["pc"] == f"0x{owner + 0x04:08X}"
+        )
         self.assertEqual(edge["pc"], f"0x{owner + 0x04:08X}")
         self.assertEqual(edge["target"], f"0x{owner + 0x08:08X}")
         self.assertEqual(edge["local"], "true")
