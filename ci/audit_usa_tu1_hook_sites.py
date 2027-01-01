@@ -645,7 +645,7 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
         "pdata_function_count": len(rows),
         "owner_kind_counts": {
             kind: sum(1 for group in group_reports if group["owner_kind"] == kind)
-            for kind in ("pdata_function", "unwindless_leaf_candidate")
+            for kind in ("pdata_function", "unwindless_nonleaf_candidate", "unwindless_leaf_candidate")
         },
         "hook_count": len(hook_reports),
         "verified_instruction_count": sum(item["instruction_count"] for item in group_reports),
