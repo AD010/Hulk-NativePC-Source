@@ -278,6 +278,42 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("NATIVEPC-CTEST-FAIL|CTEST-FAIL|XEX-CTEST-FAIL",workflow)
 
+    def test_windows_workflow_has_one_candidate_and_unique_steps(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("jobs:"),1)
+        self.assertEqual(workflow.count("  native_host:"),1)
+        self.assertEqual(workflow.count("  native_recomp_candidate:"),1)
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        step_names=__import__("re").findall(r"^      - name: (.+)$",candidate,__import__("re").M)
+        self.assertGreater(len(step_names),10)
+        self.assertEqual(len(step_names),len(set(step_names)))
+        self.assertEqual(step_names.count("Checkout exact public source revision"),1)
+        self.assertEqual(step_names.count("Configure Visual Studio x64 environment"),1)
+        self.assertEqual(step_names.count("Map DiligentCore to a short workspace drive for MSVC include paths"),1)
+        self.assertIn("submodules: false",candidate)
+        self.assertIn("Initialize pinned DiligentCore submodules in parallel (XEXRecomp candidate)",candidate)
+        self.assertIn("submodule update --init --recursive --jobs 8",candidate)
+        self.assertNotIn("submodules: recursive",candidate)
+
+    def test_authenticated_usa_audit_reproduces_cp398_retraction_and_uploads_private_report(self):
+        workflow=WORKFLOW.read_text(encoding="utf-8")
+        candidate=workflow.split("  native_recomp_candidate:",1)[1]
+        audit=candidate.split("Run authenticated USA PE file-image and TU1 audits",1)[1].split(
+            "Authenticate private EoR banks and PC UI bank",1
+        )[0]
+        self.assertIn("reproduce_cp398.py",audit)
+        self.assertIn("49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc",audit)
+        self.assertIn("b6f7a74920d03ac0e6eb4d0fc738f986e6d08285",audit)
+        self.assertIn("CONFIRMED_RETRACTION_OF_SELECTED_LEGACY_HAVOK_BYTE_MATCHES",audit)
+        self.assertIn("legacy_hashes_reproduced_at_wrong_flat_rva -ne 7",audit)
+        self.assertIn("legacy_hashes_matching_correct_bytes -ne 0",audit)
+        self.assertIn("production_admission -ne $false",audit)
+        self.assertIn("$cp398Upload",audit)
+        self.assertIn("$cp398Name",audit)
+        self.assertIn("$cp398Name",audit[audit.index("foreach ($assetName in"):])
+        self.assertIn("CP341/342/343 FinishJobFunc/tag-switch/Unicorn replay interpretations",audit)
+        self.assertIn("CP356-359 FinishJobFunc tag/producer/replay claims",audit)
+
     def test_candidate_workflow_runs_this_contract_before_private_download(self):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
