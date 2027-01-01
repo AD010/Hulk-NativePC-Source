@@ -83,6 +83,30 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("eor_havok_solver_export.cpp",builder)
         self.assertIn("eor_havok_motion_accumulator.cpp",builder)
 
+    def test_nativepc_session_ctest_targets_are_built_in_the_same_graph(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        start=builder.index("$nativePcTargets = @(")
+        end=builder.index("Write-Host '[HULK/NATIVEPC-SESSION] build integrated runtime",start)
+        build_block=builder[start:end]
+        ctest_start=builder.index("Invoke-CheckedWithSafeDiagnostics 'ctest' @(",end)
+        ctest_end=builder.index(") -FailureLabel 'NativePC original-ARC session CTest'",ctest_start)
+        ctest_block=builder[ctest_start:ctest_end]
+        expected=(
+            "eor_native_pc_game_runtime_link_test",
+            "eor_native_pc_original_arc_runtime_test",
+            "eor_bruce_breakable_quickdata_test",
+            "eor_native_pc_archive_source_test",
+            "eor_native_dataset_reference_resolver_test",
+            "eor_native_original_class_catalog_test",
+            "eor_native_pc_texture_source_test",
+            "eor_native_scene_submission_test",
+            "eor_native_world_stream_test",
+            "eor_native_pc_win32_window_test",
+        )
+        for name in expected:
+            self.assertIn("'" + name + "'",build_block,name)
+            self.assertIn(name,ctest_block,name)
+
     def test_package_supports_required_split_game_code_dll_conditionally(self):
         package=PACKER.read_text(encoding="utf-8")
         builder=BUILDER.read_text(encoding="utf-8")
