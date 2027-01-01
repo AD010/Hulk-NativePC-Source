@@ -411,6 +411,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'USA PE file-image section-offset regression failed.' }
           python ci/test_audit_usa_tu1_hook_sites.py
           if ($LASTEXITCODE -ne 0) { throw 'TU1 retail guest-VA/PData regression failed.' }
+          python ci/test_audit_usa_havok_worker_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'Havok worker PE/PData/PPC disassembly regressions failed.' }
 
           $sectionOffsetReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-pe-file-image-offset-audit.json'
           python ci/audit_usa_pe_section_offsets.py --mapped-image $mapped --json-out $sectionOffsetReport
@@ -442,6 +444,25 @@ jobs:
             '; instructions=' + $tu1HookAudit.verified_instruction_count +
             '; PData functions=' + $tu1HookAudit.pdata_function_count +
             '; layout=' + $tu1HookAudit.source_layout)
+
+          $havokWorkerReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-worker-section-correct.json'
+          python ci/audit_usa_havok_worker_dispatch.py --pe-file-image $mapped --json-out $havokWorkerReport
+          if ($LASTEXITCODE -ne 0) { throw 'Havok worker section-correct PE/PData/PPC audit failed.' }
+          $havokWorker = Get-Content -LiteralPath $havokWorkerReport -Raw | ConvertFrom-Json
+          if ($havokWorker.status -ne 'STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY' -or
+              $havokWorker.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $havokWorker.source.pdata.function_count -ne 31053 -or
+              $havokWorker.candidate_count -ne 19 -or
+              $havokWorker.candidate_function_windows.Count -le 0 -or
+              $havokWorker.candidate_data_windows.Count -ne 1 -or
+              $havokWorker.implementation_boundary.havok_worker_runtime_integrated -ne $false -or
+              ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0) {
+            throw 'Havok worker corrected disassembly did not match its identity/candidate-only boundary.'
+          }
+          Write-Host ('[HULK/HAVOK-WORKER-PE] address leads=' + $havokWorker.candidate_count +
+            '; PData-owned code windows=' + $havokWorker.candidate_function_windows.Count +
+            '; decoded instructions=' + (($havokWorker.candidate_function_windows | ForEach-Object { $_.disassembly.instruction_count } | Measure-Object -Sum).Sum) +
+            '; source roles assigned=0; runtime integrated=false')
 
           # Fetch the private CP382/CP383 tools at an immutable research commit.
           # They re-read owner-registry/VM-pool leads from corrected PE sections;
@@ -537,6 +558,7 @@ jobs:
           $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
           $cp382Name = "Hulk-USA-Owner-Registry-PE-382-$shortSha-$runId.json"
           $cp383Name = "Hulk-USA-Owner-Registry-PPC32BE-383-$shortSha-$runId.json"
+          $havokName = "Hulk-USA-Havok-Worker-PE-Disassembly-$shortSha-$runId.json"
           $withdrawalName = "Hulk-USA-RVA-Direct-Audit-Retraction-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
@@ -545,35 +567,42 @@ jobs:
           $pdataUpload = Join-Path $researchRoot $pdataName
           $cp382Upload = Join-Path $researchRoot $cp382Name
           $cp383Upload = Join-Path $researchRoot $cp383Name
+          $havokUpload = Join-Path $researchRoot $havokName
           $withdrawalUpload = Join-Path $researchRoot $withdrawalName
           Copy-Item -LiteralPath $sectionOffsetReport -Destination $layoutUpload -Force
           Copy-Item -LiteralPath $tu1HookReport -Destination $tu1Upload -Force
           Copy-Item -LiteralPath $usaPdataAudit -Destination $pdataUpload -Force
           Copy-Item -LiteralPath $cp382Report -Destination $cp382Upload -Force
           Copy-Item -LiteralPath $cp383Report -Destination $cp383Upload -Force
+          Copy-Item -LiteralPath $havokWorkerReport -Destination $havokUpload -Force
           [ordered]@{
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'decrypted_pe_file_image_section_raw_offsets'
             source_pe_file_image_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-            withdrawn_sets = @('CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
+            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
               'CP90 storage claims dependent on CP87-89', 'CP91 guarded-registration source claims',
               'CP92 owner-registry-on-pool source claims', 'previous full-USA EndVertices and segment-manager semantic claims')
             reason = 'The decrypted PE file image was incorrectly treated as loaded memory. Prior instruction reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
             replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit',
               'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory',
+              'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly',
               '15 disputed-address byte/PData observations with semantic_role_assignment=none')
             cp382_status = $cp382.status
             cp382_counts = $cp382.counts
             cp383_status = $cp383.status
             cp383_counts = $cp383.counts
+            havok_worker_status = $havokWorker.status
+            havok_worker_candidate_count = $havokWorker.candidate_count
+            havok_worker_pdata_window_count = $havokWorker.candidate_function_windows.Count
+            havok_worker_semantic_roles_assigned = 0
             gameplay_semantics_certified = $false
           } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $withdrawalUpload --repo AD010/hulk-cloud --clobber
+          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $havokUpload $withdrawalUpload --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private section-correct USA PE/TU1/CP382/CP383 report upload failed.' }
           $verifyDir = Join-Path $researchRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$cp382Name,$cp383Name,$withdrawalName)) {
+          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$cp382Name,$cp383Name,$havokName,$withdrawalName)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
             if ($LASTEXITCODE -ne 0) { throw "Private audit report re-download failed: $assetName" }
             $original = (Get-FileHash -LiteralPath (Join-Path $researchRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -583,7 +612,7 @@ jobs:
           }
 
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/RE-AUDIT] USA PE file-image, TU1 and CP382/CP383 static re-audits passed; no gameplay semantics are certified.'
+          Write-Host '[HULK/RE-AUDIT] USA PE file-image, TU1, Havok-worker and CP382/CP383 static re-audits passed; Havok task semantics/runtime remain unassigned.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
