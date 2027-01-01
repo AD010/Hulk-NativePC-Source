@@ -12,6 +12,8 @@ from audit_usa_havok_worker_dispatch import (
     disassemble_window,
     parse_pdata,
     pdata_owner,
+    scan_direct_bl_callers,
+    read_candidate_code_window,
     read_candidate_data,
     read_candidate_lead,
 )
@@ -110,6 +112,28 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(branch["site"], f"0x{owner + 8:08X}")
         self.assertEqual(branch["target"], f"0x{owner + 0x20:08X}")
         self.assertEqual(branch["target_pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
+
+    def test_cp372_code_windows_are_redissected_from_raw_pointer_bytes(self):
+        owner = BASE + TEXT_RVA
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        window = read_candidate_code_window(
+            self.pe, self.rows, decoder, "synthetic_copy_helper", owner, 0x40
+        )
+        self.assertEqual(window["file_offset"], "0x400")
+        self.assertEqual(window["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
+        self.assertEqual(window["disassembly"]["undecoded_word_count"], 0)
+        self.assertEqual(window["semantic_role"], "UNASSIGNED")
+
+    def test_cp372_direct_bl_callers_are_recounted_from_raw_text(self):
+        owner = BASE + TEXT_RVA
+        callers = scan_direct_bl_callers(self.pe,self.rows,owner+0x20)
+        self.assertEqual(len(callers),1)
+        self.assertEqual(callers[0]["site"],f"0x{owner+8:08X}")
+        self.assertEqual(callers[0]["file_offset"],"0x408")
+        self.assertEqual(callers[0]["word"],"0x48000019")
+        self.assertEqual(callers[0]["pdata_owner"],f"0x{owner:08X}..0x{owner+0x40:08X}")
+        self.assertEqual(callers[0]["semantic_role"],"UNASSIGNED")
 
     def test_candidate_data_words_are_read_from_raw_section_pointer(self):
         result = read_candidate_data(
