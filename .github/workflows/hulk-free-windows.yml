@@ -275,8 +275,20 @@ jobs:
             if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Missing direct XEXRecomp build tool: $tool" }
           }
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Source revision mismatch' }
-          python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py ci/test_hulk_nativepc_zero_xbox_workflow.py ci/audit_usa_tu1_hook_sites.py ci/test_audit_usa_tu1_hook_sites.py
-          if ($LASTEXITCODE -ne 0) { throw 'NativePC Python contract and TU1-audit syntax preflight failed.' }
+          # Parse the actual PowerShell builder before any checkout, download or build step.
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'ci/build_hulk_nativepc_direct.ps1'),
+            [ref]$tokens,
+            [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -ne 0) {
+            $parseErrors | ForEach-Object { Write-Error ("PowerShell parse error: " + $_.Message + " at " + $_.Extent.StartLineNumber + ":" + $_.Extent.StartColumnNumber) }
+            throw 'Direct Windows build script failed PowerShell AST parsing.'
+          }
+          python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py ci/test_hulk_nativepc_zero_xbox_workflow.py ci/audit_usa_tu1_hook_sites.py ci/test_audit_usa_tu1_hook_sites.py ci/audit_usa_havok_worker_dispatch.py ci/test_audit_usa_havok_worker_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'NativePC Python contract and PE/PPC audit syntax preflight failed.' }
           python native_port/recompiler/tools/test_package_xexrecomp_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
