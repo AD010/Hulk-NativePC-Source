@@ -232,6 +232,8 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("$bctrWarningPattern = '(?i)\\bbctr at [0-9a-f]{8}: table not understood\\b'",block)
         self.assertIn("$_ -notmatch $bctrWarningPattern",block)
         self.assertIn("$analysisGatePattern = '(?i)^\\s*\\[\\[(?:function|switch|hook)\\]\\]'",block)
+        self.assertIn("after = true on a branch",block)
+        self.assertIn("(?:\\[(?:stdout|stderr)\\]\\s*)?",block)
         self.assertIn("[HULK/DIRECT-STAGE] analysis-gate-error ",block)
         self.assertIn("unresolved-bctr-warnings=",block)
         self.assertIn("Select-Object -First 20",block)

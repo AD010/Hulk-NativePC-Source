@@ -73,8 +73,8 @@ function Invoke-Checked {
             # match the literal "[[switch]]" phrase and drown out the actual
             # Ninja/CodeGen failure which may have appeared earlier.
             $bctrWarningPattern = '(?i)\bbctr at [0-9a-f]{8}: table not understood\b'
-            $analysisGatePattern = '(?i)^\s*\[\[(?:function|switch|hook)\]\]'
-            $diagnosticPattern = '(?i)(\[\[(?:function|switch|hook)\]\].*(?:not decodable|not a bctr|not an instruction|jump target|regs holds|call is not an identifier|used both)|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|warning:|note:|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $analysisGatePattern = '(?i)^\s*(?:\[(?:stdout|stderr)\]\s*)?\[\[(?:function|switch|hook)\]\]'
+            $diagnosticPattern = '(?i)(\[\[(?:function|switch|hook)\]\].*(?:not decodable|not a bctr|not an instruction|jump target|regs holds|call is not an identifier|used both|after = true on a branch)|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|warning:|note:|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $criticalPattern = '(?i)(\[\[(?:function|switch|hook)\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $diagnostics = @($output | ForEach-Object { [string]$_ } |
                 Where-Object { $_ -match $diagnosticPattern })
