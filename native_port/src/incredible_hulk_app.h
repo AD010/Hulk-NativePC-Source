@@ -496,6 +496,26 @@ class IncredibleHulkApp : public rex::ReXApp {
     // sole Vulkan worker; no manual model archive path/sidecar is needed.
     hulk::eor::xdk::InstallOriginalEorGameAssetRoot(eor_original_game_root_);
     if(native_fmod_service_)hulk::eor::xdk::ConfigureNativeFmodSource(eor_original_game_root_);
+    // HEORCND1 is the pinned archive-only model/surface/texture prefetch
+    // candidate index. Its parent is also the private AOT runtime directory:
+    // the live XDK Draw observer appends only source-authenticated
+    // effect:pass requests to HEORREQ1.txt there. This enables the existing
+    // cumulative XenosRecomp/DXC watcher without inventing shader programs.
+    const auto private_candidate_index=eor_source_pack_root_/"HEORCND1.bin";
+    std::error_code candidate_index_error;
+    if(std::filesystem::is_regular_file(private_candidate_index,candidate_index_error) &&
+       !candidate_index_error) {
+      hulk::eor::xdk::InstallOriginalEorMaterialCandidateIndexPath(
+          private_candidate_index);
+      REXLOG_INFO("[HULK/EOR-AOT-DEMAND] HEORCND1 authenticated path installed; "
+                  "HEORREQ1={} full_archive_coverage={}",
+                  (eor_source_pack_root_/"HEORREQ1.txt").string(),
+                  eor_aot_ && eor_aot_->HasFullArchiveCoverage());
+    } else {
+      hulk::eor::xdk::InstallOriginalEorMaterialCandidateIndexPath({});
+      REXLOG_WARN("[HULK/EOR-AOT-DEMAND] private HEORCND1 missing; "
+                  "live incremental shader requests disabled");
+    }
     if(eor_virtual_ids_) {
       const auto aliases=eor_virtual_ids_->LoadOriginalPixelDebugAliases(eor_original_game_root_);
       REXLOG_INFO("[HULK/EOR-PS-ALIASES] same_size={} relocated_or_removed_debug={} exact physical-code/metadata candidates from private USA SHADEREF.ARC",
