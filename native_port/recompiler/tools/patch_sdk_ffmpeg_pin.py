@@ -6,10 +6,10 @@ import sys
 SOURCE = Path("cmake/XexRecomp.cmake")
 FFMPEG_URL = (
     "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/"
-    "autobuild-2026-12-19-13-21/"
-    "ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip"
+    "autobuild-2026-12-30-12-43/"
+    "ffmpeg-n8.1.4-54-gc9f829d653-win64-lgpl-shared-8.1.zip"
 )
-FFMPEG_SHA256 = "39079964544096420d8584e7fe4e2f793b41b161adf771b3de2b38ae926c18bb"
+FFMPEG_SHA256 = "49bb8e697667f0373ece75c10996d8ee6702017eda3c00d30167641a59c8efcc"
 
 DECLARE_OLD = """FetchContent_Declare(ffmpeg
     URL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip)"""
@@ -60,7 +60,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sdk_ffmpeg_pin.py SDK_ROOT")
     patch_sdk(Path(sys.argv[1]))
-    print("[HULK/FFMPEG-PIN] FFmpeg n8.1.4-43 LGPL shared asset pinned by SHA-256")
+    print("[HULK/FFMPEG-PIN] FFmpeg n8.1.4-54 LGPL shared asset pinned by SHA-256")
 
 if __name__ == "__main__":
     main()
