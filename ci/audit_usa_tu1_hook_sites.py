@@ -347,6 +347,24 @@ def diagnose_required_pc(
     }
 
 
+def has_lr_stack_prologue(decoder, pe: PEFileImage, address: int) -> bool:
+    """Identify a real function entry, not just a PData fragment boundary."""
+    try:
+        raw = pe.read_va(address, 0x30)
+    except PEFormatError:
+        return False
+    instructions = list(decoder.disasm(raw,address))
+    prefix = instructions[:12]
+    has_lr = any(item.mnemonic.lower()=="mflr" for item in prefix)
+    has_stack = any(
+        item.mnemonic.lower()=="stwu"
+        and item.op_str.startswith("r1, -")
+        and "(r1)" in item.op_str
+        for item in prefix
+    )
+    return has_lr and has_stack
+
+
 def analyze_unwindless_function_candidate(
     decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
     required_pcs: set[int],
@@ -372,6 +390,7 @@ def analyze_unwindless_function_candidate(
     tail_transfers: list[dict[str, str]] = []
     branch_edges: list[dict[str, str]] = []
     local_edges: list[dict[str, str]] = []
+    split_fragments: dict[tuple[int,int],dict[str,object]] = {}
     while pending:
         pc = pending.pop()
         if pc in decoded:
@@ -438,23 +457,35 @@ def analyze_unwindless_function_candidate(
                     "reason": "unresolved_branch_target",
                 })
                 continue
-            target_row = pdata_owner(rows, target)
-            local_target = (
+            target_row = pdata_owner(rows,target)
+            target_in_bound = (
                 owner <= target < code_limit
                 and text_start <= target < text_end
-                and (target_row is None or target_row["start"] == owner)
             )
+            same_owner = target_row is None or target_row["start"] == owner
+            split_fragment = False
+            if target_in_bound and target_row is not None and target_row["start"] != owner:
+                split_fragment = not has_lr_stack_prologue(decoder,pe,target)
+                if split_fragment:
+                    split_fragments[(target_row["start"],target_row["end"])] = {
+                        "start":target_row["start"],
+                        "end":target_row["end"],
+                        "flags":target_row["flags"],
+                        "prolog_words":target_row["prolog_words"],
+                    }
+            local_target = target_in_bound and (same_owner or split_fragment)
             branch_edges.append({
                 "pc": f"0x{pc:08X}",
                 "target": f"0x{target:08X}",
                 "instruction": f"{mnemonic} {instruction.op_str}".strip(),
                 "local": "true" if local_target else "false",
+                "crosses_pdata_fragment": "true" if split_fragment else "false",
             })
             if local_target:
                 pending.append(target)
                 local_edges.append({
-                    "pc": f"0x{pc:08X}",
-                    "target": f"0x{target:08X}",
+                    "pc":f"0x{pc:08X}",
+                    "target":f"0x{target:08X}",
                 })
             else:
                 tail_transfers.append({
@@ -539,6 +570,15 @@ def analyze_unwindless_function_candidate(
         "tail_transfers": tail_transfers,
         "branch_edges": branch_edges,
         "local_branch_edges": local_edges,
+        "split_pdata_fragments": [
+            {
+                "start":f"0x{start:08X}",
+                "end":f"0x{end:08X}",
+                "flags":item["flags"],
+                "prolog_words":item["prolog_words"],
+            }
+            for (start,end),item in sorted(split_fragments.items())
+        ],
         "instruction_count": len(decoded),
         "prologue": {
             "link_register_saved": has_link_save,
@@ -620,10 +660,17 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
                         f"PData function 0x{owner_address:08X}"
                     )
             elif pc in required_pcs:
-                if not (owner_address <= pc < owner_end) or row is not None:
+                fragment_owned = (
+                    row is not None
+                    and any(
+                        int(str(fragment["start"]),16) <= pc < int(str(fragment["end"]),16)
+                        for fragment in leaf["split_pdata_fragments"]
+                    )
+                )
+                if not (owner_address <= pc < owner_end) or (row is not None and not fragment_owned):
                     raise AuditError(
                         f"{group_name} hook/resume 0x{pc:08X} is outside its "
-                        "unwindless leaf candidate or overlaps a PData function"
+                        "reachable unwindless candidate or an admitted split PData fragment"
                     )
             try:
                 mnemonic, operands = _decode_one(decoder, pe, pc)
