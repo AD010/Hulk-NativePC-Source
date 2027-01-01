@@ -350,7 +350,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("va - IMAGE_BASE", audit)
         self.assertNotIn("va_slice(image", audit)
 
-        self.assertIn("PointerToRawData", tests)
+        self.assertIn("TEXT_RAW", tests)
+        self.assertIn("raw_file_bytes", tests)
         self.assertIn("test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins", tests)
         self.assertIn("test_candidate_data_words_are_read_from_raw_section_pointer", tests)
         self.assertIn("test_cp372_code_windows_are_redissected_from_raw_pointer_bytes", tests)
