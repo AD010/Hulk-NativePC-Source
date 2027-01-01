@@ -61,7 +61,9 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
     def test_heorcnd1_is_a_pinned_pack_member_not_a_synthetic_runtime_guess(self):
         self.assertIn("'eor_offline/HEORCND1.bin':", self.pack)
         self.assertIn("'HEORCND1.bin'", self.pack)
-        self.assertIn("draw_ownership_verified", self.compiler)  # only false in source-bank report
+        material_builder = read("ci/hulk_eor_material_candidate_bank.py")
+        self.assertIn('"draw_ownership_verified": False', material_builder)
+        self.assertIn('"native_vulkan_frame_verified": False', material_builder)
         self.assertIn("private HEORCND1", self.app)
 
     def test_heorreq1_writer_requires_same_draw_authentic_shader_effect_pair(self):
@@ -94,7 +96,7 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
     def test_complete_aot_bank_still_bypasses_incremental_demand(self):
         self.assertIn("shaders->HasFullArchiveCoverage()", self.bridge)
         self.assertIn("archive_coverage={}", self.app)
-        self.assertIn("if(!eor_aot_", self.app)
+        self.assertIn("if(eor_aot_ && eor_effects_ && eor_reflection_", self.app)
 
 
 if __name__ == "__main__":
