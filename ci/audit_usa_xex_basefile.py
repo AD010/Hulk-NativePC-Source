@@ -52,6 +52,16 @@ class AuditError(ValueError):
     pass
 
 
+def decode_import_source_word(source_word: int) -> tuple[int, int]:
+    # Match DecodeBuiltinGuestImage: the top byte selects function/variable,
+    # the low 16 bits carry the ordinal, and the middle byte is retained data.
+    kind = source_word >> 24
+    ordinal = source_word & 0xFFFF
+    if kind not in (0, 1):
+        raise AuditError(f"invalid XEX import descriptor type: 0x{source_word:08X}")
+    return kind, ordinal
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -177,10 +187,12 @@ def xex_imports(xex: bytes, basefile: bytes, base: int, image_size: int,
             record_va = be32(xex, pos + 0x28 + i * 4)
             offset = guest_offset(record_va, base, 4, image_size)
             source_word = be32(basefile, offset)
-            kind = source_word >> 24
-            ordinal = source_word & 0xFFFF
-            if kind not in (0, 1) or (source_word & 0x00FF0000):
-                raise AuditError(f"invalid basefile import descriptor at 0x{record_va:08X}: 0x{source_word:08X}")
+            try:
+                kind, ordinal = decode_import_source_word(source_word)
+            except AuditError as error:
+                raise AuditError(
+                    f"invalid basefile import descriptor at 0x{record_va:08X}: 0x{source_word:08X}"
+                ) from error
             types[kind] += 1
             section_name, section = section_for_rva(sections, record_va - base, 4)
             delta = record_va - base - section["rva"]
