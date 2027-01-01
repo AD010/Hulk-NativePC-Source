@@ -25,6 +25,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         audit = (ROOT / "ci" / "audit_usa_xex_basefile.py").read_text(encoding="utf-8")
         tests = (ROOT / "ci" / "test_audit_usa_xex_basefile.py").read_text(encoding="utf-8")
         havok = (ROOT / "ci" / "audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
+        generator = (ROOT / "ci" / "generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
 
         self.assertIn("def guest_offset(", audit)
         self.assertIn("offset = va - base", audit)
@@ -32,8 +33,12 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("if raw_mismatches != EXPECTED_IMPORTS:", audit)
         self.assertIn('"base_relative_descriptors_valid": True', audit)
         self.assertIn('"pe_raw_pointer_mismatches": raw_mismatches', audit)
-        self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING", audit)
+        self.assertIn('"status": "CANDIDATE_XEX_BASEFILE_ADDRESSING"', audit)
+        self.assertIn('"production_admission": False', audit)
         self.assertIn("test_guest_va_maps_to_basefile_offset_not_pe_raw_pointer", tests)
+        self.assertIn("def section_file_offset(", generator)
+        self.assertIn("offset=s.raw_ptr+within", generator)
+        self.assertNotIn("def basefile_offset(", generator)
         self.assertIn('"candidate_semantic_roles_assigned": False', havok)
         self.assertIn("pe_raw_pointer_mismatches -ne 637", workflow)
         self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
@@ -131,18 +136,22 @@ class NativePcWorkflowTests(unittest.TestCase):
             self.assertIn("synthetic regression coverage only", source, name)
             self.assertIn("not the retail executable", source, name)
 
-    def test_cp400_basefile_address_rule_replaces_cp398_pe_raw_mapping(self):
+    def test_cp400_basefile_address_model_remains_candidate_against_cp399(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.assertIn("Run authenticated USA XEX basefile and Havok candidate audits", workflow)
         self.assertIn("python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport", workflow)
         self.assertIn("python ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport", workflow)
         self.assertIn("checkpoint = 'CP400'", workflow)
         self.assertIn(
-            "controlling_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'",
+            "controlling_address_rule = 'PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]'",
             workflow,
         )
         self.assertIn(
-            "supersedes = @('CP397', 'CP398', 'CP380 as the controlling USA guest-VA translation rule')",
+            "candidate_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'",
+            workflow,
+        )
+        self.assertIn("requires_reconciliation_with_cp399 = $true", workflow)
+        self.assertIn("supersedes = @()",
             workflow,
         )
         self.assertNotIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
@@ -150,6 +159,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("audit_usa_pe_section_offsets.py --mapped-image $mapped", workflow)
         self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py", workflow)
         self.assertIn("semantic roles assigned=0", workflow)
+        self.assertNotIn("superseded_claim =", workflow)
 
     def test_candidate_stages_pinned_private_eor_and_pc_ui_inputs_before_build(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
