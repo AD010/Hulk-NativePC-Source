@@ -62,6 +62,19 @@ bool ClipToClient(HWND hwnd) noexcept {
   const RECT clip{top_left.x,top_left.y,bottom_right.x,bottom_right.y};
   return ClipCursor(&clip)!=FALSE;
 }
+void UnregisterRawInput() noexcept {
+  std::array<RAWINPUTDEVICE,2> devices{};
+  devices[0].usUsagePage=0x01;
+  devices[0].usUsage=0x02;
+  devices[0].dwFlags=RIDEV_REMOVE;
+  devices[0].hwndTarget=nullptr;
+  devices[1].usUsagePage=0x01;
+  devices[1].usUsage=0x06;
+  devices[1].dwFlags=RIDEV_REMOVE;
+  devices[1].hwndTarget=nullptr;
+  (void)RegisterRawInputDevices(
+      devices.data(),static_cast<UINT>(devices.size()),sizeof(RAWINPUTDEVICE));
+}
 bool SetWindowLongPtrChecked(HWND hwnd,int index,LONG_PTR value) noexcept {
   SetLastError(ERROR_SUCCESS);
   const auto previous=SetWindowLongPtrW(hwnd,index,value);
@@ -447,6 +460,10 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
     case WM_NCDESTROY: {
       if(state->mouse_captured)ClipCursor(nullptr);
       state->mouse_captured=false;
+      if(state->raw_input_registered) {
+        UnregisterRawInput();
+        state->raw_input_registered=false;
+      }
       SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
       state->hwnd.store(nullptr,std::memory_order_release);
       state->open.store(false,std::memory_order_release);
