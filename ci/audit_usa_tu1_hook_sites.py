@@ -258,6 +258,64 @@ def direct_branch_references(pe: PEFileImage, target: int) -> list[dict[str, obj
     return references
 
 
+def diagnose_required_pc(
+    decoder, pe: PEFileImage, rows: list[dict[str, int]], target: int
+) -> dict[str, object]:
+    """Describe raw-backed instruction, PData and independent xref evidence."""
+    try:
+        raw = pe.read_va(target, 4)
+        instruction = list(decoder.disasm(raw, target, count=1))
+        decoded = (
+            None if not instruction else
+            f"{instruction[0].mnemonic} {instruction[0].op_str}".strip()
+        )
+        file_offset = pe.file_offset(target, 4)
+    except PEFormatError as exc:
+        return {"pc": f"0x{target:08X}", "read_error": str(exc)}
+    text = pe.section(".text")
+    text_start = pe.image_base + text.virtual_address
+    lower = max(text_start, target - 0x1000)
+    raw_text = pe.read_va(text_start, text.file_backed_extent)
+    prologue_candidates = []
+    for candidate in range(lower & ~3, target, 4):
+        if candidate < text_start:
+            continue
+        try:
+            first = list(decoder.disasm(pe.read_va(candidate, 8), candidate))
+            if len(first) < 2:
+                continue
+            has_lr = any(item.mnemonic.lower() == "mflr" for item in first[:3])
+            has_stack = any(
+                item.mnemonic.lower() == "stwu"
+                and item.op_str.startswith("r1, -")
+                and "(r1)" in item.op_str
+                for item in first[:6]
+            )
+            if has_lr and has_stack:
+                prologue_candidates.append(candidate)
+        except PEFormatError:
+            continue
+    prologue_candidates = prologue_candidates[-16:]
+    return {
+        "pc": f"0x{target:08X}",
+        "file_offset": f"0x{file_offset:X}",
+        "instruction_word": f"0x{int.from_bytes(raw,'big'):08X}",
+        "decoded": decoded,
+        "pdata_owner": (
+            None if pdata_owner(rows,target) is None
+            else f"0x{pdata_owner(rows,target)['start']:08X}..0x{pdata_owner(rows,target)['end']:08X}"
+        ),
+        "direct_bl_callers": [
+            f"0x{pc:08X}" for pc in direct_bl_callers(pe,target)
+        ],
+        "direct_branch_references": direct_branch_references(pe,target),
+        "data_pointer_references": data_pointer_references(pe,target),
+        "nearby_lr_stack_prologue_candidates": [
+            f"0x{pc:08X}" for pc in prologue_candidates
+        ],
+    }
+
+
 def analyze_unwindless_function_candidate(
     decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
     required_pcs: set[int],
@@ -410,6 +468,9 @@ def analyze_unwindless_function_candidate(
             f"{edge['pc']}->{edge['target']}:{edge['reason']}"
             for edge in tail_transfers[:32]
         ]
+        xref_summary = [
+            diagnose_required_pc(decoder,pe,rows,pc) for pc in missing
+        ]
         raise AuditError(
             f"unwindless owner 0x{owner:08X} does not reach required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
@@ -417,6 +478,7 @@ def analyze_unwindless_function_candidate(
             + f"; decoded_instructions={len(decoded)}"
             + "; branches=" + ",".join(branch_summary)
             + "; indirect_transfers=" + ",".join(tail_summary)
+            + "; missing_pc_evidence=" + json.dumps(xref_summary,separators=(",",":"))
         )
     if not returns and not tail_transfers:
         raise AuditError(
