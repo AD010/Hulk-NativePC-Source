@@ -12,6 +12,7 @@ UPSTREAM_CPP_BLOB = "bb47cc3c44a732d12c55292acb3f7056689e4f17"
 UPSTREAM_HEADER_BLOB = "c61accc6576dea7ab5a5702869ad5f7438e2513"
 CPP_MARKER = "HULK_SECTION_MAPPED_BASEFILE_V1"
 HEADER_MARKER = "HULK_SECTION_RAW_COORDINATES_V1"
+IMAGE_LAYOUT_MARKER = "HULK_XEX_FILE_IMAGE_RETAINED_V1"
 
 INCLUDE_OLD = "#include <utility>\n"
 INCLUDE_NEW = "#include <algorithm>\n#include <utility>\n"
@@ -82,7 +83,7 @@ void ReadImageMetadata(const Reader& r, Image& img) {
 // This is required by U32/Ptr/Contains, PData traversal, signature scanning,
 // PPC analysis, and guest memory mapping, all of which address image.base+RVA.
 bool MapBasefileToLoadedImage(Image& img, std::string& error) {
-    const std::vector<uint8_t>& file = img.memory;
+    const std::vector<uint8_t>& file = img.file_image;
     if (file.size() < 0x40 || file[0] != 'M' || file[1] != 'Z') {
         error = "decompressed XEX basefile is not a PE file image";
         return false;
@@ -161,12 +162,31 @@ LOAD_OLD = """    memory.resize(r.U32(security + kImageSize));
     ReadImage(r, *this);
     return true;"""
 LOAD_NEW = """    memory.resize(r.U32(security + kImageSize));
+    file_image = memory;
     ReadImageHeader(r, *this);
-    if (ff.compression == kBasic || ff.compression == kStored) {
-        if (!MapBasefileToLoadedImage(*this, error)) return false;
-    }
+    file_image_layout = ff.compression == kBasic || ff.compression == kStored;
+    if (file_image_layout && !MapBasefileToLoadedImage(*this, error)) return false;
     ReadImageMetadata(r, *this);
     return true;"""
+
+PATCH_OLD = """    patched.memory.resize(t.U32(t.U32(kSecurityOffset) + kImageSize));
+    if (!CopyRange(r, delta + DeltaHeader::kImageSource, memory, patched.memory) ||
+        !ApplyImageDeltas(data, r.U32(ff.info + 4), window, patched.memory)) {
+        error = "patch does not fit this image";
+        return false;
+    }
+    ReadImage(t, patched);"""
+PATCH_NEW = """    patched.file_image.resize(t.U32(t.U32(kSecurityOffset) + kImageSize));
+    if (!CopyRange(r, delta + DeltaHeader::kImageSource, file_image, patched.file_image) ||
+        !ApplyImageDeltas(data, r.U32(ff.info + 4), window, patched.file_image)) {
+        error = "patch does not fit this image";
+        return false;
+    }
+    patched.file_image_layout = file_image_layout;
+    patched.memory = patched.file_image;
+    ReadImageHeader(t, patched);
+    if (patched.file_image_layout && !MapBasefileToLoadedImage(patched, error)) return false;
+    ReadImageMetadata(t, patched);"""
 
 def git_blob_sha(source: str) -> str:
     data = source.encode("utf-8")
@@ -180,15 +200,25 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
     return source.replace(old, new, 1)
 
 def patch_header(source: str) -> str:
-    if HEADER_MARKER in source:
-        if source.count(HEADER_MARKER) != 1 or source.count("uint32_t raw_size = 0;") != 1:
+    if HEADER_MARKER in source or IMAGE_LAYOUT_MARKER in source:
+        if source.count(HEADER_MARKER) != 1 or source.count(IMAGE_LAYOUT_MARKER) != 1:
             raise ValueError("Pinned XEX header contains a partial/duplicate section-map patch")
+        if "uint32_t raw_size = 0;" not in source or "std::vector<uint8_t> file_image;" not in source:
+            raise ValueError("Pinned XEX header is missing raw/layout image state")
         return source
     if git_blob_sha(source) != UPSTREAM_HEADER_BLOB:
         raise ValueError("Pinned SDK xex.h does not match the reviewed upstream blob")
-    return replace_once(source, SECTION_OLD,
+    source = replace_once(source, SECTION_OLD,
         SECTION_NEW.replace("uint32_t raw_pointer = 0;", "uint32_t raw_pointer = 0; // " + HEADER_MARKER),
         "Section definition")
+    image_old = """    std::vector<uint8_t> header;  // the XEX header, up to the image data
+    std::vector<uint8_t> memory;"""
+    image_new = """    std::vector<uint8_t> header;  // the XEX header, up to the image data
+    std::vector<uint8_t> file_image;  // original PE basefile retained for XEX delta updates
+    std::vector<uint8_t> memory;      // loaded image with PE sections placed at their RVAs
+    bool file_image_layout = false;   // Basic/Stored input requires file-offset section mapping"""
+    return replace_once(source, image_old, image_new + " // " + IMAGE_LAYOUT_MARKER,
+        "Image storage layout")
 
 def patch_cpp(source: str) -> str:
     if CPP_MARKER in source:
@@ -200,6 +230,7 @@ def patch_cpp(source: str) -> str:
     source = replace_once(source, INCLUDE_OLD, INCLUDE_NEW, "standard includes")
     source = replace_once(source, READ_SECTIONS_OLD, READ_SECTIONS_NEW, "PE section fields")
     source = replace_once(source, READ_IMAGE_OLD, READ_IMAGE_NEW, "image reader split")
+    source = replace_once(source, PATCH_OLD, PATCH_NEW, "XEX title-update file-image preservation")
     source = replace_once(source, LOAD_OLD, LOAD_NEW, "XEX load sequence")
     return source
 
@@ -225,11 +256,14 @@ def verify_sdk(root: Path) -> None:
         "MapBasefileToLoadedImage", "ReadImageHeader(r, *this)",
         "ReadImageMetadata(r, *this)", "PointerToRawData", "VirtualAddress",
         "ff.compression == kBasic || ff.compression == kStored",
+        "file_image = memory", "patched.file_image", "patched.memory = patched.file_image",
     )
     if any(token not in cpp for token in required_cpp):
         raise ValueError("SDK XEX loader lacks a required PE section mapping operation")
-    if "raw_size = 0" not in hdr or HEADER_MARKER not in hdr:
-        raise ValueError("SDK XEX Section does not preserve raw PE coordinates")
+    if ("raw_size = 0" not in hdr or HEADER_MARKER not in hdr or
+        "std::vector<uint8_t> file_image;" not in hdr or
+        "bool file_image_layout = false;" not in hdr or IMAGE_LAYOUT_MARKER not in hdr):
+        raise ValueError("SDK XEX Image does not preserve raw and loaded PE layouts")
 
 def main() -> int:
     if len(sys.argv) not in (2, 3):
