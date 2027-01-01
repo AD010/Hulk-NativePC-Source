@@ -455,12 +455,19 @@ jobs:
               $havokWorker.candidate_count -ne 19 -or
               $havokWorker.candidate_function_windows.Count -le 0 -or
               $havokWorker.candidate_data_windows.Count -ne 1 -or
+              $havokWorker.candidate_code_windows.Count -ne 2 -or
+              $havokWorker.candidate_direct_call_targets.Count -ne 2 -or
               $havokWorker.implementation_boundary.havok_worker_runtime_integrated -ne $false -or
-              ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0) {
+              ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
+              ($havokWorker.candidate_code_windows | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
+              ($havokWorker.candidate_direct_call_targets | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0) {
             throw 'Havok worker corrected disassembly did not match its identity/candidate-only boundary.'
           }
           Write-Host ('[HULK/HAVOK-WORKER-PE] address leads=' + $havokWorker.candidate_count +
             '; PData-owned code windows=' + $havokWorker.candidate_function_windows.Count +
+            '; CP372 code windows=' + $havokWorker.candidate_code_windows.Count +
+            '; CP372 direct BL targets=' + $havokWorker.candidate_direct_call_targets.Count +
+            '; fresh BL callsites=' + (($havokWorker.candidate_direct_call_targets | ForEach-Object { $_.count } | Measure-Object -Sum).Sum) +
             '; decoded instructions=' + (($havokWorker.candidate_function_windows | ForEach-Object { $_.disassembly.instruction_count } | Measure-Object -Sum).Sum) +
             '; source roles assigned=0; runtime integrated=false')
 
@@ -579,13 +586,13 @@ jobs:
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'decrypted_pe_file_image_section_raw_offsets'
             source_pe_file_image_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
+            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP372 object-copy/copy-primitive PPC bodies and BL caller counts', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
               'CP90 storage claims dependent on CP87-89', 'CP91 guarded-registration source claims',
               'CP92 owner-registry-on-pool source claims', 'previous full-USA EndVertices and segment-manager semantic claims')
             reason = 'The decrypted PE file image was incorrectly treated as loaded memory. Prior instruction reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
             replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit',
               'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory',
-              'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly',
+              'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly', 'CP372 object-copy helper and copy-primitive windows re-read with section-correct PPC disassembly and fresh direct-BL census',
               '15 disputed-address byte/PData observations with semantic_role_assignment=none')
             cp382_status = $cp382.status
             cp382_counts = $cp382.counts
@@ -594,6 +601,10 @@ jobs:
             havok_worker_status = $havokWorker.status
             havok_worker_candidate_count = $havokWorker.candidate_count
             havok_worker_pdata_window_count = $havokWorker.candidate_function_windows.Count
+            cp372_code_window_count = $havokWorker.candidate_code_windows.Count
+            cp372_direct_bl_target_census = @($havokWorker.candidate_direct_call_targets | ForEach-Object {
+              [ordered]@{ target=$_.target; callsites=$_.count; unique_pdata_owners=$_.unique_pdata_owners }
+            })
             havok_worker_semantic_roles_assigned = 0
             gameplay_semantics_certified = $false
           } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
