@@ -44,6 +44,7 @@ struct NativeOriginalArcGameRuntime::State {
   source::GraphicsArchivePaths archives{};
   std::unique_ptr<textures::OriginalXboxTextureAssets> texture_assets;
   std::unique_ptr<dataset::OriginalDatasetArchive> dataset_archive;
+  source::IndexedArchiveInventory archive_inventory;
   hulk::eor::reflection::OriginalClassCatalog original_classes;
   std::unique_ptr<havok::NativeHavokStore> havok_store;
   // Mirrors the USA cylinder-finish static across all Dataset resources.
@@ -98,6 +99,8 @@ struct NativeOriginalArcGameRuntime::State {
     dataset_archive=std::make_unique<dataset::OriginalDatasetArchive>(
         dataset::OriginalDatasetArchive::OpenFromArchiveDirectory(
             root,found->models.parent_path()));
+    archive_inventory=source::ResolveIndexedArchiveInventory(
+        found->models.parent_path(),dataset_archive->IndexedGroups());
     havok_store=std::make_unique<havok::NativeHavokStore>();
 
     // Retain the immutable, authenticated model-hash domain. Runtime scene
@@ -211,6 +214,18 @@ NativeOriginalArcGameRuntime::DatasetIndexedGroups() const noexcept {
       state_->dataset_archive ? state_->dataset_archive->IndexedGroups() : empty;
 }
 
+const source::IndexedArchiveInventory&
+NativeOriginalArcGameRuntime::ArchiveInventory() const noexcept {
+  static const source::IndexedArchiveInventory empty;
+  return state_ && !state_->stopped.load(std::memory_order_acquire)?state_->archive_inventory:empty;
+}
+std::vector<std::byte> NativeOriginalArcGameRuntime::ReadIndexedArchiveResource(
+    std::string_view group,std::uint32_t resource_hash,std::size_t maximum_size) const {
+  if(!state_ || state_->stopped.load(std::memory_order_acquire))
+    throw std::logic_error("Original USA archive inventory is unavailable or the runtime is shut down");
+  return state_->archive_inventory.Read(group,resource_hash,maximum_size);
+}
+
 std::vector<std::byte> NativeOriginalArcGameRuntime::ReadPackedDatasetResource(
     std::uint32_t resource_hash) const {
   if(!state_ || state_->stopped || !state_->dataset_archive)
@@ -254,6 +269,18 @@ NativeOriginalArcGameRuntime::ReadBruceBreakableQuickDatas(
       resource_hash, resource_limits, parse_limits);
   return dataset::DecodeBruceBreakableQuickDataGroup(
       document, state_->dataset_archive->IndexedGroups());
+}
+
+std::optional<dataset::BruceBreakableQuickData>
+NativeOriginalArcGameRuntime::ReadBruceBreakableQuickDataResource(
+    std::uint32_t quickdata_resource_hash) const {
+  if(!state_ || state_->stopped.load(std::memory_order_acquire) ||
+     !state_->dataset_archive)
+    throw std::logic_error(
+        "Original USA QuickDatas archive is unavailable or the runtime is shut down");
+  const auto raw=state_->archive_inventory.Read("QuickDatas",quickdata_resource_hash);
+  return dataset::DecodeBruceBreakableQuickData(
+      raw,state_->dataset_archive->IndexedGroups(),quickdata_resource_hash);
 }
 
 dataset::DatasetReferenceDocument

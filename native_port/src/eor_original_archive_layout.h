@@ -5,7 +5,13 @@
 #include <exception>
 #include <array>
 #include <filesystem>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
+#include <fstream>
+#include <limits>
 #include <utility>
 
 namespace hulk::eor::source {
@@ -177,5 +183,122 @@ inline std::filesystem::path OriginalWaveArchive(const OriginalArchiveLocation& 
     if(IsArchiveFile(shared))return shared;
   }
   return {};
+}
+
+// Full USA INDEX.IND contains 26 named groups. Twenty have archive payloads;
+// the six zero-entry groups are intentionally absent from the filesystem.
+struct IndexedArchiveGroupSpec { const char* group; std::size_t expected_count; const char* archive_name; };
+inline constexpr std::array<IndexedArchiveGroupSpec,26> kUsaOriginalArchiveGroupSpecs{{
+  {"Objects",3938u,"OBJECTS.ARC"},{"QuickDatas",3364u,"QUICKDAT.ARC"},
+  {"QDMetadatas",614u,"QDMETADA(2).ARC"},{"PclEffects",365u,"PCLEFFEC.ARC"},
+  {"Actions",0u,""},{"Skeletons",119u,"SKELETON(1).ARC"},
+  {"Models",4174u,"MODELS.ARC"},{"Havoks",1582u,"HAVOKS(1).ARC"},
+  {"HavokMopps",1018u,"HAVOKMOP(1).ARC"},{"NavMeshes",0u,""},
+  {"Animations",2015u,"ANIMATIO.ARC"},{"Fonts",1u,"FONTS.ARC"},
+  {"Shaders",0u,""},{"ShaderEffects",233u,"SHADEREF.ARC"},
+  {"Textures",6669u,"TEXTURES.ARC"},{"Sounds",1507u,"SOUNDS.ARC"},
+  {"PS2Sounds",0u,""},{"Samples",0u,""},{"AudioStreams",0u,""},
+  {"Binaries",1u,"BINARIES.ARC"},{"TexStreams",5836u,"TEXSTREA.ARC"},
+  {"SurfaceDatas",12u,"SURFACED.ARC"},{"ToneMapCurves",25u,"TONEMAPC(1).ARC"},
+  {"Datasets",1114u,"DATASETS.ARC"},{"FmodProjects",373u,"FMODPROJ.ARC"},
+  {"WaveBanks",387u,"WAVEBANK.ARC"}
+}};
+inline constexpr std::size_t kUsaOriginalNonEmptyArchiveCount=20u;
+inline constexpr std::size_t kUsaOriginalIndexedResourceCount=33347u;
+
+inline bool ArchiveCoversIndexedGroupStrict(
+    std::span<const hulk::eor::Resource> records,
+    const std::filesystem::path& archive) {
+  if(records.empty() || archive.empty())return false;
+  std::error_code error;
+  const auto bytes=std::filesystem::file_size(archive,error);
+  if(error || bytes<4u)return false;
+
+  std::vector<hulk::eor::Resource> ordered(records.begin(),records.end());
+  std::uint64_t indexed_end=0u;
+  for(const auto& record:ordered) {
+    const std::uint64_t end=std::uint64_t(record.offset)+std::uint64_t(record.size);
+    if(record.offset<4u || !record.size || end>bytes)return false;
+    indexed_end=(std::max)(indexed_end,end);
+  }
+  std::sort(ordered.begin(),ordered.end(),[](const auto& a,const auto& b) {
+    if(a.offset!=b.offset)return a.offset<b.offset;
+    return a.size<b.size;
+  });
+  for(std::size_t i=1;i<ordered.size();++i) {
+    const std::uint64_t previous_end=
+        std::uint64_t(ordered[i-1].offset)+ordered[i-1].size;
+    if(std::uint64_t(ordered[i].offset)<previous_end)return false;
+  }
+
+  // Xbox and PC ARC containers use a little-endian first DWORD containing
+  // the exact maximum indexed payload end. This identity is independent of
+  // the resource payload byte order (Xbox resource bodies are big-endian).
+  // Check it so a range-compatible ARC from another index family cannot be
+  // selected merely because its file is large enough.
+  if(indexed_end>std::numeric_limits<std::uint32_t>::max())return false;
+  std::array<unsigned char,4> header{};
+  std::ifstream file(archive,std::ios::binary);
+  if(!file.read(reinterpret_cast<char*>(header.data()),static_cast<std::streamsize>(header.size())))return false;
+  const std::uint32_t declared_end=std::uint32_t(header[0])|
+      (std::uint32_t(header[1])<<8u)|(std::uint32_t(header[2])<<16u)|
+      (std::uint32_t(header[3])<<24u);
+  return declared_end==indexed_end;
+}
+
+struct IndexedArchiveInventory {
+  std::filesystem::path directory;
+  std::map<std::string,std::filesystem::path> archives;
+  std::map<std::string,std::vector<hulk::eor::Resource>> indexed_groups;
+  std::vector<std::string> missing_groups;
+  std::size_t indexed_group_count=0,indexed_resource_count=0,nonempty_group_count=0;
+  bool index_census_valid=false,complete=false;
+  // complete means all 26 USA groups and all 20 canonical ARC paths are
+  // present, every record range is in-bounds/non-overlapping, and each ARC
+  // header extent equals the maximum indexed payload end. This is structural
+  // integrity, not a cryptographic hash of the complete ARC file bytes.
+  [[nodiscard]] bool HasArchive(std::string_view group) const { return archives.contains(std::string(group)); }
+  [[nodiscard]] std::vector<std::byte> Read(std::string_view group,std::uint32_t hash,std::size_t maximum_size=256u<<20) const {
+    if(!index_census_valid)throw std::logic_error("Original USA archive inventory has no authenticated 26-group census");
+    const auto gi=indexed_groups.find(std::string(group));
+    if(gi==indexed_groups.end())throw std::out_of_range("Archive group is not present in the authenticated USA index");
+    const auto ai=archives.find(std::string(group));
+    if(ai==archives.end())throw std::runtime_error("Original USA archive group has no complete physical ARC: "+std::string(group));
+    const auto& records=gi->second;
+    const auto it=std::lower_bound(records.begin(),records.end(),hash,[](const auto& r,std::uint32_t h){return r.hash<h;});
+    if(it==records.end() || it->hash!=hash)throw std::out_of_range("Resource hash is not present in the requested authenticated USA group");
+    return hulk::eor::ReadResource(ai->second,*it,maximum_size);
+  }
+};
+
+inline IndexedArchiveInventory ResolveIndexedArchiveInventory(const std::filesystem::path& selected_directory, const std::map<std::string,std::vector<hulk::eor::Resource>>& groups) {
+  IndexedArchiveInventory out;
+  if(selected_directory.empty())return out;
+  std::error_code error;
+  out.directory=std::filesystem::weakly_canonical(selected_directory,error);
+  if(error || out.directory.empty() || !std::filesystem::is_directory(out.directory,error) || error){out.directory.clear();return out;}
+  out.indexed_groups=groups;
+  out.indexed_group_count=groups.size();
+  out.index_census_valid=(groups.size()==kUsaOriginalArchiveGroupSpecs.size());
+  for(const auto& spec:kUsaOriginalArchiveGroupSpecs){
+    const auto gi=groups.find(spec.group);
+    if(gi==groups.end()){out.index_census_valid=false;out.missing_groups.emplace_back(spec.group);continue;}
+    out.indexed_resource_count+=gi->second.size();
+    if(gi->second.size()!=spec.expected_count){out.index_census_valid=false;out.missing_groups.emplace_back(spec.group);continue;}
+    if(!spec.expected_count)continue;
+    ++out.nonempty_group_count;
+    std::filesystem::path archive;
+    if(std::string_view(spec.group)=="TexStreams")archive=out.directory/"TEXSTREA.ARC";
+    else if(std::string_view(spec.group)=="WaveBanks")archive=OriginalWaveArchive(OriginalArchiveLocation{{},out.directory});
+    else archive=out.directory/spec.archive_name;
+    if(!ArchiveCoversIndexedGroupStrict(gi->second,archive)){out.missing_groups.emplace_back(spec.group);continue;}
+    out.archives.emplace(spec.group,std::move(archive));
+  }
+  for(const auto& [name,records]:groups){
+    (void)records;
+    if(std::none_of(kUsaOriginalArchiveGroupSpecs.begin(),kUsaOriginalArchiveGroupSpecs.end(),[&](const auto& spec){return name==spec.group;})){out.index_census_valid=false;out.missing_groups.emplace_back(name);}
+  }
+  out.complete=out.index_census_valid && out.nonempty_group_count==kUsaOriginalNonEmptyArchiveCount && out.archives.size()==kUsaOriginalNonEmptyArchiveCount && out.missing_groups.empty();
+  return out;
 }
 } // namespace hulk::eor::source

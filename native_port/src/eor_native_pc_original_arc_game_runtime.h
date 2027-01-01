@@ -20,7 +20,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
@@ -60,6 +62,10 @@ class NativeOriginalArcGameRuntime final {
   // Borrowed map storage remains valid only until runtime shutdown.
   [[nodiscard]] const std::map<std::string,std::vector<Resource>>&
   DatasetIndexedGroups() const noexcept;
+  [[nodiscard]] const source::IndexedArchiveInventory& ArchiveInventory() const noexcept;
+  [[nodiscard]] std::vector<std::byte> ReadIndexedArchiveResource(
+      std::string_view group,std::uint32_t resource_hash,
+      std::size_t maximum_size=256u<<20) const;
   [[nodiscard]] std::vector<std::byte> ReadPackedDatasetResource(std::uint32_t resource_hash) const;
   // Native bounded DEFLATE/ZIP decoding from the same authenticated USA ARC.
   [[nodiscard]] dataset::DecodedDatasetResource ReadDecodedDatasetResource(
@@ -79,6 +85,11 @@ class NativeOriginalArcGameRuntime final {
       std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits = {},
       const dataset::ParseLimits& parse_limits = {}) const;
+  // Direct standalone QUICKDAT.ARC resource. Only the six source-audited
+  // BruceBreakable classes become typed data; unrelated QuickData roots
+  // remain opaque and return nullopt.
+  [[nodiscard]] std::optional<dataset::BruceBreakableQuickData>
+  ReadBruceBreakableQuickDataResource(std::uint32_t quickdata_resource_hash) const;
   // USA 826719A0 reference-only Dataset mode. The returned names/IDs are
   // serialized owner references, not resolved native object pointers.
   [[nodiscard]] dataset::DatasetReferenceDocument ReadDatasetReferenceList(

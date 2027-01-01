@@ -12,6 +12,18 @@ WORKFLOW=ROOT/".github"/"workflows"/"hulk-free-windows.yml"
 
 
 class DirectXexRecompBuildTests(unittest.TestCase):
+    def test_native_core_only_tests_enable_exceptions_on_test_targets_only(self):
+        cmake=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
+        start=cmake.index("if(HULK_NATIVE_CORE_ONLY)")
+        end=cmake.index("if(HULK_BUILD_ORIGINAL_ARCHIVE_COMPAT_TESTS)",start)
+        block=cmake[start:end]
+        self.assertIn("target_link_libraries(${_test} PRIVATE hulk_native_core)",block)
+        self.assertIn("hulk_enable_native_host_exceptions(${_test})",block)
+        self.assertLess(block.index("target_link_libraries(${_test} PRIVATE hulk_native_core)"),
+                        block.index("hulk_enable_native_host_exceptions(${_test})"))
+        self.assertNotIn("add_compile_options(/EHsc)",cmake)
+        self.assertNotIn("set(CMAKE_CXX_FLAGS /EHsc",cmake)
+
     def test_static_guest_translation_is_linked_into_one_portable_executable(self):
         source=CMAKE.read_text(encoding="utf-8")
         start=source.index("add_xex_image(incredible_hulk default.xex")
@@ -244,6 +256,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "function Write-SafeNativePcSessionCtestFailures",
             "eor_native_pc_game_runtime_link_test",
             "eor_native_pc_original_arc_runtime_test",
+            "eor_bruce_breakable_quickdata_test",
             "eor_native_pc_archive_source_test",
             "eor_native_dataset_reference_resolver_test",
             "eor_native_pc_texture_source_test",
