@@ -23,11 +23,13 @@ int main() {
   Check(window.Create(desc),"Create hidden Win32 window");
   Check(window.IsOpen(),"window open state");
   Check(window.NativeHandle()!=nullptr,"native HWND");
+  Check(IsWindowVisible(static_cast<HWND>(window.NativeHandle()))==FALSE,
+        "hidden window remains hidden before explicit show");
   auto metrics=window.Metrics();
   if(metrics.client_width!=1280 || metrics.client_height!=720) {
     std::cerr<<"Initial physical client size expected 1280x720, got "
              <<metrics.client_width<<"x"<<metrics.client_height
-             <<" at "<<metrics.dpi<<" DPI\\n";
+             <<" at "<<metrics.dpi<<" DPI\n";
   }
   Check(metrics.client_width==1280 && metrics.client_height==720,
         "physical client pixels on initial create");
