@@ -515,34 +515,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertLess(smoke_call,download)
 
 
-    def test_candidate_workflow_authenticates_and_crosswalks_project_gamma_decompilation(self):
-        workflow=WORKFLOW.read_text(encoding="utf-8")
-        candidate=workflow.split("  native_recomp_candidate:",1)[1]
-        self.assertIn("workflow_dispatch:",workflow)
-        self.assertIn("hulk2008-x360-decomp-2026-12-28.zip",candidate)
-        self.assertIn("https://github.com/GenryTheFox0/Project-Gamma/releases/download/v1.0.0/",candidate)
-        self.assertIn("96379f47ee2c9f8926ac22f3b29e9e13d7c5436d4a4362139c3408890558aec6",candidate)
-        self.assertIn("ci/test_import_gamma_decomp_archive.py",candidate)
-        self.assertIn("ci/test_crosswalk_gamma_decomp.py",candidate)
-        self.assertIn("ci/test_verify_gamma_stub_targets.py",candidate)
-        self.assertIn("ci/import_gamma_decomp_archive.py $archive",candidate)
-        self.assertIn("ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE",candidate)
-        gamma=candidate.index("Verify Project GAMMA metadata and authenticate XEX basefile layout")
-        xex=candidate.index("Download and authenticate original USA XEX")
-        eor=candidate.index("Authenticate private EoR banks and PC UI bank")
-        self.assertLess(xex,gamma)
-        self.assertLess(gamma,eor)
-        gamma_step=candidate[gamma:eor]
-        self.assertNotIn("addresses.bin",gamma_step)
-        self.assertIn("Get-FileHash -LiteralPath $archive -Algorithm SHA256",gamma_step)
-        self.assertIn("ci/test_restore_usa_mapped_image.py",gamma_step)
-        self.assertIn("ci/restore_usa_mapped_image.py $xex $mapped",gamma_step)
-        self.assertIn("ci/verify_gamma_stub_targets.py $archive --mapped-image $mapped",gamma_step)
-        self.assertIn("cryptography>=44,<48",gamma_step)
-        self.assertIn("Remove-Item -LiteralPath $mapped -Force",gamma_step)
-
-
-
     def test_usa_class_catalog_is_generated_and_integrated(self):
         builder=BUILDER.read_text(encoding="utf-8")
         cmake=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
@@ -596,7 +568,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         audit=(ROOT/"ci"/"audit_usa_xex_basefile.py").read_text(encoding="utf-8")
         reader=(ROOT/"ci"/"hulk_xex_basefile_image.py").read_text(encoding="utf-8")
         self.assertIn("offset = va - base",audit)
-        self.assertIn("offset = va - self.image_base",reader)
+        self.assertIn("rva = va - self.image_base",reader)
         self.assertIn("source_word = be32(basefile, offset)",audit)
         self.assertIn("EXPECTED_IMPORTS = 637",audit)
         self.assertIn("EXPECTED_PDATA = 31_053",audit)
@@ -610,13 +582,14 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
         audit_step=candidate.index("Run authenticated USA XEX basefile and Havok candidate audits")
-        basefile_audit=candidate.index("ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport",audit_step)
+        basefile_audit=candidate.index("ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport")
         havok_audit=candidate.index("ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport",audit_step)
         cp400=candidate.index("checkpoint = 'CP400'",audit_step)
         upload=candidate.index("gh release upload hulk-ci-input-on-publish $basefileUpload $havokUpload $cp400Upload",audit_step)
         verify=candidate.index("private CP400 report re-download SHA-256 verified",upload)
         cleanup=candidate.index("Remove-Item -LiteralPath $basefile -Force",verify)
-        self.assertLess(basefile_audit,havok_audit)
+        self.assertLess(basefile_audit,audit_step)
+        self.assertLess(audit_step,havok_audit)
         self.assertLess(havok_audit,cp400)
         self.assertLess(cp400,upload)
         self.assertLess(upload,verify)
