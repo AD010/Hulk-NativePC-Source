@@ -462,11 +462,11 @@ jobs:
           if ($havokWorker.status -ne 'STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY' -or
               $havokWorker.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $havokWorker.source.pdata.function_count -ne 31053 -or
-              $havokWorker.candidate_count -ne 19 -or
+              $havokWorker.candidate_count -ne 35 -or
               $havokWorker.candidate_function_windows.Count -le 0 -or
-              $havokWorker.candidate_data_windows.Count -ne 1 -or
+              $havokWorker.candidate_data_windows.Count -ne 4 -or
               $havokWorker.candidate_code_windows.Count -ne 2 -or
-              $havokWorker.candidate_direct_call_targets.Count -ne 2 -or
+              $havokWorker.candidate_direct_call_targets.Count -ne 7 -or
               $havokWorker.implementation_boundary.havok_worker_runtime_integrated -ne $false -or
               ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
               ($havokWorker.candidate_code_windows | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
@@ -476,7 +476,7 @@ jobs:
           Write-Host ('[HULK/HAVOK-WORKER-PE] address leads=' + $havokWorker.candidate_count +
             '; PData-owned code windows=' + $havokWorker.candidate_function_windows.Count +
             '; CP372 code windows=' + $havokWorker.candidate_code_windows.Count +
-            '; CP372 direct BL targets=' + $havokWorker.candidate_direct_call_targets.Count +
+            '; CP372/94/95/353 direct BL targets=' + $havokWorker.candidate_direct_call_targets.Count +
             '; fresh BL callsites=' + (($havokWorker.candidate_direct_call_targets | ForEach-Object { $_.count } | Measure-Object -Sum).Sum) +
             '; decoded instructions=' + (($havokWorker.candidate_function_windows | ForEach-Object { $_.disassembly.instruction_count } | Measure-Object -Sum).Sum) +
             '; source roles assigned=0; runtime integrated=false')
@@ -575,7 +575,7 @@ jobs:
           $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
           $cp382Name = "Hulk-USA-Owner-Registry-PE-382-$shortSha-$runId.json"
           $cp383Name = "Hulk-USA-Owner-Registry-PPC32BE-383-$shortSha-$runId.json"
-          $havokName = "Hulk-USA-Havok-Worker-PE-Disassembly-$shortSha-$runId.json"
+          $havokName = "Hulk-USA-Havok-Worker-VM-Record-PE-Disassembly-$shortSha-$runId.json"
           $withdrawalName = "Hulk-USA-RVA-Direct-Audit-Retraction-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $researchRoot | Out-Null
@@ -596,13 +596,13 @@ jobs:
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'decrypted_pe_file_image_section_raw_offsets'
             source_pe_file_image_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP372 object-copy/copy-primitive PPC bodies and BL caller counts', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
+            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP372 object-copy/copy-primitive PPC bodies and BL caller counts', 'CP94/CP95 VM instance constructor/query PPC code and ABI claims', 'CP353 Havok 128-byte record transform and nested dispatch claims', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
               'CP90 storage claims dependent on CP87-89', 'CP91 guarded-registration source claims',
               'CP92 owner-registry-on-pool source claims', 'previous full-USA EndVertices and segment-manager semantic claims')
             reason = 'The decrypted PE file image was incorrectly treated as loaded memory. Prior instruction reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
             replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit',
               'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory',
-              'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly', 'CP372 object-copy helper and copy-primitive windows re-read with section-correct PPC disassembly and fresh direct-BL census',
+              'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly', 'CP372 object-copy helper and copy-primitive windows re-read with section-correct PPC disassembly and fresh direct-BL census', 'CP94/CP95 VM instance constructors, type/path/metadata queries and owner-slot leads re-read with section-correct PPC/PData joins', 'CP353 128-byte record-transform helper, ten-entry nested table and selector-1 caller re-read from section-correct PE offsets',
               '15 disputed-address byte/PData observations with semantic_role_assignment=none')
             cp382_status = $cp382.status
             cp382_counts = $cp382.counts
@@ -612,8 +612,10 @@ jobs:
             havok_worker_candidate_count = $havokWorker.candidate_count
             havok_worker_pdata_window_count = $havokWorker.candidate_function_windows.Count
             cp372_code_window_count = $havokWorker.candidate_code_windows.Count
-            cp372_direct_bl_target_census = @($havokWorker.candidate_direct_call_targets | ForEach-Object {
-              [ordered]@{ target=$_.target; callsites=$_.count; unique_pdata_owners=$_.unique_pdata_owners }
+            cp94_cp95_cp353_function_lead_count = 16
+            cp94_cp95_cp353_data_window_count = 3
+            direct_bl_target_census = @($havokWorker.candidate_direct_call_targets | ForEach-Object {
+              [ordered]@{ target=$_.target; callsites=$_.count; unique_pdata_owners=$_.unique_pdata_owners; evidence=$_.label }
             })
             havok_worker_semantic_roles_assigned = 0
             gameplay_semantics_certified = $false
