@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from audit_usa_import_records import AuditError, audit_image_blob
+from audit_usa_import_records import AuditError, VERSION, audit_image_blob
 
 
 SHA1 = "a" * 40
@@ -33,7 +33,7 @@ def make_image() -> bytes:
     struct.pack_into(">I", memory, 0x44, 0x00000135)  # xam variable slot, same export ordinal
     struct.pack_into(">I", memory, 0x48, 0x000001A2)  # unresolved kernel variable
     out = bytearray(b"HULKPC01")
-    out += u32(1)
+    out += u32(VERSION)
     out += SHA1.encode("ascii")
     scalars = [BASE, BASE + 0x20, 0, 0, 0x534507F1, 0x10000, 0, 0, 0, 0, 0, 0, 0]
     for value in scalars:
@@ -71,6 +71,13 @@ class ImportRecordAuditTests(unittest.TestCase):
             self.assertEqual(result["counts"]["variable_import_records"], 2)
             self.assertEqual(result["unresolved"][0]["library"], "xboxkrnl.exe")
             self.assertEqual(result["unresolved"][0]["ordinal"], "0x01A2")
+
+    def test_rejects_pre_source_descriptor_format_version(self):
+        data = bytearray(make_image())
+        struct.pack_into("<I", data, 8, VERSION - 1)
+        with self.assertRaisesRegex(AuditError, "unsupported HULKPC01 version"):
+            from audit_usa_import_records import decode_image
+            decode_image(bytes(data), SHA1)
 
     def test_unexpected_missing_ordinal_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
