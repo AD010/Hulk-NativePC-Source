@@ -505,10 +505,11 @@ def audit(path: Path) -> dict[str, object]:
         })
 
     return {
-        "schema": "hulk_usa_havok_worker_candidate_reaudit_v1",
-        "status": "STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY",
+        "schema": "hulk_usa_havok_worker_candidate_reaudit_v2",
+        "status": "STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY",
         "source": {
-            "pe_file_image_sha256": digest,
+            "xex_basefile_sha256": digest,
+            "pe_file_image_sha256": digest,  # Legacy field name; bytes are the decompressed XEX basefile.
             "size_bytes": len(raw),
             "image_base": f"0x{IMAGE_BASE:08X}",
             "machine": f"0x{MACHINE:04X}",
@@ -527,24 +528,18 @@ def audit(path: Path) -> dict[str, object]:
         "candidate_data_windows": data_ranges,
         "candidate_code_windows": code_windows,
         "candidate_direct_call_targets": direct_callers,
-        "withdrawn_evidence": {
-            "cp372_object_copy_pipeline_instruction_words": True,
-            "cp372_object_copy_pipeline_function_hashes": True,
-            "cp372_object_copy_pipeline_caller_counts": True,
-            "cp94_vm_instance_constructor_instruction_words": True,
-            "cp94_vm_instance_constructor_function_hashes": True,
-            "cp94_vm_instance_differential_semantics": True,
-            "cp95_vm_instance_query_instruction_words": True,
-            "cp95_vm_instance_query_function_hashes": True,
+        "addressing_evidence": {
+            "guest_addressing": "decompressed_xex_basefile[VA-ImageBase]",
+            "cp397_cp398_pe_raw_pointer_retractions_superseded": True,
+            "candidate_semantic_roles_assigned": False,
+            "reason": "The XEX loader consumes the decrypted/decompressed basefile at LoadAddress. The import-descriptor census and pinned Havok code/PData windows are read from the same base-relative guest address space. PE raw pointers remain section metadata only."
+        },
+        "unverified_evidence": {
+            "cp372_object_copy_pipeline_semantics": True,
+            "cp94_vm_instance_constructor_semantics": True,
             "cp95_vm_instance_query_semantics": True,
-            "cp353_havok_record_transform_instruction_words": True,
-            "cp353_havok_record_transform_function_hashes": True,
-            "cp353_havok_record_transform_type_dispatch": True,
-            "cp335_336_340_instruction_words": True,
-            "xex_basefile_addressing_verified": True,
-            "cp335_336_340_function_hashes_reproduced": False,
-            "cp335_336_340_semantic_roles_admitted": False,
-            "reason": "Runtime guest bytes are read from the authenticated decompressed XEX basefile at VA-ImageBase. Candidate roles remain unassigned until call/dataflow and ABI contracts are re-audited.",
+            "cp353_havok_record_transform_semantics": True,
+            "cp335_336_340_task_handler_transitive_semantics": True
         },
         "implementation_boundary": {
             "havok_worker_runtime_integrated": False,
@@ -562,11 +557,11 @@ def audit(path: Path) -> dict[str, object]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pe-file-image", type=Path, required=True)
+    parser.add_argument("--xex-basefile", "--pe-file-image", dest="xex_basefile", type=Path, required=True)
     parser.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        report = audit(args.pe_file_image)
+        report = audit(args.xex_basefile)
     except (AuditError, OSError, PEFormatError) as exc:
         print(f"FAIL: {exc}")
         return 1
@@ -574,7 +569,7 @@ def main(argv=None) -> int:
     args.json_out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": report["status"],
-        "pe_file_image_sha256": digest if (digest := report["source"]["pe_file_image_sha256"]) else "",
+        "xex_basefile_sha256": digest if (digest := report["source"]["xex_basefile_sha256"]) else "",
         "pdata_functions": pdata["function_count"] if (pdata := report["source"]["pdata"]) else 0,
         "candidate_leads": report["candidate_count"],
         "candidate_windows": len(report["candidate_function_windows"]),
