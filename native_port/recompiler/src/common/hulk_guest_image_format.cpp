@@ -64,11 +64,17 @@ bool ValidImage(const xex::Image& image,std::string& error) {
     import_total+=library.imports.size();
     if(import_total>kMaxImports) {error="embedded USA import record count exceeds bounds";return false;}
     for(const auto& item:library.imports) {
-      if(!Contains(image,item.record,4u)) {error="embedded USA import thunk record lies outside the loaded image";return false;}
+      uint32_t image_word=0;
+      if(!image.Read32(item.record,image_word)) {
+        error="embedded USA import record lies outside the retained XEX basefile";return false;
+      }
+      if(image_word!=item.source_word) {
+        error="embedded USA import source word disagrees with retained XEX basefile bytes";return false;
+      }
       const uint32_t record_type=item.source_word>>24;
       if(record_type>1u || uint16_t(item.source_word)!=item.ordinal ||
          (record_type==1u)!=item.function) {
-        error="embedded USA import metadata lost its source file-image descriptor word";return false;
+        error="embedded USA import metadata lost its original XEX basefile descriptor word";return false;
       }
     }
   }
