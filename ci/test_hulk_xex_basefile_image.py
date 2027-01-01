@@ -45,7 +45,7 @@ class XEXBasefileImageTests(unittest.TestCase):
     def test_guest_va_is_checked_against_its_virtual_section(self):
         pe = XEXBasefileImage.parse(make_image())
         with self.assertRaisesRegex(XEXBasefileError, "outside one virtual section"):
-            pe.read_va(BASE + 0x2FFF, 4)
+            pe.read_va(BASE + 0x2500, 4)
 
     def test_header_and_section_boundaries_are_checked(self):
         pe = XEXBasefileImage.parse(make_image())
