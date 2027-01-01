@@ -262,69 +262,160 @@ def analyze_unwindless_function_candidate(
     decoder, pe: PEFileImage, rows: list[dict[str, int]], owner: int,
     required_pcs: set[int],
 ) -> dict[str, object]:
-    """Verify an unindexed PPC function candidate from its entry/prologue/body."""
+    """Recover a bounded non-PData function from its PPC control-flow graph.
+
+    A function is not assumed to be a leaf and is not truncated at the first
+    BLR. Direct conditional edges, local unconditional edges, calls, all
+    reachable BLR exits and out-of-function tail transfers are recorded.
+    The result remains a candidate until its ABI/callers/semantics are admitted.
+    """
     text = pe.section(".text")
     text_start = pe.image_base + text.virtual_address
     text_end = text_start + text.file_backed_extent
-    if owner < text_start or owner >= text_end:
-        raise AuditError(f"unwindless owner 0x{owner:08X} is outside .text")
-    # PData gaps are not assumed to be function boundaries: split/cold code
-    # ranges can be interleaved with other PData entries. Bound the scan by
-    # the authenticated .text section and a conservative 4 KiB window.
-    code_size = min(0x1000, text_end - owner)
-    instructions = list(decoder.disasm(pe.read_va(owner, code_size), owner))
-    if not instructions or instructions[0].address != owner:
-        raise AuditError(f"unwindless owner 0x{owner:08X} does not decode at function entry")
-    prologue_window = instructions[:12]
-    has_link_save = any(item.mnemonic == "mflr" for item in prologue_window)
+    if owner < text_start or owner >= text_end or owner & 3:
+        raise AuditError(f"unwindless owner 0x{owner:08X} is outside aligned .text")
+
+    code_limit = min(text_end, owner + 0x1000)
+    decoded: dict[int, object] = {}
+    pending = [owner]
+    calls: list[dict[str, str]] = []
+    returns: set[int] = set()
+    tail_transfers: list[dict[str, str]] = []
+    branch_edges: list[dict[str, str]] = []
+    local_edges: list[dict[str, str]] = []
+    while pending:
+        pc = pending.pop()
+        if pc in decoded:
+            continue
+        if pc < owner or pc >= code_limit or pc & 3:
+            tail_transfers.append({
+                "pc": f"0x{pc:08X}",
+                "target": f"0x{pc:08X}",
+                "reason": "outside_bounded_function_window",
+            })
+            continue
+        try:
+            raw = pe.read_va(pc, 4)
+        except PEFormatError as exc:
+            raise AuditError(
+                f"reachable instruction at 0x{pc:08X} is not file-backed: {exc}"
+            ) from exc
+        instruction_list = list(decoder.disasm(raw, pc, count=1))
+        if len(instruction_list) != 1 or instruction_list[0].size != 4:
+            raise AuditError(
+                f"reachable PPC instruction did not decode at 0x{pc:08X}: "
+                f"raw={raw.hex().upper()}"
+            )
+        instruction = instruction_list[0]
+        decoded[pc] = instruction
+        mnemonic = instruction.mnemonic.lower()
+        next_pc = pc + 4
+
+        if mnemonic == "blr":
+            returns.add(pc)
+            continue
+        if mnemonic in {"bctrl", "bclrl"}:
+            calls.append({
+                "pc": f"0x{pc:08X}",
+                "instruction": f"{mnemonic} {instruction.op_str}".strip(),
+                "target": "indirect",
+            })
+            pending.append(next_pc)
+            continue
+        if mnemonic in {"bl", "bla", "bcl", "bcla"}:
+            targets = re.findall(r"0x([0-9a-fA-F]+)", instruction.op_str)
+            calls.append({
+                "pc": f"0x{pc:08X}",
+                "instruction": f"{mnemonic} {instruction.op_str}".strip(),
+                "target": f"0x{int(targets[-1], 16):08X}" if targets else "indirect",
+            })
+            pending.append(next_pc)
+            continue
+        if mnemonic in {"bctr", "bclr"}:
+            tail_transfers.append({
+                "pc": f"0x{pc:08X}",
+                "target": "indirect",
+                "reason": "indirect_tail_transfer",
+            })
+            continue
+
+        if mnemonic.startswith("b"):
+            targets = re.findall(r"0x([0-9a-fA-F]+)", instruction.op_str)
+            target = int(targets[-1], 16) if targets else None
+            if target is None:
+                tail_transfers.append({
+                    "pc": f"0x{pc:08X}",
+                    "target": "indirect",
+                    "reason": "unresolved_branch_target",
+                })
+                continue
+            target_row = pdata_owner(rows, target)
+            local_target = (
+                owner <= target < code_limit
+                and text_start <= target < text_end
+                and (target_row is None or target_row["start"] == owner)
+            )
+            branch_edges.append({
+                "pc": f"0x{pc:08X}",
+                "target": f"0x{target:08X}",
+                "instruction": f"{mnemonic} {instruction.op_str}".strip(),
+                "local": "true" if local_target else "false",
+            })
+            if local_target:
+                pending.append(target)
+                local_edges.append({
+                    "pc": f"0x{pc:08X}",
+                    "target": f"0x{target:08X}",
+                })
+            else:
+                tail_transfers.append({
+                    "pc": f"0x{pc:08X}",
+                    "target": f"0x{target:08X}",
+                    "reason": "branch_leaves_candidate_or_enters_other_PData",
+                })
+            # The PPC b/bla form has no fallthrough; conditional branches
+            # do. Capstone reports both as b-prefixed mnemonics.
+            if mnemonic not in {"b", "ba"}:
+                pending.append(next_pc)
+            continue
+
+        pending.append(next_pc)
+
+    ordered = [decoded[address] for address in sorted(decoded)]
+    prologue_window = ordered[:12]
+    has_link_save = any(item.mnemonic.lower() == "mflr" for item in prologue_window)
     has_stack_frame = any(
-        item.mnemonic == "stwu" and item.op_str.startswith("r1, -") and "(r1)" in item.op_str
+        item.mnemonic.lower() == "stwu"
+        and item.op_str.startswith("r1, -")
+        and "(r1)" in item.op_str
         for item in prologue_window
     )
     if not has_link_save or not has_stack_frame:
         preview = " | ".join(
             f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
-            for item in instructions[:24]
+            for item in ordered[:32]
         )
         raise AuditError(
             f"unwindless owner 0x{owner:08X} lacks a PPC LR/stack prologue; "
             f"disassembly={preview}"
         )
-    decoded_addresses = {item.address for item in instructions}
-    missing = sorted(pc for pc in required_pcs if pc not in decoded_addresses)
+    missing = sorted(pc for pc in required_pcs if pc not in decoded)
     if missing:
         raise AuditError(
-            f"unwindless owner 0x{owner:08X} does not contain required hook PCs: "
+            f"unwindless owner 0x{owner:08X} does not reach required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
         )
-    last_required = max(required_pcs) if required_pcs else owner
-    returns = [
-        item.address for item in instructions
-        if item.mnemonic == "blr" and item.address > last_required
-    ]
-    if not returns:
-        preview = " | ".join(
-            f"0x{item.address:08X}:{item.mnemonic} {item.op_str}".rstrip()
-            for item in instructions[:256]
-        )
-        branches = [
-            {"pc": f"0x{item.address:08X}", "instruction": f"{item.mnemonic} {item.op_str}".strip()}
-            for item in instructions if item.mnemonic.startswith("b")
-        ][:32]
+    if not returns and not tail_transfers:
         raise AuditError(
-            f"unwindless owner 0x{owner:08X} has no BLR after required hook PCs; "
-            f"PData={describe_pdata_context(rows, owner)}; branches={branches!r}; "
-            f"disassembly={preview}"
+            f"unwindless owner 0x{owner:08X} has no reachable return or tail transfer"
         )
-    terminal = min(returns)
-    end = terminal + 4
-    body = [item for item in instructions if owner <= item.address < end]
-    calls = [
-        {"pc": f"0x{item.address:08X}", "instruction": f"{item.mnemonic} {item.op_str}".strip()}
-        for item in body if item.mnemonic in {"bl", "bla", "bctrl", "bcl", "bcla", "bclrl"}
-    ]
+
+    reachable_end = max(decoded) + 4
+    calls.sort(key=lambda item: int(item["pc"], 16))
+    branch_edges.sort(key=lambda item: int(item["pc"], 16))
+    tail_transfers.sort(key=lambda item: int(item["pc"], 16))
     callers = direct_bl_callers(pe, owner)
-    branches = direct_branch_references(pe, owner)
+    external_branches = direct_branch_references(pe, owner)
     references = data_pointer_references(pe, owner)
     intersecting_pdata = [
         {
@@ -333,23 +424,26 @@ def analyze_unwindless_function_candidate(
             "flags": row["flags"],
             "prolog_words": row["prolog_words"],
         }
-        for row in rows if row["start"] < end and row["end"] > owner
+        for row in rows if row["start"] < reachable_end and row["end"] > owner
     ]
     return {
         "owner_kind": "unwindless_nonleaf_candidate" if calls else "unwindless_leaf_candidate",
-        "end": end,
-        "return_pc": terminal,
-        "instruction_count": len(body),
+        "end": reachable_end,
+        "return_sites": [f"0x{pc:08X}" for pc in sorted(returns)],
+        "tail_transfers": tail_transfers,
+        "branch_edges": branch_edges,
+        "local_branch_edges": local_edges,
+        "instruction_count": len(decoded),
         "prologue": {
             "link_register_saved": has_link_save,
             "stack_frame_allocated": has_stack_frame,
         },
         "calls": calls,
         "direct_bl_callers": [f"0x{pc:08X}" for pc in callers],
-        "direct_branch_references": branches,
+        "direct_branch_references": external_branches,
         "data_pointer_references": references,
         "intersecting_pdata_rows": intersecting_pdata,
-        "instruction_addresses": {item.address for item in body},
+        "instruction_addresses": set(decoded),
     }
 
 
@@ -475,6 +569,9 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "function_end": f"0x{owner_end:08X}",
             "pdata_end": None if owner_row is None else f"0x{owner_row['end']:08X}",
             "prologue": {} if leaf is None else leaf["prologue"],
+            "return_sites": [] if leaf is None else leaf["return_sites"],
+            "tail_transfers": [] if leaf is None else leaf["tail_transfers"],
+            "branch_edges": [] if leaf is None else leaf["branch_edges"],
             "calls": [] if leaf is None else leaf["calls"],
             "direct_bl_callers": [] if leaf is None else leaf["direct_bl_callers"],
             "direct_branch_references": [] if leaf is None else leaf["direct_branch_references"],
