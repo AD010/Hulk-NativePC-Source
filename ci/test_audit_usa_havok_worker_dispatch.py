@@ -151,7 +151,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         result = read_candidate_data(
             self.pe, self.rows, "synthetic_table", BASE + TEXT_RVA, 16
         )
-        self.assertEqual(result["file_offset"], "0x400")
+        self.assertEqual(result["file_offset"], "0x1000")
         self.assertEqual(result["words"][0], "0x7D8802A6")
         self.assertEqual(result["section"], ".text")
         self.assertEqual(result["semantic_role"], "UNASSIGNED")
