@@ -259,6 +259,63 @@ def disassemble_window(pe: PEFileImage, rows: list[dict[str, int]],
     }
 
 
+def read_candidate_lead(
+    pe: PEFileImage, rows: list[dict[str, int]], label: str, va: int
+) -> dict[str, object]:
+    """Read one legacy address lead from its actual PE section and PData owner."""
+    offset = pe.file_offset(va, 4)
+    word = struct.unpack_from(">I", pe.data, offset)[0]
+    section = next((
+        item for item in pe.sections
+        if item.virtual_address <= va - pe.image_base
+        and va - pe.image_base + 4 <= item.virtual_address + item.mapped_extent
+    ), None)
+    if section is None or section.name != ".text":
+        raise AuditError(f"candidate lead is not in .text: {label} 0x{va:08X}")
+    owner = pdata_owner(rows, va)
+    return {
+        "label": label,
+        "va": f"0x{va:08X}",
+        "file_offset": f"0x{offset:X}",
+        "word": f"0x{word:08X}",
+        "section": section.name,
+        "pdata_owner": owner_label(owner),
+        "offset_from_pdata_owner": (
+            None if owner is None else f"0x{va - owner['start']:X}"
+        ),
+        "semantic_role": "UNASSIGNED",
+    }
+
+
+def read_candidate_data(
+    pe: PEFileImage, rows: list[dict[str, int]], label: str, va: int, size: int
+) -> dict[str, object]:
+    """Read a data candidate using section-aware PE file offsets."""
+    offset = pe.file_offset(va, size)
+    payload = pe.data[offset:offset + size]
+    if len(payload) != size or size % 4:
+        raise AuditError(f"invalid candidate data window: {label}")
+    section = next((
+        item for item in pe.sections
+        if item.virtual_address <= va - pe.image_base
+        and va - pe.image_base + size <= item.virtual_address + item.mapped_extent
+    ), None)
+    if section is None:
+        raise AuditError(f"candidate data window is outside a PE section: {label}")
+    words = struct.unpack(">" + "I" * (size // 4), payload)
+    return {
+        "label": label,
+        "va": f"0x{va:08X}",
+        "file_offset": f"0x{offset:X}",
+        "section": section.name,
+        "bytes": size,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "words": [f"0x{word:08X}" for word in words],
+        "pdata_owner": owner_label(pdata_owner(rows, va)),
+        "semantic_role": "UNASSIGNED",
+    }
+
+
 def audit(path: Path) -> dict[str, object]:
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -286,32 +343,12 @@ def audit(path: Path) -> dict[str, object]:
     candidate_rows = []
     owner_ranges: dict[tuple[int, int], list[dict[str, object]]] = {}
     for label, va in FUNCTION_LEADS:
-        owner = pdata_owner(pdata_rows, va)
         try:
-            offset = pe.file_offset(va, 4)
-            word = struct.unpack_from(">I", raw, offset)[0]
-            section_name = next(
-                section.name for section in pe.sections
-                if section.virtual_address <= va - IMAGE_BASE
-                and va - IMAGE_BASE + 4 <= section.virtual_address + section.mapped_extent
-            )
-        except (PEFormatError, StopIteration) as exc:
+            lead = read_candidate_lead(pe, pdata_rows, label, va)
+        except PEFormatError as exc:
             raise AuditError(f"Candidate lead is not file-backed: {label} 0x{va:08X}") from exc
-        if section_name != ".text":
-            raise AuditError(f"Candidate lead is not in .text: {label} 0x{va:08X} ({section_name})")
-        lead = {
-            "label": label,
-            "va": f"0x{va:08X}",
-            "file_offset": f"0x{offset:X}",
-            "word": f"0x{word:08X}",
-            "section": section_name,
-            "pdata_owner": owner_label(owner),
-            "offset_from_pdata_owner": (
-                None if owner is None else f"0x{va - owner['start']:X}"
-            ),
-            "semantic_role": "UNASSIGNED",
-        }
         candidate_rows.append(lead)
+        owner = pdata_owner(pdata_rows, va)
         if owner is not None:
             owner_ranges.setdefault((owner["start"], owner["end"]), []).append(lead)
 
@@ -324,21 +361,10 @@ def audit(path: Path) -> dict[str, object]:
         for (start, end), aliases in sorted(owner_ranges.items())
     ]
 
-    data_ranges = []
-    for label, va, size in DATA_LEADS:
-        offset = pe.file_offset(va, size)
-        payload = raw[offset:offset + size]
-        words = struct.unpack(">" + "I" * (size // 4), payload)
-        data_ranges.append({
-            "label": label,
-            "va": f"0x{va:08X}",
-            "file_offset": f"0x{offset:X}",
-            "bytes": size,
-            "sha256": hashlib.sha256(payload).hexdigest(),
-            "words": [f"0x{word:08X}" for word in words],
-            "pdata_owner": owner_label(pdata_owner(pdata_rows, va)),
-            "semantic_role": "UNASSIGNED",
-        })
+    data_ranges = [
+        read_candidate_data(pe, pdata_rows, label, va, size)
+        for label, va, size in DATA_LEADS
+    ]
 
     return {
         "schema": "hulk_usa_havok_worker_candidate_reaudit_v1",
