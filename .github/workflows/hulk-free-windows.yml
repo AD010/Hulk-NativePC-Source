@@ -568,6 +568,36 @@ jobs:
           Remove-Item -LiteralPath $basefile -Force
           Write-Host '[HULK/CP400] XEX base-relative import/PData/Havok byte evidence verified; worker/FinishJob semantics and native runtime remain unintegrated.'
 
+      - name: Stage authenticated private EoR banks and PC UI bank
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private EoR/PC UI access token is unavailable.' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'EoR/PC UI source repository was not verified as private.' }
+          $root = Join-Path $env:RUNNER_TEMP 'hulk-private-eor-pack'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $eorPack = Join-Path $root 'Hulk-EoR-Offline-USA.zip'
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $root --clobber
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $eorPack -PathType Leaf)) { throw 'Pinned private EoR source pack download failed.' }
+          python ci/stage_hulk_private_eor_pack.py --check-pack $eorPack
+          if ($LASTEXITCODE -ne 0) { throw 'Private EoR pack failed six-bank size/SHA authentication.' }
+
+          $pcUiPath = 'private_ui/HEORPCU1.xz.b64'
+          $pcUiBlob = (gh api repos/AD010/hulk-cloud/contents/$pcUiPath --jq '.sha').Trim()
+          if ($LASTEXITCODE -ne 0 -or $pcUiBlob -cne 'e7722b694d6d0e47aadfa1164c4a3568e07bc96e') { throw 'Private PC UI transport blob SHA mismatch.' }
+          $pcUiEncoded = Join-Path $root 'HEORPCU1.xz.b64'
+          gh api repos/AD010/hulk-cloud/contents/$pcUiPath --header 'Accept: application/vnd.github.raw' | Set-Content -LiteralPath $pcUiEncoded -Encoding ascii -NoNewline
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pcUiEncoded -PathType Leaf)) { throw 'Private PC UI transport download failed.' }
+          $pcUi = Join-Path $root 'HEORPCU1.bin'
+          python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $pcUiEncoded --output-pc-ui $pcUi
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $pcUi -PathType Leaf)) { throw 'Private PC UI bank decode/fingerprint validation failed.' }
+          Remove-Item -LiteralPath $pcUiEncoded -Force
+          Write-Host '[HULK/PRIVATE-EOR] Six EoR banks and the 24-texture PC UI bank are authenticated and staged.'
+          Write-Host '[HULK/PRIVATE-EOR] Inputs remain in runner temp; no private bank is committed to the public repository.'
+
       - name: Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host
         id: build_candidate
         shell: pwsh
