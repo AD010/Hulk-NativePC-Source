@@ -508,18 +508,40 @@ jobs:
           python ci/audit_usa_havok_worker_dispatch.py --pe-file-image $mapped --json-out $havokWorkerReport
           if ($LASTEXITCODE -ne 0) { throw 'Havok worker section-correct PE/PData/PPC audit failed.' }
           $havokWorker = Get-Content -LiteralPath $havokWorkerReport -Raw | ConvertFrom-Json
+          $havokFunctionWindows = @($havokWorker.candidate_function_windows)
+          $havokDataWindows = @($havokWorker.candidate_data_windows)
+          $havokCodeWindows = @($havokWorker.candidate_code_windows)
+          $havokDirectTargets = @($havokWorker.candidate_direct_call_targets)
+          $havokAssignedLeads = @($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' })
+          $havokAssignedCode = @($havokCodeWindows | Where-Object { $_.semantic_role -ne 'UNASSIGNED' })
+          $havokAssignedTargets = @($havokDirectTargets | Where-Object { $_.semantic_role -ne 'UNASSIGNED' })
+          $havokGateEvidence = [ordered]@{
+            status = $havokWorker.status
+            pe_sha = $havokWorker.source.pe_file_image_sha256
+            pdata_functions = $havokWorker.source.pdata.function_count
+            candidate_leads = $havokWorker.candidate_count
+            function_windows = $havokFunctionWindows.Count
+            data_windows = $havokDataWindows.Count
+            code_windows = $havokCodeWindows.Count
+            direct_call_targets = $havokDirectTargets.Count
+            worker_runtime_integrated = $havokWorker.implementation_boundary.havok_worker_runtime_integrated
+            assigned_candidate_roles = $havokAssignedLeads.Count
+            assigned_code_roles = $havokAssignedCode.Count
+            assigned_target_roles = $havokAssignedTargets.Count
+          }
+          Write-Host ("[HULK/HAVOK-WORKER-GATE] " + (ConvertTo-Json -Compress -InputObject $havokGateEvidence))
           if ($havokWorker.status -ne 'STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY' -or
               $havokWorker.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $havokWorker.source.pdata.function_count -ne 31053 -or
               $havokWorker.candidate_count -ne 37 -or
-              $havokWorker.candidate_function_windows.Count -le 0 -or
-              $havokWorker.candidate_data_windows.Count -ne 5 -or
-              $havokWorker.candidate_code_windows.Count -ne 2 -or
-              $havokWorker.candidate_direct_call_targets.Count -ne 8 -or
+              $havokFunctionWindows.Count -le 0 -or
+              $havokDataWindows.Count -ne 5 -or
+              $havokCodeWindows.Count -ne 2 -or
+              $havokDirectTargets.Count -ne 8 -or
               $havokWorker.implementation_boundary.havok_worker_runtime_integrated -ne $false -or
-              ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
-              ($havokWorker.candidate_code_windows | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
-              ($havokWorker.candidate_direct_call_targets | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0) {
+              $havokAssignedLeads.Count -ne 0 -or
+              $havokAssignedCode.Count -ne 0 -or
+              $havokAssignedTargets.Count -ne 0) {
             throw 'Havok worker corrected disassembly did not match its identity/candidate-only boundary.'
           }
           Write-Host ('[HULK/HAVOK-WORKER-PE] address leads=' + $havokWorker.candidate_count +
