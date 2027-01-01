@@ -576,6 +576,41 @@ jobs:
             '; indirect transfers=' + $cp383.counts.indirect_control_transfers +
             '; semantics remain unassigned')
 
+          # CP398 independently reproduces the selected CP335/340/341-359
+          # legacy digests at the WRONG flat-RVA raw-file offsets. It is a
+          # mandatory retraction gate, not a semantic recovery pass.
+          $cp398Ref = '49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc'
+          $cp398RelativePath = 'research/2027-01-01/usa_havok_raw_pe_retraction_398/reproduce_cp398.py'
+          $cp398Encoded = gh api "repos/AD010/hulk-cloud/contents/$cp398RelativePath?ref=$cp398Ref" --jq '.content'
+          if ($LASTEXITCODE -ne 0 -or -not $cp398Encoded) { throw 'Pinned CP398 reproduction source download failed.' }
+          $cp398Script = Join-Path $env:RUNNER_TEMP 'reproduce_cp398.py'
+          try {
+            $cp398Bytes = [Convert]::FromBase64String([string]::Join('',@($cp398Encoded)).Trim())
+          } catch { throw 'Pinned CP398 reproduction source is not valid base64.' }
+          [IO.File]::WriteAllBytes($cp398Script,$cp398Bytes)
+          $cp398ScriptSha = (Get-FileHash -LiteralPath $cp398Script -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($cp398ScriptSha -cne 'b6f7a74920d03ac0e6eb4d0fc738f986e6d08285') { throw 'Pinned CP398 reproduction source SHA-256 mismatch.' }
+          $cp398Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-cp398-havok-byte-retraction.json'
+          python $cp398Script $mapped --json-out $cp398Report
+          if ($LASTEXITCODE -ne 0) { throw 'CP398 full-USA wrong-RVA versus section-mapped byte retraction failed.' }
+          $cp398 = Get-Content -LiteralPath $cp398Report -Raw | ConvertFrom-Json
+          if ($cp398.checkpoint -ne 'CP398' -or
+              $cp398.status -ne 'CONFIRMED_RETRACTION_OF_SELECTED_LEGACY_HAVOK_BYTE_MATCHES' -or
+              $cp398.production_admission -ne $false -or
+              $cp398.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+              $cp398.source.reconstructed_loaded_image_sha256 -ne '26a3e4fdf913e09c0b58b847b9104e6a3a3bf769ab7d7374d1812b4924952e05' -or
+              $cp398.source.pdata_interval_count -ne 31053 -or
+              $cp398.counts.sampled_windows -ne 7 -or
+              $cp398.counts.legacy_hashes_reproduced_at_wrong_flat_rva -ne 7 -or
+              $cp398.counts.legacy_hashes_matching_correct_bytes -ne 0 -or
+              $cp398.findings.Count -ne 7) {
+            throw 'CP398 USA byte-level retraction did not match its authenticated identity and seven-window census.'
+          }
+          Write-Host ('[HULK/CP398] wrong-RVA legacy hashes reproduced=' + $cp398.counts.legacy_hashes_reproduced_at_wrong_flat_rva +
+            '; correct section-byte matches=' + $cp398.counts.legacy_hashes_matching_correct_bytes +
+            '; sampled ranges=' + $cp398.counts.sampled_windows +
+            '; production admission=false; FinishJobFunc/JobPopFunc remain unresolved')
+
           $usaPdataAudit = Join-Path $env:RUNNER_TEMP 'hulk-usa-pdata-heap-observations.json'
           python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit
           if ($LASTEXITCODE -ne 0) { throw 'USA section-correct PE file-image PData observation audit failed.' }
@@ -615,6 +650,7 @@ jobs:
           $pdataName = "Hulk-USA-PData-Heap-Observations-$shortSha-$runId.json"
           $cp382Name = "Hulk-USA-Owner-Registry-PE-382-$shortSha-$runId.json"
           $cp383Name = "Hulk-USA-Owner-Registry-PPC32BE-383-$shortSha-$runId.json"
+          $cp398Name = "Hulk-USA-CP398-Havok-Byte-Retraction-$shortSha-$runId.json"
           $havokName = "Hulk-USA-Havok-Worker-VM-Record-PE-Disassembly-$shortSha-$runId.json"
           $withdrawalName = "Hulk-USA-RVA-Direct-Audit-Retraction-$shortSha-$runId.json"
           $researchRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
@@ -624,6 +660,7 @@ jobs:
           $pdataUpload = Join-Path $researchRoot $pdataName
           $cp382Upload = Join-Path $researchRoot $cp382Name
           $cp383Upload = Join-Path $researchRoot $cp383Name
+          $cp398Upload = Join-Path $researchRoot $cp398Name
           $havokUpload = Join-Path $researchRoot $havokName
           $withdrawalUpload = Join-Path $researchRoot $withdrawalName
           Copy-Item -LiteralPath $sectionOffsetReport -Destination $layoutUpload -Force
@@ -631,19 +668,24 @@ jobs:
           Copy-Item -LiteralPath $usaPdataAudit -Destination $pdataUpload -Force
           Copy-Item -LiteralPath $cp382Report -Destination $cp382Upload -Force
           Copy-Item -LiteralPath $cp383Report -Destination $cp383Upload -Force
+          Copy-Item -LiteralPath $cp398Report -Destination $cp398Upload -Force
           Copy-Item -LiteralPath $havokWorkerReport -Destination $havokUpload -Force
           [ordered]@{
             status = 'CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT'
             source_layout = 'decrypted_pe_file_image_section_raw_offsets'
             source_pe_file_image_sha256 = 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29'
-            withdrawn_sets = @('CP335/CP336/CP340 Havok worker/context/task PPC evidence', 'CP372 object-copy/copy-primitive PPC bodies and BL caller counts', 'CP94/CP95 VM instance constructor/query PPC code and ABI claims', 'CP353 Havok 128-byte record transform and nested dispatch claims', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
+            production_admission = $false
+            withdrawn_sets = @('CP335/336/340 worker-loop/subtype-table/context/completion byte claims sampled by CP398', 'CP341/342/343 FinishJobFunc/tag-switch/Unicorn replay interpretations', 'CP348-350 callback/queue helper interpretations dependent on the quarantined callback bodies', 'CP352/353 JobPop dispatch/128-byte record transform and nested dispatch interpretations', 'CP356-359 FinishJobFunc tag/producer/replay claims', 'CP372 object-copy/copy-primitive PPC bodies and BL caller counts', 'CP94/95 VM instance constructor/query PPC code and ABI claims', 'CP363-CP376 RVA-direct PPC bodies/xrefs/ABI', 'CP87-CP91 owner-registry PPC differential',
               'CP90 storage claims dependent on CP87-89', 'CP91 guarded-registration source claims',
               'CP92 owner-registry-on-pool source claims', 'previous full-USA EndVertices and segment-manager semantic claims')
-            reason = 'The decrypted PE file image was incorrectly treated as loaded memory. Prior instruction reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
+            reason = 'The decrypted PE file image was incorrectly treated as loaded memory. CP398 independently reproduced all seven selected legacy Havok hashes at wrong flat-RVA raw-file offsets; zero matched the correct PointerToRawData section bytes or reconstructed loaded-image slices. The prior reads used image[VA - ImageBase] instead of section-specific PointerToRawData + (RVA - SectionRVA).'
             replacement_evidence = @('section-correct PE file-image offset audit', 'TU1 section-correct instruction/PData audit',
-              'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory',
+              'CP382 corrected owner-registry/VM-pool source windows', 'CP383 static PPC32BE disassembly with direct/indirect transfer inventory', 'CP398 authenticated seven-range wrong-RVA hash reproduction and correct-byte retraction; roles remain unassigned',
               'CP335/336/340 address leads re-read at corrected PE section offsets with candidate PPC disassembly', 'CP372 object-copy helper and copy-primitive windows re-read with section-correct PPC disassembly and fresh direct-BL census', 'CP94/CP95 VM instance constructors, type/path/metadata queries and owner-slot leads re-read with section-correct PPC/PData joins', 'CP353 128-byte record-transform helper, ten-entry nested table and selector-1 caller re-read from section-correct PE offsets',
               '15 disputed-address byte/PData observations with semantic_role_assignment=none')
+            cp398_status = $cp398.status
+            cp398_counts = $cp398.counts
+            cp398_production_admission = $cp398.production_admission
             cp382_status = $cp382.status
             cp382_counts = $cp382.counts
             cp383_status = $cp383.status
@@ -661,11 +703,11 @@ jobs:
             gameplay_semantics_certified = $false
           } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $withdrawalUpload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $havokUpload $withdrawalUpload --repo AD010/hulk-cloud --clobber
+          gh release upload hulk-ci-input-on-publish $layoutUpload $tu1Upload $pdataUpload $cp382Upload $cp383Upload $cp398Upload $havokUpload $withdrawalUpload --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private section-correct USA PE/TU1/CP382/CP383 report upload failed.' }
           $verifyDir = Join-Path $researchRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$cp382Name,$cp383Name,$havokName,$withdrawalName)) {
+          foreach ($assetName in @($layoutName,$tu1Name,$pdataName,$cp382Name,$cp383Name,$cp398Name,$havokName,$withdrawalName)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
             if ($LASTEXITCODE -ne 0) { throw "Private audit report re-download failed: $assetName" }
             $original = (Get-FileHash -LiteralPath (Join-Path $researchRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -675,7 +717,7 @@ jobs:
           }
 
           Remove-Item -LiteralPath $mapped -Force
-          Write-Host '[HULK/RE-AUDIT] USA PE file-image, TU1, Havok-worker and CP382/CP383 static re-audits passed; Havok task semantics/runtime remain unassigned.'
+          Write-Host '[HULK/RE-AUDIT] USA PE/TU1, CP382/CP383 static evidence and CP398 seven-range Havok retraction passed; Havok task semantics/runtime remain unassigned.'
 
       - name: Authenticate private EoR banks and PC UI bank
         shell: pwsh
