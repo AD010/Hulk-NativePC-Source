@@ -357,7 +357,10 @@ endif()
 # library. The very same target can be compiled independently of the XEX,
 # ReXGlue runtime and NativeX. No substitute renderer or second game EXE.
 function(hulk_add_eor_vulkan_host_target)
-    add_library(hulk_eor_win32_vulkan_host STATIC src/eor_win32_vulkan_host.cpp src/eor_vulkan_color_transfer.cpp)
+    add_library(hulk_eor_win32_vulkan_host STATIC
+        src/eor_win32_vulkan_host.cpp
+        src/eor_vulkan_color_transfer.cpp
+        src/eor_native_pc_win32_window.cpp)
     hulk_enable_native_host_exceptions(hulk_eor_win32_vulkan_host)
     target_include_directories(hulk_eor_win32_vulkan_host PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -943,6 +946,25 @@ if(HULK_NATIVE_EOR_VULKAN_ONLY)
                 endif()
                 add_test(NAME ${_nativepc_test} COMMAND ${_nativepc_test})
             endforeach()
+
+            # The standalone Win32 HWND owner is part of the Windows-native
+            # window/input layer. Its smoke test exercises DPI-aware physical
+            # client sizing, keyboard/mouse state, fullscreen and teardown on
+            # the real Windows window manager.
+            if(WIN32)
+                add_executable(eor_native_pc_win32_window_test
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../ci/eor_native_pc_win32_window_test.cpp")
+                target_link_libraries(eor_native_pc_win32_window_test PRIVATE
+                    hulk_eor_win32_vulkan_host user32)
+                hulk_enable_native_host_exceptions(eor_native_pc_win32_window_test)
+                if(MSVC)
+                    target_compile_options(eor_native_pc_win32_window_test PRIVATE /UNDEBUG)
+                else()
+                    target_compile_options(eor_native_pc_win32_window_test PRIVATE -UNDEBUG)
+                endif()
+                add_test(NAME eor_native_pc_win32_window_test
+                    COMMAND eor_native_pc_win32_window_test)
+            endif()
         endif()
         return()
     endif()
