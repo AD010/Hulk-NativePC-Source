@@ -21,8 +21,8 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
 
     def test_public_bridge_declares_private_demand_path_installer(self):
         declaration = (
-            "void InstallOriginalEorMaterialCandidateIndexPath("
-            "const std::filesystem::path& private_source_index);"
+            "void InstallOriginalEorMaterialCandidateIndexPath(\n"
+            "    const std::filesystem::path& private_source_index);"
         )
         self.assertIn(declaration, self.header)
         self.assertIn("void InstallOriginalEorMaterialCandidateIndexPath(", self.bridge)
