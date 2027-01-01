@@ -481,12 +481,23 @@ jobs:
             '; decoded instructions=' + (($havokWorker.candidate_function_windows | ForEach-Object { $_.disassembly.instruction_count } | Measure-Object -Sum).Sum) +
             '; source roles assigned=0; runtime integrated=false')
 
-          # Fetch the private CP382/CP383 tools at an immutable research commit.
-          # They re-read owner-registry/VM-pool leads from corrected PE sections;
-          # they do not reuse CP87-92 instruction bytes or semantic conclusions.
-          $cpResearchRef = 'a0f59a6de288f749fffd0385188e2b2ee7bad087'
+          # The private hulk-cloud token is intentionally used only for release
+          # assets in this workflow. Package the exact CP382/383 revision in a
+          # private deterministic archive, then validate its embedded manifest.
+          $cpResearchRef = 'd9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225'
+          $cpToolsAsset = 'hulk-cp382-383-tools-d9c2c2ef3b5f.zip'
           $cpRoot = Join-Path $env:RUNNER_TEMP 'hulk-cp382-383-tools'
           New-Item -ItemType Directory -Force -Path $cpRoot | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $cpToolsAsset --dir $cpRoot --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned private CP382/383 tool archive download failed.' }
+          $cpArchive = Join-Path $cpRoot $cpToolsAsset
+          Expand-Archive -LiteralPath $cpArchive -DestinationPath $cpRoot -Force
+          $manifestPath = Join-Path $cpRoot 'manifest.json'
+          if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'Pinned CP382/383 tool manifest is missing.' }
+          $cpManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if ($cpManifest.format -cne 'hulk-cp382-cp383-tools-v1' -or $cpManifest.revision -cne $cpResearchRef) {
+            throw 'Private CP382/383 archive revision/format mismatch.'
+          }
           $cpPaths = @(
             'hulk_pe_file_image.py',
             'audit_usa_owner_registry_pe_file_image_382.py',
@@ -495,11 +506,12 @@ jobs:
             'test_usa_owner_registry_ppc32be_disassembly_383.py'
           )
           foreach ($leaf in $cpPaths) {
-            $remote = "research/2026-12-31/usa_owner_registry_pe_reaudit_382/$leaf"
-            $encoded = gh api "repos/AD010/hulk-cloud/contents/$remote?ref=$cpResearchRef" --jq '.content'
-            if ($LASTEXITCODE -ne 0 -or -not $encoded) { throw "Could not fetch pinned private CP tool: $leaf" }
+            $records = @($cpManifest.files | Where-Object { $_.name -ceq $leaf })
+            if ($records.Count -ne 1) { throw "Pinned CP382/383 manifest entry count mismatch: $leaf" }
             $local = Join-Path $cpRoot $leaf
-            [IO.File]::WriteAllBytes($local,[Convert]::FromBase64String(($encoded -replace '\s','')))
+            if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw "Pinned private CP tool is missing: $leaf" }
+            $actualHash = (Get-FileHash -LiteralPath $local -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -cne $records[0].sha256) { throw "Pinned private CP tool SHA-256 mismatch: $leaf" }
           }
           python (Join-Path $cpRoot 'test_usa_owner_registry_pe_reaudit_382.py')
           if ($LASTEXITCODE -ne 0) { throw 'CP382 section-correct PE mapping regressions failed.' }
