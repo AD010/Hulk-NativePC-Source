@@ -44,10 +44,10 @@ def make_image() -> bytes:
     out += u32(0)  # XDK libraries
     out += u32(2)  # import libraries
     out += string("xam.xex") + u32(0) + u32(0) + u32(2)
-    out += u32(BASE + 0x40) + struct.pack("<HBB", 0x135, 1, 0)
-    out += u32(BASE + 0x44) + struct.pack("<HBB", 0x135, 0, 0)
+    out += u32(BASE + 0x40) + struct.pack("<HBB", 0x135, 1, 0) + u32(0x01000135)
+    out += u32(BASE + 0x44) + struct.pack("<HBB", 0x135, 0, 0) + u32(0x00000135)
     out += string("xboxkrnl.exe") + u32(0) + u32(0) + u32(1)
-    out += u32(BASE + 0x48) + struct.pack("<HBB", 0x1A2, 0, 0)
+    out += u32(BASE + 0x48) + struct.pack("<HBB", 0x1A2, 0, 0) + u32(0x000001A2)
     out += u32(0)  # resources
     return bytes(out)
 
