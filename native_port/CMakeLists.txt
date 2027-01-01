@@ -117,19 +117,27 @@ function(hulk_configure_diligent_cpu_isa)
     # exceptions disabled. Keep exception support local to those two static
     # libraries and verify the target property before generating Ninja files.
     if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        foreach(_target IN ITEMS spirv-cross-core spirv-cross-glsl)
-            if(NOT TARGET ${_target})
+        if(NOT TARGET spirv-cross-core)
+            message(FATAL_ERROR "Pinned Diligent Vulkan requires SPIRV-Cross core")
+        endif()
+        target_compile_options(spirv-cross-core PRIVATE /EHsc)
+        get_target_property(_hulk_spirv_core_exception_options
+            spirv-cross-core COMPILE_OPTIONS)
+        if(NOT "${_hulk_spirv_core_exception_options}" MATCHES "/EHsc")
+            message(FATAL_ERROR
+                "SPIRV-Cross core must compile with /EHsc under clang-cl")
+        endif()
+        # The release graph deliberately disables GLSL support; only apply
+        # this option when that optional upstream target is actually present.
+        if(TARGET spirv-cross-glsl)
+            target_compile_options(spirv-cross-glsl PRIVATE /EHsc)
+            get_target_property(_hulk_spirv_glsl_exception_options
+                spirv-cross-glsl COMPILE_OPTIONS)
+            if(NOT "${_hulk_spirv_glsl_exception_options}" MATCHES "/EHsc")
                 message(FATAL_ERROR
-                    "Pinned Diligent Vulkan requires SPIRV-Cross target ${_target}")
+                    "SPIRV-Cross GLSL target must compile with /EHsc under clang-cl")
             endif()
-            target_compile_options(${_target} PRIVATE /EHsc)
-            get_target_property(_hulk_spirv_cross_exception_options
-                ${_target} COMPILE_OPTIONS)
-            if(NOT "${_hulk_spirv_cross_exception_options}" MATCHES "/EHsc")
-                message(FATAL_ERROR
-                    "SPIRV-Cross target ${_target} must compile with /EHsc under clang-cl")
-            endif()
-        endforeach()
+        endif()
         message(STATUS "SPIRV-Cross clang-cl targets: /EHsc enabled (target-scoped)")
     endif()
 

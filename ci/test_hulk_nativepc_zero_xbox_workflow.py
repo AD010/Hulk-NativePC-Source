@@ -394,9 +394,12 @@ class NativePcWorkflowTests(unittest.TestCase):
         end = cmake.index("endfunction()", start)
         policy = cmake[start:end]
 
-        self.assertIn("foreach(_target IN ITEMS spirv-cross-core spirv-cross-glsl)", policy)
-        self.assertIn("target_compile_options(${_target} PRIVATE /EHsc)", policy)
-        self.assertIn("get_target_property(_hulk_spirv_cross_exception_options", policy)
+        self.assertIn("if(NOT TARGET spirv-cross-core)", policy)
+        self.assertIn("target_compile_options(spirv-cross-core PRIVATE /EHsc)", policy)
+        self.assertIn("get_target_property(_hulk_spirv_core_exception_options", policy)
+        self.assertIn("if(TARGET spirv-cross-glsl)", policy)
+        self.assertIn("target_compile_options(spirv-cross-glsl PRIVATE /EHsc)", policy)
+        self.assertIn("get_target_property(_hulk_spirv_glsl_exception_options", policy)
         self.assertIn("message(STATUS \"SPIRV-Cross clang-cl targets: /EHsc enabled (target-scoped)\")", policy)
         self.assertIn("if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES \"Clang\")", policy)
         self.assertNotIn("SPIRV-Tools-static PRIVATE /EHsc", policy)
