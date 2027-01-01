@@ -353,7 +353,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("va_slice(image", audit)
 
         self.assertIn("TEXT_RAW", tests)
-        self.assertIn("raw_file_bytes", tests)
+        self.assertIn("self.raw[TEXT_RAW:TEXT_RAW + 0x40]", tests)
         self.assertIn("test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins", tests)
         self.assertIn("test_candidate_data_words_are_read_from_raw_section_pointer", tests)
         self.assertIn("test_cp372_code_windows_are_redissected_from_raw_pointer_bytes", tests)
@@ -362,6 +362,10 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("$havokWorker.candidate_code_windows.Count -ne 2", workflow)
         self.assertIn("$havokWorker.candidate_direct_call_targets.Count -ne 2", workflow)
         self.assertIn("python ci/test_audit_usa_havok_worker_dispatch.py", workflow)
+        self.assertLess(
+            workflow.index("python -m pip install --disable-pip-version-check 'capstone==5.0.9'"),
+            workflow.index("python ci/test_audit_usa_havok_worker_dispatch.py"),
+        )
         self.assertIn("audit_usa_havok_worker_dispatch.py --pe-file-image $mapped", workflow)
         self.assertIn("$havokName", workflow)
         self.assertIn("CP335/CP336/CP340 Havok worker/context/task PPC evidence", workflow)
