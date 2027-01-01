@@ -67,7 +67,7 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
         self.assertIn("private HEORCND1", self.app)
 
     def test_heorreq1_writer_requires_same_draw_authentic_shader_effect_pair(self):
-        start = self.bridge.index(
+        start = self.bridge.rindex(
             "void RecordObservedOriginalAotPairDemand(uint64_t sequence"
         )
         end = self.bridge.index(
