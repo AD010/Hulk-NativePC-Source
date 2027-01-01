@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from audit_usa_xex_basefile import (
-    ppc_i_branch_target, guest_offset, decode_import_source_word, BASEFILE_SIZE, IMAGE_BASE
+    ppc_i_branch_target, guest_offset, decode_import_source_word, pdata_owner, BASEFILE_SIZE, IMAGE_BASE
 )
 
 class UsaXexBasefileAuditTests(unittest.TestCase):
@@ -17,6 +17,12 @@ class UsaXexBasefileAuditTests(unittest.TestCase):
         self.assertEqual(guest_offset(0x82530990, IMAGE_BASE, 4, BASEFILE_SIZE), 0x530990)
         # The old PE raw-pointer map for .text is displaced by 0xBA00.
         self.assertNotEqual(0x530990, 0x1A6600 + (0x82530990 - 0x821B2000))
+
+    def test_embedded_dispatch_table_maps_to_its_enclosing_pdata_function(self):
+        pdata = [(0x82530990, 0x82530C30)]
+        self.assertEqual(pdata_owner(pdata, 0x82530990), (0x82530990, 0x82530C30))
+        self.assertEqual(pdata_owner(pdata, 0x82530A4C), (0x82530990, 0x82530C30))
+        self.assertIsNone(pdata_owner(pdata, 0x82530C30))
 
     def test_ppc_i_form_branch_decodes_link_and_relative_target(self):
         self.assertEqual(ppc_i_branch_target(0x82530CD8, 0x48000009),
