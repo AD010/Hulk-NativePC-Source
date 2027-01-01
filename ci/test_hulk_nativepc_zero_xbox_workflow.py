@@ -291,6 +291,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         window_cpp = (ROOT / "native_port" / "src" / "eor_native_pc_win32_window.cpp").read_text(encoding="utf-8")
         window_test = (ROOT / "ci" / "eor_native_pc_win32_window_test.cpp").read_text(encoding="utf-8")
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        direct_builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
 
         host_start = cmake.index("function(hulk_add_eor_vulkan_host_target)")
         host_end = cmake.index("endfunction()", host_start)
@@ -300,6 +301,50 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("target_link_libraries(eor_native_pc_win32_window_test PRIVATE", cmake)
         self.assertIn("eor_native_pc_win32_window_test", workflow)
         self.assertIn("pc_win32_window_test", workflow)
+        self.assertIn("'eor_native_pc_win32_window_test'", direct_builder)
+        self.assertIn("eor_native_pc_win32_window_test)
+
+        for symbol in (
+            "CreateWindowExW",
+            "DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2",
+            "AdjustWindowRectExForDpi",
+            "WM_DPICHANGED",
+            "RegisterRawInputDevices",
+            "WM_INPUT",
+            "WM_KEYDOWN",
+            "WM_MOUSEMOVE",
+            "WM_MOUSEWHEEL",
+            "SetFullscreen",
+            "WM_NCDESTROY",
+        ):
+            with self.subTest(symbol=symbol):
+                self.assertIn(symbol, window_cpp)
+
+        self.assertIn("std::uint32_t client_width=0", window_h)
+        self.assertIn("std::uint32_t dpi=96", window_h)
+        self.assertIn("1366,768", window_test)
+        self.assertIn("borderless fullscreen enter", window_test)
+        self.assertNotIn("SDL_", window_cpp)
+        self.assertNotIn("REX", window_cpp)
+        self.assertNotIn("xam", window_cpp.casefold())
+
+    def test_pc2008_bridge_has_its_own_manual_workflow(self):
+        bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"
+        workflow = bridge_path.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("pc2008_toolchain:", workflow)
+        self.assertIn("pc2008_sm3_bank_check:", workflow)
+        self.assertIn("pc2008_mod/Build-PC-ASI.ps1", workflow)
+        self.assertIn("HulkPC-ASI-x86-candidate-", workflow)
+        self.assertIn("actions/upload-artifact@v4", workflow)
+        self.assertNotIn("native_port/", workflow)
+        self.assertNotIn("default.xex", workflow.casefold())
+        self.assertNotIn("XEXRecomp", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+", direct_builder)
 
         for symbol in (
             "CreateWindowExW",
