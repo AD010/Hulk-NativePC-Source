@@ -161,7 +161,13 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
       CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
       nullptr,nullptr,state->instance,state);
   if(!hwnd) {
-    if(!state->window_reference_attached)ReleaseReference(state);
+    // If WM_NCDESTROY already ran it released this reference and cleared the
+    // attachment bit. Otherwise CreateWindowExW failed before the HWND took
+    // ownership, so retire that reference here before dropping the owner.
+    if(state->window_reference_attached) {
+      state->window_reference_attached=false;
+      ReleaseReference(state);
+    }
     failure_reason_="CreateWindowExW failed for the NativePC game window";
     Shutdown();
     return false;
@@ -173,7 +179,7 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   RAWINPUTDEVICE mouse{};
   mouse.usUsagePage=0x01;
   mouse.usUsage=0x02;
-  mouse.dwFlags=RIDEV_INPUTSINK|RIDEV_DEVNOTIFY;
+  mouse.dwFlags=RIDEV_DEVNOTIFY;
   mouse.hwndTarget=hwnd;
   state->raw_mouse_registered=RegisterRawInputDevices(&mouse,1,sizeof(mouse))!=FALSE;
   UpdateClientMetrics(*state);
