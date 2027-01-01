@@ -63,7 +63,7 @@ class Pe:
   o,_=self.offset(va,n,expected);return self.data[o:o+n]
  def u32(self,va,expected=None):return struct.unpack(">I",self.read(va,4,expected))[0]
  def cstr(self,va,expected):
-  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(s.file_end,o+256))
+  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(len(self.data),s.virtual_end,o+256))
   if e<0:raise ValueError("unterminated class name")
   v=self.data[o:e].decode("ascii")
   if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:]*",v):raise ValueError("invalid class name")
@@ -90,7 +90,7 @@ def setup(pe,pc):
   else:regs[ra]=regs.get(rd)
  return regs
 def scan(pe):
- s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.data[s.raw_ptr:s.raw_ptr+s.raw_size];out=[]
+ s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.read(start,s.vs or s.raw_size,".text");out=[]
  for off in range(0,len(raw)-3,4):
   pc=start+off;w=struct.unpack_from(">I",raw,off)[0]
   if bl(w,pc)!=TARGET:continue
