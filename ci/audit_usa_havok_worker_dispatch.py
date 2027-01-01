@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Section-correct USA Havok worker/source-window re-audit.
+"""USA Havok worker/source-window audit in the decompressed XEX basefile.
 
-CP335/336/340 treated the decrypted USA PE file image as a loaded image and
-read instruction bytes at VA-ImageBase. Their function hashes, dispatch
-fingerprints and semantic claims are withdrawn. This tool uses the owning PE
-section's PointerToRawData mapping, authenticated PData extents and fresh
-PPC32BE disassembly. It emits candidate evidence only; it does not certify a
-Havok ABI, scheduler implementation, task semantics or gameplay physics.
+XEX guest PCs and data VAs are read at VA - ImageBase. PE PointerToRawData is
+retained only as section metadata and is not used to read runtime instructions.
+This tool emits byte-backed candidates and PData/xref relationships; it does
+not certify a Havok ABI, scheduler implementation, task semantics or physics.
 """
 from __future__ import annotations
 
@@ -28,7 +26,7 @@ from capstone import (
     Cs,
 )
 
-from hulk_pe_file_image import PEFileImage, PEFormatError
+from hulk_xex_basefile_image import XEXBasefileImage as PEFileImage, XEXBasefileError as PEFormatError
 
 IMAGE_BASE = 0x82000000
 IMAGE_SIZE = 21_594_112
@@ -43,10 +41,6 @@ EXPECTED_CAPSTONE = "5.0.9"
 # an address came from, not a function's proven identity or semantic role.
 FUNCTION_LEADS = (
     ("cp335_worker_entry_lead", 0x82530990),
-    # CP398 section correction: the former flat-RVA byte offsets map to
-    # these actual .text VAs (+0xBA00). Keep roles explicitly unassigned.
-    ("cp335_corrected_section_worker_entry_candidate", 0x8253C390),
-    ("cp340_corrected_section_queue_callback_candidate", 0x828F31E0),
     ("cp336_context_constructor_lead", 0x8253DD20),
     ("cp336_row_allocator_lead", 0x824CF810),
     ("cp336_row_deallocator_lead", 0x824CF8E8),
@@ -88,7 +82,6 @@ FUNCTION_LEADS = (
 
 DATA_LEADS = (
     ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
-    ("cp335_corrected_section_worker_dispatch_table_candidate", 0x8253C44C, 15 * 4),
     ("cp353_nested_type_dispatch_table_candidate", 0x8252CE00, 10 * 4),
     ("cp94_constructor_literal_references_candidate", 0x820E60B0, 2 * 4),
     ("cp95_ea_instance_vtable_candidate", 0x82072898, 12 * 4),
@@ -109,7 +102,7 @@ DIRECT_CALL_TARGETS = (
     ("cp95_original_instance_formatter_target", 0x826BBFF8),
     ("cp95_type_equality_target", 0x826BC068),
     ("cp353_record_transform_helper_target", 0x8252CD00),
-    ("cp340_corrected_section_queue_callback_target", 0x828F31E0),
+    ("cp340_queue_trace_wrapper_target", 0x828E77E0),
 )
 
 
@@ -121,7 +114,7 @@ def parse_pdata(pe: PEFileImage) -> tuple[list[dict[str, int]], dict[str, object
     section = pe.section(".pdata")
     extent = section.file_backed_extent
     if not extent or extent % 8:
-        raise AuditError("USA .pdata file-backed range is not a non-empty 8-byte record array")
+        raise AuditError("USA .pdata XEX-basefile extent is not a non-empty 8-byte record array")
     raw = pe.read_va(pe.image_base + section.virtual_address, extent)
     rows: list[dict[str, int]] = []
     used = 0
@@ -162,11 +155,11 @@ def parse_pdata(pe: PEFileImage) -> tuple[list[dict[str, int]], dict[str, object
         "virtual_size": f"0x{section.virtual_size:X}",
         "raw_pointer": f"0x{section.raw_pointer:X}",
         "raw_size": section.raw_size,
-        "file_backed_bytes": extent,
+        "xex_basefile_bytes": extent,
         "records_used_bytes": used,
         "terminated": terminated,
         "function_count": len(rows),
-        "file_backed_sha256": hashlib.sha256(raw).hexdigest(),
+        "xex_basefile_sha256": hashlib.sha256(raw).hexdigest(),
         "records_sha256": hashlib.sha256(raw[:used]).hexdigest(),
     }
 
@@ -324,7 +317,7 @@ def scan_direct_bl_callers(
         owner = pdata_owner(rows, pc)
         callers.append({
             "site": f"0x{pc:08X}",
-            "file_offset": f"0x{section.raw_pointer + offset:X}",
+            "file_offset": f"0x{pe.file_offset(pc, 4):X}",
             "word": f"0x{word:08X}",
             "target": f"0x{target:08X}",
             "pdata_owner": owner_label(owner),
@@ -439,7 +432,7 @@ def audit(path: Path) -> dict[str, object]:
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest != IMAGE_SHA256:
-        raise AuditError(f"USA PE file-image SHA-256 mismatch: {digest}")
+        raise AuditError(f"USA XEX basefile SHA-256 mismatch: {digest}")
     if len(raw) != IMAGE_SIZE:
         raise AuditError(f"USA PE file-image size mismatch: {len(raw)} != {IMAGE_SIZE}")
     try:
@@ -474,7 +467,7 @@ def audit(path: Path) -> dict[str, object]:
         try:
             lead = read_candidate_lead(pe, pdata_rows, label, va)
         except PEFormatError as exc:
-            raise AuditError(f"Candidate lead is not file-backed: {label} 0x{va:08X}") from exc
+            raise AuditError(f"Candidate lead is outside XEX basefile: {label} 0x{va:08X}") from exc
         candidate_rows.append(lead)
         owner = pdata_owner(pdata_rows, va)
         if owner is not None:
@@ -519,7 +512,7 @@ def audit(path: Path) -> dict[str, object]:
             "size_bytes": len(raw),
             "image_base": f"0x{IMAGE_BASE:08X}",
             "machine": f"0x{MACHINE:04X}",
-            "section_addressing": "PointerToRawData+(RVA-SectionVirtualAddress)",
+            "guest_addressing": "decompressed_xex_basefile[VA-ImageBase]",
             "text_geometry": {
                 "rva": f"0x{text.virtual_address:X}",
                 "virtual_size": f"0x{text.virtual_size:X}",
@@ -548,9 +541,10 @@ def audit(path: Path) -> dict[str, object]:
             "cp353_havok_record_transform_function_hashes": True,
             "cp353_havok_record_transform_type_dispatch": True,
             "cp335_336_340_instruction_words": True,
-            "cp335_336_340_function_hashes": True,
-            "cp335_336_340_direct_branch_and_abi_claims": True,
-            "reason": "Prior CP335/336/340, CP372, CP94, CP95 and CP353 readers indexed decrypted PE file bytes at VA-ImageBase instead of section PointerToRawData.",
+            "xex_basefile_addressing_verified": True,
+            "cp335_336_340_function_hashes_reproduced": False,
+            "cp335_336_340_semantic_roles_admitted": False,
+            "reason": "Runtime guest bytes are read from the authenticated decompressed XEX basefile at VA-ImageBase. Candidate roles remain unassigned until call/dataflow and ABI contracts are re-audited.",
         },
         "implementation_boundary": {
             "havok_worker_runtime_integrated": False,
