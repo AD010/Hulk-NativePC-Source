@@ -236,19 +236,23 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $diligent = Join-Path $env:GITHUB_WORKSPACE 'hulk-diligent-core'
-          $expected = @(git -C $diligent config --file .gitmodules --get-regexp '^submodule\..*\.path
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Get-PSDrive -Name R -ErrorAction SilentlyContinue) { throw 'Drive R: is already assigned; refusing to overwrite it.' }
-          & subst.exe R: $env:GITHUB_WORKSPACE
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to map short R: workspace drive.' }
-          $diligent = 'R:\hulk-diligent-core'
-          if (-not (Test-Path -LiteralPath (Join-Path $diligent 'CMakeLists.txt'))) { throw 'Short-path DiligentCore checkout is missing.' }
-          $actual = (& git -C $diligent rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -cne '074060cfd1db73064d7a18cf40df86af6531520c') { throw 'Short-path DiligentCore commit mismatch.' }
-          "HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-          Write-Host '[HULK/DIRECT-STAGE] diligent-short-drive-mapped'
+          $expected = @(git -C $diligent config --file .gitmodules --get-regexp '^submodule\..*\.path')
+          if ($LASTEXITCODE -ne 0 -or $expected.Count -ne 8) { throw 'Pinned DiligentCore submodule manifest changed or is unavailable.' }
+          git -C $diligent -c protocol.version=2 submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'DiligentCore submodule URL synchronization failed.' }
+          $updated = $false
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Host ("[HULK/DILIGENT] XEXRecomp-candidate submodule initialization attempt=" + $attempt + " jobs=8")
+            git -C $diligent -c protocol.version=2 submodule update --init --recursive --jobs 8
+            if ($LASTEXITCODE -eq 0) { $updated = $true; break }
+            if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
+          }
+          if (-not $updated) { throw 'Pinned DiligentCore recursive submodule initialization failed after retry.' }
+          $status = @(git -C $diligent submodule status --recursive)
+          if ($LASTEXITCODE -ne 0 -or $status.Count -lt $expected.Count) { throw 'DiligentCore recursive submodule status is incomplete.' }
+          $unresolved = @($status | Where-Object { $_ -match '^[+-U]' })
+          if ($unresolved.Count -ne 0) { throw ('DiligentCore submodules are not at pinned gitlinks: ' + ($unresolved -join '; ')) }
+          Write-Host ("[HULK/DILIGENT] XEXRecomp-candidate recursive pinned submodules verified=" + $status.Count)
 
       - name: Map DiligentCore to a short workspace drive for MSVC include paths
         shell: pwsh
