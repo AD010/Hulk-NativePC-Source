@@ -20,7 +20,11 @@ int main() {
   desc.client_width=1280;
   desc.client_height=720;
   desc.visible=false;
-  Check(window.Create(desc),"Create hidden Win32 window");
+  if(!window.Create(desc)) {
+    std::cerr<<"Create hidden Win32 window failed: "<<window.FailureReason()
+             <<" (last-error="<<GetLastError()<<")\n";
+    return EXIT_FAILURE;
+  }
   Check(window.IsOpen(),"window open state");
   Check(window.NativeHandle()!=nullptr,"native HWND");
   Check(IsWindowVisible(static_cast<HWND>(window.NativeHandle()))==FALSE,
