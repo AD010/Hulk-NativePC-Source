@@ -151,12 +151,7 @@ bool MapBasefileToLoadedImage(Image& img, std::string& error) {
     return true;
 }
 
-// Already-loaded images (including title-update results) use the common header
-// and metadata path without a second section remap.
-void ReadImage(const Reader& r, Image& img) {
-    ReadImageHeader(r, img);
-    ReadImageMetadata(r, img);
-}"""
+"""
 
 LOAD_OLD = """    memory.resize(r.U32(security + kImageSize));
     ReadImage(r, *this);
