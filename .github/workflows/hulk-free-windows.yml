@@ -603,7 +603,10 @@ jobs:
           # The report remains private; only this source script is public.
           $cp398Script = Join-Path $env:GITHUB_WORKSPACE 'ci/audit_usa_havok_raw_pe_retraction_398.py'
           if (-not (Test-Path -LiteralPath $cp398Script -PathType Leaf)) { throw 'Pinned CP398 reproduction source is missing from the checkout.' }
-          $cp398ScriptSha = (Get-FileHash -LiteralPath $cp398Script -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cp398ScriptShaLines = @(& python -c 'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").encode("utf-8")).hexdigest())' $cp398Script)
+          if ($LASTEXITCODE -ne 0 -or $cp398ScriptShaLines.Count -ne 1) { throw 'Unable to calculate canonical CP398 source SHA-256.' }
+          $cp398ScriptSha = ([string]$cp398ScriptShaLines[0]).Trim().ToLowerInvariant()
+          Write-Host ("[HULK/CP398-SOURCE] normalized UTF-8/LF SHA-256=" + $cp398ScriptSha)
           if ($cp398ScriptSha -cne 'd6e76120d632584917208524390100697dbe1cbef77f8022fd2ff4df9a3767bd') { throw 'Pinned CP398 reproduction source SHA-256 mismatch.' }
           $cp398Report = Join-Path $env:RUNNER_TEMP 'hulk-usa-cp398-havok-byte-retraction.json'
           python $cp398Script $mapped --json-out $cp398Report
