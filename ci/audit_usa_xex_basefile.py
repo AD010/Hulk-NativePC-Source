@@ -26,13 +26,13 @@ EXPECTED_LIBRARIES = {"xam.xex": 294, "xboxkrnl.exe": 343}
 EXPECTED_PDATA = 31_053
 
 WINDOWS = (
-    ("worker_dispatcher", 0x82530990, 0x2A0, "b89660da490b4515d3d11e0b5ad017d2387a1e4dbaf895e51591d75faade19cd", 0x82530C30),
-    ("worker_dispatch_table", 0x82530A4C, 15 * 4, "de3d1aeee712e134fa6466c1317a8c879ed8730aaa932dcd7d8820a212719609", 0x82530C30),
-    ("finish_job_dispatcher", 0x8253DF88, 0x728, "da09c5f2933feac62b0047211aca3888b809ec00df65890b8ba2b89639d0811b", 0x8253E6B0),
-    ("finish_job_dispatch_table", 0x8253DFDC, 13 * 4, "f0130998b99374afb7a9be1da3b5356de917c60078803f278eeeae1dfd1ccc7a", 0x8253E6B0),
-    ("queue_push_front", 0x8253EEE0, 0xB4, "1e7c6ecd5aa3727bde7d43039f0538b20d05c046b435b66e923103d3c4d3f4f6", 0x8253EF94),
-    ("queue_push_back", 0x828E8128, 0xB8, "8b8246b7bc345f05258041ba32e77bc320733a260a76731cb49ec26e396f0647", 0x828E81E0),
-    ("tt_get_next_job", 0x828E77E0, 0x3A0, "11fcab4ba82192a5ae9ce33157d156124513ebed74eba77f7621756f6d9984c4", 0x828E7B80),
+    ("worker_dispatcher", 0x82530990, 0x2A0, "b89660da490b4515d3d11e0b5ad017d2387a1e4dbaf895e51591d75faade19cd", 0x82530990, 0x82530C30),
+    ("worker_dispatch_table", 0x82530A4C, 15 * 4, "de3d1aeee712e134fa6466c1317a8c879ed8730aaa932dcd7d8820a212719609", 0x82530990, 0x82530C30),
+    ("finish_job_dispatcher", 0x8253DF88, 0x728, "da09c5f2933feac62b0047211aca3888b809ec00df65890b8ba2b89639d0811b", 0x8253DF88, 0x8253E6B0),
+    ("finish_job_dispatch_table", 0x8253DFDC, 13 * 4, "f0130998b99374afb7a9be1da3b5356de917c60078803f278eeeae1dfd1ccc7a", 0x8253DF88, 0x8253E6B0),
+    ("queue_push_front", 0x8253EEE0, 0xB4, "1e7c6ecd5aa3727bde7d43039f0538b20d05c046b435b66e923103d3c4d3f4f6", 0x8253EEE0, 0x8253EF94),
+    ("queue_push_back", 0x828E8128, 0xB8, "8b8246b7bc345f05258041ba32e77bc320733a260a76731cb49ec26e396f0647", 0x828E8128, 0x828E81E0),
+    ("tt_get_next_job", 0x828E77E0, 0x3A0, "11fcab4ba82192a5ae9ce33157d156124513ebed74eba77f7621756f6d9984c4", 0x828E77E0, 0x828E7B80),
 )
 EXPECTED_CALLERS = {
     0x82530990: [0x82530CD8],
@@ -278,16 +278,20 @@ def ppc_i_branch_target(pc: int, word: int) -> tuple[int, bool, bool] | None:
     return target & 0xFFFFFFFF, bool(word & 1), bool(word & 2)
 
 
+def pdata_owner(pdata: list[tuple[int,int]], va: int) -> tuple[int,int] | None:
+    return next(((start, end) for start, end in pdata if start <= va < end), None)
+
+
 def byte_windows(basefile: bytes, base: int, pdata: list[tuple[int,int]]) -> list[dict]:
     result = []
-    for label, va, size, expected_sha, expected_end in WINDOWS:
+    for label, va, size, expected_sha, expected_owner_start, expected_owner_end in WINDOWS:
         offset = guest_offset(va, base, size, len(basefile))
         blob = basefile[offset:offset + size]
         actual = sha256(blob)
-        owner = next(((a,b) for a,b in pdata if a <= va < b), None)
+        owner = pdata_owner(pdata, va)
         if actual != expected_sha:
             raise AuditError(f"USA window SHA mismatch for {label}: {actual}")
-        if owner != (va, expected_end):
+        if owner != (expected_owner_start, expected_owner_end):
             raise AuditError(f"USA PData owner mismatch for {label}: {owner}")
         result.append({
             "label": label, "va": f"0x{va:08X}", "basefile_offset": f"0x{offset:X}",
