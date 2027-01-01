@@ -19,11 +19,16 @@ int main() {
   NativePcWindowDesc desc;
   desc.client_width=1280;
   desc.client_height=720;
-  desc.visible=true;
+  desc.visible=false;
   Check(window.Create(desc),"Create hidden Win32 window");
   Check(window.IsOpen(),"window open state");
   Check(window.NativeHandle()!=nullptr,"native HWND");
   auto metrics=window.Metrics();
+  if(metrics.client_width!=1280 || metrics.client_height!=720) {
+    std::cerr<<"Initial physical client size expected 1280x720, got "
+             <<metrics.client_width<<"x"<<metrics.client_height
+             <<" at "<<metrics.dpi<<" DPI\\n";
+  }
   Check(metrics.client_width==1280 && metrics.client_height==720,
         "physical client pixels on initial create");
   Check(metrics.dpi>=96,"per-monitor DPI context");
