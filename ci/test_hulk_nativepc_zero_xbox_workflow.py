@@ -20,26 +20,24 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertEqual(builder.count(splitter), 3)
         self.assertNotIn(legacy_splitter, builder)
 
-    def test_pdata_heap_gate_preserves_disputed_address_evidence_without_roles(self):
+    def test_xex_basefile_guest_va_and_import_audit_keep_roles_unassigned(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        audit = (ROOT / "ci" / "audit_usa_segment_manager_targets.py").read_text(encoding="utf-8")
-        for marker in (
-            "$heap = $pdata.eor_disputed_address_ownership",
-            "$heap.addresses.Count -ne 15",
-            "$heap.semantic_role_assignment -ne 'none'",
-            "$unreadable.Count -ne 0",
-            "$heap.all_observations_complete -ne $true",
-            "$_.matches_historical_expectation",
-            "[HULK/USA-ADDRESS-MAP]",
-            "[HULK/USA-ADDRESS]",
-        ):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, workflow)
-        self.assertIn('"semantic_role_assignment":"none"', audit)
-        self.assertIn("$heap.all_observations_complete -ne $true",workflow)
-        self.assertNotIn("$expectedAddressWords",workflow)
-        self.assertIn("matches_historical_expectation",audit)
-        self.assertIn('"historical_match_count"',audit)
+        audit = (ROOT / "ci" / "audit_usa_xex_basefile.py").read_text(encoding="utf-8")
+        tests = (ROOT / "ci" / "test_audit_usa_xex_basefile.py").read_text(encoding="utf-8")
+        havok = (ROOT / "ci" / "audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
+
+        self.assertIn("def guest_offset(", audit)
+        self.assertIn("offset = va - base", audit)
+        self.assertIn("raw_mismatch = raw_word != source_word", audit)
+        self.assertIn("if raw_mismatches != EXPECTED_IMPORTS:", audit)
+        self.assertIn('"base_relative_descriptors_valid": True', audit)
+        self.assertIn('"pe_raw_pointer_mismatches": raw_mismatches', audit)
+        self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING", audit)
+        self.assertIn("test_guest_va_maps_to_basefile_offset_not_pe_raw_pointer", tests)
+        self.assertIn('"candidate_semantic_roles_assigned": False', havok)
+        self.assertIn("pe_raw_pointer_mismatches -ne 637", workflow)
+        self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
+        self.assertNotIn("audit_usa_segment_manager_targets.py --mapped-image $mapped", workflow)
 
     def test_main_pushes_run_xexrecomp_candidate_and_keep_host_manual(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
@@ -131,40 +129,25 @@ class NativePcWorkflowTests(unittest.TestCase):
             self.assertIn("synthetic regression coverage only", source, name)
             self.assertIn("not the retail executable", source, name)
 
-    def test_cp377_pe_file_offsets_are_used_and_legacy_ppc_claims_withdrawn(self):
+    def test_cp400_basefile_address_rule_replaces_cp398_pe_raw_mapping(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        self.assertNotIn(
-            "      - name: Run section-correct USA PE import, indexed-UP and owner audits",
+        self.assertIn("Run authenticated USA XEX basefile and Havok candidate audits", workflow)
+        self.assertIn("python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport", workflow)
+        self.assertIn("python ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport", workflow)
+        self.assertIn("checkpoint = 'CP400'", workflow)
+        self.assertIn(
+            "controlling_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'",
             workflow,
         )
-        self.assertIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
-        self.assertIn("CP383 static PPC32BE disassembly with direct/indirect transfer inventory", workflow)
-        self.assertIn("Run authenticated USA PE file-image and TU1 audits", workflow)
-        self.assertIn("python -m pip install --disable-pip-version-check 'capstone==5.0.9'", workflow)
-        self.assertIn("CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs", workflow)
-        self.assertIn("bytes.fromhex('60000000')", workflow)
-        self.assertIn("python ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped --json-out $tu1HookReport", workflow)
-        self.assertIn("PASS_PE_FILE_IMAGE_SECTION_MAPPING_WITH_EXPLICIT_OWNER_KINDS", workflow)
-        self.assertIn("decrypted_pe_file_image_section_raw_offsets", workflow)
-        self.assertIn("$cpResearchRef = 'd9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225'", workflow)
-        self.assertIn("$cpToolsAsset = 'hulk-cp382-383-tools-d9c2c2ef3b5f.zip'", workflow)
-        self.assertIn("gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $cpToolsAsset", workflow)
-        self.assertIn("hulk-cp382-cp383-tools-v1", workflow)
-        self.assertIn("Get-FileHash -LiteralPath $local -Algorithm SHA256", workflow)
-        self.assertNotIn("/contents/$remote?ref=", workflow)
-        self.assertIn("test_usa_owner_registry_pe_reaudit_382.py", workflow)
-        self.assertIn("test_usa_owner_registry_ppc32be_disassembly_383.py", workflow)
-        self.assertIn("audit_usa_owner_registry_pe_file_image_382.py", workflow)
-        self.assertIn("audit_usa_owner_registry_ppc32be_disassembly_383.py", workflow)
-        self.assertIn("$cp382Upload $cp383Upload", workflow)
-        self.assertIn("CP382 corrected owner-registry/VM-pool source windows", workflow)
-        self.assertIn("python ci/audit_usa_segment_manager_targets.py --mapped-image $mapped --output $usaPdataAudit", workflow)
-        self.assertIn("$heap.semantic_role_assignment -ne 'none'", workflow)
-        self.assertIn("$heap.all_observations_complete -ne $true", workflow)
-        self.assertIn("$pdata.pdata_function_count -ne 31053", workflow)
-        self.assertIn("audit_usa_owner_registry_pe_file_image_382.py') $mapped --json-out $cp382Report", workflow)
-        self.assertIn("audit_usa_owner_registry_ppc32be_disassembly_383.py') $mapped --json-out $cp383Report", workflow)
-        self.assertNotIn("audit_usa_ppc32be_disassembly_383.py --mapped-image $mapped", workflow)
+        self.assertIn(
+            "supersedes = @('CP397', 'CP398', 'CP380 as the controlling USA guest-VA translation rule')",
+            workflow,
+        )
+        self.assertNotIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
+        self.assertNotIn("Run authenticated USA PE file-image and TU1 audits", workflow)
+        self.assertNotIn("audit_usa_pe_section_offsets.py --mapped-image $mapped", workflow)
+        self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py", workflow)
+        self.assertIn("semantic roles assigned=0", workflow)
 
     def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
@@ -348,56 +331,32 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("REX", window_cpp)
         self.assertNotIn("xam", window_cpp.casefold())
 
-    def test_havok_worker_audit_uses_corrected_pe_bytes_and_stays_candidate_only(self):
+    def test_havok_worker_audit_uses_xex_basefile_guest_addresses_and_stays_candidate_only(self):
         audit = (ROOT / "ci" / "audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
         tests = (ROOT / "ci" / "test_audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        reader = (ROOT / "ci" / "hulk_xex_basefile_image.py").read_text(encoding="utf-8")
 
-        self.assertIn("pe.file_offset(va, 4)", audit)
-        self.assertIn("pe.read_va(start, end - start)", audit)
+        self.assertIn("XEXBasefileImage as PEFileImage", audit)
+        self.assertIn("pe.read_va(pe.image_base + section.virtual_address, extent)", audit)
         self.assertIn("EXPECTED_PDATA_FUNCTIONS = 31053", audit)
-        self.assertIn("STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY", audit)
+        self.assertIn("STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY", audit)
         self.assertIn('"semantic_role": "UNASSIGNED"', audit)
         self.assertIn('"havok_worker_runtime_integrated": False', audit)
-        self.assertNotIn("va - IMAGE_BASE", audit)
-        self.assertNotIn("va_slice(image", audit)
-
-        self.assertIn("TEXT_RAW", tests)
-        self.assertIn("self.raw[TEXT_RAW:TEXT_RAW + 0x40]", tests)
-        self.assertIn("test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins", tests)
-        self.assertIn("test_candidate_data_words_are_read_from_raw_section_pointer", tests)
-        self.assertIn("test_cp372_code_windows_are_redissected_from_raw_pointer_bytes", tests)
-        self.assertIn("test_cp372_direct_bl_callers_are_recounted_from_raw_text", tests)
-        self.assertIn("CP372 object-copy/copy-primitive PPC bodies and BL caller counts", workflow)
-        self.assertIn("$havokWorker.candidate_count -ne 37", workflow)
-        self.assertIn("$havokFunctionWindows = @($havokWorker.candidate_function_windows)", workflow)
-        self.assertIn("$havokDataWindows = @($havokWorker.candidate_data_windows)", workflow)
-        self.assertIn("$havokCodeWindows = @($havokWorker.candidate_code_windows)", workflow)
-        self.assertIn("$havokDirectTargets = @($havokWorker.candidate_direct_call_targets)", workflow)
-        self.assertIn("[HULK/HAVOK-WORKER-GATE]", workflow)
-        self.assertIn("$havokDataWindows.Count -ne 5", workflow)
+        self.assertIn('"candidate_semantic_roles_assigned": False', audit)
+        self.assertIn('"guest_addressing": "decompressed_xex_basefile[VA-ImageBase]"', audit)
+        self.assertIn("rva = va - self.image_base", reader)
+        self.assertIn("test_pdata_and_worker_lead_use_xex_guest_basefile_offsets", tests)
+        self.assertIn("test_candidate_code_windows_are_redissected_from_xex_guest_bytes", tests)
+        self.assertIn("self.raw[TEXT_RVA:TEXT_RVA + 0x40]", tests)
+        self.assertIn("python ci/test_audit_usa_havok_worker_dispatch.py", workflow)
+        self.assertIn("$havokWorker.status -ne 'STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY'", workflow)
+        self.assertIn("$havokWorker.candidate_count -ne 35", workflow)
+        self.assertIn("$havokDataWindows.Count -ne 4", workflow)
         self.assertIn("$havokCodeWindows.Count -ne 2", workflow)
         self.assertIn("$havokDirectTargets.Count -ne 8", workflow)
-        self.assertIn("cp335_corrected_section_worker_entry_candidate", audit)
-        self.assertIn("cp340_corrected_section_queue_callback_candidate", audit)
-        self.assertIn("cp335_corrected_section_worker_dispatch_table_candidate", audit)
-        self.assertIn("cp340_corrected_section_queue_callback_target", audit)
-        self.assertIn("cp94_bound_instance_constructor_lead", audit)
-        self.assertIn("cp95_type_equality_lead", audit)
-        self.assertIn("cp353_record_transform_helper_lead", audit)
-        self.assertIn("cp353_nested_type_dispatch_table_candidate", audit)
-        self.assertIn("CP94/CP95 VM instance constructor/query PPC code and ABI claims", workflow)
-        self.assertIn("CP353 Havok 128-byte record transform and nested dispatch claims", workflow)
-        self.assertIn("python ci/test_audit_usa_havok_worker_dispatch.py", workflow)
-        self.assertLess(
-            workflow.index("python -m pip install --disable-pip-version-check 'capstone==5.0.9'"),
-            workflow.index("python ci/test_audit_usa_havok_worker_dispatch.py"),
-        )
-        self.assertIn("audit_usa_havok_worker_dispatch.py --pe-file-image $mapped", workflow)
-        self.assertIn("$havokName", workflow)
-        self.assertIn("CP335/CP336/CP340 Havok worker/context/task PPC evidence", workflow)
-        self.assertIn("$havokUpload", workflow)
-
+        self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
+        self.assertNotIn("audit_usa_havok_worker_dispatch.py --pe-file-image $mapped", workflow)
 
     def test_spirv_cross_exceptions_are_enabled_only_on_the_two_required_targets(self):
         cmake = CMAKE_PATH.read_text(encoding="utf-8")
