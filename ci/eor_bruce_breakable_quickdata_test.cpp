@@ -52,7 +52,8 @@ void AddString(std::vector<std::byte>& out, std::string_view text) {
 }
 
 std::vector<std::byte> MakeQuickData(std::string_view root_class =
-    "&bruceclasslib_BruceBreakableData") {
+    "&bruceclasslib_BruceBreakableData",
+    bool append_unreferenced_string = false) {
   constexpr std::uint32_t object_array_offset = 64u;
   constexpr std::uint32_t relocation_offset = 156u;
   constexpr std::uint32_t relocation_bytes = 16u;
@@ -100,6 +101,8 @@ std::vector<std::byte> MakeQuickData(std::string_view root_class =
   Be32(data, data_string_offset + static_cast<std::uint32_t>(root_class.size() + 1u));
   AddString(data, root_class);
   AddString(data, stage_class);
+  if (append_unreferenced_string)
+    AddString(data, "missionmarkerstyles\\x95vStyles\\x95[2091273357]");
 
   const auto footer_offset = static_cast<std::uint32_t>(
       (72u + data.size() + 3u) & ~std::size_t{3u});
@@ -223,6 +226,27 @@ int main() {
   auto non_target = MakeQuickData("&bruceclasslib_UnrelatedData");
   auto non_target_index = FixtureIndex(2u, static_cast<std::uint32_t>(non_target.size()));
   assert(!DecodeBruceBreakableQuickData(non_target, non_target_index, 2u));
+
+  // Retail non-Bruce QuickDatas may carry valid string references that are
+  // not class fixups. They must remain opaque instead of failing the strict
+  // BruceBreakable string-arena ownership check.
+  auto non_target_with_extra_string =
+      MakeQuickData("&bruceclasslib_Mission", true);
+  auto non_target_extra_index = FixtureIndex(
+      3u, static_cast<std::uint32_t>(non_target_with_extra_string.size()));
+  assert(!DecodeBruceBreakableQuickData(
+      non_target_with_extra_string, non_target_extra_index, 3u));
+
+  // The same extra string is not admitted for the supported root: matching
+  // BruceBreakable graphs still require exact class-string ownership.
+  auto target_with_extra_string =
+      MakeQuickData("&bruceclasslib_BruceBreakableData", true);
+  auto target_extra_index = FixtureIndex(
+      4u, static_cast<std::uint32_t>(target_with_extra_string.size()));
+  MustThrow([&] {
+    (void)DecodeBruceBreakableQuickData(
+        target_with_extra_string, target_extra_index, 4u);
+  });
 
   std::cout << "source-bounded BruceBreakable QuickData object graph, resource links, relocation coverage, and malformed-input rejection passed\n";
   return 0;

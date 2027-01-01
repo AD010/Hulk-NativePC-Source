@@ -71,6 +71,57 @@ std::string_view ReadString(const Envelope& env, std::uint32_t offset) {
   return {ptr, length};
 }
 
+// Identify the root class before applying the BruceBreakable-specific string
+// arena rules. The retail QuickDatas group also contains other valid class
+// roots whose relocation table references a subset of the string arena; those
+// resources are deliberately opaque to this decoder and must return nullopt.
+std::string_view ProbeQuickDataRootClass(std::span<const std::byte> raw) {
+  if (raw.size() < kHeaderBytes || raw.size() > kMaxQuickDataBytes)
+    Fail("resource length outside bounded QD extent");
+  const auto h0 = ReadBe32(raw, 0u);
+  const auto h1 = ReadBe32(raw, 4u);
+  const auto data_bytes = ReadBe32(raw, 8u);
+  const auto footer_offset = ReadBe32(raw, 12u);
+  const auto footer_bytes = ReadBe32(raw, 16u);
+  const auto flags = ReadBe32(raw, 20u);
+  const auto relocation_offset = ReadBe32(raw, 24u);
+  const auto relocation_bytes = ReadBe32(raw, 28u);
+  const auto reserved0 = ReadBe32(raw, 32u);
+  const auto reserved1 = ReadBe32(raw, 36u);
+  const std::uint64_t expected_footer =
+      (std::uint64_t(kHeaderBytes) + data_bytes + 3u) & ~std::uint64_t{3u};
+  if (h0 != 72u || h1 != 72u || flags != 0u || reserved0 != 0u ||
+      reserved1 != 0u || footer_offset != expected_footer ||
+      std::uint64_t(footer_offset) + footer_bytes != raw.size() ||
+      relocation_offset % 4u || relocation_bytes % 8u ||
+      std::uint64_t(relocation_offset) + relocation_bytes > data_bytes ||
+      footer_bytes % 4u)
+    Fail("fixed header or relocation-table extent mismatch");
+  for (std::size_t i = kHeaderBytes + data_bytes; i < footer_offset; ++i)
+    if (raw[i] != std::byte{0}) Fail("nonzero alignment padding");
+
+  Envelope env{raw, raw.subspan(kHeaderBytes, data_bytes), data_bytes,
+               relocation_offset, relocation_bytes, {}, {}};
+  std::set<std::uint32_t> sources;
+  std::string_view root;
+  const auto relocation_end =
+      std::size_t(relocation_offset) + relocation_bytes;
+  for (std::size_t p = relocation_offset; p < relocation_end; p += 8u) {
+    const auto source = ReadBe32(env.data, p);
+    const auto target = ReadBe32(env.data, p + 4u);
+    if (source % 4u || source > relocation_offset ||
+        relocation_offset - source < 4u || target < relocation_end ||
+        target >= data_bytes || !sources.insert(source).second)
+      Fail("invalid or duplicate class fixup");
+    if (source == 0u) root = ReadString(env, target);
+  }
+  if (sources.empty() || root.empty())
+    Fail("root class fixup is absent");
+  if (root.front() != '&')
+    Fail("root QuickData fixup is not a class name");
+  return root;
+}
+
 Envelope ParseEnvelope(std::span<const std::byte> raw) {
   if (raw.size() < kHeaderBytes || raw.size() > kMaxQuickDataBytes)
     Fail("resource length outside bounded QD extent");
@@ -438,10 +489,16 @@ std::optional<BruceBreakableQuickData> DecodeBruceBreakableQuickData(
   if (indexed == resources.end() || indexed->hash != resource_id ||
       indexed->size != raw.size())
     Fail("outer QuickDatas resource ID or indexed extent does not match payload");
+  const auto root_class = ProbeQuickDataRootClass(raw);
+  if (root_class != "&bruceclasslib_BruceBreakableData") return std::nullopt;
+  // Matching roots receive the complete strict class/object/string/relocation
+  // validation. Non-matching roots stay opaque; their other valid string
+  // references are not mistaken for BruceBreakable class objects.
   const auto env = ParseEnvelope(raw);
   const auto root = env.classes.find(0u);
-  if (root == env.classes.end()) Fail("root class fixup is absent");
-  if (root->second != "&bruceclasslib_BruceBreakableData") return std::nullopt;
+  if (root == env.classes.end() ||
+      root->second != "&bruceclasslib_BruceBreakableData")
+    Fail("root class changed between QuickData probe and strict decode");
   for (const auto& [offset, type] : env.classes) {
     (void)offset;
     if (!IsSupportedClass(type)) Fail("unsupported class in BruceBreakable object graph");
