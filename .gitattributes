@@ -1,0 +1,2 @@
+# Keep the CP398 source byte-identical on Windows so its SHA-256 pin is reproducible.
+ci/audit_usa_havok_raw_pe_retraction_398.py text eol=lf
