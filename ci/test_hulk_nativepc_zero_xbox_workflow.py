@@ -149,6 +149,19 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py", workflow)
         self.assertIn("semantic roles assigned=0", workflow)
 
+    def test_candidate_stages_pinned_private_eor_and_pc_ui_inputs_before_build(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        stage = workflow.index("Stage authenticated private EoR banks and PC UI bank")
+        build = workflow.index("Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host")
+        self.assertLess(stage, build)
+        self.assertIn("gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip'", workflow)
+        self.assertIn("python ci/stage_hulk_private_eor_pack.py --check-pack $eorPack", workflow)
+        self.assertIn("private_ui/HEORPCU1.xz.b64", workflow)
+        self.assertIn("e7722b694d6d0e47aadfa1164c4a3568e07bc96e", workflow)
+        self.assertIn("Accept: application/vnd.github.raw", workflow)
+        self.assertIn("python ci/stage_hulk_private_eor_pack.py --decode-pc-ui $pcUiEncoded --output-pc-ui $pcUi", workflow)
+        self.assertIn("Six EoR banks and the 24-texture PC UI bank are authenticated and staged.", workflow)
+
     def test_transitional_xexrecomp_candidate_is_never_zero_xbox_or_certified(self):
         builder = (ROOT / "ci" / "build_hulk_nativepc_direct.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$AllowXexRecompQaCandidate", builder)
