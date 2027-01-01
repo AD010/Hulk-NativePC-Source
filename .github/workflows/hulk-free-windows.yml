@@ -96,7 +96,25 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $diligent = Join-Path $env:GITHUB_WORKSPACE 'dcore'
-          $expected = (git -C $diligent config --file .gitmodules --get-regexp '^submodule\..*\.path
+          $expected = @(git -C $diligent config --file .gitmodules --get-regexp '^submodule\..*\.path')
+          if ($LASTEXITCODE -ne 0 -or $expected.Count -ne 8) { throw 'Pinned DiligentCore submodule manifest changed or is unavailable.' }
+          git -C $diligent -c protocol.version=2 submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'DiligentCore submodule URL synchronization failed.' }
+          $updated = $false
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Host ("[HULK/DILIGENT] native-host submodule initialization attempt=" + $attempt + " jobs=8")
+            git -C $diligent -c protocol.version=2 submodule update --init --recursive --jobs 8
+            if ($LASTEXITCODE -eq 0) { $updated = $true; break }
+            if ($attempt -lt 2) { Start-Sleep -Seconds 5 }
+          }
+          if (-not $updated) { throw 'Pinned DiligentCore recursive submodule initialization failed after retry.' }
+          $status = @(git -C $diligent submodule status --recursive)
+          if ($LASTEXITCODE -ne 0 -or $status.Count -lt $expected.Count) { throw 'DiligentCore recursive submodule status is incomplete.' }
+          $unresolved = @($status | Where-Object { $_ -match '^[+-U]' })
+          if ($unresolved.Count -ne 0) { throw ('DiligentCore submodules are not at pinned gitlinks: ' + ($unresolved -join '; ')) }
+          Write-Host ("[HULK/DILIGENT] native-host recursive pinned submodules verified=" + $status.Count)
+
+      - name: Generate authenticated USA class registry table
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -123,6 +141,7 @@ jobs:
             if (Test-Path -LiteralPath $xex -PathType Leaf) { Remove-Item -LiteralPath $xex -Force }
           }
           Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations loaded; callbacks remain opaque PPC tokens.'
+
       - name: Configure isolated Win32 Vulkan and NativePC resource graphs
         shell: pwsh
         run: |
