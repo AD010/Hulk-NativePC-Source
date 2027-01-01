@@ -145,7 +145,7 @@ class XexSectionMappingTests(unittest.TestCase):
         if len(file_image) < 0x40 or file_image[:2] != b"MZ" or address < BASE or size <= 0:
             raise ValueError("invalid image or guest VA")
         nt = struct.unpack_from("<I", file_image, 0x3C)[0]
-        if nt + 24 > len(file_image) or file_image[nt:nt + 4] != b"PE\\0\\0":
+        if nt + 24 > len(file_image) or file_image[nt:nt + 4] != b"PE\0\0":
             raise ValueError("invalid PE header")
         machine, section_count = struct.unpack_from("<HH", file_image, nt + 4)
         optional_size = struct.unpack_from("<H", file_image, nt + 20)[0]
