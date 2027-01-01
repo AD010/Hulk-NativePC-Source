@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate USA class metadata from the decompressed XEX basefile using guest VA minus ImageBase."""
+"""Generate USA class metadata from the decrypted PE file image using section raw offsets."""
 import argparse,hashlib,re,struct,zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,12 +17,13 @@ def section_virtual_offset(s,base,va,size=1):
  if size<=0 or rva<s.rva or rva+size>s.virtual_end:
   raise ValueError(f"VA 0x{va:08X} outside PE {s.name} virtual bytes")
  return rva-s.rva
-def basefile_offset(data,base,va,size=1):
- if size<=0 or va<base:
-  raise ValueError("invalid XEX basefile guest VA range")
- offset=va-base
- if offset+size>len(data):
-  raise ValueError(f"guest VA 0x{va:08X} exceeds decompressed XEX basefile")
+def section_file_offset(s,base,va,size=1):
+ within=section_virtual_offset(s,base,va,size)
+ if within+size>s.raw_size:
+  raise ValueError(f"VA 0x{va:08X} is not file-backed in {s.name}")
+ offset=s.raw_ptr+within
+ if offset+size>s.file_end:
+  raise ValueError(f"VA 0x{va:08X} exceeds {s.name} raw file extent")
  return offset
 class Pe:
  def __init__(self,data):
@@ -57,13 +58,14 @@ class Pe:
  def offset(self,va,n=1,expected=None):
   s=self.sec(va)
   if expected and s.name!=expected:raise ValueError(f"VA 0x{va:08X} is in {s.name}, expected {expected}")
-  o=basefile_offset(self.data,self.base,va,n)
+  o=section_file_offset(s,self.base,va,n)
+  if o+n>len(self.data):raise ValueError("PE read past EOF")
   return o,s
  def read(self,va,n,expected=None):
   o,_=self.offset(va,n,expected);return self.data[o:o+n]
  def u32(self,va,expected=None):return struct.unpack(">I",self.read(va,4,expected))[0]
  def cstr(self,va,expected):
-  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(len(self.data),s.virtual_end,o+256))
+  o,s=self.offset(va,1,expected);e=self.data.find(b"\0",o,min(s.file_end,o+256))
   if e<0:raise ValueError("unterminated class name")
   v=self.data[o:e].decode("ascii")
   if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:]*",v):raise ValueError("invalid class name")
@@ -90,7 +92,7 @@ def setup(pe,pc):
   else:regs[ra]=regs.get(rd)
  return regs
 def scan(pe):
- s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.read(start,s.vs or s.raw_size,".text");out=[]
+ s=pe.sections[".text"];start=pe.base+s.rva;raw=pe.data[s.raw_ptr:s.raw_ptr+s.raw_size];out=[]
  for off in range(0,len(raw)-3,4):
   pc=start+off;w=struct.unpack_from(">I",raw,off)[0]
   if bl(w,pc)!=TARGET:continue
