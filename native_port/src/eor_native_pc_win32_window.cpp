@@ -51,6 +51,17 @@ void ClearInput(NativePcInputState& input) noexcept {
   input.scan_codes.fill(0);
   input.mouse_buttons=0;
 }
+bool ClipToClient(HWND hwnd) noexcept {
+  RECT client{};
+  if(!hwnd || !IsWindow(hwnd) || !GetClientRect(hwnd,&client) ||
+     client.right<=client.left || client.bottom<=client.top)return false;
+  POINT top_left{client.left,client.top};
+  POINT bottom_right{client.right,client.bottom};
+  if(!ClientToScreen(hwnd,&top_left) || !ClientToScreen(hwnd,&bottom_right))
+    return false;
+  const RECT clip{top_left.x,top_left.y,bottom_right.x,bottom_right.y};
+  return ClipCursor(&clip)!=FALSE;
+}
 bool RegisterWindowClass(HINSTANCE instance,std::string& reason) noexcept {
   WNDCLASSEXW wc{};
   wc.cbSize=sizeof(wc);
@@ -209,6 +220,11 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   state->raw_input_registered=RegisterRawInputDevices(
       raw_devices.data(),static_cast<UINT>(raw_devices.size()),
       sizeof(RAWINPUTDEVICE))!=FALSE;
+  if(!state->raw_input_registered) {
+    failure_reason_="RegisterRawInputDevices failed for the NativePC mouse/keyboard";
+    Shutdown();
+    return false;
+  }
   UpdateClientMetrics(*state);
   if(desc.visible) {
     ShowWindow(hwnd,SW_SHOWNORMAL);
@@ -252,6 +268,22 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
     case WM_SIZE:
       state->metrics.minimized=(wparam==SIZE_MINIMIZED);
       UpdateClientMetrics(*state);
+      if(wparam==SIZE_MINIMIZED && state->mouse_captured) {
+        ClipCursor(nullptr);
+        state->mouse_captured=false;
+        if(GetCapture()==hwnd)ReleaseCapture();
+      } else if(state->mouse_captured && !ClipToClient(hwnd)) {
+        ClipCursor(nullptr);
+        state->mouse_captured=false;
+        if(GetCapture()==hwnd)ReleaseCapture();
+      }
+      return 0;
+    case WM_MOVE:
+      if(state->mouse_captured && !ClipToClient(hwnd)) {
+        ClipCursor(nullptr);
+        state->mouse_captured=false;
+        if(GetCapture()==hwnd)ReleaseCapture();
+      }
       return 0;
     case WM_DPICHANGED: {
       const auto new_dpi=HIWORD(wparam);
@@ -503,15 +535,9 @@ bool NativePcWin32Window::SetMouseCapture(bool enabled) noexcept {
   }
   if(state.mouse_captured==enabled)return true;
   if(enabled) {
-    RECT client{};
-    POINT top_left{},bottom_right{};
-    if(!GetClientRect(hwnd,&client))return false;
-    top_left={client.left,client.top};
-    bottom_right={client.right,client.bottom};
-    if(!ClientToScreen(hwnd,&top_left) || !ClientToScreen(hwnd,&bottom_right))
-      return false;
-    RECT clip{top_left.x,top_left.y,bottom_right.x,bottom_right.y};
-    if(!ClipCursor(&clip)) {
+    ThreadDpiContext dpi_scope;
+    if(!dpi_scope.Active())return false;
+    if(!ClipToClient(hwnd)) {
       failure_reason_="ClipCursor failed while capturing the NativePC pointer";
       return false;
     }
