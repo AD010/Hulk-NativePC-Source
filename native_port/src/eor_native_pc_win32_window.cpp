@@ -204,13 +204,29 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
     return false;
   }
 
+  // CW_USEDEFAULT can make Windows ignore nWidth/nHeight for a top-level
+  // window and select a default size. Use an explicit position in the
+  // primary display's work area so the requested physical size is honored.
+  MONITORINFO monitor_info{};
+  monitor_info.cbSize=sizeof(monitor_info);
+  const auto primary_monitor=MonitorFromPoint(POINT{0,0},MONITOR_DEFAULTTOPRIMARY);
+  if(!primary_monitor || !GetMonitorInfoW(primary_monitor,&monitor_info)) {
+    failure_reason_="GetMonitorInfoW failed for the primary display";
+    Shutdown();
+    return false;
+  }
+  const LONG outer_width=bounds.right-bounds.left;
+  const LONG outer_height=bounds.bottom-bounds.top;
+  const LONG work_width=(std::max)(0L,monitor_info.rcWork.right-monitor_info.rcWork.left);
+  const LONG work_height=(std::max)(0L,monitor_info.rcWork.bottom-monitor_info.rcWork.top);
+  const LONG window_x=monitor_info.rcWork.left+(work_width-outer_width)/2;
+  const LONG window_y=monitor_info.rcWork.top+(work_height-outer_height)/2;
+
   AddReference(state); // The HWND owns a reference until WM_NCDESTROY.
-  // Establish exact physical client dimensions before this HWND is shown.
-  // The window may land on a monitor whose DPI differs from system DPI.
   const DWORD style=state->windowed_style;
   HWND hwnd=CreateWindowExW(
       state->windowed_ex_style,kWindowClassName,state->title.c_str(),style,
-      CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
+      window_x,window_y,outer_width,outer_height,
       nullptr,nullptr,state->instance,state);
   if(!hwnd) {
     // If WM_NCDESTROY already ran it released this reference and cleared the
@@ -226,6 +242,42 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   }
   state->hwnd.store(hwnd,std::memory_order_release);
   state->open.store(true,std::memory_order_release);
+
+  // GetDpiForSystem() above is only a pre-creation estimate. Recompute the
+  // non-client frame using the DPI Windows actually assigned to this HWND.
+  const auto hwnd_dpi=GetDpiForWindow(hwnd);
+  RECT hwnd_bounds{0,0,static_cast<LONG>(desc.client_width),
+                        static_cast<LONG>(desc.client_height)};
+  if(!hwnd_dpi ||
+     !AdjustWindowRectExForDpi(&hwnd_bounds,state->windowed_style,FALSE,
+                               state->windowed_ex_style,hwnd_dpi)) {
+    failure_reason_="AdjustWindowRectExForDpi failed for the created HWND DPI";
+    Shutdown();
+    return false;
+  }
+  RECT current_window{};
+  if(!GetWindowRect(hwnd,&current_window) ||
+     !SetWindowPos(hwnd,nullptr,current_window.left,current_window.top,
+         hwnd_bounds.right-hwnd_bounds.left,hwnd_bounds.bottom-hwnd_bounds.top,
+         SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED)) {
+    failure_reason_="SetWindowPos failed while applying physical client dimensions";
+    Shutdown();
+    return false;
+  }
+  UpdateClientMetrics(*state);
+  if(state->metrics.client_width!=desc.client_width ||
+     state->metrics.client_height!=desc.client_height) {
+    failure_reason_=
+        "NativePC initial client size mismatch at HWND DPI "+
+        std::to_string(hwnd_dpi)+": got "+
+        std::to_string(state->metrics.client_width)+"x"+
+        std::to_string(state->metrics.client_height)+", requested "+
+        std::to_string(desc.client_width)+"x"+
+        std::to_string(desc.client_height);
+    Shutdown();
+    return false;
+  }
+
   state->windowed_placement.length=sizeof(WINDOWPLACEMENT);
   GetWindowPlacement(hwnd,&state->windowed_placement);
   std::array<RAWINPUTDEVICE,2> raw_devices{};
@@ -262,10 +314,18 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
     Shutdown();
     return false;
   }
-  UpdateClientMetrics(*state);
   if(desc.visible) {
     ShowWindow(hwnd,SW_SHOWNORMAL);
     UpdateWindow(hwnd);
+  }
+  // Showing may synchronously send WM_SIZE/WM_DPICHANGED. Publish a fresh
+  // physical client rectangle only after that transition has completed.
+  UpdateClientMetrics(*state);
+  if(state->metrics.client_width!=desc.client_width ||
+     state->metrics.client_height!=desc.client_height) {
+    failure_reason_="NativePC physical client size changed while showing the window";
+    Shutdown();
+    return false;
   }
   failure_reason_.clear();
   return true;
