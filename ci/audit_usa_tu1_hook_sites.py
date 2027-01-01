@@ -401,9 +401,22 @@ def analyze_unwindless_function_candidate(
         )
     missing = sorted(pc for pc in required_pcs if pc not in decoded)
     if missing:
+        reached = sorted(decoded)
+        branch_summary = [
+            f"{edge['pc']}->{edge['target']} local={edge['local']}"
+            for edge in branch_edges[:96]
+        ]
+        tail_summary = [
+            f"{edge['pc']}->{edge['target']}:{edge['reason']}"
+            for edge in tail_transfers[:32]
+        ]
         raise AuditError(
             f"unwindless owner 0x{owner:08X} does not reach required hook PCs: "
             + ",".join(f"0x{pc:08X}" for pc in missing)
+            + f"; decoded_range=0x{min(reached):08X}..0x{max(reached)+4:08X}"
+            + f"; decoded_instructions={len(decoded)}"
+            + "; branches=" + ",".join(branch_summary)
+            + "; indirect_transfers=" + ",".join(tail_summary)
         )
     if not returns and not tail_transfers:
         raise AuditError(
