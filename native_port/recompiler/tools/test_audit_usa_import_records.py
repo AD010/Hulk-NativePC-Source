@@ -89,9 +89,13 @@ class ImportRecordAuditTests(unittest.TestCase):
     def test_corrupt_import_word_is_rejected(self):
         data = bytearray(make_image())
         # Corrupt the serialized source_word while leaving the retained PE bytes intact.
-        source_word = struct.pack("<I", 0x01000135)
-        source_offset = data.index(source_word)
-        data[source_offset:source_offset + 4] = struct.pack("<I", 0x01000136)
+        record_prefix = (
+            u32(BASE + 0x40) + struct.pack("<HBB", 0x135, 1, 0)
+        )
+        serialized_record = record_prefix + u32(0x01000135)
+        self.assertEqual(data.count(serialized_record), 1)
+        source_offset = data.index(serialized_record) + len(record_prefix)
+        data[source_offset:source_offset + 4] = u32(0x01000136)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "runtime/xam").mkdir(parents=True)
