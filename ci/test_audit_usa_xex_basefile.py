@@ -13,8 +13,8 @@ class UsaXexBasefileAuditTests(unittest.TestCase):
         self.assertNotEqual(0x530990, 0x1A6600 + (0x82530990 - 0x821B2000))
 
     def test_ppc_i_form_branch_decodes_link_and_relative_target(self):
-        self.assertEqual(ppc_i_branch_target(0x82530CD8, 0x4BFFFF18),
-                         (0x825309F0, True, False))
+        self.assertEqual(ppc_i_branch_target(0x82530CD8, 0x48000009),
+                         (0x82530CE0, True, False))
         self.assertIsNone(ppc_i_branch_target(0x82530CD8, 0x60000000))
 
     def test_guest_va_rejects_wrap_and_out_of_range(self):
