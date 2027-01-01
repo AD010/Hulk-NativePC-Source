@@ -362,11 +362,13 @@ function(hulk_add_eor_vulkan_host_target)
         src/eor_vulkan_color_transfer.cpp
         src/eor_native_pc_win32_window.cpp)
     hulk_enable_native_host_exceptions(hulk_eor_win32_vulkan_host)
+    target_compile_definitions(hulk_eor_win32_vulkan_host PUBLIC
+        NOMINMAX WIN32_LEAN_AND_MEAN WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_include_directories(hulk_eor_win32_vulkan_host PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(hulk_eor_win32_vulkan_host PUBLIC
         Diligent-GraphicsEngineVk-static Diligent-GraphicsEngineVkInterface
-        Diligent-Common PRIVATE volk::volk Vulkan::Headers)
+        Diligent-Common user32 PRIVATE volk::volk Vulkan::Headers)
 endfunction()
 
 # Converted NativePC packages have their own resource dependency graph.
