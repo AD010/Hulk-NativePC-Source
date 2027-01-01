@@ -87,19 +87,71 @@ READ_IMPORTS_OLD = """void ReadImports(const Reader& r, Image& img) {
     }
 }"""
 
-READ_IMPORTS_NEW = """// XEX import descriptors use the original basefile coordinate (record - ImageBase).
-// For Basic/Stored images, img.memory has already been section-mapped; the bytes
-// at the same guest VA are the IAT/thunk payload, not the source type/ordinal word.
+READ_IMPORTS_NEW = """// XEX import descriptors are addressed by guest VA, but Basic/Stored image
+// input is a PE file image. Resolve section-backed descriptors using
+// PointerToRawData + (RVA - Section.VirtualAddress), never flat VA-ImageBase.
 uint32_t ReadImportDescriptorWord(const Image& img, uint32_t record) {
-    if (img.file_image_layout) {
-        if (record < img.base) return 0xFFFFFFFFu;
-        const uint64_t offset = uint64_t(record) - img.base;
-        if (offset > img.file_image.size() || 4u > img.file_image.size() - size_t(offset))
-            return 0xFFFFFFFFu;
-        return Be32(img.file_image.data() + size_t(offset));
+    if (!img.file_image_layout) {
+        uint32_t value = 0;
+        return img.Read32(record, value) ? value : 0xFFFFFFFFu;
     }
-    uint32_t value = 0;
-    return img.Read32(record, value) ? value : 0xFFFFFFFFu;
+    const auto& file = img.file_image;
+    if (record < img.base || file.size() < 0x40u) return 0xFFFFFFFFu;
+
+    const uint64_t nt = Le32(file.data() + 0x3Cu);
+    if (nt > file.size() || file.size() - size_t(nt) < 24u ||
+        std::memcmp(file.data() + size_t(nt), "PE\\0\\0", 4) != 0)
+        return 0xFFFFFFFFu;
+    const uint16_t machine = Le16(file.data() + size_t(nt) + 4u);
+    const uint16_t section_count = Le16(file.data() + size_t(nt) + 6u);
+    const uint16_t optional_size = Le16(file.data() + size_t(nt) + 20u);
+    const uint64_t optional = nt + 24u;
+    if (machine != 0x01F2u || optional_size < 64u ||
+        optional > file.size() || optional_size > file.size() - size_t(optional) ||
+        Le16(file.data() + size_t(optional)) != 0x010Bu ||
+        Le32(file.data() + size_t(optional) + 28u) != img.base)
+        return 0xFFFFFFFFu;
+
+    const uint32_t size_image = Le32(file.data() + size_t(optional) + 56u);
+    const uint32_t size_headers = Le32(file.data() + size_t(optional) + 60u);
+    const uint64_t section_table = optional + optional_size;
+    if (!size_image || !size_headers || size_headers > file.size() ||
+        size_headers > size_image || section_table > size_headers ||
+        uint64_t(section_count) * 40u > uint64_t(size_headers) - section_table ||
+        section_count != img.sections.size())
+        return 0xFFFFFFFFu;
+
+    const uint64_t rva = uint64_t(record) - img.base;
+    if (rva > size_image || 4u > uint64_t(size_image) - rva)
+        return 0xFFFFFFFFu;
+
+    uint64_t raw_offset = 0;
+    const bool header_owner =
+        rva <= size_headers && 4u <= uint64_t(size_headers) - rva;
+    const Section* selected = nullptr;
+    uint64_t selected_delta = 0;
+    for (const Section& section : img.sections) {
+        if (section.va < img.base || record < section.va) continue;
+        const uint64_t delta = uint64_t(record) - section.va;
+        const uint64_t virtual_extent = section.size ? section.size : section.raw_size;
+        if (delta > virtual_extent || 4u > virtual_extent - delta) continue;
+        if (selected) return 0xFFFFFFFFu; // overlapping/ambiguous section ownership
+        selected = &section;
+        selected_delta = delta;
+    }
+
+    if (header_owner) {
+        if (selected) return 0xFFFFFFFFu; // header/section overlap is not a valid owner
+        raw_offset = rva;
+    } else {
+        if (!selected || selected_delta > selected->raw_size ||
+            4u > uint64_t(selected->raw_size) - selected_delta)
+            return 0xFFFFFFFFu; // includes PE virtual zero-fill tails
+        raw_offset = uint64_t(selected->raw_pointer) + selected_delta;
+    }
+    if (raw_offset > file.size() || 4u > uint64_t(file.size()) - raw_offset)
+        return 0xFFFFFFFFu;
+    return Be32(file.data() + size_t(raw_offset));
 }
 
 void ReadImports(const Reader& r, Image& img) {
@@ -315,6 +367,8 @@ def patch_cpp(source: str) -> str:
         if (source.count(CPP_MARKER) != 1 or
             "MapBasefileToLoadedImage" not in source or
             "ReadImportDescriptorWord" not in source or
+            "selected->raw_pointer" not in source or
+            "selected->va" not in source or
             "im.source_word = ReadImportDescriptorWord(img, im.record)" not in source):
             raise ValueError("Pinned XEX source contains a partial/duplicate section/import patch")
         return source
@@ -351,7 +405,8 @@ def verify_sdk(root: Path) -> None:
         "ReadImageMetadata(r, *this)", "PointerToRawData", "VirtualAddress",
         "ff.compression == kBasic || ff.compression == kStored",
         "file_image = memory", "patched.file_image", "patched.memory = patched.file_image",
-        "ReadImportDescriptorWord", "img.file_image.data()", "im.source_word",
+        "ReadImportDescriptorWord", "selected->raw_pointer", "selected->va",
+        "size_headers", "raw_offset", "im.source_word",
     )
     if any(token not in cpp for token in required_cpp):
         raise ValueError("SDK XEX loader lacks a required PE section mapping operation")

@@ -111,24 +111,85 @@ class XexSectionMappingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds SizeOfImage"):
             reconstruct_loaded_image(raw)
 
-    def test_xex_import_descriptor_uses_raw_file_image_not_mapped_iat_payload(self):
+    def test_xex_import_descriptor_uses_section_raw_pointer_not_flat_rva(self):
         raw = bytearray(make_raw_pe())
+        record = BASE + 0x1100
+        raw_offset = self.raw_file_offset_for_va(bytes(raw), record)
+        self.assertEqual(raw_offset, 0x500)  # 0x400 raw pointer + 0x100 section delta
+        struct.pack_into(">I", raw, raw_offset, 0x000003CC)
         loaded = bytearray(reconstruct_loaded_image(bytes(raw)))
-        record = BASE + 0x500
-        offset = record - BASE
-        struct.pack_into(">I", raw, offset, 0x000003CC)
-        struct.pack_into(">I", loaded, offset, 0xC479C000)
-        # The exact USA first XAM entry has the same distinction: raw descriptor
-        # 0x000003CC, while the section-mapped guest IAT at that VA is 0xC479C000.
-        source_word = struct.unpack_from(">I", raw, record - BASE)[0]
-        mapped_word = struct.unpack_from(">I", loaded, record - BASE)[0]
+        loaded_offset = record - BASE
+        struct.pack_into(">I", loaded, loaded_offset, 0xC479C000)
+        # The retail import record is addressed by guest VA, but its source
+        # descriptor comes from the PE section's raw bytes, not mapped IAT data.
+        source_word = struct.unpack_from(">I", raw, raw_offset)[0]
+        mapped_word = struct.unpack_from(">I", loaded, loaded_offset)[0]
         self.assertEqual(source_word, 0x000003CC)
         self.assertEqual(mapped_word, 0xC479C000)
         self.assertNotEqual(source_word, mapped_word)
+        self.assertEqual(len(raw), 0x600)  # no accidental flat-RVA file extension
         patcher = Path(__file__).with_name("patch_sdk_xex_image_section_mapping.py").read_text(encoding="utf-8")
         self.assertIn("ReadImportDescriptorWord", patcher)
-        self.assertIn("img.file_image.data() + size_t(offset)", patcher)
+        self.assertIn("selected->raw_pointer", patcher)
+        self.assertIn("selected->va", patcher)
+        self.assertNotIn("img.file_image.data() + size_t(offset)", patcher)
         self.assertIn("im.source_word = ReadImportDescriptorWord(img, im.record)", patcher)
+
+    def test_import_descriptor_rejects_virtual_zero_fill_tail(self):
+        raw = make_raw_pe(virtual_size=0x300, raw_size=0x200)
+        with self.assertRaisesRegex(ValueError, "not backed by original file bytes"):
+            self.raw_file_offset_for_va(raw, BASE + 0x1250)
+
+    @staticmethod
+    def raw_file_offset_for_va(file_image: bytes, address: int, size: int = 4) -> int:
+        if len(file_image) < 0x40 or file_image[:2] != b"MZ" or address < BASE or size <= 0:
+            raise ValueError("invalid image or guest VA")
+        nt = struct.unpack_from("<I", file_image, 0x3C)[0]
+        if nt + 24 > len(file_image) or file_image[nt:nt + 4] != b"PE\\0\\0":
+            raise ValueError("invalid PE header")
+        machine, section_count = struct.unpack_from("<HH", file_image, nt + 4)
+        optional_size = struct.unpack_from("<H", file_image, nt + 20)[0]
+        optional = nt + 24
+        if machine != 0x01F2 or optional_size < 64 or optional + optional_size > len(file_image):
+            raise ValueError("unsupported PE image")
+        image_base = struct.unpack_from("<I", file_image, optional + 28)[0]
+        size_image, size_headers = struct.unpack_from("<II", file_image, optional + 56)
+        if image_base != BASE or size_headers > len(file_image):
+            raise ValueError("PE image base/header extent mismatch")
+        rva = address - image_base
+        if rva > size_image or size > size_image - rva:
+            raise ValueError("guest VA exceeds SizeOfImage")
+        table = optional + optional_size
+        if table > size_headers or section_count * 40 > size_headers - table:
+            raise ValueError("section table exceeds SizeOfHeaders")
+        owners = []
+        for index in range(section_count):
+            section = table + index * 40
+            virtual_size, section_rva, raw_size, raw_pointer = struct.unpack_from(
+                "<IIII", file_image, section + 8
+            )
+            extent = virtual_size or raw_size
+            if rva < section_rva:
+                continue
+            delta = rva - section_rva
+            if delta > extent or size > extent - delta:
+                continue
+            if delta > raw_size or size > raw_size - delta:
+                raise ValueError("section VA is not backed by original file bytes")
+            if raw_pointer > len(file_image) or delta > len(file_image) - raw_pointer:
+                raise ValueError("section raw pointer exceeds file image")
+            offset = raw_pointer + delta
+            if size > len(file_image) - offset:
+                raise ValueError("section raw range exceeds file image")
+            owners.append(offset)
+        if rva <= size_headers and size <= size_headers - rva:
+            if owners:
+                raise ValueError("ambiguous PE header/section ownership")
+            return rva
+        if len(owners) != 1:
+            raise ValueError("guest VA does not have one raw-backed PE section owner")
+        return owners[0]
+
     def test_patch_markers_and_pins_are_specific(self):
         self.assertEqual(len(UPSTREAM_CPP_BLOB), 40)
         self.assertEqual(len(UPSTREAM_HEADER_BLOB), 40)
