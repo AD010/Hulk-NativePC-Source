@@ -773,7 +773,6 @@ try {
     Write-Host '[HULK/EOR-TARGET-CONTENT] persistent Clear/Resolve initialization inherited only across exact target storage and successful Present.'
 
     try {
-    try {
         Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^hulk_xex_','--output-on-failure')
         Invoke-Checked 'ctest' @('--test-dir',$BuildDir,'-R','^eor_native_pc_win32_window_test$','--output-on-failure')
     } catch {
