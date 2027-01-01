@@ -88,10 +88,10 @@ class ImportRecordAuditTests(unittest.TestCase):
 
     def test_corrupt_import_word_is_rejected(self):
         data = bytearray(make_image())
-        # The serialized record points at BASE+0x40; corrupt the mapped big-endian ordinal.
-        memory_start = data.index(b"XEX2 fixture header") + len(b"XEX2 fixture header")
-        # blob length precedes header; memory blob follows its header length and payload.
-        struct.pack_into(">I", data, memory_start + 4 + 0x40, 0x01000136)
+        # Corrupt the serialized source_word while leaving the retained PE bytes intact.
+        source_word = struct.pack("<I", 0x01000135)
+        source_offset = data.index(source_word)
+        data[source_offset:source_offset + 4] = struct.pack("<I", 0x01000136)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "runtime/xam").mkdir(parents=True)
@@ -99,7 +99,10 @@ class ImportRecordAuditTests(unittest.TestCase):
             (root / "runtime/xam/fixture.cpp").write_text(
                 "XAM_EXPORT(0x135, XNetLogonGetMachineID) {}", encoding="utf-8"
             )
-            with self.assertRaises(AuditError):
+            with self.assertRaisesRegex(
+                AuditError,
+                "serialized XEX import source word disagrees with retained basefile bytes",
+            ):
                 audit_image_blob(
                     bytes(data), SHA1, root,
                     expected_missing={("xboxkrnl.exe", 0x1A2)},
