@@ -10,10 +10,13 @@ class Tests(unittest.TestCase):
   va=0x824CC9B8
   self.assertEqual(basefile_offset(bytes(0x1000000),0x82000000,va),0x4CC9B8)
   self.assertNotEqual(basefile_offset(bytes(0x1000000),0x82000000,va),s.raw_ptr+(va-0x821B2000))
- def test_virtual_zero_fill_is_not_file_backed(self):
+ def test_virtual_zero_fill_remains_addressable_in_decompressed_xex_basefile(self):
   s=Section(".data",0x2000,0x1000,0x1000,0x400)
-  self.assertEqual(basefile_offset(bytes(0x3000),0x82000000,0x82001000),0x1000)
-  with self.assertRaises(ValueError):basefile_offset(bytes(0x3000),0x82000000,0x82002000)
+  va=0x82002000
+  self.assertEqual(section_virtual_offset(s,0x82000000,va),0x1000)
+  self.assertEqual(basefile_offset(bytes(0x3000),0x82000000,va),0x2000)
+  self.assertNotEqual(basefile_offset(bytes(0x3000),0x82000000,va),s.raw_ptr+(va-(0x82000000+s.rva)))
+  with self.assertRaises(ValueError):section_virtual_offset(s,0x82000000,0x82003000)
   with self.assertRaises(ValueError):basefile_offset(bytes(0x3000),0x82000000,0x82003000)
 
  def test_xex_basefile_keeps_runtime_data_addresses_at_guest_offsets(self):
