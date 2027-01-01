@@ -305,6 +305,9 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("pc_win32_window_test", workflow)
         self.assertIn("'eor_native_pc_win32_window_test'", direct_builder)
         self.assertIn("eor_native_pc_win32_window_test", direct_builder)
+        self.assertIn("^eor_native_pc_win32_window_test$", direct_builder)
+        self.assertIn("SetForegroundWindow(hwnd)", window_test)
+        self.assertIn("GetForegroundWindow()!=hwnd", window_cpp)
 
         for symbol in (
             "CreateWindowExW",
