@@ -67,10 +67,10 @@ file(MAKE_DIRECTORY "${SDK}/xdk/6534")
 foreach(name layout signatures)
     configure_file("profile/6534/${name}.toml" "${SDK}/xdk/6534/${name}.toml" COPYONLY)
 endforeach()
-# The pinned XEX SDK already receives a basefile laid out at PE VirtualAddress.
-# Never copy PointerToRawData into RVA a second time: guest code and .pdata
-# would no longer describe the same loaded image.
-# The fetched SDK is a private build dependency; do not change upstream.
+# Pass the authenticated retail XEX unchanged. Its Basic-compressed PE payload
+# is a raw file image; the private SDK patch above maps each section from
+# PointerToRawData to VirtualAddress exactly once before guest VA access.
+# Do not pre-map or inject a second copy into the fetched SDK dependency.
 configure_file("src/sdk/hulk_6534_predication.h"
     "${SDK}/runtime/xdk/hulk_6534_predication.h" COPYONLY)
 configure_file("src/sdk/hulk_6534_indexed_up.h"
