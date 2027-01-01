@@ -379,7 +379,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
             "Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host",1
         )[0]
         self.assertIn("$baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json",audit)
-        self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING",candidate)
+        self.assertIn("CANDIDATE_XEX_BASEFILE_ADDRESSING",candidate)
         self.assertIn("record_count -ne 637",candidate)
         self.assertIn("pe_raw_pointer_mismatches -ne 637",candidate)
         self.assertIn("record_count -ne 31053",candidate)
@@ -451,11 +451,10 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("def basefile_offset(",generator)
-        self.assertIn("offset=va-base",generator)
-        self.assertIn("basefile_offset(self.data,self.base,va,n)",generator)
-        self.assertNotIn("section_file_offset",generator)
-        self.assertNotIn("s.raw_ptr+within",generator)
+        self.assertIn("def section_file_offset(",generator)
+        self.assertIn("offset=s.raw_ptr+within",generator)
+        self.assertIn("section_file_offset(self.data,self.base,va,n)",generator)
+        self.assertNotIn("def basefile_offset(",generator)
         self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
         self.assertIn("TARGET=0x826CEFC0",generator)
         self.assertIn("COUNT=715",generator)
@@ -514,27 +513,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertLess(test_call,smoke_call)
         self.assertLess(smoke_call,download)
 
-
-    def test_usa_class_catalog_is_generated_and_integrated(self):
-        builder=BUILDER.read_text(encoding="utf-8")
-        cmake=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
-        header=(ROOT/"native_port"/"src"/"eor_native_pc_original_arc_game_runtime.h").read_text(encoding="utf-8")
-        impl=(ROOT/"native_port"/"src"/"eor_native_pc_original_arc_game_runtime.cpp").read_text(encoding="utf-8")
-        generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
-        self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
-        self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("def basefile_offset(",generator)
-        self.assertIn("offset=va-base",generator)
-        self.assertIn("basefile_offset(self.data,self.base,va,n)",generator)
-        self.assertNotIn("section_file_offset",generator)
-        self.assertNotIn("s.raw_ptr+within",generator)
-        self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
-        self.assertIn("TARGET=0x826CEFC0",generator)
-        self.assertIn("COUNT=715",generator)
-        self.assertIn("src/eor_original_class_catalog.cpp",cmake)
-        self.assertIn("eor_native_original_class_catalog_test",cmake)
-        self.assertIn("OriginalClasses() const",header)
-        self.assertIn("NativeOriginalArcGameRuntime::OriginalClasses() const",impl)
 
     def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
         direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")
