@@ -36,6 +36,7 @@ struct NativePcWindowMetrics {
 
 struct NativePcInputState {
   std::array<std::uint64_t,4> keys{};
+  std::array<std::uint64_t,8> scan_codes{};
   std::uint32_t mouse_buttons=0;
   std::int32_t mouse_x=0;
   std::int32_t mouse_y=0;
@@ -60,6 +61,7 @@ class NativePcWin32Window final {
 
   [[nodiscard]] bool ResizeClient(std::uint32_t width,
                                   std::uint32_t height) noexcept;
+  [[nodiscard]] bool SetMouseCapture(bool enabled) noexcept;
   [[nodiscard]] bool SetFullscreen(bool enabled) noexcept;
   [[nodiscard]] bool ToggleFullscreen() noexcept;
   [[nodiscard]] bool SetTitle(const std::wstring& title) noexcept;
