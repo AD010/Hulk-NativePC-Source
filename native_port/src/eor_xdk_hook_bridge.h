@@ -233,6 +233,12 @@ struct VerifiedWorkerEorFrame {
 bool InstallOriginalShaderCaptureIndex(
     std::shared_ptr<const aot::OriginalVirtualShaderIdentity> original,
     std::shared_ptr<const aot::EffectCatalog> original_effects={}) noexcept;
+// Select the private source-bank directory for live observed effect:pass
+// demand. The real XDK Draw observer writes HEORREQ1.txt beside HEORSPV1;
+// no guessed shader identities are admitted. Pass the authenticated
+// HEORCND1 bank as the path witness, not HEORMAT2 or an arbitrary directory.
+void InstallOriginalEorMaterialCandidateIndexPath(
+    const std::filesystem::path& private_source_index);
 void ClearOriginalShaderCaptureIndex() noexcept;
 // Register the REAL private USA offline ShaderEffects bank, effect/pass index,
 // and reflection together. The game owns the source generations; the GPU
