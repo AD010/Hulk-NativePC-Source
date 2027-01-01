@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+import unittest
+
+from audit_usa_xex_basefile import (
+    ppc_i_branch_target, guest_offset, XEX_BASEFILE_SIZE, IMAGE_BASE
+)
+
+class UsaXexBasefileAuditTests(unittest.TestCase):
+    def test_guest_va_maps_to_basefile_offset_not_pe_raw_pointer(self):
+        self.assertEqual(guest_offset(0x82530990, IMAGE_BASE, 4, XEX_BASEFILE_SIZE), 0x530990)
+        # The old PE raw-pointer map for .text is displaced by 0xBA00.
+        self.assertNotEqual(0x530990, 0x1A6600 + (0x82530990 - 0x821B2000))
+
+    def test_ppc_i_form_branch_decodes_link_and_relative_target(self):
+        self.assertEqual(ppc_i_branch_target(0x82530CD8, 0x4BFFFF18),
+                         (0x825309F0, True, False))
+        self.assertIsNone(ppc_i_branch_target(0x82530CD8, 0x60000000))
+
+    def test_guest_va_rejects_wrap_and_out_of_range(self):
+        with self.assertRaises(ValueError):
+            guest_offset(IMAGE_BASE - 4, IMAGE_BASE, 4, XEX_BASEFILE_SIZE)
+        with self.assertRaises(ValueError):
+            guest_offset(IMAGE_BASE + XEX_BASEFILE_SIZE - 2, IMAGE_BASE, 4, XEX_BASEFILE_SIZE)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
