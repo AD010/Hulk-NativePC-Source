@@ -231,7 +231,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         # bctr calls via ppc_jump_ctr; only actual config/codegen/build failures are fatal.
         self.assertIn("$bctrWarningPattern = '(?i)\\bbctr at [0-9a-f]{8}: table not understood\\b'",block)
         self.assertIn("$_ -notmatch $bctrWarningPattern",block)
-        self.assertIn("$analysisGatePattern = '(?i)^\\s*\\[\\[(?:function|switch|hook)\\]\\]'",block)
+        self.assertIn("$analysisGatePattern = '(?i)^\\s*(?:\\[(?:stdout|stderr)\\]\\s*)?\\[\\[(?:function|switch|hook)\\]\\]'",block)
         self.assertIn("after = true on a branch",block)
         self.assertIn("(?:\\[(?:stdout|stderr)\\]\\s*)?",block)
         self.assertIn("[HULK/DIRECT-STAGE] analysis-gate-error ",block)
