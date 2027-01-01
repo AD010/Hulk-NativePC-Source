@@ -91,6 +91,8 @@ struct NativePcWin32Window::State {
   bool window_reference_released_by_callback=false;
   bool raw_input_registered=false;
   bool mouse_captured=false;
+  DPI_AWARENESS_CONTEXT previous_dpi_context=nullptr;
+  bool dpi_context_installed=false;
   bool tracking_mouse=false;
   bool fullscreen=false;
   bool resizable=true;
@@ -139,12 +141,17 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
   state->metrics.dpi=96;
   state_=state;
 
-  ThreadDpiContext dpi_scope;
-  if(!dpi_scope.Active()) {
+  // Keep the creating thread Per-Monitor-V2 for the entire HWND
+  // lifetime. Restoring immediately after CreateWindowEx would virtualize
+  // WM_SIZE/GetClientRect coordinates again when the message loop resumes.
+  state->previous_dpi_context=SetThreadDpiAwarenessContext(
+      DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  if(!state->previous_dpi_context) {
     failure_reason_="Per-Monitor-V2 thread DPI awareness is unavailable";
     Shutdown();
     return false;
   }
+  state->dpi_context_installed=true;
   if(!RegisterWindowClass(state->instance,failure_reason_)) {
     Shutdown();
     return false;
@@ -400,19 +407,29 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
       return 0;
     case WM_ERASEBKGND:
       return 1;
-    case WM_NCDESTROY:
+    case WM_NCDESTROY: {
       if(state->mouse_captured)ClipCursor(nullptr);
       state->mouse_captured=false;
       SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
       state->hwnd.store(nullptr,std::memory_order_release);
       state->open.store(false,std::memory_order_release);
       state->metrics.open=false;
+      const auto result=DefWindowProcW(hwnd,message,wparam,lparam);
+      // WM_NCDESTROY runs on the owner thread even when Shutdown was
+      // requested elsewhere. Restore that thread's prior DPI context only
+      // after Windows has fully detached this HWND.
+      if(state->dpi_context_installed) {
+        SetThreadDpiAwarenessContext(state->previous_dpi_context);
+        state->previous_dpi_context=nullptr;
+        state->dpi_context_installed=false;
+      }
       if(state->window_reference_attached) {
         state->window_reference_attached=false;
         state->window_reference_released_by_callback=true;
         ReleaseReference(state);
       }
-      return DefWindowProcW(hwnd,message,wparam,lparam);
+      return result;
+    }
     default:
       break;
   }
@@ -614,6 +631,11 @@ void NativePcWin32Window::Shutdown() noexcept {
     } else {
       PostMessageW(hwnd,WM_CLOSE,0,0);
     }
+  } else if(state->dpi_context_installed &&
+            state->owner_thread==GetCurrentThreadId()) {
+    SetThreadDpiAwarenessContext(state->previous_dpi_context);
+    state->previous_dpi_context=nullptr;
+    state->dpi_context_installed=false;
   }
   ReleaseReference(state);
 }
