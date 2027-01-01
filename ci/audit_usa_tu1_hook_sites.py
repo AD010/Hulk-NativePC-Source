@@ -365,6 +365,23 @@ def has_lr_stack_prologue(decoder, pe: PEFileImage, address: int) -> bool:
     return has_lr and has_stack
 
 
+
+def pdata_interior_entry_candidate(
+    decoder, pe: PEFileImage, rows: list[dict[str, int]], address: int,
+) -> bool:
+    """Accept an interior PC as a function entry only with its own LR/frame prologue.
+
+    PData can contain a wider code envelope with multiple callable entrypoints.
+    An interior entry is never accepted because of range membership alone: its
+    first instructions must establish a real PPC link-register save and stack
+    frame. The subsequent CFG audit still has to reach every required hook PC.
+    """
+    row = pdata_owner(rows, address)
+    if row is None or row["start"] == address:
+        return False
+    return has_lr_stack_prologue(decoder, pe, address)
+
+
 def candidate_contains_address(
     owner_start: int,
     owner_end: int,
@@ -731,18 +748,32 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
     for group_name, owner_address, expected in GROUPS:
         owner_row = pdata_owner(rows, owner_address)
         leaf = None
-        if owner_row is not None and owner_row["start"] != owner_address:
+        interior_pdata_entry = (
+            owner_row is not None and owner_row["start"] != owner_address
+        )
+        if interior_pdata_entry and not pdata_interior_entry_candidate(
+            decoder, pe, rows, owner_address
+        ):
             raise AuditError(
-                f"{group_name} owner 0x{owner_address:08X} lies inside PData "
-                f"function 0x{owner_row['start']:08X}..0x{owner_row['end']:08X}"
+                f"{group_name} interior owner 0x{owner_address:08X} lies inside "
+                f"PData 0x{owner_row['start']:08X}..0x{owner_row['end']:08X} "
+                "but has no independent PPC LR/stack prologue"
             )
-        if owner_row is None:
+        if owner_row is None or interior_pdata_entry:
             required_group_pcs = {pc for pc in expected if pc in required_pcs}
             leaf = analyze_unwindless_function_candidate(
                 decoder, pe, rows, owner_address, required_group_pcs
             )
-            owner_kind = str(leaf["owner_kind"])
             owner_end = int(leaf["end"])
+            if interior_pdata_entry:
+                if owner_end > owner_row["end"]:
+                    raise AuditError(
+                        f"{group_name} interior-entry CFG escapes its containing "
+                        f"PData envelope 0x{owner_row['end']:08X}"
+                    )
+                owner_kind = "pdata_interior_entry_candidate"
+            else:
+                owner_kind = str(leaf["owner_kind"])
         else:
             owner_kind = "pdata_function"
             owner_end = owner_row["end"]
@@ -817,6 +848,12 @@ def audit(mapped_image: Path, config_path: Path) -> dict:
             "owner_kind": owner_kind,
             "function_end": f"0x{owner_end:08X}",
             "pdata_end": None if owner_row is None else f"0x{owner_row['end']:08X}",
+            "pdata_envelope": None if owner_row is None else {
+                "start": f"0x{owner_row['start']:08X}",
+                "end": f"0x{owner_row['end']:08X}",
+                "prolog_words": owner_row["prolog_words"],
+                "flags": owner_row["flags"],
+            },
             "prologue": {} if leaf is None else leaf["prologue"],
             "return_sites": [] if leaf is None else leaf["return_sites"],
             "tail_transfers": [] if leaf is None else leaf["tail_transfers"],

@@ -11,6 +11,7 @@ from audit_usa_tu1_hook_sites import (
     format_hook_summary,
     analyze_unwindless_function_candidate,
     candidate_contains_address,
+    pdata_interior_entry_candidate,
     direct_branch_references,
 )
 from hulk_pe_file_image import PEFormatError
@@ -204,6 +205,49 @@ class Tu1HookAuditTests(unittest.TestCase):
             and edge["local"] == "false"
             for edge in candidate["fallthrough_edges"]
         ))
+
+
+    def test_pdata_interior_entry_requires_its_own_link_and_stack_prologue(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        code = bytes.fromhex(
+            "7D8802A6"  # mflr r12
+            "48000101"  # bl helper
+            "3981FFC8"  # addi r12,r1,-56
+            "48000101"  # bl helper
+            "9421FE80"  # stwu r1,-384(r1)
+        ) + bytes.fromhex("60000000") * 7
+        pe = FakeFunctionPe(owner, code)
+        rows = [{"start": owner - 0x100, "end": owner + 0x200, "flags": 1, "prolog_words": 5}]
+        self.assertTrue(pdata_interior_entry_candidate(decoder, pe, rows, owner))
+
+    def test_pdata_interior_entry_without_both_link_and_stack_saves_is_rejected(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        code = bytes.fromhex(
+            "7C6B1B78"  # mr r11,r3; no LR save
+            "9421FFC0"  # stwu r1,-64(r1)
+        ) + bytes.fromhex("60000000") * 10
+        pe = FakeFunctionPe(owner, code)
+        rows = [{"start": owner - 0x100, "end": owner + 0x200, "flags": 1, "prolog_words": 5}]
+        self.assertFalse(pdata_interior_entry_candidate(decoder, pe, rows, owner))
+
+    def test_pdata_exact_start_stays_on_normal_pdata_function_path(self):
+        from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
+
+        owner = 0x82299160
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        code = bytes.fromhex("7D8802A6 9421FFC0") + bytes.fromhex("60000000") * 10
+        pe = FakeFunctionPe(owner, code)
+        rows = [{"start": owner, "end": owner + 0x200, "flags": 1, "prolog_words": 2}]
+        self.assertFalse(pdata_interior_entry_candidate(decoder, pe, rows, owner))
 
     def test_final_hook_ownership_accepts_the_exact_reachable_split_pdata_fragment(self):
         owner = 0x82299718
