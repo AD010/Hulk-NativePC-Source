@@ -147,7 +147,8 @@ uint32_t ReadImportDescriptorWord(const Image& img, uint32_t record) {
         if (!selected || selected_delta > selected->raw_size ||
             4u > uint64_t(selected->raw_size) - selected_delta)
             return 0xFFFFFFFFu; // includes PE virtual zero-fill tails
-        raw_offset = uint64_t(selected->raw_pointer) + selected_delta;
+        raw_offset = uint64_t(selected->raw_pointer) +
+            (uint64_t(record) - selected->va);
     }
     if (raw_offset > file.size() || 4u > uint64_t(file.size()) - raw_offset)
         return 0xFFFFFFFFu;
