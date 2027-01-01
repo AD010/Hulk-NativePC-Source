@@ -24,9 +24,10 @@ class FfmpegPinTests(unittest.TestCase):
         out = patch_source(FIXTURE)
         self.assertEqual(out.count(DECLARE_NEW), 1)
         self.assertNotIn("releases/download/latest/", out)
-        self.assertIn("autobuild-2026-12-19-13-21", out)
-        self.assertIn("ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip", out)
+        self.assertIn("autobuild-2026-12-30-12-43", out)
+        self.assertIn("ffmpeg-n8.1.4-54-gc9f829d653-win64-lgpl-shared-8.1.zip", out)
         self.assertIn("URL_HASH SHA256=" + FFMPEG_SHA256, out)
+        self.assertEqual(FFMPEG_SHA256, "49bb8e697667f0373ece75c10996d8ee6702017eda3c00d30167641a59c8efcc")
         self.assertEqual(len(FFMPEG_SHA256), 64)
         self.assertTrue(FFMPEG_URL.startswith("https://github.com/FFmpeg-Builds/"))
 
