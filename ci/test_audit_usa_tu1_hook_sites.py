@@ -10,6 +10,7 @@ from audit_usa_tu1_hook_sites import (
     pdata_owner,
     format_hook_summary,
     analyze_unwindless_function_candidate,
+    direct_branch_references,
 )
 from hulk_pe_file_image import PEFormatError
 
@@ -102,6 +103,22 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertEqual(candidate["branch_edges"][0]["target"], f"0x{owner + 0x20:08X}")
         self.assertEqual(candidate["instruction_count"], 11)
         self.assertEqual(candidate["end"], owner + 0x34)
+
+    def test_conditional_b_form_branches_are_included_in_raw_pe_xrefs(self):
+        owner = 0x82299160
+        image = bytearray(0x1100)
+        image[0x400:0x500] = bytes([0x60,0,0,0]) * 0x40
+        # beq to owner+0x20: PPC opcode 16, BO=12, BI=2, BD=0x10.
+        image[0x410:0x414] = bytes.fromhex("41820010")
+        pe = FakeFunctionPe(owner,bytes(image[0x400:0x500]))
+        references = direct_branch_references(pe,owner+0x20)
+        self.assertTrue(any(
+            row["pc"]==f"0x{owner+0x10:08X}"
+            and row["form"]=="B"
+            and row["conditional"]
+            and not row["link"]
+            for row in references
+        ))
 
     def test_unwindless_candidate_requires_real_lr_and_stack_prologue(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
