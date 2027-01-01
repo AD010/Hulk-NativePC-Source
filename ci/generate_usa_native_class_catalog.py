@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate USA class metadata from the decrypted PE file image using section raw offsets."""
+"""Generate USA class metadata from the decompressed XEX basefile using guest VA minus ImageBase."""
 import argparse,hashlib,re,struct,zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,13 +17,12 @@ def section_virtual_offset(s,base,va,size=1):
  if size<=0 or rva<s.rva or rva+size>s.virtual_end:
   raise ValueError(f"VA 0x{va:08X} outside PE {s.name} virtual bytes")
  return rva-s.rva
-def section_file_offset(s,base,va,size=1):
- within=section_virtual_offset(s,base,va,size)
- if within+size>s.raw_size:
-  raise ValueError(f"VA 0x{va:08X} is not file-backed in {s.name}")
- offset=s.raw_ptr+within
- if offset+size>s.file_end:
-  raise ValueError(f"VA 0x{va:08X} exceeds {s.name} raw file extent")
+def basefile_offset(data,base,va,size=1):
+ if size<=0 or va<base:
+  raise ValueError("invalid XEX basefile guest VA range")
+ offset=va-base
+ if offset+size>len(data):
+  raise ValueError(f"guest VA 0x{va:08X} exceeds decompressed XEX basefile")
  return offset
 class Pe:
  def __init__(self,data):
@@ -58,8 +57,7 @@ class Pe:
  def offset(self,va,n=1,expected=None):
   s=self.sec(va)
   if expected and s.name!=expected:raise ValueError(f"VA 0x{va:08X} is in {s.name}, expected {expected}")
-  o=section_file_offset(s,self.base,va,n)
-  if o+n>len(self.data):raise ValueError("PE read past EOF")
+  o=basefile_offset(self.data,self.base,va,n)
   return o,s
  def read(self,va,n,expected=None):
   o,_=self.offset(va,n,expected);return self.data[o:o+n]
