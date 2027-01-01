@@ -328,6 +328,29 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("REX", window_cpp)
         self.assertNotIn("xam", window_cpp.casefold())
 
+    def test_havok_worker_audit_uses_corrected_pe_bytes_and_stays_candidate_only(self):
+        audit = (ROOT / "ci" / "audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
+        tests = (ROOT / "ci" / "test_audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("pe.file_offset(va, 4)", audit)
+        self.assertIn("pe.read_va(start, end - start)", audit)
+        self.assertIn("EXPECTED_PDATA_FUNCTIONS = 31053", audit)
+        self.assertIn("STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY", audit)
+        self.assertIn('"semantic_role": "UNASSIGNED"', audit)
+        self.assertIn('"havok_worker_runtime_integrated": False', audit)
+        self.assertNotIn("va - IMAGE_BASE", audit)
+        self.assertNotIn("va_slice(image", audit)
+
+        self.assertIn("PointerToRawData", tests)
+        self.assertIn("test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins", tests)
+        self.assertIn("test_candidate_data_words_are_read_from_raw_section_pointer", tests)
+        self.assertIn("python ci/test_audit_usa_havok_worker_dispatch.py", workflow)
+        self.assertIn("audit_usa_havok_worker_dispatch.py --pe-file-image $mapped", workflow)
+        self.assertIn("$havokName", workflow)
+        self.assertIn("CP335/CP336/CP340 Havok worker/context/task PPC evidence", workflow)
+        self.assertIn("$havokUpload", workflow)
+
     def test_pc2008_bridge_has_its_own_manual_workflow(self):
         bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"
         workflow = bridge_path.read_text(encoding="utf-8")
