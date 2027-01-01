@@ -16,8 +16,8 @@ from hulk_pe_file_image import PEFormatError
 
 class FakeSection:
     name = ".text"
-    virtual_address = 0
-    file_backed_extent = 0x1100
+    virtual_address = 0x1000
+    file_backed_extent = 0x100
 
 
 class FakeFunctionPe:
@@ -95,7 +95,7 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertTrue(candidate["prologue"]["stack_frame_allocated"])
         self.assertEqual(len(candidate["calls"]), 1)
         self.assertEqual(candidate["calls"][0]["pc"], f"0x{owner + 8:08X}")
-        self.assertEqual(candidate["instruction_count"], 22)
+        self.assertEqual(candidate["instruction_count"], 21)
 
     def test_unwindless_candidate_requires_real_lr_and_stack_prologue(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
