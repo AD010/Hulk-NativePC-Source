@@ -114,7 +114,7 @@ class XexSectionMappingTests(unittest.TestCase):
     def test_xex_import_descriptor_uses_raw_file_image_not_mapped_iat_payload(self):
         raw = bytearray(make_raw_pe())
         loaded = bytearray(reconstruct_loaded_image(bytes(raw)))
-        record = BASE + 0x1100
+        record = BASE + 0x500
         offset = record - BASE
         struct.pack_into(">I", raw, offset, 0x000003CC)
         struct.pack_into(">I", loaded, offset, 0xC479C000)
