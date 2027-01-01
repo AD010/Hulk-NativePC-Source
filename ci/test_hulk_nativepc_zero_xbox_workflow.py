@@ -362,8 +362,16 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("test_cp372_code_windows_are_redissected_from_raw_pointer_bytes", tests)
         self.assertIn("test_cp372_direct_bl_callers_are_recounted_from_raw_text", tests)
         self.assertIn("CP372 object-copy/copy-primitive PPC bodies and BL caller counts", workflow)
+        self.assertIn("$havokWorker.candidate_count -ne 35", workflow)
+        self.assertIn("$havokWorker.candidate_data_windows.Count -ne 4", workflow)
         self.assertIn("$havokWorker.candidate_code_windows.Count -ne 2", workflow)
-        self.assertIn("$havokWorker.candidate_direct_call_targets.Count -ne 2", workflow)
+        self.assertIn("$havokWorker.candidate_direct_call_targets.Count -ne 7", workflow)
+        self.assertIn("cp94_bound_instance_constructor_lead", audit)
+        self.assertIn("cp95_type_equality_lead", audit)
+        self.assertIn("cp353_record_transform_helper_lead", audit)
+        self.assertIn("cp353_nested_type_dispatch_table_candidate", audit)
+        self.assertIn("CP94/CP95 VM instance constructor/query PPC code and ABI claims", workflow)
+        self.assertIn("CP353 Havok 128-byte record transform and nested dispatch claims", workflow)
         self.assertIn("python ci/test_audit_usa_havok_worker_dispatch.py", workflow)
         self.assertLess(
             workflow.index("python -m pip install --disable-pip-version-check 'capstone==5.0.9'"),
