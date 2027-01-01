@@ -376,9 +376,9 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         workflow=WORKFLOW.read_text(encoding="utf-8")
         candidate=workflow.split("  native_recomp_candidate:",1)[1]
         audit=candidate.split("Run authenticated USA XEX basefile and Havok candidate audits",1)[1].split(
-            "Authenticate private EoR banks and PC UI bank",1
+            "Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host",1
         )[0]
-        self.assertIn("ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport",audit)
+        self.assertIn("$baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json",audit)
         self.assertIn("PASS_XEX_BASEFILE_RUNTIME_ADDRESSING",audit)
         self.assertIn("record_count -ne 637",audit)
         self.assertIn("pe_raw_pointer_mismatches -ne 637",audit)
@@ -390,7 +390,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("checkpoint = 'CP400'",audit)
         self.assertIn("supersedes = @('CP397', 'CP398', 'CP380 as the controlling USA guest-VA translation rule')",audit)
         self.assertIn("gh release upload hulk-ci-input-on-publish $basefileUpload $havokUpload $cp400Upload",audit)
-        self.assertIn("private CP400 report re-download SHA-256 verified",audit)
+        self.assertIn("private report SHA-256 verified:",audit)
         self.assertIn("Remove-Item -LiteralPath $basefile -Force",audit)
         self.assertNotIn("PointerToRawData+(RVA-SectionVirtualAddress)",audit)
         self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py",audit)
@@ -420,7 +420,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("ci/crosswalk_gamma_decomp.py $archive --root $env:GITHUB_WORKSPACE",candidate)
         gamma=candidate.index("Verify Project GAMMA metadata and authenticate USA XEX basefile")
         xex=candidate.index("Download and authenticate original USA XEX")
-        eor=candidate.index("Authenticate private EoR banks and PC UI bank")
+        eor=candidate.index("Build NativePC EXE with temporary XEXRecomp and existing EoR Vulkan host")
         self.assertLess(xex,gamma)
         self.assertLess(gamma,eor)
         gamma_step=candidate[gamma:eor]
@@ -573,7 +573,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("EXPECTED_IMPORTS = 637",audit)
         self.assertIn("EXPECTED_PDATA = 31_053",audit)
         self.assertIn("PointerToRawData is",audit)
-        self.assertIn("raw_mismatches == EXPECTED_IMPORTS",audit)
+        self.assertIn("if raw_mismatches != EXPECTED_IMPORTS:",audit)
         self.assertIn("BASEFILE_SHA256",audit)
         self.assertNotIn("raw_pointer + delta",audit)
         self.assertNotIn("section.raw_pointer + offset",reader)
@@ -586,7 +586,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         havok_audit=candidate.index("ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport",audit_step)
         cp400=candidate.index("checkpoint = 'CP400'",audit_step)
         upload=candidate.index("gh release upload hulk-ci-input-on-publish $basefileUpload $havokUpload $cp400Upload",audit_step)
-        verify=candidate.index("private CP400 report re-download SHA-256 verified",upload)
+        verify=candidate.index("private report SHA-256 verified:",upload)
         cleanup=candidate.index("Remove-Item -LiteralPath $basefile -Force",verify)
         self.assertLess(basefile_audit,audit_step)
         self.assertLess(audit_step,havok_audit)
