@@ -111,6 +111,24 @@ class XexSectionMappingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds SizeOfImage"):
             reconstruct_loaded_image(raw)
 
+    def test_xex_import_descriptor_uses_raw_file_image_not_mapped_iat_payload(self):
+        raw = bytearray(make_raw_pe())
+        loaded = bytearray(reconstruct_loaded_image(bytes(raw)))
+        record = BASE + 0x1100
+        offset = record - BASE
+        struct.pack_into(">I", raw, offset, 0x000003CC)
+        struct.pack_into(">I", loaded, offset, 0xC479C000)
+        # The exact USA first XAM entry has the same distinction: raw descriptor
+        # 0x000003CC, while the section-mapped guest IAT at that VA is 0xC479C000.
+        source_word = struct.unpack_from(">I", raw, record - BASE)[0]
+        mapped_word = struct.unpack_from(">I", loaded, record - BASE)[0]
+        self.assertEqual(source_word, 0x000003CC)
+        self.assertEqual(mapped_word, 0xC479C000)
+        self.assertNotEqual(source_word, mapped_word)
+        patcher = Path(__file__).with_name("patch_sdk_xex_image_section_mapping.py").read_text(encoding="utf-8")
+        self.assertIn("ReadImportDescriptorWord", patcher)
+        self.assertIn("img.file_image.data() + size_t(offset)", patcher)
+        self.assertIn("im.source_word = ReadImportDescriptorWord(img, im.record)", patcher)
     def test_patch_markers_and_pins_are_specific(self):
         self.assertEqual(len(UPSTREAM_CPP_BLOB), 40)
         self.assertEqual(len(UPSTREAM_HEADER_BLOB), 40)

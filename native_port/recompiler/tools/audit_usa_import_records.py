@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 MAGIC = b"HULKPC01"
-VERSION = 1
+VERSION = 2
 MAX_HEADER = 2 << 20
 MAX_IMAGE = 512 << 20
 MAX_RECORDS = 65536
@@ -135,22 +135,25 @@ def decode_image(data: bytes, expected_sha1: str) -> dict:
             ordinal = r.u16()
             function = r.u8()
             reserved = r.u8()
+            source_word = r.u32()
             if function not in (0, 1) or reserved:
                 raise AuditError("invalid serialized XEX import flags")
             offset = record - base
             if offset < 0 or offset > len(memory) - 4:
                 raise AuditError(f"import record VA 0x{record:08X} outside guest image")
-            word = struct.unpack_from(">I", memory, offset)[0]
-            if (word & 0xFFFF) != ordinal or ((word >> 24) == 1) != bool(function):
+            record_type = source_word >> 24
+            if (record_type not in (0, 1) or
+                    (source_word & 0xFFFF) != ordinal or
+                    (record_type == 1) != bool(function)):
                 raise AuditError(
-                    f"serialized import record disagrees with mapped PPC word at 0x{record:08X}"
+                    f"serialized import metadata disagrees with its source file-image descriptor at 0x{record:08X}"
                 )
             imports.append({
                 "library": library,
                 "ordinal": ordinal,
                 "function": bool(function),
                 "record_va": record,
-                "raw_word": word,
+                "raw_word": source_word,
             })
 
     for _ in range(r.count(MAX_RECORDS, "XEX resource")):

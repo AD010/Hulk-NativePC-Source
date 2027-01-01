@@ -23,6 +23,20 @@ SECTION_OLD = """struct Section {
     uint32_t size = 0;
     uint32_t flags = 0;
 };"""
+IMPORT_OLD = """struct Import {
+    uint32_t record = 0;
+    uint16_t ordinal = 0;
+    bool function = false;
+};"""
+IMPORT_NEW = """struct Import {
+    uint32_t record = 0;
+    uint16_t ordinal = 0;
+    bool function = false;
+    // Original XEX file-image descriptor word. The mapped guest IAT/thunk
+    // at `record` is a different view and must never replace this metadata.
+    uint32_t source_word = 0xFFFFFFFFu; // HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1
+};"""
+
 SECTION_NEW = """struct Section {
     std::string name;
     uint32_t va = 0;
@@ -42,6 +56,82 @@ READ_SECTIONS_NEW = """        sec.name = Name(s, 8);
         sec.raw_size = Le32(s + 16);
         sec.raw_pointer = Le32(s + 20);
         sec.flags = Le32(s + 36);"""
+
+READ_IMPORTS_OLD = """void ReadImports(const Reader& r, Image& img) {
+    uint32_t at = 0;
+    if (!r.Header(kImportLibraries, at) || !r.Has(at, 12)) return;
+    uint32_t names_size = r.U32(at + 4);
+    uint32_t count = r.U32(at + 8);
+    std::vector<std::string> names = ImportNames(r, at + 12, names_size);
+    uint32_t o = at + 12 + names_size;
+    for (uint32_t i = 0; i < count && r.Has(o, 0x28); i++) {
+        uint32_t lib_size = r.U32(o);
+        ImportLibrary lib;
+        lib.version = r.U32(o + 0x1C);
+        lib.min_version = r.U32(o + 0x20);
+        uint16_t name = r.U16(o + 0x24) & 0xFF;  // older XDK builds leave a stray high byte
+        uint16_t records = r.U16(o + 0x26);
+        if (name < names.size()) lib.name = names[name];
+        for (uint32_t k = 0; k < records && r.Has(o + 0x28 + k * 4, 4); k++) {
+            Import im;
+            im.record = r.U32(o + 0x28 + k * 4);
+            uint32_t value = 0;
+            if (img.Read32(im.record, value)) {
+                im.ordinal = uint16_t(value);
+                im.function = (value >> 24) == 1;
+            }
+            lib.imports.push_back(im);
+        }
+        img.import_libraries.push_back(std::move(lib));
+        o += lib_size;
+    }
+}"""
+
+READ_IMPORTS_NEW = """// XEX import descriptors use the original basefile coordinate (record - ImageBase).
+// For Basic/Stored images, img.memory has already been section-mapped; the bytes
+// at the same guest VA are the IAT/thunk payload, not the source type/ordinal word.
+uint32_t ReadImportDescriptorWord(const Image& img, uint32_t record) {
+    if (img.file_image_layout) {
+        if (record < img.base) return 0xFFFFFFFFu;
+        const uint64_t offset = uint64_t(record) - img.base;
+        if (offset > img.file_image.size() || 4u > img.file_image.size() - size_t(offset))
+            return 0xFFFFFFFFu;
+        return Be32(img.file_image.data() + size_t(offset));
+    }
+    uint32_t value = 0;
+    return img.Read32(record, value) ? value : 0xFFFFFFFFu;
+}
+
+void ReadImports(const Reader& r, Image& img) {
+    uint32_t at = 0;
+    if (!r.Header(kImportLibraries, at) || !r.Has(at, 12)) return;
+    uint32_t names_size = r.U32(at + 4);
+    uint32_t count = r.U32(at + 8);
+    std::vector<std::string> names = ImportNames(r, at + 12, names_size);
+    uint32_t o = at + 12 + names_size;
+    for (uint32_t i = 0; i < count && r.Has(o, 0x28); i++) {
+        uint32_t lib_size = r.U32(o);
+        ImportLibrary lib;
+        lib.version = r.U32(o + 0x1C);
+        lib.min_version = r.U32(o + 0x20);
+        uint16_t name = r.U16(o + 0x24) & 0xFF;  // older XDK builds leave a stray high byte
+        uint16_t records = r.U16(o + 0x26);
+        if (name < names.size()) lib.name = names[name];
+        for (uint32_t k = 0; k < records && r.Has(o + 0x28 + k * 4, 4); k++) {
+            Import im;
+            im.record = r.U32(o + 0x28 + k * 4);
+            im.source_word = ReadImportDescriptorWord(img, im.record);
+            const uint32_t record_type = im.source_word >> 24;
+            if (record_type <= 1u) {
+                im.ordinal = uint16_t(im.source_word);
+                im.function = record_type == 1u;
+            }
+            lib.imports.push_back(im);
+        }
+        img.import_libraries.push_back(std::move(lib));
+        o += lib_size;
+    }
+}"""
 
 READ_IMAGE_OLD = """// the header's fields and what the loaded image's headers describe
 void ReadImage(const Reader& r, Image& img) {
@@ -196,16 +286,21 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def patch_header(source: str) -> str:
     if HEADER_MARKER in source or IMAGE_LAYOUT_MARKER in source:
-        if source.count(HEADER_MARKER) != 1 or source.count(IMAGE_LAYOUT_MARKER) != 1:
-            raise ValueError("Pinned XEX header contains a partial/duplicate section-map patch")
-        if "uint32_t raw_size = 0;" not in source or "std::vector<uint8_t> file_image;" not in source:
-            raise ValueError("Pinned XEX header is missing raw/layout image state")
+        if (source.count(HEADER_MARKER) != 1 or
+            source.count(IMAGE_LAYOUT_MARKER) != 1 or
+            source.count("HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1") != 1):
+            raise ValueError("Pinned XEX header contains a partial/duplicate section/import patch")
+        if ("uint32_t raw_size = 0;" not in source or
+            "std::vector<uint8_t> file_image;" not in source or
+            "uint32_t source_word = 0xFFFFFFFFu;" not in source):
+            raise ValueError("Pinned XEX header is missing raw/layout/import descriptor state")
         return source
     if git_blob_sha(source) != UPSTREAM_HEADER_BLOB:
         raise ValueError("Pinned SDK xex.h does not match the reviewed upstream blob")
     source = replace_once(source, SECTION_OLD,
         SECTION_NEW.replace("uint32_t raw_pointer = 0;", "uint32_t raw_pointer = 0; // " + HEADER_MARKER),
         "Section definition")
+    source = replace_once(source, IMPORT_OLD, IMPORT_NEW, "XEX import descriptor provenance")
     image_old = """    std::vector<uint8_t> header;  // the XEX header, up to the image data
     std::vector<uint8_t> memory;"""
     image_new = """    std::vector<uint8_t> header;  // the XEX header, up to the image data
@@ -217,13 +312,17 @@ def patch_header(source: str) -> str:
 
 def patch_cpp(source: str) -> str:
     if CPP_MARKER in source:
-        if source.count(CPP_MARKER) != 1 or "MapBasefileToLoadedImage" not in source:
-            raise ValueError("Pinned XEX source contains a partial/duplicate section-map patch")
+        if (source.count(CPP_MARKER) != 1 or
+            "MapBasefileToLoadedImage" not in source or
+            "ReadImportDescriptorWord" not in source or
+            "im.source_word = ReadImportDescriptorWord(img, im.record)" not in source):
+            raise ValueError("Pinned XEX source contains a partial/duplicate section/import patch")
         return source
     if git_blob_sha(source) != UPSTREAM_CPP_BLOB:
         raise ValueError("Pinned SDK xex.cpp does not match the reviewed upstream blob")
     source = replace_once(source, INCLUDE_OLD, INCLUDE_NEW, "standard includes")
     source = replace_once(source, READ_SECTIONS_OLD, READ_SECTIONS_NEW, "PE section fields")
+    source = replace_once(source, READ_IMPORTS_OLD, READ_IMPORTS_NEW, "XEX source import descriptor reader")
     source = replace_once(source, READ_IMAGE_OLD, READ_IMAGE_NEW, "image reader split")
     source = replace_once(source, PATCH_OLD, PATCH_NEW, "XEX title-update file-image preservation")
     source = replace_once(source, LOAD_OLD, LOAD_NEW, "XEX load sequence")
@@ -252,12 +351,15 @@ def verify_sdk(root: Path) -> None:
         "ReadImageMetadata(r, *this)", "PointerToRawData", "VirtualAddress",
         "ff.compression == kBasic || ff.compression == kStored",
         "file_image = memory", "patched.file_image", "patched.memory = patched.file_image",
+        "ReadImportDescriptorWord", "img.file_image.data()", "im.source_word",
     )
     if any(token not in cpp for token in required_cpp):
         raise ValueError("SDK XEX loader lacks a required PE section mapping operation")
     if ("raw_size = 0" not in hdr or HEADER_MARKER not in hdr or
         "std::vector<uint8_t> file_image;" not in hdr or
-        "bool file_image_layout = false;" not in hdr or IMAGE_LAYOUT_MARKER not in hdr):
+        "bool file_image_layout = false;" not in hdr or
+        "uint32_t source_word = 0xFFFFFFFFu;" not in hdr or
+        "HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1" not in hdr or IMAGE_LAYOUT_MARKER not in hdr):
         raise ValueError("SDK XEX Image does not preserve raw and loaded PE layouts")
 
 def main() -> int:

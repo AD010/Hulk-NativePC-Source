@@ -6,7 +6,7 @@
 namespace hulk::xexrecomp {
 namespace {
 constexpr std::array<uint8_t,8> kMagic={'H','U','L','K','P','C','0','1'};
-constexpr uint32_t kVersion=1u;
+constexpr uint32_t kVersion=2u;
 constexpr size_t kMaxHeader=2u<<20;
 constexpr size_t kMaxImage=512u<<20;
 constexpr size_t kMaxEncoded=768u<<20;
@@ -63,8 +63,14 @@ bool ValidImage(const xex::Image& image,std::string& error) {
     if(!ValidString(library.name)) {error="embedded USA import library name is invalid";return false;}
     import_total+=library.imports.size();
     if(import_total>kMaxImports) {error="embedded USA import record count exceeds bounds";return false;}
-    for(const auto& item:library.imports)
+    for(const auto& item:library.imports) {
       if(!Contains(image,item.record,4u)) {error="embedded USA import thunk record lies outside the loaded image";return false;}
+      const uint32_t record_type=item.source_word>>24;
+      if(record_type>1u || uint16_t(item.source_word)!=item.ordinal ||
+         (record_type==1u)!=item.function) {
+        error="embedded USA import metadata lost its source file-image descriptor word";return false;
+      }
+    }
   }
   // XEX resource-info records retain their source field semantics; the SDK
   // does not normalize these values to guest VAs, so preserve them verbatim.
@@ -114,7 +120,7 @@ bool EncodeBuiltinGuestImage(const xex::Image& image,std::string_view sha1,std::
     if(!w.U32(uint32_t(image.import_libraries.size()))){error="embedded import-library count serialization failed";return false;}
     for(const auto& lib:image.import_libraries){
       if(!w.String(lib.name)||!w.U32(lib.version)||!w.U32(lib.min_version)||lib.imports.size()>kMaxImports||!w.U32(uint32_t(lib.imports.size()))){error="embedded import-library serialization failed";return false;}
-      for(const auto& x:lib.imports)if(!w.U32(x.record)||!w.U16(x.ordinal)||!w.U8(x.function?1u:0u)||!w.U8(0)){error="embedded import record serialization failed";return false;}
+      for(const auto& x:lib.imports)if(!w.U32(x.record)||!w.U16(x.ordinal)||!w.U8(x.function?1u:0u)||!w.U8(0)||!w.U32(x.source_word)){error="embedded import record serialization failed";return false;}
     }
     if(!w.U32(uint32_t(image.resources.size()))){error="embedded resource count serialization failed";return false;}
     for(const auto& x:image.resources)if(!w.String(x.name)||!w.U32(x.va)||!w.U32(x.size)){error="embedded resource serialization failed";return false;}
@@ -143,7 +149,7 @@ bool DecodeBuiltinGuestImage(const uint8_t* bytes,size_t size,std::string_view e
       xex::ImportLibrary lib;uint32_t n=0;
       if(!r.String(lib.name)||!r.U32(lib.version)||!r.U32(lib.min_version)||!r.U32(n)||n>kMaxImports||total+n>kMaxImports){error="embedded import-library header is invalid";return false;}
       total+=n;lib.imports.reserve(n);
-      for(uint32_t j=0;j<n;++j){xex::Import x;uint8_t function=0,reserved=0;if(!r.U32(x.record)||!r.U16(x.ordinal)||!r.U8(function)||!r.U8(reserved)||function>1u||reserved){error="embedded XDK import record is invalid";return false;}x.function=function!=0;lib.imports.push_back(x);}
+      for(uint32_t j=0;j<n;++j){xex::Import x;uint8_t function=0,reserved=0;if(!r.U32(x.record)||!r.U16(x.ordinal)||!r.U8(function)||!r.U8(reserved)||!r.U32(x.source_word)||function>1u||reserved){error="embedded XDK import record is invalid";return false;}x.function=function!=0;lib.imports.push_back(x);}
       next.import_libraries.push_back(std::move(lib));
     }
     if(!r.U32(count)||count>kMaxRecords){error="embedded resource count is invalid";return false;}
