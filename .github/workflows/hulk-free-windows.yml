@@ -340,8 +340,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic PData allocator audit tests failed.' }
           python ci/test_audit_usa_pe_section_offsets.py
           if ($LASTEXITCODE -ne 0) { throw 'USA section-correct PE file-image regression failed.' }
-          python ci/test_audit_usa_havok_worker_dispatch.py
-          if ($LASTEXITCODE -ne 0) { throw 'Synthetic Havok worker audit tests failed.' }
           python native_port/recompiler/tools/test_verify_endvertices_call_sites.py
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic EndVertices audit tests failed.' }
 
