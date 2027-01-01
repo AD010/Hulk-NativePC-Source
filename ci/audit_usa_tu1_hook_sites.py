@@ -384,9 +384,21 @@ def candidate_contains_address(
         return False
     if row is None:
         return True
+    def fragment_address(value: object) -> int:
+        if isinstance(value, bool):
+            raise AuditError("Boolean is not a valid PData boundary")
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            try:
+                return int(value, 0)
+            except ValueError as exc:
+                raise AuditError(f"Invalid PData boundary in CFG report: {value!r}") from exc
+        raise AuditError(f"Unsupported PData boundary type in CFG report: {type(value).__name__}")
+
     return any(
-        int(fragment["start"]) == row["start"]
-        and int(fragment["end"]) == row["end"]
+        fragment_address(fragment["start"]) == row["start"]
+        and fragment_address(fragment["end"]) == row["end"]
         and row["start"] <= address < row["end"]
         for fragment in split_pdata_fragments
     )

@@ -221,6 +221,24 @@ class Tu1HookAuditTests(unittest.TestCase):
         admitted = [{"start": 0x82299CC0, "end": 0x82299CE0, "flags": 0, "prolog_words": 0}]
         self.assertFalse(candidate_contains_address(owner, end, address, row, admitted))
 
+
+    def test_final_hook_ownership_accepts_hex_string_boundaries_from_cfg_report(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        address = 0x82299CF0
+        row = {"start": 0x82299CD8, "end": 0x82299DB8, "flags": 1, "prolog_words": 3}
+        fragment = {"start": "0x82299CD8", "end": "0x82299DB8", "flags": 1, "prolog_words": 3}
+        self.assertTrue(candidate_contains_address(owner, end, address, row, [fragment]))
+
+    def test_final_hook_ownership_rejects_malformed_hex_string_boundary(self):
+        owner = 0x82299718
+        end = 0x82299D40
+        address = 0x82299CF0
+        row = {"start": 0x82299CD8, "end": 0x82299DB8, "flags": 1, "prolog_words": 3}
+        fragment = {"start": "0x82299CD8", "end": "0x82299DBZ", "flags": 1, "prolog_words": 3}
+        with self.assertRaisesRegex(AuditError, "Invalid PData boundary"):
+            candidate_contains_address(owner, end, address, row, [fragment])
+
     def test_final_hook_ownership_rejects_a_fragment_with_mismatched_pdata_end(self):
         owner = 0x82299718
         end = 0x82299D40
