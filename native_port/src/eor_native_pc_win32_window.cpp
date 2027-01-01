@@ -86,7 +86,9 @@ bool RegisterWindowClass(HINSTANCE instance,std::string& reason) noexcept {
   wc.style=CS_HREDRAW|CS_VREDRAW|CS_OWNDC;
   wc.lpfnWndProc=&NativePcWin32Window::WindowProc;
   wc.hInstance=instance;
-  wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+  // IDC_ARROW expands through MAKEINTRESOURCEA when UNICODE is not
+  // defined. LoadCursorW requires the explicitly wide resource identifier.
+  wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
   wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
   wc.lpszClassName=kWindowClassName;
   if(RegisterClassExW(&wc))return true;

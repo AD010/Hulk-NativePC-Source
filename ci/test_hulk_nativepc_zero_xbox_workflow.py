@@ -313,6 +313,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("^eor_native_pc_win32_window_test$", direct_builder)
         self.assertIn("SetForegroundWindow(hwnd)", window_test)
         self.assertIn("GetForegroundWindow()!=hwnd", window_cpp)
+        self.assertIn("LoadCursorW(nullptr,MAKEINTRESOURCEW(32512))", window_cpp)
+        self.assertNotIn("LoadCursorW(nullptr,IDC_ARROW)", window_cpp)
 
         for symbol in (
             "CreateWindowExW",
