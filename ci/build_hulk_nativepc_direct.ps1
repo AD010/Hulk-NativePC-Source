@@ -511,6 +511,7 @@ try {
     $nativePcTargets = @(
         'eor_native_pc_game_runtime_link_test',
         'eor_native_pc_original_arc_runtime_test',
+        'eor_bruce_breakable_quickdata_test',
         'eor_native_pc_archive_source_test',
         'eor_native_dataset_reference_resolver_test',
         'eor_native_original_class_catalog_test',
