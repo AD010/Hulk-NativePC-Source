@@ -299,45 +299,6 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("eor_native_pc_win32_window_test", cmake)
         self.assertIn("target_link_libraries(eor_native_pc_win32_window_test PRIVATE", cmake)
         self.assertIn("eor_native_pc_win32_window_test", workflow)
-
-        for symbol in (
-            "CreateWindowExW",
-            "DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2",
-            "AdjustWindowRectExForDpi",
-            "WM_DPICHANGED",
-            "RegisterRawInputDevices",
-            "WM_INPUT",
-            "WM_KEYDOWN",
-            "WM_MOUSEMOVE",
-            "WM_MOUSEWHEEL",
-            "SetFullscreen",
-            "WM_NCDESTROY",
-        ):
-            with self.subTest(symbol=symbol):
-                self.assertIn(symbol, window_cpp)
-
-        self.assertIn("std::uint32_t client_width=0", window_h)
-        self.assertIn("std::uint32_t dpi=96", window_h)
-        self.assertIn("1366,768", window_test)
-        self.assertIn("borderless fullscreen enter", window_test)
-        self.assertNotIn("SDL_", window_cpp)
-        self.assertNotIn("REX", window_cpp)
-        self.assertNotIn("xam", window_cpp.casefold())
-
-    def test_nativepc_owns_a_real_independent_win32_window(self):
-        cmake = CMAKE_PATH.read_text(encoding="utf-8")
-        window_h = (ROOT / "native_port" / "src" / "eor_native_pc_win32_window.h").read_text(encoding="utf-8")
-        window_cpp = (ROOT / "native_port" / "src" / "eor_native_pc_win32_window.cpp").read_text(encoding="utf-8")
-        window_test = (ROOT / "ci" / "eor_native_pc_win32_window_test.cpp").read_text(encoding="utf-8")
-        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-
-        host_start = cmake.index("function(hulk_add_eor_vulkan_host_target)")
-        host_end = cmake.index("endfunction()", host_start)
-        host = cmake[host_start:host_end]
-        self.assertIn("src/eor_native_pc_win32_window.cpp", host)
-        self.assertIn("eor_native_pc_win32_window_test", cmake)
-        self.assertIn("target_link_libraries(eor_native_pc_win32_window_test PRIVATE", cmake)
-        self.assertIn("eor_native_pc_win32_window_test", workflow)
         self.assertIn("pc_win32_window_test", workflow)
 
         for symbol in (
