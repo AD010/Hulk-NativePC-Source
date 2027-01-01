@@ -600,7 +600,7 @@ jobs:
           # mandatory retraction gate, not a semantic recovery pass.
           $cp398Ref = '49cf7efdc4d067eb92fa768eb1dffc3f45a15bcc'
           $cp398RelativePath = 'research/2027-01-01/usa_havok_raw_pe_retraction_398/reproduce_cp398.py'
-          $cp398Encoded = gh api "repos/AD010/hulk-cloud/contents/$cp398RelativePath?ref=$cp398Ref" --jq '.content'
+          $cp398Encoded = gh api "repos/AD010/hulk-cloud/contents/$cp398RelativePath" -f ("ref=" + $cp398Ref) --jq '.content'
           if ($LASTEXITCODE -ne 0 -or -not $cp398Encoded) { throw 'Pinned CP398 reproduction source download failed.' }
           $cp398Script = Join-Path $env:RUNNER_TEMP 'reproduce_cp398.py'
           try {
