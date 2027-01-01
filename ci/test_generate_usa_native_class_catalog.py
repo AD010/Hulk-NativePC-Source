@@ -16,12 +16,12 @@ class Tests(unittest.TestCase):
   with self.assertRaises(ValueError):basefile_offset(bytes(0x3000),0x82000000,0x82002000)
   with self.assertRaises(ValueError):basefile_offset(bytes(0x3000),0x82000000,0x82003000)
 
- def test_virtual_metadata_destination_can_reside_in_data_bss_zero_fill(self):
+ def test_xex_basefile_keeps_runtime_data_addresses_at_guest_offsets(self):
   s=Section(".data",0x2E5F9C,0xE10000,0x3DC00,0xDFE000)
-  self.assertEqual(section_virtual_offset(s,0x82000000,0x82E4DC0C,4),0x3DC0C)
+  va=0x82E4DC0C
+  self.assertEqual(section_virtual_offset(s,0x82000000,va,4),0x3DC0C)
   self.assertEqual(s.virtual_end,0x10F5F9C)
-  with self.assertRaisesRegex(ValueError,"not file-backed"):
-   basefile_offset(bytes(0x1200000),0x82000000,0x82E4DC0C,4)
+  self.assertEqual(basefile_offset(bytes(0x1200000),0x82000000,va,4),va-0x82000000)
 
  def test_virtual_metadata_destination_must_fit_entire_pointer(self):
   s=Section(".data",0x2000,0x1000,0x1000,0x400)
