@@ -1,0 +1,490 @@
+#include "eor_native_pc_win32_window.h"
+
+#include <algorithm>
+#include <atomic>
+#include <limits>
+#include <new>
+#include <string_view>
+
+namespace hulk::eor::win32 {
+namespace {
+constexpr wchar_t kWindowClassName[]=L"Hulk.NativePC.Win32Window.v1";
+constexpr std::uint32_t kMaximumClientExtent=16384;
+constexpr std::uint32_t kMinimumClientExtent=640;
+constexpr std::uint32_t kMouseLeft=1u<<0;
+constexpr std::uint32_t kMouseRight=1u<<1;
+constexpr std::uint32_t kMouseMiddle=1u<<2;
+constexpr std::uint32_t kMouseX1=1u<<3;
+constexpr std::uint32_t kMouseX2=1u<<4;
+
+class ThreadDpiContext final {
+ public:
+  ThreadDpiContext() noexcept
+      :previous_(SetThreadDpiAwarenessContext(
+          DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {}
+  ~ThreadDpiContext() noexcept {
+    if(previous_)SetThreadDpiAwarenessContext(previous_);
+  }
+  [[nodiscard]] bool Active() const noexcept {return previous_!=nullptr;}
+ private:
+  DPI_AWARENESS_CONTEXT previous_=nullptr;
+};
+
+void SetKey(NativePcInputState& input,WPARAM key,bool down) noexcept {
+  if(key>=256)return;
+  const auto value=static_cast<std::uint32_t>(key);
+  const auto mask=std::uint64_t{1}<<(value&63u);
+  auto& word=input.keys[value>>6u];
+  if(down)word|=mask;else word&=~mask;
+}
+void ClearInput(NativePcInputState& input) noexcept {
+  input.keys.fill(0);
+  input.mouse_buttons=0;
+}
+bool RegisterWindowClass(HINSTANCE instance,std::string& reason) noexcept {
+  WNDCLASSEXW wc{};
+  wc.cbSize=sizeof(wc);
+  wc.style=CS_HREDRAW|CS_VREDRAW|CS_OWNDC;
+  wc.lpfnWndProc=&NativePcWin32Window::WindowProc;
+  wc.hInstance=instance;
+  wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+  wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
+  wc.lpszClassName=kWindowClassName;
+  if(RegisterClassExW(&wc))return true;
+  if(GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) {
+    reason="RegisterClassExW failed";
+    return false;
+  }
+  WNDCLASSEXW existing{};
+  existing.cbSize=sizeof(existing);
+  if(!GetClassInfoExW(instance,kWindowClassName,&existing) ||
+     existing.lpfnWndProc!=&NativePcWin32Window::WindowProc) {
+    reason="Existing NativePC window class has a different window procedure";
+    return false;
+  }
+  return true;
+}
+} // namespace
+
+struct NativePcWin32Window::State {
+  std::atomic<std::uint32_t> references{1};
+  std::atomic<HWND> hwnd{nullptr};
+  std::atomic<bool> open{false};
+  DWORD owner_thread=0;
+  HINSTANCE instance=nullptr;
+  NativePcWindowMetrics metrics{};
+  NativePcInputState input{};
+  std::int64_t raw_mouse_dx=0;
+  std::int64_t raw_mouse_dy=0;
+  std::int32_t wheel_delta=0;
+  bool window_reference_attached=false;
+  bool raw_mouse_registered=false;
+  bool tracking_mouse=false;
+  bool fullscreen=false;
+  bool resizable=true;
+  DWORD windowed_style=WS_OVERLAPPEDWINDOW;
+  DWORD windowed_ex_style=WS_EX_APPWINDOW;
+  WINDOWPLACEMENT windowed_placement{sizeof(WINDOWPLACEMENT)};
+  std::wstring title=L"The Incredible Hulk";
+};
+
+NativePcWin32Window::~NativePcWin32Window() noexcept {Shutdown();}
+
+void NativePcWin32Window::AddReference(State* state) noexcept {
+  if(state)state->references.fetch_add(1,std::memory_order_relaxed);
+}
+void NativePcWin32Window::ReleaseReference(State* state) noexcept {
+  if(state && state->references.fetch_sub(1,std::memory_order_acq_rel)==1)
+    delete state;
+}
+
+bool NativePcWin32Window::IsOwnerThread() const noexcept {
+  return state_ && state_->owner_thread==GetCurrentThreadId();
+}
+
+bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
+  if(state_) {
+    failure_reason_="NativePC Win32 window is already created";
+    return false;
+  }
+  if(desc.title.empty() || desc.client_width<kMinimumClientExtent ||
+     desc.client_height<kMinimumClientExtent ||
+     desc.client_width>kMaximumClientExtent ||
+     desc.client_height>kMaximumClientExtent) {
+    failure_reason_="NativePC window title or physical client dimensions are invalid";
+    return false;
+  }
+
+  auto* state=new(std::nothrow) State();
+  if(!state) {
+    failure_reason_="NativePC window state allocation failed";
+    return false;
+  }
+  state->owner_thread=GetCurrentThreadId();
+  state->instance=GetModuleHandleW(nullptr);
+  state->title=desc.title;
+  state->resizable=desc.resizable;
+  state->metrics.dpi=96;
+  state_=state;
+
+  ThreadDpiContext dpi_scope;
+  if(!dpi_scope.Active()) {
+    failure_reason_="Per-Monitor-V2 thread DPI awareness is unavailable";
+    Shutdown();
+    return false;
+  }
+  if(!RegisterWindowClass(state->instance,failure_reason_)) {
+    Shutdown();
+    return false;
+  }
+
+  state->windowed_style=WS_OVERLAPPEDWINDOW;
+  if(!desc.resizable)
+    state->windowed_style&=~(WS_THICKFRAME|WS_MAXIMIZEBOX);
+  state->windowed_ex_style=WS_EX_APPWINDOW;
+  const auto dpi=GetDpiForSystem();
+  state->metrics.dpi=dpi?dpi:96u;
+
+  RECT bounds{0,0,static_cast<LONG>(desc.client_width),
+                    static_cast<LONG>(desc.client_height)};
+  if(!AdjustWindowRectExForDpi(&bounds,state->windowed_style,FALSE,
+                               state->windowed_ex_style,state->metrics.dpi)) {
+    failure_reason_="AdjustWindowRectExForDpi failed for the requested physical client size";
+    Shutdown();
+    return false;
+  }
+
+  AddReference(state); // The HWND owns a reference until WM_NCDESTROY.
+  const DWORD style=state->windowed_style|(desc.visible?WS_VISIBLE:0u);
+  HWND hwnd=CreateWindowExW(
+      state->windowed_ex_style,kWindowClassName,state->title.c_str(),style,
+      CW_USEDEFAULT,CW_USEDEFAULT,bounds.right-bounds.left,bounds.bottom-bounds.top,
+      nullptr,nullptr,state->instance,state);
+  if(!hwnd) {
+    if(!state->window_reference_attached)ReleaseReference(state);
+    failure_reason_="CreateWindowExW failed for the NativePC game window";
+    Shutdown();
+    return false;
+  }
+  state->hwnd.store(hwnd,std::memory_order_release);
+  state->open.store(true,std::memory_order_release);
+  state->windowed_placement.length=sizeof(WINDOWPLACEMENT);
+  GetWindowPlacement(hwnd,&state->windowed_placement);
+  RAWINPUTDEVICE mouse{};
+  mouse.usUsagePage=0x01;
+  mouse.usUsage=0x02;
+  mouse.dwFlags=RIDEV_INPUTSINK|RIDEV_DEVNOTIFY;
+  mouse.hwndTarget=hwnd;
+  state->raw_mouse_registered=RegisterRawInputDevices(&mouse,1,sizeof(mouse))!=FALSE;
+  UpdateClientMetrics(*state);
+  if(desc.visible) {
+    ShowWindow(hwnd,SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+  }
+  failure_reason_.clear();
+  return true;
+}
+
+void NativePcWin32Window::UpdateClientMetrics(State& state) noexcept {
+  const auto hwnd=state.hwnd.load(std::memory_order_acquire);
+  if(!hwnd || !IsWindow(hwnd))return;
+  RECT client{};
+  if(!GetClientRect(hwnd,&client))return;
+  state.metrics.client_width=static_cast<std::uint32_t>(
+      (std::max)(0L,client.right-client.left));
+  state.metrics.client_height=static_cast<std::uint32_t>(
+      (std::max)(0L,client.bottom-client.top));
+  const auto dpi=GetDpiForWindow(hwnd);
+  if(dpi)state.metrics.dpi=dpi;
+  state.metrics.focused=GetFocus()==hwnd;
+  state.metrics.minimized=IsIconic(hwnd)!=FALSE;
+  state.metrics.fullscreen=state.fullscreen;
+  state.metrics.open=state.open.load(std::memory_order_acquire);
+}
+
+LRESULT CALLBACK NativePcWin32Window::WindowProc(
+    HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam) noexcept {
+  auto* state=reinterpret_cast<State*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+  if(message==WM_NCCREATE) {
+    const auto* create=reinterpret_cast<const CREATESTRUCTW*>(lparam);
+    state=static_cast<State*>(create?create->lpCreateParams:nullptr);
+    if(!state)return FALSE;
+    SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));
+    state->hwnd.store(hwnd,std::memory_order_release);
+    state->window_reference_attached=true;
+  }
+  if(!state)return DefWindowProcW(hwnd,message,wparam,lparam);
+
+  switch(message) {
+    case WM_SIZE:
+      state->metrics.minimized=(wparam==SIZE_MINIMIZED);
+      UpdateClientMetrics(*state);
+      return 0;
+    case WM_DPICHANGED: {
+      const auto new_dpi=HIWORD(wparam);
+      if(new_dpi)state->metrics.dpi=new_dpi;
+      const auto* suggested=reinterpret_cast<const RECT*>(lparam);
+      if(suggested && !state->fullscreen) {
+        RECT bounds{0,0,static_cast<LONG>(state->metrics.client_width),
+                          static_cast<LONG>(state->metrics.client_height)};
+        const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+        const auto ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
+        if(AdjustWindowRectExForDpi(&bounds,style,FALSE,ex_style,new_dpi)) {
+          SetWindowPos(hwnd,nullptr,suggested->left,suggested->top,
+              bounds.right-bounds.left,bounds.bottom-bounds.top,
+              SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        } else {
+          SetWindowPos(hwnd,nullptr,suggested->left,suggested->top,
+              suggested->right-suggested->left,suggested->bottom-suggested->top,
+              SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        }
+      }
+      UpdateClientMetrics(*state);
+      return 0;
+    }
+    case WM_SETFOCUS:
+      state->metrics.focused=true;
+      return 0;
+    case WM_KILLFOCUS:
+      state->metrics.focused=false;
+      ClearInput(state->input);
+      return 0;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+      SetKey(state->input,wparam,true);
+      if(message==WM_SYSKEYDOWN && wparam==VK_RETURN && (lparam&(1LL<<29))) {
+        ApplyFullscreen(*state,!state->fullscreen);
+        return 0;
+      }
+      break;
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+      SetKey(state->input,wparam,false);
+      break;
+    case WM_MOUSEMOVE:
+      state->input.mouse_x=GET_X_LPARAM(lparam);
+      state->input.mouse_y=GET_Y_LPARAM(lparam);
+      if(!state->tracking_mouse) {
+        TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,hwnd,0};
+        state->tracking_mouse=TrackMouseEvent(&tracking)!=FALSE;
+      }
+      break;
+    case WM_MOUSELEAVE:
+      state->tracking_mouse=false;
+      break;
+    case WM_MOUSEWHEEL: {
+      const auto delta=GET_WHEEL_DELTA_WPARAM(wparam);
+      const auto sum=static_cast<std::int64_t>(state->wheel_delta)+delta;
+      state->wheel_delta=static_cast<std::int32_t>(std::clamp<std::int64_t>(
+          sum,std::numeric_limits<std::int32_t>::min(),
+          std::numeric_limits<std::int32_t>::max()));
+      return 0;
+    }
+    case WM_LBUTTONDOWN: state->input.mouse_buttons|=kMouseLeft;SetCapture(hwnd);return 0;
+    case WM_LBUTTONUP: state->input.mouse_buttons&=~kMouseLeft;if(!state->input.mouse_buttons)ReleaseCapture();return 0;
+    case WM_RBUTTONDOWN: state->input.mouse_buttons|=kMouseRight;SetCapture(hwnd);return 0;
+    case WM_RBUTTONUP: state->input.mouse_buttons&=~kMouseRight;if(!state->input.mouse_buttons)ReleaseCapture();return 0;
+    case WM_MBUTTONDOWN: state->input.mouse_buttons|=kMouseMiddle;SetCapture(hwnd);return 0;
+    case WM_MBUTTONUP: state->input.mouse_buttons&=~kMouseMiddle;if(!state->input.mouse_buttons)ReleaseCapture();return 0;
+    case WM_XBUTTONDOWN:
+      state->input.mouse_buttons|=(HIWORD(wparam)==XBUTTON1?kMouseX1:kMouseX2);
+      SetCapture(hwnd);return TRUE;
+    case WM_XBUTTONUP:
+      state->input.mouse_buttons&=~(HIWORD(wparam)==XBUTTON1?kMouseX1:kMouseX2);
+      if(!state->input.mouse_buttons)ReleaseCapture();return TRUE;
+    case WM_CAPTURECHANGED:
+      state->input.mouse_buttons=0;
+      return 0;
+    case WM_INPUT: {
+      RAWINPUT input{};
+      UINT size=sizeof(input);
+      if(GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,
+                         &input,&size,sizeof(RAWINPUTHEADER))==size &&
+         input.header.dwType==RIM_TYPEMOUSE &&
+         !(input.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)) {
+        state->raw_mouse_dx+=input.data.mouse.lLastX;
+        state->raw_mouse_dy+=input.data.mouse.lLastY;
+      }
+      return DefWindowProcW(hwnd,message,wparam,lparam);
+    }
+    case WM_CLOSE:
+      state->open.store(false,std::memory_order_release);
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      state->open.store(false,std::memory_order_release);
+      state->metrics.open=false;
+      PostQuitMessage(0);
+      return 0;
+    case WM_ERASEBKGND:
+      return 1;
+    case WM_NCDESTROY:
+      SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+      state->hwnd.store(nullptr,std::memory_order_release);
+      state->open.store(false,std::memory_order_release);
+      state->metrics.open=false;
+      if(state->window_reference_attached) {
+        state->window_reference_attached=false;
+        ReleaseReference(state);
+      }
+      return DefWindowProcW(hwnd,message,wparam,lparam);
+    default:
+      break;
+  }
+  return DefWindowProcW(hwnd,message,wparam,lparam);
+}
+
+bool NativePcWin32Window::PumpMessages() noexcept {
+  if(!state_ || !IsOwnerThread())return false;
+  MSG message{};
+  while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+    if(message.message==WM_QUIT) {
+      state_->open.store(false,std::memory_order_release);
+      state_->metrics.open=false;
+      break;
+    }
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+  UpdateClientMetrics(*state_);
+  return state_->open.load(std::memory_order_acquire);
+}
+
+bool NativePcWin32Window::WaitAndPump(std::uint32_t timeout_ms) noexcept {
+  if(!state_ || !IsOwnerThread())return false;
+  const auto result=MsgWaitForMultipleObjectsEx(
+      0,nullptr,timeout_ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+  if(result==WAIT_FAILED) {
+    failure_reason_="MsgWaitForMultipleObjectsEx failed";
+    return false;
+  }
+  return PumpMessages();
+}
+
+bool NativePcWin32Window::ResizeClient(
+    std::uint32_t width,std::uint32_t height) noexcept {
+  if(!state_ || !IsOwnerThread() || state_->fullscreen ||
+     width<kMinimumClientExtent || height<kMinimumClientExtent ||
+     width>kMaximumClientExtent || height>kMaximumClientExtent) {
+    failure_reason_="ResizeClient rejected invalid size, owner thread or fullscreen state";
+    return false;
+  }
+  const auto hwnd=state_->hwnd.load(std::memory_order_acquire);
+  if(!hwnd || !IsWindow(hwnd))return false;
+  ThreadDpiContext dpi_scope;
+  if(!dpi_scope.Active())return false;
+  RECT bounds{0,0,static_cast<LONG>(width),static_cast<LONG>(height)};
+  const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+  const auto ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
+  const auto dpi=GetDpiForWindow(hwnd);
+  if(!AdjustWindowRectExForDpi(&bounds,style,FALSE,ex_style,dpi?dpi:96u))return false;
+  RECT current{};
+  if(!GetWindowRect(hwnd,&current))return false;
+  if(!SetWindowPos(hwnd,nullptr,current.left,current.top,
+      bounds.right-bounds.left,bounds.bottom-bounds.top,
+      SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED))return false;
+  UpdateClientMetrics(*state_);
+  return state_->metrics.client_width==width &&
+         state_->metrics.client_height==height;
+}
+
+bool NativePcWin32Window::ApplyFullscreen(State& state,bool enabled) noexcept {
+  if(state.fullscreen==enabled)return true;
+  const auto hwnd=state.hwnd.load(std::memory_order_acquire);
+  if(!hwnd || !IsWindow(hwnd))return false;
+  ThreadDpiContext dpi_scope;
+  if(!dpi_scope.Active())return false;
+  if(enabled) {
+    state.windowed_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+    state.windowed_ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
+    state.windowed_placement.length=sizeof(WINDOWPLACEMENT);
+    if(!GetWindowPlacement(hwnd,&state.windowed_placement))return false;
+    const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(MONITORINFO)};
+    if(!monitor || !GetMonitorInfoW(monitor,&info))return false;
+    const auto style=(state.windowed_style&~WS_OVERLAPPEDWINDOW)|WS_POPUP;
+    SetWindowLongPtrW(hwnd,GWL_STYLE,style);
+    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style&~WS_EX_WINDOWEDGE);
+    if(!SetWindowPos(hwnd,HWND_TOP,info.rcMonitor.left,info.rcMonitor.top,
+        info.rcMonitor.right-info.rcMonitor.left,
+        info.rcMonitor.bottom-info.rcMonitor.top,
+        SWP_FRAMECHANGED|SWP_NOOWNERZORDER|SWP_NOACTIVATE)) {
+      SetWindowLongPtrW(hwnd,GWL_STYLE,state.windowed_style);
+      SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style);
+      return false;
+    }
+    state.fullscreen=true;
+  } else {
+    SetWindowLongPtrW(hwnd,GWL_STYLE,state.windowed_style);
+    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,state.windowed_ex_style);
+    if(!SetWindowPlacement(hwnd,&state.windowed_placement) ||
+       !SetWindowPos(hwnd,nullptr,0,0,0,0,
+         SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOOWNERZORDER|
+         SWP_NOACTIVATE|SWP_FRAMECHANGED))return false;
+    state.fullscreen=false;
+  }
+  state.metrics.fullscreen=state.fullscreen;
+  UpdateClientMetrics(state);
+  return true;
+}
+
+bool NativePcWin32Window::SetFullscreen(bool enabled) noexcept {
+  if(!state_ || !IsOwnerThread()) {
+    failure_reason_="SetFullscreen must run on the window owner thread";
+    return false;
+  }
+  const bool ok=ApplyFullscreen(*state_,enabled);
+  if(!ok)failure_reason_="NativePC borderless fullscreen transition failed";
+  else failure_reason_.clear();
+  return ok;
+}
+bool NativePcWin32Window::ToggleFullscreen() noexcept {
+  return SetFullscreen(!state_ || !state_->fullscreen);
+}
+
+bool NativePcWin32Window::SetTitle(const std::wstring& title) noexcept {
+  if(!state_ || !IsOwnerThread() || title.empty())return false;
+  const auto hwnd=state_->hwnd.load(std::memory_order_acquire);
+  if(!hwnd || !SetWindowTextW(hwnd,title.c_str()))return false;
+  state_->title=title;
+  return true;
+}
+
+void NativePcWin32Window::ConsumeRawMouseDelta(
+    std::int64_t& dx,std::int64_t& dy) noexcept {
+  dx=dy=0;
+  if(!state_ || !IsOwnerThread())return;
+  dx=std::exchange(state_->raw_mouse_dx,0);
+  dy=std::exchange(state_->raw_mouse_dy,0);
+}
+std::int32_t NativePcWin32Window::ConsumeWheelDelta() noexcept {
+  if(!state_ || !IsOwnerThread())return 0;
+  return std::exchange(state_->wheel_delta,0);
+}
+void* NativePcWin32Window::NativeHandle() const noexcept {
+  return state_?state_->hwnd.load(std::memory_order_acquire):nullptr;
+}
+NativePcWindowMetrics NativePcWin32Window::Metrics() const noexcept {
+  if(!state_)return {};
+  return state_->metrics;
+}
+NativePcInputState NativePcWin32Window::Input() const noexcept {
+  if(!state_)return {};
+  return state_->input;
+}
+bool NativePcWin32Window::IsOpen() const noexcept {
+  return state_ && state_->open.load(std::memory_order_acquire);
+}
+void NativePcWin32Window::Shutdown() noexcept {
+  auto* state=state_;
+  if(!state)return;
+  state_=nullptr;
+  const auto hwnd=state->hwnd.load(std::memory_order_acquire);
+  if(hwnd && IsWindow(hwnd)) {
+    if(state->owner_thread==GetCurrentThreadId())DestroyWindow(hwnd);
+    else PostMessageW(hwnd,WM_CLOSE,0,0);
+  }
+  ReleaseReference(state);
+}
+
+} // namespace hulk::eor::win32
