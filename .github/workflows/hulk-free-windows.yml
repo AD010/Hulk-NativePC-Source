@@ -511,11 +511,11 @@ jobs:
           if ($havokWorker.status -ne 'STATIC_SECTION_CORRECT_CANDIDATE_DISASSEMBLY' -or
               $havokWorker.source.pe_file_image_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $havokWorker.source.pdata.function_count -ne 31053 -or
-              $havokWorker.candidate_count -ne 35 -or
+              $havokWorker.candidate_count -ne 37 -or
               $havokWorker.candidate_function_windows.Count -le 0 -or
-              $havokWorker.candidate_data_windows.Count -ne 4 -or
+              $havokWorker.candidate_data_windows.Count -ne 5 -or
               $havokWorker.candidate_code_windows.Count -ne 2 -or
-              $havokWorker.candidate_direct_call_targets.Count -ne 7 -or
+              $havokWorker.candidate_direct_call_targets.Count -ne 8 -or
               $havokWorker.implementation_boundary.havok_worker_runtime_integrated -ne $false -or
               ($havokWorker.candidates | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
               ($havokWorker.candidate_code_windows | Where-Object { $_.semantic_role -ne 'UNASSIGNED' }).Count -ne 0 -or
