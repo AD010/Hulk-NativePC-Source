@@ -72,13 +72,17 @@ class Tu1HookAuditTests(unittest.TestCase):
         self.assertIn(0x82299DC0, required)
         self.assertIn(0x82293FBC, required)
 
-    def test_unwindless_nonleaf_candidate_uses_prologue_body_and_return(self):
+    def test_unwindless_nonleaf_candidate_uses_cfg_and_keeps_multiple_returns(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
 
         owner = 0x82299160
-        hook_pcs = {owner + 0x40, owner + 0x44, owner + 0x48, owner + 0x4C}
-        code = bytearray(bytes.fromhex("7D8802A6 9421FFC0 48000005"))
-        code.extend(bytes.fromhex("60000000") * ((0x40 - len(code)) // 4))
+        # LR save + frame; beq splits execution into two return paths.
+        # The fallthrough calls a helper, then returns; the taken path returns
+        # separately. Both hook regions must be reachable from the entry.
+        code = bytearray(bytes.fromhex(
+            "7D8802A6 9421FFC0 41820018 48000101 60000000 4E800020"
+        ))
+        code.extend(bytes.fromhex("60000000") * 2)
         code.extend(bytes.fromhex("60000000") * 4)
         code.extend(bytes.fromhex("4E800020"))
         decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
@@ -86,16 +90,18 @@ class Tu1HookAuditTests(unittest.TestCase):
         candidate = analyze_unwindless_function_candidate(
             decoder, FakeFunctionPe(owner, bytes(code)),
             [{"start": owner + 0x100, "end": owner + 0x120}],
-            owner, hook_pcs,
+            owner, {owner + 0x08, owner + 0x0C, owner + 0x20, owner + 0x24},
         )
         self.assertEqual(candidate["owner_kind"], "unwindless_nonleaf_candidate")
-        self.assertEqual(candidate["end"], owner + 0x54)
-        self.assertEqual(candidate["return_pc"], owner + 0x50)
-        self.assertTrue(candidate["prologue"]["link_register_saved"])
-        self.assertTrue(candidate["prologue"]["stack_frame_allocated"])
+        self.assertEqual(candidate["return_sites"], [
+            f"0x{owner + 0x14:08X}", f"0x{owner + 0x30:08X}"
+        ])
         self.assertEqual(len(candidate["calls"]), 1)
-        self.assertEqual(candidate["calls"][0]["pc"], f"0x{owner + 8:08X}")
-        self.assertEqual(candidate["instruction_count"], 21)
+        self.assertEqual(candidate["calls"][0]["pc"], f"0x{owner + 0x0C:08X}")
+        self.assertEqual(len(candidate["branch_edges"]), 1)
+        self.assertEqual(candidate["branch_edges"][0]["target"], f"0x{owner + 0x20:08X}")
+        self.assertEqual(candidate["instruction_count"], 11)
+        self.assertEqual(candidate["end"], owner + 0x34)
 
     def test_unwindless_candidate_requires_real_lr_and_stack_prologue(self):
         from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
