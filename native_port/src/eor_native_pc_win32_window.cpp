@@ -12,7 +12,8 @@ namespace hulk::eor::win32 {
 namespace {
 constexpr wchar_t kWindowClassName[]=L"Hulk.NativePC.Win32Window.v1";
 constexpr std::uint32_t kMaximumClientExtent=16384;
-constexpr std::uint32_t kMinimumClientExtent=640;
+constexpr std::uint32_t kMinimumClientWidth=640;
+constexpr std::uint32_t kMinimumClientHeight=480;
 constexpr std::uint32_t kMouseLeft=1u<<0;
 constexpr std::uint32_t kMouseRight=1u<<1;
 constexpr std::uint32_t kMouseMiddle=1u<<2;
@@ -87,6 +88,7 @@ struct NativePcWin32Window::State {
   std::int64_t raw_mouse_dy=0;
   std::int32_t wheel_delta=0;
   bool window_reference_attached=false;
+  bool window_reference_released_by_callback=false;
   bool raw_input_registered=false;
   bool mouse_captured=false;
   bool tracking_mouse=false;
@@ -117,8 +119,8 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
     failure_reason_="NativePC Win32 window is already created";
     return false;
   }
-  if(desc.title.empty() || desc.client_width<kMinimumClientExtent ||
-     desc.client_height<kMinimumClientExtent ||
+  if(desc.title.empty() || desc.client_width<kMinimumClientWidth ||
+     desc.client_height<kMinimumClientHeight ||
      desc.client_width>kMaximumClientExtent ||
      desc.client_height>kMaximumClientExtent) {
     failure_reason_="NativePC window title or physical client dimensions are invalid";
@@ -174,7 +176,7 @@ bool NativePcWin32Window::Create(const NativePcWindowDesc& desc) noexcept {
     // If WM_NCDESTROY already ran it released this reference and cleared the
     // attachment bit. Otherwise CreateWindowExW failed before the HWND took
     // ownership, so retire that reference here before dropping the owner.
-    if(state->window_reference_attached) {
+    if(!state->window_reference_released_by_callback) {
       state->window_reference_attached=false;
       ReleaseReference(state);
     }
@@ -353,8 +355,8 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
     case WM_GETMINMAXINFO:
       if(state->resizable && !state->fullscreen) {
         auto* limits=reinterpret_cast<MINMAXINFO*>(lparam);
-        RECT minimum{0,0,static_cast<LONG>(kMinimumClientExtent),
-                          static_cast<LONG>(kMinimumClientExtent==640?480:480)};
+        RECT minimum{0,0,static_cast<LONG>(kMinimumClientWidth),
+                          static_cast<LONG>(kMinimumClientHeight)};
         const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
         const auto ex_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_EXSTYLE));
         const auto dpi=GetDpiForWindow(hwnd);
@@ -399,12 +401,15 @@ LRESULT CALLBACK NativePcWin32Window::WindowProc(
     case WM_ERASEBKGND:
       return 1;
     case WM_NCDESTROY:
+      if(state->mouse_captured)ClipCursor(nullptr);
+      state->mouse_captured=false;
       SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
       state->hwnd.store(nullptr,std::memory_order_release);
       state->open.store(false,std::memory_order_release);
       state->metrics.open=false;
       if(state->window_reference_attached) {
         state->window_reference_attached=false;
+        state->window_reference_released_by_callback=true;
         ReleaseReference(state);
       }
       return DefWindowProcW(hwnd,message,wparam,lparam);
@@ -444,7 +449,7 @@ bool NativePcWin32Window::WaitAndPump(std::uint32_t timeout_ms) noexcept {
 bool NativePcWin32Window::ResizeClient(
     std::uint32_t width,std::uint32_t height) noexcept {
   if(!state_ || !IsOwnerThread() || state_->fullscreen ||
-     width<kMinimumClientExtent || height<kMinimumClientExtent ||
+     width<kMinimumClientWidth || height<kMinimumClientHeight ||
      width>kMaximumClientExtent || height>kMaximumClientExtent) {
     failure_reason_="ResizeClient rejected invalid size, owner thread or fullscreen state";
     return false;
@@ -475,7 +480,7 @@ bool NativePcWin32Window::SetMouseCapture(bool enabled) noexcept {
   }
   auto& state=*state_;
   const auto hwnd=state.hwnd.load(std::memory_order_acquire);
-  if(!hwnd || !IsWindow(hwnd) || state.fullscreen && !state.metrics.focused) {
+  if(!hwnd || !IsWindow(hwnd)) {
     failure_reason_="SetMouseCapture requires an active NativePC window";
     return false;
   }
