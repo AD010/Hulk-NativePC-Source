@@ -42,26 +42,26 @@ if(NOT sdk_status EQUAL 0 OR NOT actual_sdk STREQUAL HULK_XEX_SDK_REV)
     message(FATAL_ERROR "XEX SDK revision mismatch")
 endif()
 set(SDK "${hulk_xex_sdk_SOURCE_DIR}")
-# The pinned XEX SDK's Basic/Stored decoder returns a raw PE file image,
-# not a loaded image. Correct PointerToRawData -> VirtualAddress placement
-# before either the symbol scanner or PPC recompiler reads guest VAs.
+# Keep the XEX decompressed basefile in the console's base-relative guest
+# address layout. Preserve source import descriptor words before runtime
+# import binding; do not apply Windows PE PointerToRawData remapping.
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xex_image_section_mapping.py"
     RESULT_VARIABLE xex_image_map_fixture_status)
 if(NOT xex_image_map_fixture_status EQUAL 0)
-    message(FATAL_ERROR "XEX PE section-mapping fixture regression failed")
+    message(FATAL_ERROR "XEX basefile/import-source fixture regression failed")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_sdk_xex_image_section_mapping.py" "${SDK}"
     RESULT_VARIABLE xex_image_map_patch_status)
 if(NOT xex_image_map_patch_status EQUAL 0)
-    message(FATAL_ERROR "Pinned XEX SDK PE section-mapping patch rejected")
+    message(FATAL_ERROR "Pinned XEX basefile/import-source patch rejected")
 endif()
 execute_process(COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_patch_sdk_xex_image_section_mapping.py" "${SDK}"
     RESULT_VARIABLE xex_image_map_sdk_status)
 if(NOT xex_image_map_sdk_status EQUAL 0)
-    message(FATAL_ERROR "Pinned XEX SDK PE section-mapping integration regression failed")
+    message(FATAL_ERROR "Pinned XEX basefile/import-source integration regression failed")
 endif()
 file(MAKE_DIRECTORY "${SDK}/xdk/6534")
 foreach(name layout signatures)
