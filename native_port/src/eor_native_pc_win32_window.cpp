@@ -577,7 +577,10 @@ bool NativePcWin32Window::SetMouseCapture(bool enabled) noexcept {
   } else {
     ClipCursor(nullptr);
     state.mouse_captured=false;
-    if(GetCapture()==hwnd && !state.input.mouse_buttons)ReleaseCapture();
+    if(GetCapture()==hwnd) {
+      state.input.mouse_buttons=0;
+      ReleaseCapture();
+    }
   }
   failure_reason_.clear();
   return true;
@@ -640,6 +643,12 @@ bool NativePcWin32Window::ApplyFullscreen(State& state,bool enabled) noexcept {
 
   state.metrics.fullscreen=state.fullscreen;
   UpdateClientMetrics(state);
+  if(state.mouse_captured && !ClipToClient(hwnd)) {
+    ClipCursor(nullptr);
+    state.mouse_captured=false;
+    if(GetCapture()==hwnd)ReleaseCapture();
+    return false;
+  }
   return true;
 }
 
