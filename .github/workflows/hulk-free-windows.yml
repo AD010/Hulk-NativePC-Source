@@ -62,6 +62,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC executable/archive safety-gate regression failed.' }
           python ci/test_hulk_verify_usa_original_shader_effects.py
           if ($LASTEXITCODE -ne 0) { throw 'Original USA ShaderEffects source-contract regression failed.' }
+          python ci/test_hulk_live_shader_aot_demand_wiring.py
+          if ($LASTEXITCODE -ne 0) { throw 'Live original ShaderEffects AOT demand bootstrap regression failed.' }
           python ci/test_run_hulk_source_preflight.py
           if ($LASTEXITCODE -ne 0) { throw 'Canonical source-gate regression failed.' }
           python ci/test_main_branch_policy.py
