@@ -387,6 +387,24 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("CP335/CP336/CP340 Havok worker/context/task PPC evidence", workflow)
         self.assertIn("$havokUpload", workflow)
 
+
+    def test_spirv_cross_exceptions_are_enabled_only_on_the_two_required_targets(self):
+        cmake = CMAKE_PATH.read_text(encoding="utf-8")
+        start = cmake.index("function(hulk_configure_diligent_cpu_isa)")
+        end = cmake.index("endfunction()", start)
+        policy = cmake[start:end]
+
+        self.assertIn("foreach(_target IN ITEMS spirv-cross-core spirv-cross-glsl)", policy)
+        self.assertIn("target_compile_options(${_target} PRIVATE /EHsc)", policy)
+        self.assertIn("get_target_property(_hulk_spirv_cross_exception_options", policy)
+        self.assertIn("message(STATUS \"SPIRV-Cross clang-cl targets: /EHsc enabled (target-scoped)\")", policy)
+        self.assertIn("if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES \"Clang\")", policy)
+        self.assertNotIn("SPIRV-Tools-static PRIVATE /EHsc", policy)
+        self.assertNotIn("SPIRV-Tools-opt PRIVATE /EHsc", policy)
+        self.assertNotIn("incredible_hulk PRIVATE /EHsc", policy)
+        self.assertNotIn("add_compile_options(/EHsc)", cmake)
+        self.assertNotIn("set(CMAKE_CXX_FLAGS /EHsc", cmake)
+
     def test_pc2008_bridge_has_its_own_manual_workflow(self):
         bridge_path = ROOT / ".github" / "workflows" / "hulk-pc2008-bridge.yml"
         workflow = bridge_path.read_text(encoding="utf-8")

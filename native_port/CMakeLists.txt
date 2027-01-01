@@ -111,6 +111,28 @@ function(hulk_configure_diligent_cpu_isa)
             endforeach()
         endif()
     endforeach()
+    # SPIRV-Cross is a separate third-party project and does not consume
+    # Diligent-BuildSettings. Its core and GLSL sources contain real throw
+    # statements (CompilerError); clang-cl otherwise compiles them with
+    # exceptions disabled. Keep exception support local to those two static
+    # libraries and verify the target property before generating Ninja files.
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        foreach(_target IN ITEMS spirv-cross-core spirv-cross-glsl)
+            if(NOT TARGET ${_target})
+                message(FATAL_ERROR
+                    "Pinned Diligent Vulkan requires SPIRV-Cross target ${_target}")
+            endif()
+            target_compile_options(${_target} PRIVATE /EHsc)
+            get_target_property(_hulk_spirv_cross_exception_options
+                ${_target} COMPILE_OPTIONS)
+            if(NOT "${_hulk_spirv_cross_exception_options}" MATCHES "/EHsc")
+                message(FATAL_ERROR
+                    "SPIRV-Cross target ${_target} must compile with /EHsc under clang-cl")
+            endif()
+        endforeach()
+        message(STATUS "SPIRV-Cross clang-cl targets: /EHsc enabled (target-scoped)")
+    endif()
+
     # BasicFileSystem.cpp has native C++ exception paths; reject a graph
     # where clang-cl's /EHsc exception mode failed to propagate.
     get_target_property(_hulk_diligent_exception_options
