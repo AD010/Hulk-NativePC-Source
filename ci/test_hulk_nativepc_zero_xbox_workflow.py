@@ -303,15 +303,23 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("pc_win32_window_test", workflow)
         self.assertIn("'eor_native_pc_win32_window_test'", direct_builder)
         self.assertIn("eor_native_pc_win32_window_test", direct_builder)
+
+        for symbol in (
             "CreateWindowExW",
             "DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2",
             "AdjustWindowRectExForDpi",
             "WM_DPICHANGED",
             "RegisterRawInputDevices",
+            "RIM_TYPEKEYBOARD",
+            "RI_KEY_E0",
+            "RI_KEY_E1",
+            "scan_codes",
             "WM_INPUT",
             "WM_KEYDOWN",
             "WM_MOUSEMOVE",
             "WM_MOUSEWHEEL",
+            "WM_GETMINMAXINFO",
+            "SetMouseCapture",
             "SetFullscreen",
             "WM_NCDESTROY",
         ):
@@ -322,6 +330,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("std::uint32_t dpi=96", window_h)
         self.assertIn("1366,768", window_test)
         self.assertIn("borderless fullscreen enter", window_test)
+        self.assertIn("minimum physical client size", window_test)
+        self.assertIn("explicit raw mouse capture", window_test)
         self.assertNotIn("SDL_", window_cpp)
         self.assertNotIn("REX", window_cpp)
         self.assertNotIn("xam", window_cpp.casefold())
