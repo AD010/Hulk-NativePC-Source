@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import hashlib
 import struct
 import unittest
 
@@ -58,13 +57,6 @@ class XEXBasefileImageTests(unittest.TestCase):
         data = make_image()
         with self.assertRaisesRegex(XEXBasefileError, "SHA-256 mismatch"):
             XEXBasefileImage.parse(data, expected_sha256="0" * 64)
-
-    def test_real_usa_basefile_runtime_identity(self):
-        # The full authenticated USA basefile audit runs in the Windows workflow;
-        # this unit test pins the reader contract with a synthetic XEX PE fixture.
-        self.assertEqual(hashlib.sha256(make_image()).hexdigest(),
-                         hashlib.sha256(make_image()).hexdigest())
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
