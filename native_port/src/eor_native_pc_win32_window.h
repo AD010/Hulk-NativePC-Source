@@ -74,13 +74,17 @@ class NativePcWin32Window final {
     return failure_reason_;
   }
 
+ public:
+  // Win32 callback entry; exposed only so the process-wide class registrar can
+  // bind the real WndProc without a global/static singleton.
+  static LRESULT CALLBACK WindowProc(HWND hwnd,UINT message,
+                                     WPARAM wparam,LPARAM lparam) noexcept;
+
  private:
   struct State;
   State* state_=nullptr;
   std::string failure_reason_;
 
-  static LRESULT CALLBACK WindowProc(HWND hwnd,UINT message,
-                                     WPARAM wparam,LPARAM lparam) noexcept;
   static void AddReference(State* state) noexcept;
   static void ReleaseReference(State* state) noexcept;
   static bool ApplyFullscreen(State& state,bool enabled) noexcept;
