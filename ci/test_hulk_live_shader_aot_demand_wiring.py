@@ -96,7 +96,7 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
     def test_complete_aot_bank_still_bypasses_incremental_demand(self):
         self.assertIn("shaders->HasFullArchiveCoverage()", self.bridge)
         self.assertIn("archive_coverage={}", self.app)
-        self.assertIn("if(eor_aot_ && eor_effects_ && eor_reflection_", self.app)
+        self.assertIn("if (eor_aot_ && eor_effects_ && eor_reflection_ &&", self.app)
 
 
 if __name__ == "__main__":
