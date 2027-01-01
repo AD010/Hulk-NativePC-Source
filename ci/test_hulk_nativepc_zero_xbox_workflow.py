@@ -298,6 +298,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         host = cmake[host_start:host_end]
         self.assertIn("src/eor_native_pc_win32_window.cpp", host)
         self.assertIn("eor_native_pc_win32_window_test", cmake)
+        self.assertIn("WINVER=0x0A00 _WIN32_WINNT=0x0A00", host)
+        self.assertIn("Diligent-Common user32", host)
         self.assertIn("target_link_libraries(eor_native_pc_win32_window_test PRIVATE", cmake)
         self.assertIn("eor_native_pc_win32_window_test", workflow)
         self.assertIn("pc_win32_window_test", workflow)
