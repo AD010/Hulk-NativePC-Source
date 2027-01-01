@@ -56,7 +56,7 @@ def make_pe() -> bytes:
     struct.pack_into("<IIII", data, section + 8,
                      PDATA_BYTES, PDATA_RVA, PDATA_BYTES, PDATA_RAW)
 
-    # Deliberately different bytes at RVA-direct offsets and true raw offsets.
+    # Deliberately different bytes at raw-pointer offsets and true raw offsets.
     data[TEXT_RVA:TEXT_RVA + TEXT_BYTES] = bytes([0xA5]) * TEXT_BYTES
     code = bytearray(bytes.fromhex(
         "7D8802A6"  # mflr r12
@@ -91,11 +91,11 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         lead = read_candidate_lead(
             self.pe, self.rows, "synthetic_worker_entry", owner + 8
         )
-        self.assertEqual(lead["file_offset"], "0x408")
+        self.assertEqual(lead["file_offset"], "0x1008")
         self.assertEqual(lead["word"], "0x48000019")
         self.assertEqual(lead["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
         self.assertEqual(lead["semantic_role"], "UNASSIGNED")
-        self.assertNotEqual(self.raw[TEXT_RVA + 8:TEXT_RVA + 12], self.raw[0x408:0x40C])
+        self.assertNotEqual(self.raw[TEXT_RAW + 8:TEXT_RAW + 12], self.raw[TEXT_RVA + 8:TEXT_RVA + 12])
 
     def test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins(self):
         owner = BASE + TEXT_RVA
@@ -104,7 +104,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         result = disassemble_window(
             self.pe, self.rows, owner, owner + 0x40, decoder
         )
-        self.assertEqual(result["file_offset"], "0x400")
+        self.assertEqual(result["file_offset"], "0x1000")
         self.assertEqual(result["code_sha256"], __import__("hashlib").sha256(
             self.raw[TEXT_RAW:TEXT_RAW + 0x40]
         ).hexdigest())
@@ -123,7 +123,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         window = read_candidate_code_window(
             self.pe, self.rows, decoder, "synthetic_copy_helper", owner, 0x40
         )
-        self.assertEqual(window["file_offset"], "0x400")
+        self.assertEqual(window["file_offset"], "0x1000")
         self.assertEqual(window["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
         self.assertEqual(window["disassembly"]["undecoded_word_count"], 0)
         self.assertEqual(window["semantic_role"], "UNASSIGNED")
@@ -142,7 +142,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         callers = scan_direct_bl_callers(self.pe,self.rows,owner+0x20)
         self.assertEqual(len(callers),1)
         self.assertEqual(callers[0]["site"],f"0x{owner+8:08X}")
-        self.assertEqual(callers[0]["file_offset"],"0x408")
+        self.assertEqual(callers[0]["file_offset"],"0x1008")
         self.assertEqual(callers[0]["word"],"0x48000019")
         self.assertEqual(callers[0]["pdata_owner"],f"0x{owner:08X}..0x{owner+0x40:08X}")
         self.assertEqual(callers[0]["semantic_role"],"UNASSIGNED")
@@ -161,19 +161,19 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         # This regression keeps them in the audit scope but does not certify
         # worker/callback semantics or a native Havok ABI.
         self.assertIn(
-            ("cp335_corrected_section_worker_entry_candidate", 0x8253C390),
+            ("cp335_worker_entry_lead", 0x82530990),
             FUNCTION_LEADS,
         )
         self.assertIn(
-            ("cp340_corrected_section_queue_callback_candidate", 0x828F31E0),
+            ("cp340_queue_completion_lead", 0x828E77E0),
             FUNCTION_LEADS,
         )
         self.assertIn(
-            ("cp335_corrected_section_worker_dispatch_table_candidate", 0x8253C44C, 15 * 4),
+            ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
             DATA_LEADS,
         )
         self.assertIn(
-            ("cp340_corrected_section_queue_callback_target", 0x828F31E0),
+            ("cp340_queue_trace_wrapper_target", 0x828E77E0),
             DIRECT_CALL_TARGETS,
         )
 
