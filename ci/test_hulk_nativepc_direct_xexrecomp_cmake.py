@@ -223,6 +223,21 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         ):
             self.assertIn(marker,builder)
 
+    def test_recompiler_bctr_warnings_do_not_mask_actual_codegen_or_ninja_failures(self):
+        builder=BUILDER.read_text(encoding="utf-8")
+        block=builder.split("function Invoke-Checked {",1)[1].split(
+            "function Invoke-CheckedWithSafeDiagnostics",1)[0]
+        # The upstream recompiler intentionally supports unresolved function-pointer
+        # bctr calls via ppc_jump_ctr; only actual config/codegen/build failures are fatal.
+        self.assertIn("$bctrWarningPattern = '(?i)\\bbctr at [0-9a-f]{8}: table not understood\\b'",block)
+        self.assertIn("$_ -notmatch $bctrWarningPattern",block)
+        self.assertIn("$analysisGatePattern = '(?i)^\\s*\\[\\[(?:function|switch|hook)\\]\\]'",block)
+        self.assertIn("[HULK/DIRECT-STAGE] analysis-gate-error ",block)
+        self.assertIn("unresolved-bctr-warnings=",block)
+        self.assertIn("Select-Object -First 20",block)
+        self.assertIn("Select-Object -Last 80",block)
+        self.assertIn("failure-output-omitted=",block)
+
     def test_actual_ninja_build_command_emits_msvc_errors_and_unconditional_failure_tail(self):
         builder=BUILDER.read_text(encoding="utf-8")
         block=builder.split("function Invoke-Checked {",1)[1].split(

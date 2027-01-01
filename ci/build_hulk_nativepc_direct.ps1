@@ -66,26 +66,62 @@ function Invoke-Checked {
             # Classify fatal compiler/linker and Ninja diagnostics independently
             # from warnings. MSVC uses "error C####" / "LNK####", which the
             # old "error:" matcher missed.
-            $diagnosticPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|warning:|note:|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
-            $criticalPattern = '(?i)(\[\[switch\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            # ReXRecomp reports an unresolved bctr as a *warning* when the CTR
+            # value is not proven to come from an intra-function jump table.
+            # It deliberately emits the generic ppc_jump_ctr path for those
+            # function-pointer dispatches. Do not let that explanatory text
+            # match the literal "[[switch]]" phrase and drown out the actual
+            # Ninja/CodeGen failure which may have appeared earlier.
+            $bctrWarningPattern = '(?i)\bbctr at [0-9a-f]{8}: table not understood\b'
+            $analysisGatePattern = '(?i)^\s*\[\[(?:function|switch|hook)\]\]'
+            $diagnosticPattern = '(?i)(\[\[(?:function|switch|hook)\]\].*(?:not decodable|not a bctr|not an instruction|jump target|regs holds|call is not an identifier|used both)|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|Ran [0-9]+ tests?|CMake Error|CMake Warning|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|warning:|note:|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
+            $criticalPattern = '(?i)(\[\[(?:function|switch|hook)\]\]|Traceback \(most recent call last\)|AssertionError|ImportError|ModuleNotFoundError|FAILED \(|CMake Error|Could NOT|fatal error:|fatal:|error:|error\s+[A-Z]\d{4}|LNK\d{4}|FAILED:|ninja: error:|subcommand failed|undefined reference|unresolved external|linker command failed|exception|not found|did not create|failed at line|Error:)'
             $diagnostics = @($output | ForEach-Object { [string]$_ } |
                 Where-Object { $_ -match $diagnosticPattern })
+            $analysisGateErrors = @($output | ForEach-Object { [string]$_ } |
+                Where-Object { $_ -match $analysisGatePattern })
+            $bctrWarnings = @($output | ForEach-Object { [string]$_ } |
+                Where-Object { $_ -match $bctrWarningPattern })
             $critical = @($diagnostics | Where-Object {
-                $_ -match $criticalPattern -and $_ -notmatch '(?i)\bwarning\b|\bnote\s*:'
-            })
+                $_ -match $criticalPattern -and
+                $_ -notmatch $bctrWarningPattern -and
+                $_ -notmatch '(?i)\bwarning\b|\bnote\s*:'
+            } | Select-Object -Unique)
             Write-Host ("[HULK/DIRECT-STAGE] failure-diagnostics critical=" +
-                $critical.Count + " all=" + $diagnostics.Count + " output-lines=" + $output.Count)
+                $critical.Count + " analysis-gate-errors=" + $analysisGateErrors.Count +
+                " unresolved-bctr-warnings=" + $bctrWarnings.Count +
+                " all=" + $diagnostics.Count + " output-lines=" + $output.Count)
+            # Config/analysis gate failures are rare and always actionable:
+            # preserve them independently of the generic compiler-diagnostic cap.
+            foreach ($line in ($analysisGateErrors | Select-Object -First 40)) {
+                $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
+                if ($safe.Length -gt 1200) { $safe = $safe.Substring(0,1200) + ' <truncated>' }
+                Write-Host ("[HULK/DIRECT-STAGE] analysis-gate-error " + $safe)
+            }
+            # Keep the first failure (usually Ninja's FAILED target or a
+            # CodeGen gate) as well as the final context, not just the last
+            # 80 matches after hundreds of harmless bctr diagnostics.
             if ($critical.Count -gt 0) {
-                foreach ($line in ($critical | Select-Object -Last 80)) {
+                $firstCritical = @($critical | Select-Object -First 20)
+                $lastCritical = @($critical | Select-Object -Last 80)
+                $criticalToShow = @($firstCritical + $lastCritical | Select-Object -Unique)
+                foreach ($line in $criticalToShow) {
                     $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
                     if ($safe.Length -gt 1200) { $safe = $safe.Substring(0,1200) + ' <truncated>' }
                     Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
                 }
+                Write-Host ("[HULK/DIRECT-STAGE] failure-output-omitted=" +
+                    [Math]::Max(0, $critical.Count - $criticalToShow.Count))
             } elseif ($diagnostics.Count -gt 0) {
                 foreach ($line in ($diagnostics | Select-Object -Last 40)) {
                     $safe = $line -replace '(?i)[A-Z]:\\[^\\\s:]+(?:\\[^\\\s:]+)*', '<absolute-path>'
                     if ($safe.Length -gt 1200) { $safe = $safe.Substring(0,1200) + ' <truncated>' }
                     Write-Host ("[HULK/DIRECT-STAGE] failure-output " + $safe)
+                }
+            }
+            if ($bctrWarnings.Count -gt 0) {
+                foreach ($line in ($bctrWarnings | Select-Object -First 8)) {
+                    Write-Host ("[HULK/DIRECT-STAGE] unresolved-bctr-sample " + $line)
                 }
             }
             # Always emit the actual tail of the failed child process. This is
