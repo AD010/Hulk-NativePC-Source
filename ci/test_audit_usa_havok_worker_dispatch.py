@@ -1,51 +1,135 @@
-import sys
-import unittest
-from pathlib import Path
+#!/usr/bin/env python3
+from __future__ import annotations
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+import struct
+import unittest
+
+from capstone import CS_ARCH_PPC, CS_MODE_32, CS_MODE_BIG_ENDIAN, Cs
 
 from audit_usa_havok_worker_dispatch import (
-    AuditError, IMAGE_BASE, STUBS, TASKS, decode_relative_bl, va_slice,
+    AuditError,
+    decode_direct_branch,
+    disassemble_window,
+    parse_pdata,
+    pdata_owner,
+    read_candidate_data,
+    read_candidate_lead,
 )
+from hulk_pe_file_image import PEFileImage, PEFormatError
 
 
-class PpcRelativeBranchTests(unittest.TestCase):
-    def test_decodes_forward_relative_bl(self):
-        site = 0x82530A94
-        target = 0x8253CC98
-        displacement = target - site
-        instruction = 0x48000001 | (displacement & 0x03FFFFFC)
-        self.assertEqual(decode_relative_bl(site, instruction), target)
-
-    def test_decodes_negative_relative_bl(self):
-        site = 0x82540000
-        instruction = 0x4BFFFFFD  # relative BL with displacement -4
-        self.assertEqual(decode_relative_bl(site, instruction), site - 4)
-
-    def test_rejects_non_branch_instruction(self):
-        with self.assertRaisesRegex(AuditError, "not a relative PPC BL"):
-            decode_relative_bl(0x82530A94, 0x60000000)
-
-    def test_rejects_absolute_branch(self):
-        with self.assertRaisesRegex(AuditError, "not a relative PPC BL"):
-            decode_relative_bl(0x82530A94, 0x48000003)
+BASE = 0x82000000
+TEXT_RVA = 0x1000
+TEXT_RAW = 0x400
+PDATA_RVA = 0x2000
+PDATA_RAW = 0x600
+TEXT_BYTES = 0x100
+PDATA_BYTES = 0x20
 
 
-class AddressAndDispatchTableTests(unittest.TestCase):
-    def test_va_slice_rejects_below_base_and_overrun(self):
-        data = bytes(32)
-        with self.assertRaisesRegex(AuditError, "outside mapped image"):
-            va_slice(data, IMAGE_BASE - 4, 4)
-        with self.assertRaisesRegex(AuditError, "outside mapped image"):
-            va_slice(data, IMAGE_BASE + 31, 2)
+def make_pe() -> bytes:
+    data = bytearray(PDATA_RAW + PDATA_BYTES)
+    data[:2] = b"MZ"
+    nt = 0x80
+    struct.pack_into("<I", data, 0x3C, nt)
+    data[nt:nt + 4] = b"PE\0\0"
+    struct.pack_into("<HH", data, nt + 4, 0x01F2, 2)
+    struct.pack_into("<H", data, nt + 20, 0xE0)
+    optional = nt + 24
+    struct.pack_into("<H", data, optional, 0x010B)
+    struct.pack_into("<I", data, optional + 28, BASE)
+    struct.pack_into("<II", data, optional + 32, 0x1000, 0x200)
+    struct.pack_into("<I", data, optional + 56, 0x3000)
+    struct.pack_into("<I", data, optional + 60, 0x400)
 
-    def test_dispatch_table_has_15_slots_and_one_no_executor_case(self):
-        self.assertEqual(len(STUBS), 15)
-        subtypes = [row[0] for row in TASKS]
-        self.assertEqual(subtypes, [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
-        self.assertNotIn(2, subtypes)
-        self.assertEqual(len(set(subtypes)), len(subtypes))
-        self.assertEqual(STUBS[2], 0x82530BD8)
+    section = optional + 0xE0
+    data[section:section + 8] = b".text\0\0\0"
+    struct.pack_into("<IIII", data, section + 8,
+                     TEXT_BYTES, TEXT_RVA, TEXT_BYTES, TEXT_RAW)
+    section += 40
+    data[section:section + 8] = b".pdata\0\0"
+    struct.pack_into("<IIII", data, section + 8,
+                     PDATA_BYTES, PDATA_RVA, PDATA_BYTES, PDATA_RAW)
+
+    # Deliberately different bytes at RVA-direct offsets and true raw offsets.
+    data[TEXT_RVA:TEXT_RVA + TEXT_BYTES] = bytes([0xA5]) * TEXT_BYTES
+    code = bytearray(bytes.fromhex(
+        "7D8802A6"  # mflr r12
+        "9421FFF0"  # stwu r1,-16(r1)
+        "48000019"  # bl owner+0x20
+        "60000000"  # nop
+    ))
+    code.extend(bytes.fromhex("60000000") * 4)
+    code.extend(bytes.fromhex("4E800020"))  # blr at owner+0x20
+    code.extend(bytes.fromhex("60000000") * 7)
+    data[TEXT_RAW:TEXT_RAW + len(code)] = code
+
+    # One 64-byte PData interval starting at the .text RVA.
+    struct.pack_into(">II", data, PDATA_RAW, BASE + TEXT_RVA, (16 << 8) | 2)
+    return bytes(data)
+
+
+class HavokWorkerPeAddressingTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = make_pe()
+        self.pe = PEFileImage.parse(
+            self.raw, expected_base=BASE, expected_machine=0x01F2
+        )
+        self.rows, self.pdata_report = parse_pdata(self.pe)
+
+    def test_pe_pdata_and_worker_lead_are_section_correct(self):
+        owner = BASE + TEXT_RVA
+        row = pdata_owner(self.rows, owner + 8)
+        self.assertEqual(row["start"], owner)
+        self.assertEqual(self.pdata_report["function_count"], 1)
+
+        lead = read_candidate_lead(
+            self.pe, self.rows, "synthetic_worker_entry", owner + 8
+        )
+        self.assertEqual(lead["file_offset"], "0x408")
+        self.assertEqual(lead["word"], "0x48000019")
+        self.assertEqual(lead["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
+        self.assertEqual(lead["semantic_role"], "UNASSIGNED")
+        self.assertNotEqual(self.raw[TEXT_RVA + 8:TEXT_RVA + 12], self.raw[0x408:0x40C])
+
+    def test_ppc_window_disassembly_uses_raw_file_bytes_and_owner_joins(self):
+        owner = BASE + TEXT_RVA
+        decoder = Cs(CS_ARCH_PPC, CS_MODE_32 | CS_MODE_BIG_ENDIAN)
+        decoder.detail = True
+        result = disassemble_window(
+            self.pe, self.rows, owner, owner + 0x40, decoder
+        )
+        self.assertEqual(result["file_offset"], "0x400")
+        self.assertEqual(result["code_sha256"], __import__("hashlib").sha256(
+            self.raw[TEXT_RAW:TEXT_RAW + 0x40]
+        ).hexdigest())
+        self.assertEqual(result["undecoded_word_count"], 0)
+        self.assertIn(f"0x{owner + 0x20:08X}", result["return_sites"])
+        self.assertEqual(len(result["direct_branch_edges"]), 1)
+        branch = result["direct_branch_edges"][0]
+        self.assertEqual(branch["site"], f"0x{owner + 8:08X}")
+        self.assertEqual(branch["target"], f"0x{owner + 0x20:08X}")
+        self.assertEqual(branch["target_pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
+
+    def test_candidate_data_words_are_read_from_raw_section_pointer(self):
+        result = read_candidate_data(
+            self.pe, self.rows, "synthetic_table", BASE + TEXT_RVA, 16
+        )
+        self.assertEqual(result["file_offset"], "0x400")
+        self.assertEqual(result["words"][0], "0x7D8802A6")
+        self.assertEqual(result["section"], ".text")
+        self.assertEqual(result["semantic_role"], "UNASSIGNED")
+
+    def test_direct_branch_decoder_retains_link_and_target(self):
+        pc = BASE + TEXT_RVA + 8
+        decoded = decode_direct_branch(pc, 0x48000019)
+        self.assertEqual(decoded["form"], "I")
+        self.assertEqual(decoded["target"], BASE + TEXT_RVA + 0x20)
+        self.assertTrue(decoded["link"])
+
+    def test_rejects_virtual_tail_not_backed_by_the_file(self):
+        with self.assertRaises(PEFormatError):
+            self.pe.file_offset(BASE + TEXT_RVA + TEXT_BYTES, 4)
 
 
 if __name__ == "__main__":
