@@ -317,6 +317,21 @@ def read_candidate_code_window(
     if section is None or section.name != ".text":
         raise AuditError(f"candidate code window is not backed by .text: {label}")
     owner = pdata_owner(rows, va)
+    text_end = pe.image_base + section.virtual_address + section.file_backed_extent
+    if owner is not None:
+        if va + size > owner["end"]:
+            raise AuditError(
+                f"candidate code window crosses its PData owner boundary: {label} "
+                f"0x{va:08X}+0x{size:X} > 0x{owner['end']:08X}"
+            )
+        owner_end = owner["end"]
+    else:
+        next_starts = [row["start"] for row in rows if row["start"] > va]
+        owner_end = min(next_starts[0] if next_starts else text_end, text_end)
+        if va + size > owner_end:
+            raise AuditError(
+                f"unowned candidate window crosses the next PData/.text boundary: {label}"
+            )
     return {
         "label": label,
         "va": f"0x{va:08X}",
@@ -324,6 +339,7 @@ def read_candidate_code_window(
         "bytes": size,
         "section": section.name,
         "pdata_owner": owner_label(owner),
+        "function_window_end": f"0x{owner_end:08X}",
         "disassembly": disassemble_window(pe, rows, va, va + size, decoder),
         "semantic_role": "UNASSIGNED",
     }
