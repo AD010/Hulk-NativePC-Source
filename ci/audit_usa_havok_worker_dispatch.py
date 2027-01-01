@@ -67,6 +67,18 @@ DATA_LEADS = (
     ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
 )
 
+# CP372 object-copy/copy-primitive address leads. The old RVAdirect byte
+# hashes/caller counts are retracted; these are fresh section-aware reads only.
+COPY_PIPELINE_WINDOWS = (
+    ("cp372_object_copy_helper_candidate", 0x8290E270, 0x120),
+    ("cp372_nested_copy_primitive_window", 0x82737FD0, 0x500),
+)
+
+DIRECT_CALL_TARGETS = (
+    ("cp372_object_copy_helper_target", 0x8290E270),
+    ("cp372_nested_copy_primitive_target", 0x82737FD0),
+)
+
 
 class AuditError(ValueError):
     pass
@@ -260,6 +272,63 @@ def disassemble_window(pe: PEFileImage, rows: list[dict[str, int]],
     }
 
 
+def scan_direct_bl_callers(
+    pe: PEFileImage, rows: list[dict[str, int]], target: int
+) -> list[dict[str, object]]:
+    """Rescan every file-backed .text instruction for relative PPC I-form BL."""
+    section = pe.section(".text")
+    start = pe.image_base + section.virtual_address
+    raw = pe.read_va(start, section.file_backed_extent)
+    callers: list[dict[str, object]] = []
+    for offset in range(0, len(raw) - 3, 4):
+        pc = start + offset
+        word = struct.unpack_from(">I", raw, offset)[0]
+        branch = decode_direct_branch(pc, word)
+        if branch is None or branch["form"] != "I" or not branch["link"] or branch["absolute"]:
+            continue
+        if branch["target"] != target:
+            continue
+        owner = pdata_owner(rows, pc)
+        callers.append({
+            "site": f"0x{pc:08X}",
+            "file_offset": f"0x{section.raw_pointer + offset:X}",
+            "word": f"0x{word:08X}",
+            "target": f"0x{target:08X}",
+            "pdata_owner": owner_label(owner),
+            "offset_from_pdata_owner": (
+                None if owner is None else f"0x{pc - owner['start']:X}"
+            ),
+            "semantic_role": "UNASSIGNED",
+        })
+    return callers
+
+
+def read_candidate_code_window(
+    pe: PEFileImage, rows: list[dict[str, int]], decoder: Cs,
+    label: str, va: int, size: int,
+) -> dict[str, object]:
+    """Fresh PPC disassembly of a section-backed lead window, not a function claim."""
+    offset = pe.file_offset(va, size)
+    section = next((
+        item for item in pe.sections
+        if item.virtual_address <= va - pe.image_base
+        and va - pe.image_base + size <= item.virtual_address + item.mapped_extent
+    ), None)
+    if section is None or section.name != ".text":
+        raise AuditError(f"candidate code window is not backed by .text: {label}")
+    owner = pdata_owner(rows, va)
+    return {
+        "label": label,
+        "va": f"0x{va:08X}",
+        "file_offset": f"0x{offset:X}",
+        "bytes": size,
+        "section": section.name,
+        "pdata_owner": owner_label(owner),
+        "disassembly": disassemble_window(pe, rows, va, va + size, decoder),
+        "semantic_role": "UNASSIGNED",
+    }
+
+
 def read_candidate_lead(
     pe: PEFileImage, rows: list[dict[str, int]], label: str, va: int
 ) -> dict[str, object]:
@@ -375,6 +444,23 @@ def audit(path: Path) -> dict[str, object]:
         read_candidate_data(pe, pdata_rows, label, va, size)
         for label, va, size in DATA_LEADS
     ]
+    code_windows = [
+        read_candidate_code_window(pe,pdata_rows,decoder,label,va,size)
+        for label,va,size in COPY_PIPELINE_WINDOWS
+    ]
+    direct_callers = []
+    for label,target in DIRECT_CALL_TARGETS:
+        callers=scan_direct_bl_callers(pe,pdata_rows,target)
+        direct_callers.append({
+            "label":label,
+            "target":f"0x{target:08X}",
+            "count":len(callers),
+            "unique_pdata_owners":len({
+                item["pdata_owner"] for item in callers if item["pdata_owner"] is not None
+            }),
+            "callers":callers,
+            "semantic_role":"UNASSIGNED",
+        })
 
     return {
         "schema": "hulk_usa_havok_worker_candidate_reaudit_v1",
@@ -397,14 +483,21 @@ def audit(path: Path) -> dict[str, object]:
         "candidates": candidate_rows,
         "candidate_function_windows": windows,
         "candidate_data_windows": data_ranges,
+        "candidate_code_windows": code_windows,
+        "candidate_direct_call_targets": direct_callers,
         "withdrawn_evidence": {
+            "cp372_object_copy_pipeline_instruction_words": True,
+            "cp372_object_copy_pipeline_function_hashes": True,
+            "cp372_object_copy_pipeline_caller_counts": True,
             "cp335_336_340_instruction_words": True,
             "cp335_336_340_function_hashes": True,
             "cp335_336_340_direct_branch_and_abi_claims": True,
-            "reason": "Prior readers indexed decrypted PE file bytes at VA-ImageBase instead of section PointerToRawData.",
+            "reason": "Prior CP335/336/340 and CP372 readers indexed decrypted PE file bytes at VA-ImageBase instead of section PointerToRawData.",
         },
         "implementation_boundary": {
             "havok_worker_runtime_integrated": False,
+            "cp372_copy_helper_semantics_admitted": False,
+            "cp372_copy_caller_abi_admitted": False,
             "task_handler_semantics_source_admitted": False,
             "native_physics_behavior_verified": False,
             "gameplay_verified": False,
