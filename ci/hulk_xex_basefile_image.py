@@ -31,9 +31,13 @@ class XEXSection:
 
     @property
     def file_backed_extent(self) -> int:
-        # For compatibility with inspection tools, this is the basefile
-        # extent that can be read at the XEX guest VA, not PE raw-size mapping.
-        return min(self.virtual_extent, max(0, 0xFFFFFFFF - self.virtual_address + 1))
+        # The decompressed XEX image is indexed by guest VA - ImageBase.
+        # The PE raw-size/pointer pair is metadata, not the read coordinate.
+        return self.virtual_extent
+
+    @property
+    def mapped_extent(self) -> int:
+        return self.virtual_extent
 
 
 class XEXBasefileImage:
