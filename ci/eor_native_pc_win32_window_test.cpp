@@ -19,7 +19,7 @@ int main() {
   NativePcWindowDesc desc;
   desc.client_width=1280;
   desc.client_height=720;
-  desc.visible=false;
+  desc.visible=true;
   Check(window.Create(desc),"Create hidden Win32 window");
   Check(window.IsOpen(),"window open state");
   Check(window.NativeHandle()!=nullptr,"native HWND");
@@ -34,6 +34,13 @@ int main() {
         "physical client pixels after resize");
 
   auto hwnd=static_cast<HWND>(window.NativeHandle());
+  ShowWindow(hwnd,SW_SHOWNORMAL);
+  UpdateWindow(hwnd);
+  Check(SetForegroundWindow(hwnd)!=FALSE,"activate native game window");
+  SetFocus(hwnd);
+  Check(window.PumpMessages(),"pump initial focus/input messages");
+  Check(window.Metrics().focused,"foreground native game window has keyboard focus");
+
   SendMessageW(hwnd,WM_KEYDOWN,'W',0);
   Check((window.Input().keys['W'>>6]&(std::uint64_t{1}<<('W'&63)))!=0,
         "keyboard down state");
