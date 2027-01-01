@@ -336,12 +336,14 @@ jobs:
             $parseErrors | ForEach-Object { Write-Error ("PowerShell parse error: " + $_.Message + " at " + $_.Extent.StartLineNumber + ":" + $_.Extent.StartColumnNumber) }
             throw 'Direct Windows build script failed PowerShell AST parsing.'
           }
-          python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py ci/test_hulk_nativepc_zero_xbox_workflow.py ci/audit_usa_tu1_hook_sites.py ci/test_audit_usa_tu1_hook_sites.py ci/audit_usa_havok_worker_dispatch.py ci/test_audit_usa_havok_worker_dispatch.py
+          python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py ci/test_hulk_nativepc_zero_xbox_workflow.py ci/audit_usa_tu1_hook_sites.py ci/test_audit_usa_tu1_hook_sites.py ci/audit_usa_havok_worker_dispatch.py ci/test_audit_usa_havok_worker_dispatch.py native_port/recompiler/tools/audit_usa_import_records.py native_port/recompiler/tools/test_audit_usa_import_records.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Python contract and PE/PPC audit syntax preflight failed.' }
           python native_port/recompiler/tools/test_package_xexrecomp_qa.py
           if ($LASTEXITCODE -ne 0) { throw 'XEXRecomp QA package policy regression failed' }
           python ci/test_hulk_nativepc_direct_xexrecomp_cmake.py
           if ($LASTEXITCODE -ne 0) { throw 'Direct XEXRecomp CMake CPU-floor/package contract regression failed' }
+          python native_port/recompiler/tools/test_audit_usa_import_records.py
+          if ($LASTEXITCODE -ne 0) { throw 'HULKPC01 v2 serialized import-source decoder fixture regression failed.' }
           python ci/test_verify_hulk_release.py
           if ($LASTEXITCODE -ne 0) { throw 'Original USA portable install/archive-family regression failed.' }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
