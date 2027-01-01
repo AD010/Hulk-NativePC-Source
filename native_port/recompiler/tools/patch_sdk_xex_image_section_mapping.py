@@ -9,9 +9,9 @@ from pathlib import Path
 SDK_CPP = Path("runtime/xex/xex.cpp")
 SDK_HEADER = Path("runtime/xex/xex.h")
 UPSTREAM_CPP_BLOB = "bb47cc3c44a732d12c55292acb3f7056689e4f17"
-UPSTREAM_HEADER_BLOB = "c61ac6576dea7ab5a5702869ad5f7438e2513d"
+UPSTREAM_HEADER_BLOB = "c61accc6576dea7ab5a5702869ad5f7438e2513"
 CPP_MARKER = "HULK_SECTION_MAPPED_BASEFILE_V1"
-HEADER_MARKER = "raw_pointer = 0"
+HEADER_MARKER = "HULK_SECTION_RAW_COORDINATES_V1"
 
 INCLUDE_OLD = "#include <utility>\n"
 INCLUDE_NEW = "#include <algorithm>\n#include <utility>\n"
@@ -56,7 +56,8 @@ void ReadImage(const Reader& r, Image& img) {
     ReadFields(r, img);
 }"""
 
-READ_IMAGE_NEW = r"""// Read PE/XEX headers while memory still contains the decompressed PE file image.
+READ_IMAGE_NEW = r"""// HULK_SECTION_MAPPED_BASEFILE_V1
+// Read PE/XEX headers while memory still contains the decompressed PE file image.
 void ReadImageHeader(const Reader& r, Image& img) {
     uint32_t security = r.U32(kSecurityOffset);
     img.module_flags = r.U32(kModuleFlags);
