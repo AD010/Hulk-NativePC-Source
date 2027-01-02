@@ -149,7 +149,7 @@ def setup_registers(pe: XexBasefile, pc: int) -> dict[int, int | None]:
     return registers
 
 
-def scan(pe: XexBasefile) -> list[dict]:
+def scan(pe: XexBasefile, factory_target: int = TARGET) -> list[dict]:
     text = pe.section(".text")
     start = pe.base + text.virtual_address
     code = pe.read(start, text.virtual_extent, ".text")
@@ -167,7 +167,7 @@ def scan(pe: XexBasefile) -> list[dict]:
         target_counts[target] += 1
         if len(target_sites[target]) < 3:
             target_sites[target].append(pc)
-        if target != TARGET:
+        if target != factory_target:
             continue
         values = [setup_registers(pe, pc).get(register) for register in range(3, 10)]
         if any(value is None for value in values):
@@ -194,8 +194,8 @@ def scan(pe: XexBasefile) -> list[dict]:
         )
         print(
             "[CLASS-CATALOG-DIAG] "
-            f"direct_bl={direct_bl_count}; pinned_target=0x{TARGET:08X}; "
-            f"pinned_target_calls={target_counts[TARGET]}; {section_detail}; "
+            f"direct_bl={direct_bl_count}; factory_target=0x{factory_target:08X}; "
+            f"factory_target_calls={target_counts[factory_target]}; {section_detail}; "
             f"top_targets={summary or 'none'}"
         )
     return rows
@@ -267,16 +267,17 @@ def render(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xex-basefile", type=Path, required=True)
+    parser.add_argument("--factory-target", type=lambda value: int(value, 0), default=TARGET)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         image = XexBasefile(args.xex_basefile.read_bytes())
-        rows = scan(image)
+        rows = scan(image, factory_target=args.factory_target)
         validate(image, rows)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(render(rows), encoding="utf-8", newline="\n")
         print(
-            f"PASS: {len(rows)} USA registrations; EStorable root; "
+            f"PASS: {len(rows)} USA registrations at factory 0x{args.factory_target:08X}; EStorable root; "
             "parent graph closed; XEX guest-RVA reads verified"
         )
         return 0
