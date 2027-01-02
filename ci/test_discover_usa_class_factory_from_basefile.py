@@ -34,7 +34,7 @@ class MemoryImage:
         # One 0x1000-byte PData-owned function followed by its zero terminator.
         struct.pack_into(">II", self.data, 0x7000, BASE + 0x1000, (0x400 << 8))
         struct.pack_into(">II", self.data, 0x7008, 0, 0)
-        self.data[0x5000:0x500A] = b"EClassTest\\0"
+        self.data[0x5000:0x500A] = b"EClassTest\0"
 
     def section(self, name: str) -> Section:
         return self.sections[name]
