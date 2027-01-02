@@ -1,4 +1,4 @@
-name: Hulk NativePC - Windows Host Validation and XEXRecomp QA
+name: Hulk NativePC - Zero-Xbox Windows Host Validation
 on:
   push:
     branches: [main]
@@ -15,7 +15,6 @@ on:
         type: choice
         options:
           - native_host
-          - native_recomp_candidate
 permissions:
   contents: read
 concurrency:
@@ -26,7 +25,7 @@ concurrency:
 jobs:
   native_host:
     name: Win64 Vulkan host and native CPU validation (no game EXE)
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_host'))
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
@@ -229,8 +228,8 @@ jobs:
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] A SHA-verified host-validation ZIP was stored only in private AD010/hulk-cloud.'
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] No standalone game executable or playable game ZIP is produced by this target.'
   native_recomp_candidate:
-    name: Windows Release - XEXRecomp + EoR Vulkan candidate
-    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'native_recomp_candidate'))
+    name: Legacy XEXRecomp candidate (disabled; not NativePC)
+    if: false # Legacy PPC/XEXRecomp QA is disabled; NativePC progress must stay zero-Xbox.
     # Keep the gameplay candidate on the proven Windows Server 2022 hosted runner.
     runs-on: windows-2022
     timeout-minutes: 330
