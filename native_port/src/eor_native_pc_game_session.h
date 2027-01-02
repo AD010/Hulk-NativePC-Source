@@ -34,6 +34,23 @@ struct NativePcDatasetAssetBatch final {
   std::vector<std::uint32_t> model_resource_hashes;
   std::vector<dataset::BruceBreakableQuickData> breakable_quickdatas;
   std::vector<NativePcDatasetHavokAsset> havok_assets;
+
+  // Look up the exact owner metadata/reference pair retained by this batch.
+  // These are source-resource lookups only; they never resolve an entity.
+  [[nodiscard]] const dataset::BruceBreakableQuickData*
+  FindBreakableQuickData(std::uint32_t quickdata_resource_hash) const noexcept {
+    for(const auto& record:breakable_quickdatas)
+      if(record.resource_id==quickdata_resource_hash)return &record;
+    return nullptr;
+  }
+  [[nodiscard]] const NativePcDatasetHavokAsset*
+  FindHavokAsset(havok::DatasetPackfileKind kind,
+                 std::uint32_t resource_hash) const noexcept {
+    for(const auto& asset:havok_assets)
+      if(asset.reference.kind==kind &&
+         asset.reference.resource_hash==resource_hash)return &asset;
+    return nullptr;
+  }
 };
 
 class NativePcGameSession final {
