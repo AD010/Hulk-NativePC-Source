@@ -424,8 +424,11 @@ jobs:
           python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport
           if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile/import/PData/Havok fingerprint audit failed.' }
           $baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json
-          if ($baseAudit.status -ne 'CANDIDATE_XEX_BASEFILE_ADDRESSING' -or
-              $baseAudit.source.usa_xex_sha256 -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0' -or
+          if ($baseAudit.status -ne 'VERIFIED_XEX_BASEFILE_GUEST_ADDRESSING' -or
+              $baseAudit.address_model_admission -ne $true -or
+              $baseAudit.production_admission -ne $false -or
+              $baseAudit.address_model.authority -ne 'CP401' -or
+              $baseAudit.source.usa_xex_sha256 -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b9bfee320630b11f0' -or
               $baseAudit.source.basefile_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $baseAudit.imports.record_count -ne 637 -or
               $baseAudit.imports.pe_raw_pointer_mismatches -ne 637 -or
@@ -513,27 +516,29 @@ jobs:
           $runId = $env:GITHUB_RUN_ID
           $basefileName = "Hulk-USA-XEX-Basefile-Audit-$shortSha-$runId.json"
           $havokName = "Hulk-USA-Havok-XEX-Basefile-Candidates-$shortSha-$runId.json"
-          $cp400Name = "Hulk-USA-CP400-Address-Model-Correction-$shortSha-$runId.json"
+          $cp401Name = "Hulk-USA-CP401-XEX-Guest-Address-Model-$shortSha-$runId.json"
           $reportRoot = Join-Path $env:RUNNER_TEMP 'hulk-private-research-reports'
           New-Item -ItemType Directory -Force -Path $reportRoot | Out-Null
           $basefileUpload = Join-Path $reportRoot $basefileName
           $havokUpload = Join-Path $reportRoot $havokName
-          $cp400Upload = Join-Path $reportRoot $cp400Name
+          $cp401Upload = Join-Path $reportRoot $cp401Name
           Copy-Item -LiteralPath $basefileReport -Destination $basefileUpload -Force
           Copy-Item -LiteralPath $havokReport -Destination $havokUpload -Force
           [ordered]@{
-            checkpoint = 'CP400'
+            checkpoint = 'CP401'
             date = '2027-01-02'
-            status = 'CANDIDATE_XEX_BASEFILE_ADDRESS_MODEL; CP399_SECTION_MAPPING_REMAINS_CONTROLLING'
+            status = 'VERIFIED_XEX_BASEFILE_GUEST_ADDRESS_MODEL; HAVOK_SEMANTICS_UNADMITTED'
             source = [ordered]@{
               usa_xex_sha256 = $baseAudit.source.usa_xex_sha256
               basefile_sha256 = $baseAudit.source.basefile_sha256
+              basefile_size = $baseAudit.source.basefile_size
               image_base = $baseAudit.source.image_base
               load_address = $baseAudit.source.load_address
+              pe_size_of_image = $baseAudit.source.pe_size_of_image
             }
-            controlling_address_rule = 'PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]'
-            candidate_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'
-            requires_reconciliation_with_cp399 = $true
+            address_model_authority = 'CP401'
+            guest_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]'
+            pe_raw_pointer_role = 'PE section metadata only; not a second XEX runtime byte mapping'
             evidence = [ordered]@{
               xex_import_descriptors = $baseAudit.imports.record_count
               valid_base_relative_descriptors = $baseAudit.imports.base_relative_descriptors_valid
@@ -543,31 +548,32 @@ jobs:
               havok_candidate_leads = $havokWorker.candidate_count
               direct_bl_caller_sets = $havokWorker.candidate_direct_call_targets.Count
             }
-            supersedes = @()
+            supersedes = @('CP398','CP399')
             production_boundary = [ordered]@{
+              xex_guest_address_model_admitted = $true
               havok_worker_runtime_integrated = $false
               finish_job_runtime_integrated = $false
               native_world_solver_integrated = $false
               source_semantics_admitted = $false
               game_launch_and_first_present_verified = $false
             }
-          } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cp400Upload -Encoding utf8
+          } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cp401Upload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish $basefileUpload $havokUpload $cp400Upload --repo AD010/hulk-cloud --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private CP400 USA XEX basefile/Havok report upload failed.' }
+          gh release upload hulk-ci-input-on-publish "$basefileUpload $havokUpload $cp401Upload" --repo AD010/hulk-cloud --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private CP401 USA XEX basefile/Havok report upload failed.' }
           $verifyDir = Join-Path $reportRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
-          foreach ($assetName in @($basefileName,$havokName,$cp400Name)) {
+          foreach ($assetName in @($basefileName,$havokName,$cp401Name)) {
             gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $assetName --dir $verifyDir --clobber
-            if ($LASTEXITCODE -ne 0) { throw "Private CP400 report re-download failed: $assetName" }
+            if ($LASTEXITCODE -ne 0) { throw "Private CP401 report re-download failed: $assetName" }
             $original = (Get-FileHash -LiteralPath (Join-Path $reportRoot $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
             $downloaded = (Get-FileHash -LiteralPath (Join-Path $verifyDir $assetName) -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($original -cne $downloaded) { throw "Private CP400 report SHA-256 mismatch: $assetName" }
-            Write-Host ("[HULK/CP400] private report SHA-256 verified: " + $assetName + " " + $original)
+            if ($original -cne $downloaded) { throw "Private CP401 report SHA-256 mismatch: $assetName" }
+            Write-Host ("[HULK/CP401] private report SHA-256 verified: " + $assetName + " " + $original)
           }
 
           Remove-Item -LiteralPath $basefile -Force
-          Write-Host '[HULK/CP400] XEX base-relative import/PData/Havok byte evidence verified; worker/FinishJob semantics and native runtime remain unintegrated.'
+          Write-Host '[HULK/CP401] XEX guest-address model verified; Havok semantics, native solver, game launch and first Present remain unadmitted.'
 
       - name: Stage authenticated private EoR banks and PC UI bank
         shell: pwsh
