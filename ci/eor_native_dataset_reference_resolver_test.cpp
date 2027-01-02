@@ -163,6 +163,24 @@ int main() {
   ambiguous_model_index.emplace("models",ambiguous_model_index.at("Models"));
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
       named_models,ambiguous_model_index,named_breakables);});
+  auto unsorted_model_index=Groups();
+  std::swap(unsorted_model_index["Models"][0],unsorted_model_index["Models"][2]);
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,unsorted_model_index,named_breakables);});
+  auto duplicate_model_index=Groups();
+  duplicate_model_index["Models"][2].hash=duplicate_model_index["Models"][1].hash;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,duplicate_model_index,named_breakables);});
+  auto ambiguous_quickdata_index=Groups();
+  ambiguous_quickdata_index.emplace("quickdatas",
+      ambiguous_quickdata_index.at("QuickDatas"));
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,ambiguous_quickdata_index,named_breakables);});
+  auto unsorted_quickdata_index=Groups();
+  std::swap(unsorted_quickdata_index["QuickDatas"][0],
+      unsorted_quickdata_index["QuickDatas"][1]);
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,unsorted_quickdata_index,named_breakables);});
   auto wrong_quickdata_extent=named_breakables;
   wrong_quickdata_extent[0].source_bytes++;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
