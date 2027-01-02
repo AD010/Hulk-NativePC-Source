@@ -46,6 +46,17 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
         self.assertNotIn("audit_usa_segment_manager_targets.py --mapped-image $mapped", workflow)
 
+    def test_xex_basefile_audit_reuses_the_single_pinned_sha256(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        audit_check = "$baseAudit.source.usa_xex_sha256 -cne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant()"
+        audit_lines = [
+            line.strip()
+            for line in workflow.splitlines()
+            if "$baseAudit.source.usa_xex_sha256" in line
+        ]
+        self.assertEqual(audit_lines, [audit_check])
+        self.assertIn("HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'", workflow)
+
     def test_main_pushes_run_only_zero_xbox_host_validation(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
