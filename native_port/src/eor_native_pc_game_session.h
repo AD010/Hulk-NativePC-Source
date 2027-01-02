@@ -87,6 +87,16 @@ class NativePcGameSession final {
       std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
       const dataset::ParseLimits& parse_limits={},bool current_frame=false);
+  // Read one authenticated Dataset once and combine every currently typed
+  // model source: mode-2 Models owner references plus the six audited
+  // BruceBreakable stage.model fields. This is still asset prefetch only;
+  // it never treats model refs as entity placements or world transforms.
+  [[nodiscard]] std::vector<std::uint32_t> PrefetchKnownDatasetModelAssets(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::ParseLimits& parse_limits={},
+      const dataset::DatasetReferenceLimits& reference_limits={},
+      bool current_frame=false);
 
 
   // Native world owner calls these with hashes from its recovered scene state.
