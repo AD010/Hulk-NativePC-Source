@@ -113,7 +113,7 @@ def patch_import_struct(source: str) -> str:
 
 def strip_cpp_comments(source: str) -> str:
     """Remove C++ line/block comments before checking executable source tokens."""
-    return re.sub(r"//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/", "", source)
+    return re.sub(r"//[^\r\n]*|/\*[\s\S]*?\*/", "", source)
 
 
 def patch_read_imports(source: str) -> str:
