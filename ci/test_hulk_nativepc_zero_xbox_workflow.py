@@ -33,7 +33,9 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("if raw_mismatches != EXPECTED_IMPORTS:", audit)
         self.assertIn('"base_relative_descriptors_valid": True', audit)
         self.assertIn('"pe_raw_pointer_mismatches": raw_mismatches', audit)
-        self.assertIn('"status": "CANDIDATE_XEX_BASEFILE_ADDRESSING"', audit)
+        self.assertIn('"status": "VERIFIED_XEX_BASEFILE_GUEST_ADDRESSING"', audit)
+        self.assertIn('"address_model_admission": True', audit)
+        self.assertIn('"authority": "CP401"', audit)
         self.assertIn('"production_admission": False', audit)
         self.assertIn("test_guest_va_maps_to_basefile_offset_not_pe_raw_pointer", tests)
         self.assertIn("def section_file_offset(", generator)
@@ -136,30 +138,22 @@ class NativePcWorkflowTests(unittest.TestCase):
             self.assertIn("synthetic regression coverage only", source, name)
             self.assertIn("not the retail executable", source, name)
 
-    def test_cp400_basefile_address_model_remains_candidate_against_cp399(self):
+    def test_cp401_basefile_address_model_supersedes_cp398_cp399_raw_pe_view(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        audit = (ROOT / "ci" / "audit_usa_xex_basefile.py").read_text(encoding="utf-8")
         self.assertIn("Run authenticated USA XEX basefile and Havok candidate audits", workflow)
         self.assertIn("python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport", workflow)
         self.assertIn("python ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport", workflow)
-        self.assertIn("checkpoint = 'CP400'", workflow)
-        self.assertIn(
-            "controlling_address_rule = 'PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]'",
-            workflow,
-        )
-        self.assertIn(
-            "candidate_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]; LoadAddress == PE.ImageBase == 0x82000000'",
-            workflow,
-        )
-        self.assertIn("requires_reconciliation_with_cp399 = $true", workflow)
-        self.assertIn("supersedes = @()",
-            workflow,
-        )
-        self.assertNotIn("CANDIDATE_EVIDENCE_WITHDRAWN_FOR_LAYOUT_REAUDIT", workflow)
-        self.assertNotIn("Run authenticated USA PE file-image and TU1 audits", workflow)
-        self.assertNotIn("audit_usa_pe_section_offsets.py --mapped-image $mapped", workflow)
-        self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py", workflow)
-        self.assertIn("semantic roles assigned=0", workflow)
-        self.assertNotIn("superseded_claim =", workflow)
+        self.assertIn('"status": "VERIFIED_XEX_BASEFILE_GUEST_ADDRESSING"', audit)
+        self.assertIn('"address_model_admission": True', audit)
+        self.assertIn("checkpoint = 'CP401'", workflow)
+        self.assertIn("address_model_authority = 'CP401'", workflow)
+        self.assertIn("guest_address_rule = 'decompressed_xex_basefile[guest_VA - LoadAddress]'", workflow)
+        self.assertIn("supersedes = @('CP398','CP399')", workflow)
+        self.assertNotIn("requires_reconciliation_with_cp399", workflow)
+        self.assertNotIn("PE_file_image[PointerToRawData + (guest_VA - ImageBase - Section.VirtualAddress)]", workflow)
+        self.assertIn("source_semantics_admitted = $false", workflow)
+        self.assertIn("game_launch_and_first_present_verified = $false", workflow)
 
     def test_candidate_stages_pinned_private_eor_and_pc_ui_inputs_before_build(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
