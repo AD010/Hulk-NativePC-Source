@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <unordered_set>
 
 namespace hulk::eor::dataset {
 namespace {
