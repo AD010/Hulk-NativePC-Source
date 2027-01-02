@@ -171,6 +171,13 @@ NativePcGameSession::ReadResolvedDatasetReferences(
   return dataset::ResolveDatasetReferenceGraph(
       source,OriginalArchiveRuntime().DatasetIndexedGroups());
 }
+
+std::vector<std::uint32_t> NativePcGameSession::PrefetchResolvedModelReferences(
+    const dataset::ResolvedDatasetReferenceGraph& graph,bool current_frame) {
+  auto hashes=dataset::CollectResolvedDatasetGroupResourceHashes(graph,"Models");
+  if(!hashes.empty())RequestWorldModels(hashes,current_frame);
+  return hashes;
+}
 std::vector<dataset::BruceBreakableQuickData>
 NativePcGameSession::ReadBruceBreakableQuickDatas(
     std::uint32_t hash,const dataset::DatasetResourceLimits& resource_limits,
