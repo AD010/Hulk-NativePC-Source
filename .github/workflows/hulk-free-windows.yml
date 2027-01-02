@@ -433,14 +433,34 @@ jobs:
               $baseAudit.imports.record_count -ne 637 -or
               $baseAudit.imports.pe_raw_pointer_mismatches -ne 637 -or
               $baseAudit.pdata.record_count -ne 31053 -or
-              $baseAudit.windows.Count -ne 7) {
-            throw 'USA XEX basefile audit did not match its authenticated identity and byte-level census.'
+              $baseAudit.windows.Count -ne 7 -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.va -ne '0x8253D868' -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.queue_member_offset -ne '0x44' -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.va -ne '0x8253D8D8' -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.entry_count -ne 15 -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.unique_targets -ne 12 -or
+              $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.sha256 -ne '9c7e679238fe16dc1547cbac452f07535ddc36e8225a541aa6e92d88b869ca25' -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.va -ne '0x8253DF88' -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.queue_member_offset -ne '0x48' -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.va -ne '0x8253DFDC' -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.entry_count -ne 13 -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.unique_targets -ne 12 -or
+              $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.sha256 -ne 'f0130998b99374afb7a9be1da3b5356de917c60078803f278eeeae1dfd1ccc7a' -or
+              $baseAudit.queue_callbacks.instruction_anchors.Count -ne 24 -or
+              $baseAudit.queue_callbacks.cpu_job_execution_dispatch_identified -ne $false) {
+            throw 'USA XEX basefile audit did not match its authenticated identity, import/PData census and queue callback tables.'
           }
           Write-Host ('[HULK/XEX-BASEFILE] imports=' + $baseAudit.imports.record_count +
             '; base-relative descriptor types=' + (ConvertTo-Json -Compress $baseAudit.imports.descriptor_types) +
             '; PE raw-pointer mismatches=' + $baseAudit.imports.pe_raw_pointer_mismatches +
             '; PData functions=' + $baseAudit.pdata.record_count +
             '; pinned byte windows=' + $baseAudit.windows.Count)
+          Write-Host ('[HULK/HAVOK-QUEUE] JobPopFunc=' + $baseAudit.queue_callbacks.registered_callbacks.job_pop.va +
+            '; pre-pop helper entries=' + $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.entry_count +
+            '; FinishJobFunc=' + $baseAudit.queue_callbacks.registered_callbacks.finish_job.va +
+            '; completion helper entries=' + $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.entry_count +
+            '; registration/callsite instruction anchors=' + $baseAudit.queue_callbacks.instruction_anchors.Count +
+            '; CPU job execution dispatch identified=' + $baseAudit.queue_callbacks.cpu_job_execution_dispatch_identified)
 
           $stubReport = Join-Path $env:RUNNER_TEMP 'hulk-gamma-stub-metadata.json'
           python ci/verify_gamma_stub_targets.py $archive --mapped-image $basefile --root $env:GITHUB_WORKSPACE --json-out $stubReport
