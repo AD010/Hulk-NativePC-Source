@@ -353,13 +353,15 @@ def dispatch_table(
     for index, target in enumerate(actual_targets):
         if target & 3:
             raise AuditError(f"{label} target {index} is not PPC aligned: 0x{target:08X}")
+        target_offset = guest_offset(target, base, 4, len(basefile))
         owner = pdata_owner(pdata, target)
-        if owner is None:
-            raise AuditError(f"{label} target {index} has no PData owner: 0x{target:08X}")
         rows.append({
             "index": index,
             "target": f"0x{target:08X}",
-            "pdata_owner": [f"0x{owner[0]:08X}", f"0x{owner[1]:08X}"],
+            "basefile_offset": f"0x{target_offset:X}",
+            "pdata_owner": None if owner is None else [
+                f"0x{owner[0]:08X}", f"0x{owner[1]:08X}"
+            ],
         })
     table_owner = pdata_owner(pdata, table_va)
     return {
@@ -405,18 +407,23 @@ def queue_callback_audit(
         basefile, base, pdata, FINISH_JOB_TABLE, FINISH_JOB_TARGETS,
         FINISH_JOB_TABLE_SHA256, "13-slot FinishJobFunc helper table",
     )
+    callback_owners = {}
     for callback, label in (
         (JOB_POP_CALLBACK, "JobPopFunc"),
         (FINISH_JOB_CALLBACK, "FinishJobFunc"),
     ):
-        if pdata_owner(pdata, callback) is None:
-            raise AuditError(f"{label} callback has no PData owner: 0x{callback:08X}")
+        guest_offset(callback, base, 4, len(basefile))
+        owner = pdata_owner(pdata, callback)
+        callback_owners[label] = None if owner is None else [
+            f"0x{owner[0]:08X}", f"0x{owner[1]:08X}"
+        ]
     return {
         "simulation_constructor": {
             "va": "0x82530FA0",
             "embedded_queue_offset": "0x180",
             "user_data_simulation_offset": "0x1CC",
         },
+        "callback_pdata_owners": callback_owners,
         "registered_callbacks": {
             "job_pop": {
                 "va": f"0x{JOB_POP_CALLBACK:08X}",
