@@ -140,6 +140,10 @@ SessionLoadBreakableHavokImages volatile g_session_load_breakable_havok_images =
 namespace {
 bool TestDatasetAssetBatchLookups() {
   NativePcDatasetAssetBatch batch;
+  batch.source_dataset_resource_hash=0xD001u;
+  batch.source_dataset_mode=1u;
+  if(batch.source_dataset_resource_hash!=0xD001u ||
+     batch.source_dataset_mode!=1u)return false;
   dataset::BruceBreakableQuickData quickdata;
   quickdata.resource_id=0xA001u;
   quickdata.source_bytes=96u;
