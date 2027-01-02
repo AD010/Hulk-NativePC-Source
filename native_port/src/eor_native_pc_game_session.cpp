@@ -276,14 +276,22 @@ NativePcDatasetAssetBatch NativePcGameSession::LoadKnownDatasetAssetBatch(
     batch.model_resource_hashes=
         dataset::CollectKnownDatasetModelAssetHashes(
             document,groups,breakables);
-    batch.havok_references=
+    const auto havok_references=
         dataset::CollectBruceBreakableHavokResourceReferences(breakables);
-    batch.havok_images=
+    auto havok_images=
         OriginalArchiveRuntime().LoadBruceBreakableHavokImagesFromReferences(
-            document,batch.havok_references,envelope_limits);
+            document,havok_references,envelope_limits);
+    if(havok_images.size()!=havok_references.size())
+      throw std::logic_error(
+          "Nested Havok image count differs from its typed USA resource references");
+    batch.havok_assets.reserve(havok_references.size());
+    for(std::size_t i=0;i<havok_references.size();++i) {
+      batch.havok_assets.push_back({
+          havok_references[i],std::move(havok_images[i])});
+    }
     // Preserve the exact QuickData owner/stage metadata that produced these
-    // references. The consumer can correlate a stage.havok value to the
-    // matching serialized image without rereading or re-decoding the archive.
+    // references. The consumer can correlate each stage field with a typed
+    // reference+image pair without rereading or re-decoding the archive.
     batch.breakable_quickdatas=std::move(breakables);
   }
 
