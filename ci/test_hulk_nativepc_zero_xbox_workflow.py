@@ -52,7 +52,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         audit_lines = [
             line.strip()
             for line in workflow.splitlines()
-            if "$baseAudit.source.usa_xex_sha256" in line
+            if "$baseAudit.source.usa_xex_sha256 -cne" in line
         ]
         self.assertEqual(audit_lines, [audit_check])
         self.assertIn("HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'", workflow)
