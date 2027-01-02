@@ -48,7 +48,7 @@ class NativePcWorkflowTests(unittest.TestCase):
 
     def test_xex_basefile_audit_reuses_the_single_pinned_sha256(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        audit_check = "$baseAudit.source.usa_xex_sha256 -cne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant()"
+        audit_check = "$baseAudit.source.usa_xex_sha256 -cne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant() -or"
         audit_lines = [
             line.strip()
             for line in workflow.splitlines()
@@ -56,6 +56,11 @@ class NativePcWorkflowTests(unittest.TestCase):
         ]
         self.assertEqual(audit_lines, [audit_check])
         self.assertIn("HULK_PINNED_XEX_SHA256: '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0'", workflow)
+
+    def test_canonical_source_preflight_entrypoint_runs_on_windows_host(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn("      - name: Run canonical Python NativePC source preflight", workflow)
+        self.assertIn("python ci/run_hulk_source_preflight.py", workflow)
 
     def test_main_pushes_run_only_zero_xbox_host_validation(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
