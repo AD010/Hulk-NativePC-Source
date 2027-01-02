@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <cstdint>
+#include <vector>
 
 namespace Diligent { struct IRenderDevice; struct IDeviceContext; struct IShader; }
 
