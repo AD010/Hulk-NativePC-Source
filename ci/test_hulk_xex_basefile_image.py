@@ -37,8 +37,7 @@ class XEXBasefileImageTests(unittest.TestCase):
         data = make_image()
         pe = XEXBasefileImage.parse(data)
         va = BASE + 0x1100
-        self.assertEqual(pe.basefile_offset(va, 4), 0x1100)
-        self.assertEqual(pe.file_offset(va, 4), pe.basefile_offset(va, 4))
+        self.assertEqual(pe.file_offset(va, 4), 0x1100)
         self.assertEqual(pe.read_va(va, 4), b"XXXX")
         self.assertEqual(data[0x500:0x504], b"RRRR")
         self.assertNotEqual(pe.read_va(va, 4), data[0x500:0x504])

@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Decrypt the authenticated USA XEX payload into its decompressed XEX basefile.
+"""Restore the authenticated USA XEX payload to its decrypted PE file image.
 
-The XEX Basic block stream is emitted sequentially at the XEX LoadAddress. The
-result is already in guest-memory layout: runtime bytes are read at
-basefile[guest_VA - LoadAddress]. PE PointerToRawData remains section metadata
-and must not be applied as a second section remap.
-
-The historical module filename and MAPPED_* constants remain compatibility
-aliases; the returned bytes are an XEX basefile, not a conventional PE file
-image or a Windows-loaded PE reconstruction.
+The decompressed XEX basefile retains PE file layout. Code/data reads by guest
+VA must resolve the owning section's PointerToRawData and RVA; the output is
+not a loaded image and must not be indexed directly at VA - ImageBase.
+The output remains private and temporary.
 """
 from __future__ import annotations
 
@@ -21,11 +17,8 @@ import sys
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 XEX_SHA256 = "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0"
-BASEFILE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
-BASEFILE_SIZE = 21_594_112
-# Compatibility aliases for callers of the historical module.
-MAPPED_SHA256 = BASEFILE_SHA256
-MAPPED_SIZE = BASEFILE_SIZE
+MAPPED_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+MAPPED_SIZE = 21_594_112
 FORMAT_KEY = bytes.fromhex("20B185A59D28FDC340583FBB0896BF91")
 
 
@@ -95,13 +88,13 @@ def restore(data: bytes) -> bytes:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xex", type=Path)
-    parser.add_argument("basefile", type=Path, help="output path for the decompressed XEX basefile")
+    parser.add_argument("mapped_image", type=Path)
     args = parser.parse_args(argv)
     try:
         source = args.xex.expanduser().resolve()
-        output = args.basefile.expanduser().resolve()
+        output = args.mapped_image.expanduser().resolve()
         if source == output:
-            raise ValueError("basefile output must not overwrite the source XEX")
+            raise ValueError("mapped output must not overwrite the source XEX")
         mapped = restore(source.read_bytes())
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(mapped)

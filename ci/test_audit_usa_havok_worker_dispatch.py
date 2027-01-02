@@ -91,8 +91,7 @@ class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
         lead = read_candidate_lead(
             self.pe, self.rows, "synthetic_worker_entry", owner + 8
         )
-        self.assertEqual(lead["basefile_offset"], "0x1008")
-        self.assertEqual(lead["file_offset"], lead["basefile_offset"])
+        self.assertEqual(lead["file_offset"], "0x1008")
         self.assertEqual(lead["word"], "0x48000019")
         self.assertEqual(lead["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
         self.assertEqual(lead["semantic_role"], "UNASSIGNED")
@@ -107,8 +106,7 @@ class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
         result = disassemble_window(
             self.pe, self.rows, owner, owner + 0x40, decoder
         )
-        self.assertEqual(result["basefile_offset"], "0x1000")
-        self.assertEqual(result["file_offset"], result["basefile_offset"])
+        self.assertEqual(result["file_offset"], "0x1000")
         self.assertEqual(result["code_sha256"], __import__("hashlib").sha256(
             self.raw[TEXT_RVA:TEXT_RVA + 0x40]
         ).hexdigest())
@@ -127,8 +125,7 @@ class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
         window = read_candidate_code_window(
             self.pe, self.rows, decoder, "synthetic_copy_helper", owner, 0x40
         )
-        self.assertEqual(window["basefile_offset"], "0x1000")
-        self.assertEqual(window["file_offset"], window["basefile_offset"])
+        self.assertEqual(window["file_offset"], "0x1000")
         self.assertEqual(window["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
         self.assertEqual(window["disassembly"]["undecoded_word_count"], 0)
         self.assertEqual(window["semantic_role"], "UNASSIGNED")
@@ -147,8 +144,7 @@ class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
         callers = scan_direct_bl_callers(self.pe,self.rows,owner+0x20)
         self.assertEqual(len(callers),1)
         self.assertEqual(callers[0]["site"],f"0x{owner+8:08X}")
-        self.assertEqual(callers[0]["basefile_offset"],"0x1008")
-        self.assertEqual(callers[0]["file_offset"],callers[0]["basefile_offset"])
+        self.assertEqual(callers[0]["file_offset"],"0x1008")
         self.assertEqual(callers[0]["word"],"0x48000019")
         self.assertEqual(callers[0]["pdata_owner"],f"0x{owner:08X}..0x{owner+0x40:08X}")
         self.assertEqual(callers[0]["semantic_role"],"UNASSIGNED")
