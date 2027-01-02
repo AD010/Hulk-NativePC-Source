@@ -31,6 +31,10 @@ struct NativePcDatasetHavokAsset final {
 // envelope. Model hashes are queued to the original ARC worker; QuickData is
 // read-only metadata; Havok images are serialized snapshots + sidecar plans.
 struct NativePcDatasetAssetBatch final {
+  // Exact authenticated Dataset source identity and envelope mode used to
+  // decode every resource below. Zero hash is never a valid completed batch.
+  std::uint32_t source_dataset_resource_hash=0;
+  std::uint32_t source_dataset_mode=0;
   std::vector<std::uint32_t> model_resource_hashes;
   std::vector<dataset::BruceBreakableQuickData> breakable_quickdatas;
   std::vector<NativePcDatasetHavokAsset> havok_assets;
