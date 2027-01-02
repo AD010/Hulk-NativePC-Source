@@ -121,6 +121,25 @@ int main() {
         Check(package.EffectPassCandidateCount()==2597u,"real USA effect pair count");
         Check(package.ReflectionShaderCount()==5194u,"real USA reflection identity count");
         Check(package.OriginalSamplerShaderCount()==5194u,"real USA sampler identity count");
+        std::size_t checked_effect_passes=0u;
+        package.Effects().ForEachPair([&](
+            std::uint32_t effect_hash,std::uint32_t pass_index,
+            const hulk::eor::aot::Digest& vertex,
+            const hulk::eor::aot::Digest& pixel) {
+            Check(package.HasEffectPassCandidate(effect_hash,pass_index,vertex,pixel),
+                  "real USA effect/pass lookup round-trips both source shader identities");
+            Check(package.FindOriginalReflection(vertex,Stage::Vertex)!=nullptr,
+                  "real USA vertex reflection lookup resolves by SHA and stage");
+            Check(package.FindOriginalReflection(pixel,Stage::Pixel)!=nullptr,
+                  "real USA pixel reflection lookup resolves by SHA and stage");
+            Check(package.FindOriginalXdkSamplerDeclarations(vertex,Stage::Vertex)!=nullptr,
+                  "real USA vertex sampler lookup resolves by SHA and stage");
+            Check(package.FindOriginalXdkSamplerDeclarations(pixel,Stage::Pixel)!=nullptr,
+                  "real USA pixel sampler lookup resolves by SHA and stage");
+            ++checked_effect_passes;
+        });
+        Check(checked_effect_passes==2597u,
+              "all 2,597 original USA effect/pass candidates resolve by SHA and stage");
         Check(!package.HasVulkanDevice(),"offline package validation must not create a device");
         std::puts("NativePC real USA AOT/reflection/sampler package PASS");
     }
