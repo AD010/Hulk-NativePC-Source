@@ -215,12 +215,26 @@ std::vector<std::uint32_t> NativePcGameSession::PrefetchKnownDatasetModelAssets(
     const dataset::DatasetResourceLimits& resource_limits,
     const dataset::ParseLimits& parse_limits,
     const dataset::DatasetReferenceLimits& reference_limits,bool current_frame) {
-  auto document=OriginalArchiveRuntime().ReadParsedDatasetResource(
-      dataset_resource_hash,resource_limits,parse_limits);
+  // Read the authenticated envelope once. The on-disk mode decides which
+  // proven parser is legal: mode 2 is reference-only; modes 0/1 have named
+  // groups; modes >=3 carry no admitted model references.
+  auto decoded=OriginalArchiveRuntime().ReadDecodedDatasetResource(
+      dataset_resource_hash,resource_limits);
   const auto& groups=OriginalArchiveRuntime().DatasetIndexedGroups();
-  const auto breakables=dataset::DecodeBruceBreakableQuickDataGroup(document,groups);
-  auto hashes=dataset::CollectKnownDatasetModelAssetHashes(
-      document,groups,breakables,reference_limits);
+  std::vector<std::uint32_t> hashes;
+  if(decoded.mode==2u) {
+    hashes=dataset::CollectMode2DatasetModelAssetHashes(
+        decoded,groups,reference_limits);
+  } else if(decoded.mode<2u) {
+    auto document=dataset::OwnDatasetDocument(
+        std::move(decoded),dataset::ByteOrder::BigEndian,parse_limits);
+    dataset::ValidateDatasetDocumentAgainstIndexGroups(document,groups);
+    const auto breakables=
+        dataset::DecodeBruceBreakableQuickDataGroup(document,groups);
+    hashes=dataset::CollectKnownDatasetModelAssetHashes(
+        document,groups,breakables);
+  }
+
   if(!hashes.empty())
     RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
   return hashes;
