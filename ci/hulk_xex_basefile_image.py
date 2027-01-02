@@ -141,8 +141,8 @@ class XEXBasefileImage:
         ]
         return matches[0] if len(matches) == 1 else None
 
-    def file_offset(self, va: int, size: int = 1) -> int:
-        """Return the XEX basefile offset for a guest VA (VA - ImageBase)."""
+    def basefile_offset(self, va: int, size: int = 1) -> int:
+        """Return decompressed XEX basefile[guest_VA - LoadAddress] offset."""
         if size <= 0 or va < self.image_base:
             raise XEXBasefileError(f"invalid XEX guest VA range: {va:#x}+{size}")
         rva = va - self.image_base
@@ -157,8 +157,12 @@ class XEXBasefileImage:
             raise XEXBasefileError(f"XEX guest VA is not present in decompressed basefile: {va:#x}+{size}")
         return rva
 
+    def file_offset(self, va: int, size: int = 1) -> int:
+        """Deprecated alias for basefile_offset(); never a PE raw offset."""
+        return self.basefile_offset(va, size)
+
     def read_va(self, va: int, size: int) -> bytes:
-        offset = self.file_offset(va, size)
+        offset = self.basefile_offset(va, size)
         return self.data[offset:offset + size]
 
     def u32(self, va: int) -> int:
