@@ -66,7 +66,7 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_main_triggers_keep_host_manual_and_candidate_automatic(self):
+    def test_current_main_pushes_only_zero_xbox_host_validation(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
         header, jobs = workflow.split("jobs:", 1)
         self.assertIn("workflow_dispatch:", header)
@@ -75,26 +75,27 @@ class SourceGateTests(unittest.TestCase):
         self.assertIn("'ci/**'", header)
         self.assertIn("'native_port/**'", header)
         self.assertIn("inputs:", header)
+        self.assertIn("options:\\n          - native_host", header)
+        self.assertNotIn("native_recomp_candidate", header)
         self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertEqual(
-            re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M),
+            re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M),
             ["native_host", "native_recomp_candidate"],
         )
         host = jobs.split("  native_host:", 1)[1].split(
             "  native_recomp_candidate:", 1
         )[0]
         candidate = jobs.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("github.event_name == 'push'", host)
         self.assertIn("github.event_name == 'workflow_dispatch'", host)
-        self.assertNotIn("github.event_name == 'push'", host)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertNotIn("default.xex", host)
         self.assertNotIn("AllowTransitionalXexGuest", host)
-        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
-        self.assertIn("github.event_name == 'push'", candidate)
-        self.assertIn("build_hulk_nativepc_direct.ps1", candidate)
-        self.assertNotIn("needs.native_host", candidate)
+        self.assertIn("Legacy XEXRecomp candidate (disabled; not NativePC)", candidate)
+        self.assertIn("if: false", candidate)
+        self.assertNotIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertNotIn("github.event_name == 'push'", candidate)
 
     def test_dataset_sidecars_are_built_and_run_by_native_host(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
