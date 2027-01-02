@@ -84,6 +84,11 @@ jobs:
           ctest --test-dir $sourceBuild -C Release -R '^(native_pc_save_format|native_pc_save_migration|native_pc_options_store|native_game_data_root_store|eor_dataset_group_codec|eor_dataset_deflate|eor_dataset_document|eor_bruce_breakable_quickdata|eor_dataset_reference_list|eor_havok_dataset_entry|eor_havok_native_object_sidecars|eor_havok_packfile|eor_original_archive_layout|eor_original_pc_menu_input|eor_native_present_contract|eor_native_startup|eor_native_havok_(heap|backend|packfile_image|scheduler|thread_memory|worker_context|job_queue))_test$' --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Focused NativePC C++ source-gate regressions failed.' }
           Write-Host '[HULK/SOURCE-GATE] Python source contracts and focused native C++ tests passed.'
+      - name: Run canonical Python NativePC source preflight
+        shell: pwsh
+        run: |
+          python ci/run_hulk_source_preflight.py
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical NativePC source preflight failed.' }
       - name: Checkout pinned standalone DiligentCore
         uses: actions/checkout@v4
         with:
@@ -589,7 +594,7 @@ print(hashlib.sha256(output_path.read_bytes()).hexdigest())
               $baseAudit.address_model_admission -ne $true -or
               $baseAudit.production_admission -ne $false -or
               $baseAudit.address_model.authority -ne 'CP401' -or
-              $baseAudit.source.usa_xex_sha256 -cne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant()' -or
+              $baseAudit.source.usa_xex_sha256 -cne $env:HULK_PINNED_XEX_SHA256.ToLowerInvariant() -or
               $baseAudit.source.basefile_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $baseAudit.imports.record_count -ne 637 -or
               $baseAudit.imports.pe_raw_pointer_mismatches -ne 637 -or
