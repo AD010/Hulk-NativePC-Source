@@ -52,6 +52,7 @@ class UsaXexBasefileAuditTests(unittest.TestCase):
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x825312E8], 0x917F01C8)
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x828E7A28], 0x817D0044)
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x828E7860], 0x817D0048)
+        self.assertEqual(len(QUEUE_CALLBACK_INSTRUCTIONS), 24)
 
     def test_dispatch_table_verifier_reads_guest_va_and_joins_targets_to_pdata(self):
         base = 0x1000
