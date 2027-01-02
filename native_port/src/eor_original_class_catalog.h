@@ -18,8 +18,7 @@ struct OriginalClassSourceRecord {
 struct OriginalClassNode {OriginalClassSourceRecord source;std::size_t parent_index;};
 class OriginalClassCatalog final {
  public:
- static constexpr std::size_t kUsaRegistrationCount=715u;
- OriginalClassCatalog();
+ // No embedded USA census is admitted; callers must supply source-validated rows.
  explicit OriginalClassCatalog(std::span<const OriginalClassSourceRecord>);
  OriginalClassCatalog(const OriginalClassCatalog&)=delete;
  OriginalClassCatalog& operator=(const OriginalClassCatalog&)=delete;

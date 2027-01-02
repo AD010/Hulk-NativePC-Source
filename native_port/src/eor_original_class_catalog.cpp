@@ -7,13 +7,9 @@ namespace hulk::eor::reflection {
 namespace {
 constexpr std::uint32_t db=0x82E10000u,de=0x830F5F9Cu,rb=0x82000400u,re=0x820C16DAu;
 constexpr std::uint32_t xb=0x82110000u,xe=0x821B1FC8u,tb=0x821B2000u,te=0x82D6F523u;
-constexpr std::array<OriginalClassSourceRecord,OriginalClassCatalog::kUsaRegistrationCount> rows{{
-#include "eor_native_original_class_catalog_data.inc"
-}};
 bool cbvalid(std::uint32_t a){return !(a&3u)&&((a>=xb&&a<xe)||(a>=tb&&a<te));}
 [[noreturn]]void bad(const char*s){throw std::invalid_argument(std::string("USA class catalog: ")+s);}
 }
-OriginalClassCatalog::OriginalClassCatalog():OriginalClassCatalog(rows){}
 OriginalClassCatalog::OriginalClassCatalog(std::span<const OriginalClassSourceRecord> rs){
  if(rs.empty())bad("empty table");nodes_.reserve(rs.size());by_name_hash_.reserve(rs.size());by_metadata_.reserve(rs.size());
  std::unordered_set<std::string_view> names;std::unordered_set<std::uint32_t> calls;
@@ -42,7 +38,6 @@ OriginalClassCatalog::OriginalClassCatalog(std::span<const OriginalClassSourceRe
  }
  if(root_index_==static_cast<std::size_t>(-1))bad("missing root");
  for(std::size_t i=0;i<nodes_.size();++i){auto at=i;std::size_t steps=0;while(at!=root_index_){at=nodes_[at].parent_index;if(at==static_cast<std::size_t>(-1)||++steps>nodes_.size())bad("cyclic/disconnected graph");}}
- if(rs.size()==kUsaRegistrationCount&&nodes_[root_index_].source.name!="EStorable")bad("root is not EStorable");
 }
 const OriginalClassNode* OriginalClassCatalog::FindByNameHash(std::uint32_t h)const noexcept{
  auto i=std::lower_bound(by_name_hash_.begin(),by_name_hash_.end(),h,[](const auto&x,std::uint32_t v){return x.first<v;});
