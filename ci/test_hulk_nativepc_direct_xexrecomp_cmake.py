@@ -558,7 +558,7 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("PEFileImage",audit)
         self.assertIn('"address_model_authority": "CP401"',audit)
         self.assertIn('"guest_addressing": "decompressed_xex_basefile[VA-LoadAddress]"',audit)
-        self.assertIn("offset = va - self.image_base",reader)
+        self.assertIn("rva = va - self.image_base",reader)
         self.assertIn("CP401 corrects the XEX address view",finish_cpp)
         self.assertNotIn("CP398 evidence quarantine",finish_cpp)
         self.assertNotIn("quarantined by CP398",finish_header)
