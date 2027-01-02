@@ -96,7 +96,13 @@ class LiveShaderAotDemandWiringTests(unittest.TestCase):
     def test_complete_aot_bank_still_bypasses_incremental_demand(self):
         self.assertIn("shaders->HasFullArchiveCoverage()", self.bridge)
         self.assertIn("archive_coverage={}", self.app)
-        self.assertIn("if (eor_aot_ && eor_effects_ && eor_reflection_ &&", self.app)
+        # Keep this guard formatting-independent while requiring the complete
+        # verified AOT source-pack installer to remain behind all three owners.
+        self.assertRegex(
+            self.app,
+            r"if\\s*\\(\\s*eor_aot_\\s*&&\\s*eor_effects_\\s*&&\\s*eor_reflection_\\s*&&"
+            r"\\s*!hulk::eor::xdk::InstallVerifiedSourceShaderPack\\(",
+        )
 
 
 if __name__ == "__main__":
