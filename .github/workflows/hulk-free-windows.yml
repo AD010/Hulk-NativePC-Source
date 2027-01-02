@@ -164,6 +164,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CP401 USA XEX import/PData audit regression failed.' }
           python ci/test_audit_usa_havok_worker_dispatch.py
           if ($LASTEXITCODE -ne 0) { throw 'CP401 Havok guest-basefile audit regression failed.' }
+          python ci/test_discover_usa_class_factory_from_basefile.py
+          if ($LASTEXITCODE -ne 0) { throw 'PData-bounded USA class-factory discovery regression failed.' }
 
           $basefile = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-xex-basefile.bin'
           $basefileReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-basefile-audit.json'
@@ -192,8 +194,23 @@ jobs:
               throw 'CP401 Havok basefile audit did not retain its candidate-only admission boundary.'
             }
 
-            python ci/generate_usa_native_class_catalog.py --xex-basefile $basefile --output native_port/src/eor_native_original_class_catalog_data.inc
-            if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation from guest-RVA bytes failed.' }
+            $factoryReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-class-factory-discovery.json'
+            python ci/discover_usa_class_factory_from_basefile.py --xex-basefile $basefile --json-out $factoryReport
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $factoryReport -PathType Leaf)) { throw 'PData-bounded USA class-factory discovery failed.' }
+            $factoryDiscovery = Get-Content -LiteralPath $factoryReport -Raw | ConvertFrom-Json
+            $eligibleFactories = @($factoryDiscovery.candidate_targets | Where-Object {
+              $_.structurally_valid_calls -eq 715 -and
+              $_.unique_meta_and_name -eq $true -and
+              $_.parent_graph_closed -eq $true -and
+              @($_.root_names).Count -eq 1 -and
+              $_.root_names[0] -ceq 'EStorable'
+            })
+            if ($eligibleFactories.Count -ne 1) {
+              throw ("USA class catalog admission refused: expected one PData-owned factory with 715 complete registrations, unique metadata/names and a closed EStorable root; found " + $eligibleFactories.Count)
+            }
+            $factoryTarget = [Convert]::ToUInt32($eligibleFactories[0].target.Substring(2),16)
+            python ci/generate_usa_native_class_catalog.py --xex-basefile $basefile --factory-target ("0x{0:X8}" -f $factoryTarget) --output native_port/src/eor_native_original_class_catalog_data.inc
+            if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation from independently admitted guest factory failed.' }
           } finally {
             if (Test-Path -LiteralPath $basefile -PathType Leaf) { Remove-Item -LiteralPath $basefile -Force }
             if (Test-Path -LiteralPath $xex -PathType Leaf) { Remove-Item -LiteralPath $xex -Force }
