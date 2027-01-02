@@ -80,6 +80,13 @@ class NativePcGameSession final {
   ReadBruceBreakableQuickDatas(std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
       const dataset::ParseLimits& parse_limits={}) const;
+  // Decode only the six source-audited BruceBreakable QuickData classes and
+  // prefetch each unique, authenticated stage.model reference through ARC.
+  // The QuickData record is not an instance placement or transform.
+  [[nodiscard]] std::vector<std::uint32_t> PrefetchBruceBreakableModelReferences(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::ParseLimits& parse_limits={},bool current_frame=false);
 
 
   // Native world owner calls these with hashes from its recovered scene state.
