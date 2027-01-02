@@ -67,7 +67,7 @@ def make_xex_basefile(size_of_image: int = 0x2000) -> bytearray:
     image[:2] = b"MZ"
     nt = 0x80
     struct.pack_into("<I", image, 0x3C, nt)
-    image[nt:nt + 4] = b"PE\\0\\0"
+    image[nt:nt + 4] = b"PE\0\0"
     struct.pack_into("<HH", image, nt + 4, 0x01F2, 1)
     struct.pack_into("<H", image, nt + 20, 0xE0)
     optional = nt + 24
@@ -76,7 +76,7 @@ def make_xex_basefile(size_of_image: int = 0x2000) -> bytearray:
     struct.pack_into("<II", image, optional + 32, 0x1000, 0x200)
     struct.pack_into("<II", image, optional + 56, size_of_image, 0x400)
     section = optional + 0xE0
-    image[section:section + 8] = b".text\\0\\0\\0"
+    image[section:section + 8] = b".text\0\0\0"
     struct.pack_into("<IIII", image, section + 8, raw_size, text_rva, raw_size, raw_pointer)
     # Bytes at PointerToRawData are decoys; guest instructions live at the RVA.
     image[raw_pointer:raw_pointer + raw_size] = b"R" * raw_size
