@@ -196,6 +196,18 @@ NativePcGameSession::ReadBruceBreakableQuickDatas(
       hash,resource_limits,parse_limits);
 }
 
+std::vector<std::uint32_t> NativePcGameSession::PrefetchBruceBreakableModelReferences(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,bool current_frame) {
+  const auto quickdatas=ReadBruceBreakableQuickDatas(
+      dataset_resource_hash,resource_limits,parse_limits);
+  auto hashes=dataset::CollectBruceBreakableModelResourceHashes(quickdatas);
+  if(!hashes.empty())
+    RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
+  return hashes;
+}
+
 void NativePcGameSession::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!UsesOriginalArcSource())
