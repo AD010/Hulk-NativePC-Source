@@ -524,6 +524,10 @@ class NativePcWorkflowTests(unittest.TestCase):
             "package.EffectPassCandidateCount()==2597u",
             "package.ReflectionShaderCount()==5194u",
             "package.OriginalSamplerShaderCount()==5194u",
+        self.assertIn("checked_effect_passes==2597u", cpp_test)
+        self.assertIn("package.HasEffectPassCandidate(effect_hash,pass_index,vertex,pixel)", cpp_test)
+        self.assertIn("package.FindOriginalReflection(vertex,Stage::Vertex)", cpp_test)
+        self.assertIn("package.FindOriginalXdkSamplerDeclarations(pixel,Stage::Pixel)", cpp_test)
         ):
             self.assertIn(expected, cpp_test)
         self.assertIn("validated_pairs!=2597u", package_cpp)
