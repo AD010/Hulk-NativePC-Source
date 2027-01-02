@@ -508,45 +508,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
 
 
-    def test_candidate_workflow_runs_this_contract_before_private_download(self):
-        workflow=WORKFLOW.read_text(encoding="utf-8")
-        candidate=workflow.split("  native_recomp_candidate:",1)[1]
-        self.assertIn("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py",candidate)
-        test_call=candidate.index("ci/test_hulk_nativepc_direct_xexrecomp_cmake.py")
-        smoke_call=candidate.index("ci/test_hulk_native_process_capture.ps1")
-        download=candidate.index("Download and authenticate original USA XEX")
-        self.assertLess(test_call,smoke_call)
-        self.assertLess(smoke_call,download)
-
-
-    def test_direct_xexrecomp_path_bypasses_legacy_rexglue_target(self):
-        direct=(ROOT/"native_port"/"recompiler"/"CMakeLists.txt").read_text(encoding="utf-8")
-        parent=(ROOT/"native_port"/"CMakeLists.txt").read_text(encoding="utf-8")
-        builder=BUILDER.read_text(encoding="utf-8")
-
-        # The active Windows builder configures the separate TGP482 project,
-        # pins its exact revision, and selects the direct XEXRecomp runtime.
-        self.assertIn("Join-Path $RepoRoot 'native_port/recompiler'",builder)
-        self.assertIn("'-S',$XexProject",builder)
-        self.assertIn("set(HULK_XEX_SDK_REV f1893f38e089cff4c3e60e44d6e0c8a8f0a0066e)",direct)
-        self.assertIn("GIT_REPOSITORY https://github.com/TGP482/Xbox360XEXRecomp.git",direct)
-        self.assertIn("GIT_TAG ${HULK_XEX_SDK_REV}",direct)
-        self.assertIn("set(HULK_NATIVE_EOR_VULKAN_ONLY ON CACHE BOOL",direct)
-        self.assertIn('add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.."',direct)
-
-        # The parent project's direct Vulkan-only branch returns before the
-        # guarded legacy ReXGlue executable section is even evaluated.
-        direct_branch=parent.index("if(HULK_NATIVE_EOR_VULKAN_ONLY)")
-        legacy_guard=parent.index("option(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME",direct_branch)
-        direct_return=parent.index("return()",direct_branch,legacy_guard)
-        legacy_include=parent.index("include(generated/rexglue.cmake)",legacy_guard)
-        self.assertLess(direct_branch,direct_return)
-        self.assertLess(direct_return,legacy_guard)
-        self.assertLess(legacy_guard,legacy_include)
-        self.assertIn("if(NOT HULK_ENABLE_TRANSITIONAL_REX_RUNTIME)",parent[legacy_guard:legacy_include])
-        self.assertNotIn("set(HULK_ENABLE_TRANSITIONAL_REX_RUNTIME ON",direct)
-
-
     def test_xex_runtime_audit_uses_load_address_relative_basefile_bytes(self):
         audit=(ROOT/"ci"/"audit_usa_xex_basefile.py").read_text(encoding="utf-8")
         reader=(ROOT/"ci"/"hulk_xex_basefile_image.py").read_text(encoding="utf-8")
@@ -586,6 +547,24 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertNotIn("audit_usa_havok_raw_pe_retraction_398.py",candidate)
         self.assertNotIn("ci/audit_usa_tu1_hook_sites.py --mapped-image $mapped",candidate)
         self.assertNotIn("audit_usa_segment_manager_targets.py --mapped-image $mapped",candidate)
+
+
+    def test_cp401_xex_guest_bytes_restore_havok_leads_without_admitting_native_dispatch(self):
+        audit=(ROOT/"ci"/"audit_usa_havok_worker_dispatch.py").read_text(encoding="utf-8")
+        reader=(ROOT/"ci"/"hulk_xex_basefile_image.py").read_text(encoding="utf-8")
+        finish_cpp=(ROOT/"native_port"/"src"/"eor_havok_native_finish_dispatch.cpp").read_text(encoding="utf-8")
+        finish_header=(ROOT/"native_port"/"src"/"eor_havok_native_finish_dispatch.h").read_text(encoding="utf-8")
+        self.assertIn("XEXBasefileImage",audit)
+        self.assertNotIn("PEFileImage",audit)
+        self.assertIn('"address_model_authority": "CP401"',audit)
+        self.assertIn('"guest_addressing": "decompressed_xex_basefile[VA-LoadAddress]"',audit)
+        self.assertIn("offset = va - self.image_base",reader)
+        self.assertIn("CP401 corrects the XEX address view",finish_cpp)
+        self.assertNotIn("CP398 evidence quarantine",finish_cpp)
+        self.assertNotIn("quarantined by CP398",finish_header)
+        self.assertIn("callback ABI",finish_header)
+        self.assertIn("not admitted to the production game path",finish_header)
+
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
