@@ -111,4 +111,11 @@ DecodeBruceBreakableQuickDataGroup(
     const OwnedDatasetDocument& document,
     const std::map<std::string, std::vector<::hulk::eor::Resource>>& index_groups);
 
+// Extract unique nonzero stage.model references from the six audited
+// BruceBreakable QuickData classes. Call only with decoder-produced records;
+// source order is preserved and these IDs are asset references, not placements.
+[[nodiscard]] std::vector<std::uint32_t>
+CollectBruceBreakableModelResourceHashes(
+    std::span<const BruceBreakableQuickData> records);
+
 }  // namespace hulk::eor::dataset
