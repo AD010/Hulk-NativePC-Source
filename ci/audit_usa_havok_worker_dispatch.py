@@ -59,6 +59,8 @@ FUNCTION_LEADS = (
     ("cp335_task_body_13_lead", 0x82539B08),
     ("cp335_task_body_14_lead", 0x82539670),
     ("cp340_queue_completion_lead", 0x828E77E0),
+    ("cp334_job_pop_callback_lead", 0x8253D868),
+    ("cp341_finish_job_callback_lead", 0x8253DF88),
     # CP94/CP95 VM instance constructor/query address leads are read from the
     # authenticated XEX basefile. Their semantic labels remain unassigned until
     # corrected caller/dataflow and object-layout audits are complete.
@@ -83,6 +85,7 @@ FUNCTION_LEADS = (
 
 DATA_LEADS = (
     ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
+    ("cp334_job_pop_dispatch_table_candidate", 0x8253D8D8, 15 * 4),
     ("cp353_nested_type_dispatch_table_candidate", 0x8252CE00, 10 * 4),
     ("cp94_constructor_literal_references_candidate", 0x820E60B0, 2 * 4),
     ("cp95_ea_instance_vtable_candidate", 0x82072898, 12 * 4),
