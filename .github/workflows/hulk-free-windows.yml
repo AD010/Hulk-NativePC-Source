@@ -53,6 +53,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
           python ci/test_cp382_383_static_tools.py
           if ($LASTEXITCODE -ne 0) { throw 'CP382/383 static evidence helper regressions failed.' }
+          python ci/test_private_eor_offline_package.py
+          if ($LASTEXITCODE -ne 0) { throw 'Private USA EoR AOT package authentication regressions failed.' }
           python ci/test_hulk_nativepc_source_contracts.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC architecture/source-contract regression failed.' }
           python ci/test_verify_hulk_release.py
@@ -276,6 +278,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $aotPackageDir = $env:HULK_NATIVE_AOT_PACKAGE_DIR
+          if (-not $aotPackageDir -or -not (Test-Path -LiteralPath (Join-Path $aotPackageDir 'hulk_shader_bank.bin') -PathType Leaf)) { throw 'Authenticated private USA AOT package is unavailable to the native C++ loader test.' }
+          $env:HULK_NATIVE_AOT_PACKAGE_DIR = $aotPackageDir
+          Write-Host '[HULK/AOT-PACKAGE] Running the production C++ loader against the authenticated private USA AOT bank and sidecars.'
           ctest --test-dir B:\hulk-nativepc-zero-xbox -C Release -R '^(eor_havok_(packfile|dataset_entry|native_object_sidecars)_test|eor_native_original_class_catalog_test|eor_native_(havok_.*_test|pc_.*_test|lod_test|scene_submission_test|world_stream_test|pc_win32_window_test)|eor_bruce_breakable_quickdata_test)' --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'NativePC Vulkan-host/CPU regression suite failed.' }
       - name: Package zero-Xbox host outputs as a private validation ZIP
