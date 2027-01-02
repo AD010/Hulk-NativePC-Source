@@ -58,13 +58,38 @@ CollectKnownDatasetModelAssetHashes(
     }
     return true;
   };
-  const std::vector<::hulk::eor::Resource>* indexed_models=nullptr;
-  for(const auto& [name,records]:index_groups) {
-    if(!equal_group(name,"Models"))continue;
-    if(indexed_models)
-      throw std::invalid_argument("Authenticated USA index has ambiguous Models groups");
-    indexed_models=&records;
-  }
+  const auto find_unique_index_group=[&](
+      std::string_view group_name)
+      -> const std::vector<::hulk::eor::Resource>* {
+    const std::vector<::hulk::eor::Resource>* found=nullptr;
+    for(const auto& [name,records]:index_groups) {
+      if(!equal_group(name,group_name))continue;
+      if(found)
+        throw std::invalid_argument(
+            "Authenticated USA index has ambiguous case-insensitive resource groups");
+      found=&records;
+    }
+    return found;
+  };
+  const auto validate_index_group=[](
+      const std::vector<::hulk::eor::Resource>& records) {
+    if(records.empty() ||
+       !std::is_sorted(records.begin(),records.end(),
+          [](const auto& a,const auto& b){return a.hash<b.hash;}))
+      throw std::invalid_argument(
+          "Authenticated USA index group is empty or unsorted by resource hash");
+    for(std::size_t i=0;i<records.size();++i) {
+      if(!records[i].hash || records[i].reserved ||
+         (i && records[i-1u].hash==records[i].hash))
+        throw std::invalid_argument(
+            "Authenticated USA index group has null, duplicate or reserved identities");
+    }
+  };
+  const auto* indexed_models=find_unique_index_group("Models");
+  if(indexed_models)validate_index_group(*indexed_models);
+  const auto* indexed_quickdatas=find_unique_index_group("QuickDatas");
+  if(indexed_quickdatas && !breakables.empty())
+    validate_index_group(*indexed_quickdatas);
 
   // Named-group Dataset variants carry embedded resource records. A direct
   // Models group is an independently source-authenticated model list after
@@ -92,17 +117,16 @@ CollectKnownDatasetModelAssetHashes(
     }
   }
 
-  const auto quickdatas=index_groups.find("QuickDatas");
   for(const auto& record:breakables) {
-    if(!record.resource_id || quickdatas==index_groups.end())
+    if(!record.resource_id || !indexed_quickdatas)
       throw std::invalid_argument(
           "BruceBreakable model references require an authenticated QuickDatas resource ID");
     const auto indexed_quickdata=std::lower_bound(
-        quickdatas->second.begin(),quickdatas->second.end(),record.resource_id,
+        indexed_quickdatas->begin(),indexed_quickdatas->end(),record.resource_id,
         [](const ::hulk::eor::Resource& resource,std::uint32_t value) {
           return resource.hash<value;
         });
-    if(indexed_quickdata==quickdatas->second.end() ||
+    if(indexed_quickdata==indexed_quickdatas->end() ||
        indexed_quickdata->hash!=record.resource_id ||
        indexed_quickdata->size!=record.source_bytes || !record.source_bytes)
       throw std::invalid_argument(
