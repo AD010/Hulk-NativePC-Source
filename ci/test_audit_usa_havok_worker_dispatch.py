@@ -20,7 +20,7 @@ from audit_usa_havok_worker_dispatch import (
     DATA_LEADS,
     DIRECT_CALL_TARGETS,
 )
-from hulk_xex_basefile_image import XEXBasefileImage as PEFileImage, XEXBasefileError as PEFormatError
+from hulk_xex_basefile_image import XEXBasefileImage, XEXBasefileError
 
 
 BASE = 0x82000000
@@ -74,10 +74,10 @@ def make_pe() -> bytes:
     return bytes(data)
 
 
-class HavokWorkerPeAddressingTests(unittest.TestCase):
+class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
     def setUp(self):
         self.raw = make_pe()
-        self.pe = PEFileImage.parse(
+        self.pe = XEXBasefileImage.parse(
             self.raw, expected_base=BASE, expected_machine=0x01F2
         )
         self.rows, self.pdata_report = parse_pdata(self.pe)
@@ -95,6 +95,8 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(lead["word"], "0x48000019")
         self.assertEqual(lead["pdata_owner"], f"0x{owner:08X}..0x{owner + 0x40:08X}")
         self.assertEqual(lead["semantic_role"], "UNASSIGNED")
+        self.assertEqual(self.pe.file_offset(owner + 8), TEXT_RVA + 8)
+        self.assertEqual(self.pe.section(".text").raw_pointer, TEXT_RAW)
         self.assertNotEqual(self.raw[TEXT_RAW + 8:TEXT_RAW + 12], self.raw[TEXT_RVA + 8:TEXT_RVA + 12])
 
     def test_ppc_window_disassembly_uses_xex_guest_basefile_bytes_and_owner_joins(self):
@@ -156,10 +158,11 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertEqual(result["section"], ".text")
         self.assertEqual(result["semantic_role"], "UNASSIGNED")
 
-    def test_cp398_corrected_havok_leads_are_scanned_without_semantic_promotion(self):
-        # CP398 maps the former flat-RVA byte offsets to these .text VAs.
-        # This regression keeps them in the audit scope but does not certify
-        # worker/callback semantics or a native Havok ABI.
+    def test_cp401_reinstates_havok_basefile_leads_without_semantic_promotion(self):
+        # CP401 establishes that these historical leads are guest VAs in the
+        # decompressed XEX basefile, not conventional PE raw-file coordinates.
+        # Keep them in the audit scope without promoting worker/callback
+        # semantics, native Havok ABI or production gameplay equivalence.
         self.assertIn(
             ("cp335_worker_entry_lead", 0x82530990),
             FUNCTION_LEADS,
@@ -185,7 +188,7 @@ class HavokWorkerPeAddressingTests(unittest.TestCase):
         self.assertTrue(decoded["link"])
 
     def test_rejects_virtual_tail_not_backed_by_the_file(self):
-        with self.assertRaises(PEFormatError):
+        with self.assertRaises(XEXBasefileError):
             self.pe.file_offset(BASE + TEXT_RVA + TEXT_BYTES, 4)
 
 
