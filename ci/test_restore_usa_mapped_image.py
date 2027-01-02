@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from restore_usa_mapped_image import (
+    BASEFILE_SHA256,
+    BASEFILE_SIZE,
     MAPPED_SHA256,
     MAPPED_SIZE,
     XEX_SHA256,
@@ -24,10 +26,12 @@ class RestoreUsaMappedImageTests(unittest.TestCase):
             "346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89fbee320630b11f0",
         )
         self.assertEqual(
-            MAPPED_SHA256,
+            BASEFILE_SHA256,
             "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
         )
-        self.assertEqual(MAPPED_SIZE, 21_594_112)
+        self.assertEqual(BASEFILE_SIZE, 21_594_112)
+        self.assertEqual(MAPPED_SHA256, BASEFILE_SHA256)
+        self.assertEqual(MAPPED_SIZE, BASEFILE_SIZE)
 
     def test_wrong_xex_is_rejected_before_header_parsing(self):
         with self.assertRaisesRegex(ValueError, "unexpected USA XEX SHA-256"):

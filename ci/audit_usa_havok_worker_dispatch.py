@@ -183,6 +183,13 @@ def owner_label(row: dict[str, int] | None) -> str | None:
     return f"0x{row['start']:08X}..0x{row['end']:08X}"
 
 
+def basefile_offset_fields(offset: int) -> dict[str, str]:
+    value = f"0x{offset:X}"
+    # Legacy JSON key retained for compatibility; both values are XEX
+    # basefile offsets (VA - LoadAddress), never PE PointerToRawData offsets.
+    return {"basefile_offset": value, "file_offset": value}
+
+
 def decode_direct_branch(pc: int, word: int) -> dict[str, object] | None:
     opcode = word >> 26
     if opcode == 18:
@@ -217,7 +224,7 @@ def disassemble_window(pe: XEXBasefileImage, rows: list[dict[str, int]],
     if end <= start or (end - start) % 4:
         raise AuditError(f"Invalid PPC function extent: 0x{start:08X}..0x{end:08X}")
     code = pe.read_va(start, end - start)
-    file_offset = pe.file_offset(start, len(code))
+    basefile_offset = pe.basefile_offset(start, len(code))
     decoded = {
         item.address: item
         for item in decoder.disasm(code, start)
@@ -247,7 +254,7 @@ def disassemble_window(pe: XEXBasefileImage, rows: list[dict[str, int]],
         branch = decode_direct_branch(pc, word)
         row: dict[str, object] = {
             "va": f"0x{pc:08X}",
-            "file_offset": f"0x{file_offset + offset:X}",
+            **basefile_offset_fields(basefile_offset + offset),
             "word": f"0x{word:08X}",
             "mnemonic": mnemonic,
             "operands": operands,
@@ -290,7 +297,7 @@ def disassemble_window(pe: XEXBasefileImage, rows: list[dict[str, int]],
         "start": f"0x{start:08X}",
         "end_exclusive": f"0x{end:08X}",
         "bytes": len(code),
-        "file_offset": f"0x{file_offset:X}",
+        **basefile_offset_fields(basefile_offset),
         "code_sha256": hashlib.sha256(code).hexdigest(),
         "instruction_count": len(instructions),
         "decoded_instruction_count": len(instructions) - undecoded,
@@ -322,7 +329,7 @@ def scan_direct_bl_callers(
         owner = pdata_owner(rows, pc)
         callers.append({
             "site": f"0x{pc:08X}",
-            "file_offset": f"0x{pe.file_offset(pc, 4):X}",
+            **basefile_offset_fields(pe.basefile_offset(pc, 4)),
             "word": f"0x{word:08X}",
             "target": f"0x{target:08X}",
             "pdata_owner": owner_label(owner),
@@ -339,7 +346,7 @@ def read_candidate_code_window(
     label: str, va: int, size: int,
 ) -> dict[str, object]:
     """Fresh PPC disassembly of a section-backed lead window, not a function claim."""
-    offset = pe.file_offset(va, size)
+    offset = pe.basefile_offset(va, size)
     section = next((
         item for item in pe.sections
         if item.virtual_address <= va - pe.image_base
@@ -366,7 +373,7 @@ def read_candidate_code_window(
     return {
         "label": label,
         "va": f"0x{va:08X}",
-        "file_offset": f"0x{offset:X}",
+        **basefile_offset_fields(offset),
         "bytes": size,
         "section": section.name,
         "pdata_owner": owner_label(owner),
@@ -379,8 +386,8 @@ def read_candidate_code_window(
 def read_candidate_lead(
     pe: XEXBasefileImage, rows: list[dict[str, int]], label: str, va: int
 ) -> dict[str, object]:
-    """Read one legacy address lead from its actual PE section and PData owner."""
-    offset = pe.file_offset(va, 4)
+    """Read one guest-VA lead from XEX basefile[VA - LoadAddress] and its PData owner."""
+    offset = pe.basefile_offset(va, 4)
     word = struct.unpack_from(">I", pe.data, offset)[0]
     section = next((
         item for item in pe.sections
@@ -393,7 +400,7 @@ def read_candidate_lead(
     return {
         "label": label,
         "va": f"0x{va:08X}",
-        "file_offset": f"0x{offset:X}",
+        **basefile_offset_fields(offset),
         "word": f"0x{word:08X}",
         "section": section.name,
         "pdata_owner": owner_label(owner),
@@ -407,8 +414,8 @@ def read_candidate_lead(
 def read_candidate_data(
     pe: XEXBasefileImage, rows: list[dict[str, int]], label: str, va: int, size: int
 ) -> dict[str, object]:
-    """Read a data candidate using section-aware PE file offsets."""
-    offset = pe.file_offset(va, size)
+    """Read a data candidate from XEX basefile[VA - LoadAddress]; PE raw offsets are metadata only."""
+    offset = pe.basefile_offset(va, size)
     payload = pe.data[offset:offset + size]
     if len(payload) != size or size % 4:
         raise AuditError(f"invalid candidate data window: {label}")
@@ -423,7 +430,7 @@ def read_candidate_data(
     return {
         "label": label,
         "va": f"0x{va:08X}",
-        "file_offset": f"0x{offset:X}",
+        **basefile_offset_fields(offset),
         "section": section.name,
         "bytes": size,
         "sha256": hashlib.sha256(payload).hexdigest(),
@@ -533,6 +540,10 @@ def audit(path: Path) -> dict[str, object]:
         "candidate_data_windows": data_ranges,
         "candidate_code_windows": code_windows,
         "candidate_direct_call_targets": direct_callers,
+        "offset_semantics": {
+            "basefile_offset": "decompressed_xex_basefile[guest_VA - LoadAddress]",
+            "file_offset_legacy_alias": "same basefile offset; not PE PointerToRawData",
+        },
         "addressing_evidence": {
             "guest_addressing": "decompressed_xex_basefile[VA-LoadAddress]",
             "address_model_authority": "CP401",
