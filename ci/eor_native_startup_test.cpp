@@ -8,7 +8,10 @@
 #include <vector>
 
 namespace {
-void Check(bool ok) { if(!ok)std::abort(); }
+#define Check(condition) do { if(!(condition)) { \
+  std::fprintf(stderr,"[HULK/STARTUP-TEST] %s:%d: %s\\n",__FILE__,__LINE__,#condition); \
+  std::fflush(stderr); std::abort(); \
+} } while(false)
 enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Window,
             Relinquish, Create, Start, Post, Stop, Register, Unregister, Error, Ready };
 std::vector<Step> steps;
