@@ -175,7 +175,8 @@ NativePcGameSession::ReadResolvedDatasetReferences(
 std::vector<std::uint32_t> NativePcGameSession::PrefetchResolvedModelReferences(
     const dataset::ResolvedDatasetReferenceGraph& graph,bool current_frame) {
   auto hashes=dataset::CollectResolvedDatasetGroupResourceHashes(graph,"Models");
-  if(!hashes.empty())RequestWorldModels(hashes,current_frame);
+  if(!hashes.empty())
+    RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
   return hashes;
 }
 std::vector<dataset::BruceBreakableQuickData>
