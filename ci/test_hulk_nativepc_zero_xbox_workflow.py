@@ -2,7 +2,25 @@
 """Protect the unified NativePC Windows build and isolated original-PC bridge."""
 from pathlib import Path
 import re
+import tempfile
+import hashlib
+import json
 import unittest
+import zipfile
+
+from package_cp382_383_audit import (
+    PE_FILE_IMAGE_SHA256,
+    TOOL_ARCHIVE_SHA256,
+    ReportError,
+    package_reports,
+)
+from verify_cp382_383_tool_archive import (
+    EXPECTED_FILES,
+    EXPECTED_FORMAT,
+    EXPECTED_REVISION,
+    BundleError,
+    verify_archive,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / ".github" / "workflows" / "hulk-free-windows.yml"
@@ -489,6 +507,100 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("Publish corrected CP382/383 evidence privately", workflow)
         self.assertIn("HULK_CP382_AUDIT_ZIP_SHA256", workflow)
         self.assertNotIn("api/repos/AD010/hulk-cloud/contents/research", workflow)
+
+
+    def test_cp382_private_tool_bundle_verifier_checks_manifest_and_members(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "tools.zip"
+            output_dir = root / "extracted"
+            payloads = {name: (name + "\\n").encode("utf-8") for name in EXPECTED_FILES}
+            manifest = {
+                "format": EXPECTED_FORMAT,
+                "revision": EXPECTED_REVISION,
+                "files": [
+                    {"name": name, "sha256": hashlib.sha256(payloads[name]).hexdigest()}
+                    for name in sorted(EXPECTED_FILES)
+                ],
+            }
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+                for name in sorted(payloads):
+                    archive.writestr(name, payloads[name])
+
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            verified = verify_archive(archive_path, output_dir, digest)
+            self.assertEqual(verified["revision"], EXPECTED_REVISION)
+            self.assertEqual({path.name for path in output_dir.iterdir()}, EXPECTED_FILES)
+            for name, expected in payloads.items():
+                self.assertEqual((output_dir / name).read_bytes(), expected)
+            with self.assertRaises(BundleError):
+                verify_archive(archive_path, root / "wrong-pin", "0" * 64)
+
+    def test_cp382_audit_packager_validates_static_contract_and_round_trips(self):
+        cp382 = {
+            "status": "CORRECTED_SOURCE_WINDOWS_ONLY",
+            "source": {
+                "pe_file_image_sha256": PE_FILE_IMAGE_SHA256,
+                "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
+                "text": {"rva": "0x1B2000", "raw_pointer": "0x1A6600"},
+                "pdata": {"function_count": 31053},
+            },
+            "counts": {"source_leads": 31},
+            "candidates": [
+                {"semantic_status": "UNASSIGNED_REVALIDATION_CANDIDATE"}
+                for _ in range(31)
+            ],
+        }
+        cp383 = {
+            "status": "STATIC_DISASSEMBLY_ONLY",
+            "source": {
+                "pe_file_image_sha256": PE_FILE_IMAGE_SHA256,
+                "source_layout": "decrypted_pe_file_image_pointer_to_raw_data",
+                "text": {"rva": "0x1B2000", "raw_pointer": "0x1A6600"},
+                "pdata": {"function_count": 31053},
+            },
+            "decoder": {"version": "5.0.9"},
+            "counts": {
+                "source_candidate_leads": 31,
+                "disassembled_instructions": 173,
+            },
+            "windows": [
+                {"semantic_status": "UNASSIGNED_STATIC_DISASSEMBLY_ONLY"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cp382_path = root / "cp382.json"
+            cp383_path = root / "cp383.json"
+            output_path = root / "audit.zip"
+            cp382_path.write_text(json.dumps(cp382), encoding="utf-8")
+            cp383_path.write_text(json.dumps(cp383), encoding="utf-8")
+            digest = package_reports(
+                cp382_path, cp383_path, output_path,
+                "a" * 40, "12345", TOOL_ARCHIVE_SHA256,
+            )
+            self.assertEqual(len(digest), 64)
+            with zipfile.ZipFile(output_path) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual(
+                    set(archive.namelist()),
+                    {"usa-owner-registry-cp382.json", "usa-owner-registry-cp383.json", "manifest.json"},
+                )
+                manifest_raw = archive.read("manifest.json")
+                self.assertTrue(manifest_raw.endswith(b"\\n"))
+                manifest = json.loads(manifest_raw)
+                self.assertEqual(manifest["format"], "hulk-cp382-cp383-audit-v1")
+                self.assertEqual(manifest["tool_archive_sha256"], TOOL_ARCHIVE_SHA256)
+                self.assertEqual(manifest["pe_file_image_sha256"], PE_FILE_IMAGE_SHA256)
+                self.assertEqual(len(manifest["reports"]), 2)
+            cp382["candidates"][0]["semantic_status"] = "ASSIGNED"
+            cp382_path.write_text(json.dumps(cp382), encoding="utf-8")
+            with self.assertRaises(ReportError):
+                package_reports(
+                    cp382_path, cp383_path, root / "invalid.zip",
+                    "a" * 40, "12345", TOOL_ARCHIVE_SHA256,
+                )
 
 
 
