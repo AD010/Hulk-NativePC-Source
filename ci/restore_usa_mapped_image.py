@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Restore the authenticated USA XEX payload to its decrypted PE file image.
+"""Decrypt the authenticated USA XEX payload into its decompressed XEX basefile.
 
-The decompressed XEX basefile retains PE file layout. Code/data reads by guest
-VA must resolve the owning section's PointerToRawData and RVA; the output is
-not a loaded image and must not be indexed directly at VA - ImageBase.
+The XEX Basic block stream is emitted sequentially at LoadAddress. Runtime
+guest bytes are read at basefile[guest_VA - LoadAddress]. PE PointerToRawData
+remains section metadata and must not be applied as a second section remap.
 The output remains private and temporary.
 """
 from __future__ import annotations

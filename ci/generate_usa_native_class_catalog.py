@@ -92,7 +92,7 @@ class XexBasefile:
 
     def offset(self, va: int, size: int = 1, expected: str | None = None):
         section = self.virtual_range(va, size, expected)
-        return self.image.file_offset(va, size), section
+        return self.image.basefile_offset(va, size), section
 
     def read(self, va: int, size: int, expected: str | None = None) -> bytes:
         self.virtual_range(va, size, expected)
