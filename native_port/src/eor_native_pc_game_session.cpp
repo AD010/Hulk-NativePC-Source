@@ -258,10 +258,14 @@ NativePcDatasetAssetBatch NativePcGameSession::LoadKnownDatasetAssetBatch(
   // Decode one authenticated Dataset envelope and route only to the parser
   // admitted for its exact source mode. The returned batch is assembled before
   // any model request is queued, so malformed nested resources fail closed.
+  if(!dataset_resource_hash)
+    throw std::invalid_argument("NativePC Dataset asset batch requires a nonzero USA resource hash");
   auto decoded=OriginalArchiveRuntime().ReadDecodedDatasetResource(
       dataset_resource_hash,resource_limits);
   const auto& groups=OriginalArchiveRuntime().DatasetIndexedGroups();
   NativePcDatasetAssetBatch batch;
+  batch.source_dataset_resource_hash=dataset_resource_hash;
+  batch.source_dataset_mode=decoded.mode;
   if(decoded.mode==2u) {
     // USA mode 2 has only owner references, never named QuickData groups.
     batch.model_resource_hashes=
