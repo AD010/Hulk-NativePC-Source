@@ -117,13 +117,14 @@ NativeHavokJobQueue::JobCreationStatus NativeHavokFinishDispatcher::Process(
         return Status::JobRejected;
     }
 
-    // CP398 evidence quarantine: the historical CP341/342/343 tag-switch
-    // body at 0x8253DF88 and purported table at 0x8253DFDC were fingerprinted
-    // using invalid raw-PE RVA indexing. Their correct USA bytes are different
-    // (loaded-image SHA-256 0f6bffa84418659dd31cbd5a7666c01f8ccd30aaa91cff670eeb801f49764458
-    // for the historical 0x728-byte body range). The branch below is retained
-    // as a host-side candidate for regression research only; it is not admitted
-    // as the original USA FinishJobFunc and must not drive native gameplay.
+    // CP401 corrects the XEX address view: the Basic basefile is already laid
+    // out at LoadAddress, so guest bytes are basefile[VA - LoadAddress]. The
+    // historical CP341/342/343 body at 0x8253DF88 and table at 0x8253DFDC
+    // therefore remain valid byte-window leads; CP398/399 retracted them only
+    // after applying a second, conventional PE PointerToRawData remap.
+    // This host dispatcher is still NOT admitted as the original FinishJobFunc:
+    // callback ABI, state ownership/layout, all side effects and transitive
+    // task behavior require fresh caller/dataflow validation before gameplay.
     const std::uint16_t tag=ReadBe16(input,0u);
     // USA dispatch subtracts one from the 16-bit tag and indexes a
     // 13-entry table. Tags 1..13 are the only switch arms; tag 0, tag 12
