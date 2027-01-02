@@ -16,6 +16,21 @@
 
 namespace hulk::eor::dataset {
 
+// Reference-only mode 2 has no named-group OwnedDatasetDocument. Decode its
+// owner list directly from the one authenticated envelope, resolve it against
+// the paired USA index, then extract only the requested Models group.
+[[nodiscard]] inline std::vector<std::uint32_t>
+CollectMode2DatasetModelAssetHashes(
+    const DecodedDatasetResource& resource,
+    const std::map<std::string,std::vector<::hulk::eor::Resource>>& index_groups,
+    const DatasetReferenceLimits& reference_limits={}) {
+  if(resource.mode!=2u)
+    throw std::invalid_argument("Dataset mode-2 model collector requires reference-only mode");
+  const auto source=ParseDatasetReferenceList(resource,reference_limits);
+  const auto graph=ResolveDatasetReferenceGraph(source,index_groups);
+  return CollectResolvedDatasetGroupResourceHashes(graph,"Models");
+}
+
 // Merge the two Dataset model sources whose schemas are currently admitted:
 // mode-2 reference-list owners mapped through authenticated INDEX groups, and
 // the six typed BruceBreakable QuickData classes. The input QuickData records
@@ -28,6 +43,10 @@ CollectKnownDatasetModelAssetHashes(
     const std::map<std::string,std::vector<::hulk::eor::Resource>>& index_groups,
     std::span<const BruceBreakableQuickData> breakables,
     const DatasetReferenceLimits& reference_limits={}) {
+  if(document.resource.mode>=2u)
+    throw std::invalid_argument(
+        "Named-group Dataset model collector cannot consume reference-only/no-body modes");
+  (void)reference_limits;
   std::vector<std::uint32_t> hashes;
   std::unordered_set<std::uint32_t> seen;
   const auto equal_group=[](std::string_view a,std::string_view b) {
@@ -73,14 +92,6 @@ CollectKnownDatasetModelAssetHashes(
       if(seen.insert(record.resource_id).second)
         hashes.push_back(record.resource_id);
     }
-  }
-
-  if(document.resource.mode==2u) {
-    const auto source=ParseDatasetReferenceList(document.resource,reference_limits);
-    const auto graph=ResolveDatasetReferenceGraph(source,index_groups);
-    auto models=CollectResolvedDatasetGroupResourceHashes(graph,"Models");
-    for(const auto hash:models)
-      if(seen.insert(hash).second)hashes.push_back(hash);
   }
 
   const auto quickdatas=index_groups.find("QuickDatas");
