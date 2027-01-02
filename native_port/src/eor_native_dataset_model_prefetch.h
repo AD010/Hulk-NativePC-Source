@@ -38,10 +38,21 @@ CollectKnownDatasetModelAssetHashes(
   }
 
   const auto models=index_groups.find("Models");
+  const auto quickdatas=index_groups.find("QuickDatas");
   for(const auto& record:breakables) {
-    if(!record.resource_id)
+    if(!record.resource_id || quickdatas==index_groups.end())
       throw std::invalid_argument(
           "BruceBreakable model references require an authenticated QuickDatas resource ID");
+    const auto indexed_quickdata=std::lower_bound(
+        quickdatas->second.begin(),quickdatas->second.end(),record.resource_id,
+        [](const ::hulk::eor::Resource& resource,std::uint32_t value) {
+          return resource.hash<value;
+        });
+    if(indexed_quickdata==quickdatas->second.end() ||
+       indexed_quickdata->hash!=record.resource_id ||
+       indexed_quickdata->size!=record.source_bytes || !record.source_bytes)
+      throw std::invalid_argument(
+          "BruceBreakable QuickData identity or extent differs from authenticated USA INDEX");
     for(const auto& stage:record.stages) {
       const auto hash=stage.model;
       if(!hash || seen.contains(hash))continue;
