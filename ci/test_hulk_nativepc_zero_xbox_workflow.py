@@ -507,6 +507,9 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("Publish corrected CP382/383 evidence privately", workflow)
         self.assertIn("HULK_CP382_AUDIT_ZIP_SHA256", workflow)
         self.assertNotIn("api/repos/AD010/hulk-cloud/contents/research", workflow)
+        self.assertIn("python ci/verify_cp382_383_tool_archive.py", catalog)
+        self.assertIn("python ci/package_cp382_383_audit.py", catalog)
+        self.assertNotIn("@'", catalog, "standalone CP382/CP383 helpers must replace inline PowerShell here-strings")
 
 
     def test_cp382_private_tool_bundle_verifier_checks_manifest_and_members(self):
