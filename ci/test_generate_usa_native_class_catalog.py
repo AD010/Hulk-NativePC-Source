@@ -1,35 +1,87 @@
 from __future__ import annotations
+
+import hashlib
+import struct
 import unittest
+
 from generate_usa_native_class_catalog import (
- Section,section_virtual_offset,section_file_offset,bl,
+    XexBasefile, branch_link_target, setup_registers, sign_extend_16,
 )
 
-class Tests(unittest.TestCase):
- def test_pe_file_image_uses_pointer_to_raw_data(self):
-  s=Section(".text",0xBAF523,0x1B2000,0xBAF600,0x1A6600)
-  self.assertEqual(section_file_offset(s,0x82000000,0x824CC9B8),0x4C0FB8)
- def test_virtual_zero_fill_is_not_file_backed(self):
-  s=Section(".data",0x2000,0x1000,0x1000,0x400)
-  self.assertEqual(section_file_offset(s,0x82000000,0x82001000),0x400)
-  with self.assertRaises(ValueError):section_file_offset(s,0x82000000,0x82002000)
-  with self.assertRaises(ValueError):section_file_offset(s,0x82000000,0x82003000)
+BASE = 0x82000000
 
- def test_virtual_metadata_destination_can_reside_in_data_bss_zero_fill(self):
-  s=Section(".data",0x2E5F9C,0xE10000,0x3DC00,0xDFE000)
-  self.assertEqual(section_virtual_offset(s,0x82000000,0x82E4DC0C,4),0x3DC0C)
-  self.assertEqual(s.virtual_end,0x10F5F9C)
-  with self.assertRaisesRegex(ValueError,"not file-backed"):
-   section_file_offset(s,0x82000000,0x82E4DC0C,4)
 
- def test_virtual_metadata_destination_must_fit_entire_pointer(self):
-  s=Section(".data",0x2000,0x1000,0x1000,0x400)
-  self.assertEqual(section_virtual_offset(s,0x82000000,0x82002FFC,4),0x1FFC)
-  with self.assertRaisesRegex(ValueError,"outside PE .data virtual bytes"):
-   section_virtual_offset(s,0x82000000,0x82002FFD,4)
+def make_basefile() -> bytes:
+    data = bytearray(0x4000)
+    data[:2] = b"MZ"
+    nt = 0x80
+    struct.pack_into("<I", data, 0x3C, nt)
+    data[nt:nt + 4] = b"PE\0\0"
+    struct.pack_into("<HH", data, nt + 4, 0x01F2, 3)
+    struct.pack_into("<H", data, nt + 20, 0xE0)
+    optional = nt + 24
+    struct.pack_into("<H", data, optional, 0x010B)
+    struct.pack_into("<I", data, optional + 28, BASE)
+    struct.pack_into("<II", data, optional + 32, 0x1000, 0x200)
+    struct.pack_into("<II", data, optional + 56, 0x4000, 0x400)
+    section = optional + 0xE0
+    for name, virtual_size, rva, raw_size, raw_pointer in (
+        (b".text", 0x1000, 0x1000, 0x1000, 0x400),
+        (b".rdata", 0x1000, 0x2000, 0x1000, 0x1400),
+        (b".data", 0x1000, 0x3000, 0x0800, 0x2400),
+    ):
+        data[section:section + len(name)] = name
+        struct.pack_into("<IIII", data, section + 8, virtual_size, rva, raw_size, raw_pointer)
+        section += 40
+    data[0x400:0x1400] = b"R" * 0x1000
+    data[0x1400:0x2400] = b"S" * 0x1000
+    data[0x2400:0x2C00] = b"T" * 0x0800
+    data[0x1010:0x1014] = bytes.fromhex("48000009")
+    data[0x2000:0x2006] = b"Class\0"
+    return bytes(data)
 
- def test_bl_words(self):
-  self.assertEqual(bl(0x48000009,0x1000),0x1008)
-  self.assertIsNone(bl(0x81230010,0x824ED2F8))
-  self.assertIsNone(bl(0x38E100C0,0x824F4E34))
 
-if __name__=="__main__":unittest.main(verbosity=2)
+class FakeInstructions:
+    def __init__(self, words: dict[int, int]):
+        self.words = words
+
+    def u32(self, va: int, expected: str | None = None) -> int:
+        return self.words.get(va, 0x4E800020)
+
+
+class UsaNativeClassCatalogTests(unittest.TestCase):
+    def test_guest_bytes_use_rva_not_pointer_to_raw_data(self):
+        data = make_basefile()
+        image = XexBasefile(
+            data, expected_sha256=hashlib.sha256(data).hexdigest(),
+            enforce_usa_geometry=False,
+        )
+        self.assertEqual(image.read(BASE + 0x1010, 4, ".text"), bytes.fromhex("48000009"))
+        self.assertEqual(image.read(BASE + 0x2000, 6, ".rdata"), b"Class\0")
+        self.assertNotEqual(data[0x410:0x414], bytes.fromhex("48000009"))
+        self.assertEqual(image.offset(BASE + 0x1010, 4)[0], 0x1010)
+        self.assertEqual(image.offset(BASE + 0x2000, 6)[0], 0x2000)
+
+    def test_virtual_zero_fill_tail_is_valid_as_a_destination(self):
+        data = make_basefile()
+        image = XexBasefile(
+            data, expected_sha256=hashlib.sha256(data).hexdigest(),
+            enforce_usa_geometry=False,
+        )
+        self.assertEqual(image.virtual_range(BASE + 0x3FF0, 4, ".data").name, ".data")
+        self.assertEqual(image.offset(BASE + 0x3FF0, 4, ".data")[0], 0x3FF0)
+
+    def test_addi_sign_extension_is_preserved(self):
+        pc = BASE + 0x1008
+        word = (14 << 26) | (3 << 21) | 0xFFFF
+        regs = setup_registers(FakeInstructions({pc - 4: word}), pc)
+        self.assertEqual(regs[3], 0xFFFFFFFF)
+        self.assertEqual(sign_extend_16(0x8000), -0x8000)
+
+    def test_branch_link_target(self):
+        self.assertEqual(branch_link_target(0x48000009, BASE + 0x1000), BASE + 0x1008)
+        self.assertIsNone(branch_link_target(0x4E800020, BASE + 0x1000))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
