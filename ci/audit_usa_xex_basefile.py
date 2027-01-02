@@ -347,14 +347,19 @@ def audit(xex_path: Path, basefile_path: Path) -> dict:
     text = sections[".text"]
     callers = direct_bl_callers(basefile, base, text, tuple(EXPECTED_CALLERS))
     return {
-        "status": "CANDIDATE_XEX_BASEFILE_ADDRESSING",
+        "status": "VERIFIED_XEX_BASEFILE_GUEST_ADDRESSING",
+        "address_model_admission": True,
         "production_admission": False,
+        "address_model": {
+            "authority": "CP401",
+            "guest_addressing": "decompressed_xex_basefile[guest_VA - LoadAddress]",
+            "pe_pointer_to_raw_data_role": "section metadata only; not applied as a second runtime byte mapping",
+        },
         "source": {
             "usa_xex_sha256": sha256(xex), "basefile_sha256": sha256(basefile),
             "basefile_size": len(basefile), "image_base": f"0x{base:08X}",
             "load_address": f"0x{load_address:08X}", "xex_image_size": f"0x{image_size:X}",
             "pe_size_of_image": f"0x{size_of_image:X}",
-            "candidate_section_addressing": "XEX_decompressed_basefile[VA-LoadAddress]; requires reconciliation against CP399 PE raw section mapping",
         },
         "imports": imports, "pdata": pdata, "windows": windows,
         "direct_bl_callers": callers,
