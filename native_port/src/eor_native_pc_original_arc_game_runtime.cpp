@@ -6,6 +6,7 @@
 #include "eor_diligent_mesh_buffers.h"
 #include "eor_native_world_stream.h"
 #include "eor_native_dataset_archive.h"
+#include "eor_native_original_class_catalog_data.inc"
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +19,19 @@
 #include <vector>
 
 namespace hulk::eor::world {
+namespace {
+// Generated from the authenticated USA XEX guest-RVA registrar at 0x826C35C0.
+// The runtime catalog owns these source identities; PPC callback values remain
+// opaque tokens and are never invoked by the native archive reader.
+constexpr hulk::eor::reflection::OriginalClassSourceRecord
+    kOriginalUsaClassRegistrations[] = {
+#include "eor_native_original_class_catalog_data.inc"
+};
+static_assert(
+    sizeof(kOriginalUsaClassRegistrations) /
+        sizeof(kOriginalUsaClassRegistrations[0]) == 715u,
+    "Authenticated USA class catalog census changed");
+} // namespace
 
 bool IsIndexedOriginalModelHash(
     std::span<const Resource> indexed_models,std::uint32_t hash) noexcept {
@@ -62,7 +76,9 @@ struct NativeOriginalArcGameRuntime::State {
 
   State(const std::filesystem::path& selected_root,
         Diligent::IRenderDevice* vulkan_device,
-        Diligent::IDeviceContext* render_context) {
+        Diligent::IDeviceContext* render_context)
+      : original_classes(std::span<const hulk::eor::reflection::OriginalClassSourceRecord>(
+            kOriginalUsaClassRegistrations)) {
     if(selected_root.empty())
       throw std::invalid_argument("Original USA game-data root is empty");
 
