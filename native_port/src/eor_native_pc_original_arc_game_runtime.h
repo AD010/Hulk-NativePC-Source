@@ -107,6 +107,17 @@ class NativeOriginalArcGameRuntime final {
       const dataset::ParseLimits& parse_limits = {},
       const havok::DatasetPackfileLimits& envelope_limits = {}) const;
 
+  // Decode the six audited BruceBreakable QuickData classes, collect typed
+  // (Havok/HavokMopp, hash) references, and load each nested packfile from this
+  // exact Dataset resource. Images retain serialized bytes and source-finish
+  // plans only; this does not instantiate solver objects or scene entities.
+  [[nodiscard]] std::vector<NativeDatasetHavokImage>
+  LoadBruceBreakableHavokImages(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits = {},
+      const dataset::ParseLimits& parse_limits = {},
+      const havok::DatasetPackfileLimits& envelope_limits = {}) const;
+
   // Hashes must come from a separate authenticated native world/scene owner.
   // This API does not enumerate a world from arbitrary archive candidates.
   void RequestWorldModels(std::span<const std::uint32_t> original_hashes,

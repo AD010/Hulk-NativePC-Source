@@ -52,6 +52,13 @@ using namespace hulk::eor::world;
 // archive/Vulkan dependencies into the same native link graph.
 using OriginalClassCatalogAccessor = const hulk::eor::reflection::OriginalClassCatalog& (NativeOriginalArcGameRuntime::*)() const;
 OriginalClassCatalogAccessor volatile g_original_classes=&NativeOriginalArcGameRuntime::OriginalClasses;
+namespace havok = hulk::eor::havok;
+using LoadBreakableHavokImages = std::vector<NativeDatasetHavokImage>
+    (NativeOriginalArcGameRuntime::*)(
+        std::uint32_t,const dataset::DatasetResourceLimits&,
+        const dataset::ParseLimits&,const havok::DatasetPackfileLimits&) const;
+LoadBreakableHavokImages volatile g_archive_load_breakable_havok_images =
+    &NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImages;
 
 using SessionFactory = NativePcGameSession* (*)(
     const std::filesystem::path&,const std::filesystem::path&,
@@ -117,6 +124,12 @@ using BreakableQuickData=std::vector<dataset::BruceBreakableQuickData>
                             const dataset::ParseLimits&) const;
 BreakableQuickData volatile g_session_breakable_quickdata=
     &NativePcGameSession::ReadBruceBreakableQuickDatas;
+using SessionLoadBreakableHavokImages = std::vector<NativeDatasetHavokImage>
+    (NativePcGameSession::*)(
+        std::uint32_t,const dataset::DatasetResourceLimits&,
+        const dataset::ParseLimits&,const havok::DatasetPackfileLimits&) const;
+SessionLoadBreakableHavokImages volatile g_session_load_breakable_havok_images =
+    &NativePcGameSession::LoadBruceBreakableHavokImages;
 
 int main() {
   return (!g_construct || !g_destroy || !g_tick || !g_source_tick ||
@@ -129,6 +142,8 @@ int main() {
           !g_session_prefetch_breakable_models ||
           !g_session_prefetch_known_dataset_models ||
           !g_session_breakable_quickdata ||
+          !g_archive_load_breakable_havok_images ||
+          !g_session_load_breakable_havok_images ||
           !g_session_class_catalog || !g_session_failed_model ||
           !g_session_retry_model || !g_original_classes) ? 1 : 0;
 }

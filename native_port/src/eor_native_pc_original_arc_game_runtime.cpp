@@ -317,6 +317,48 @@ NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
       state_->havok_cylinder_finish_state, envelope_limits);
 }
 
+std::vector<NativeDatasetHavokImage>
+NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImages(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const havok::DatasetPackfileLimits& envelope_limits) const {
+  if(!state_ || state_->stopped.load(std::memory_order_acquire) ||
+     !state_->dataset_archive)
+    throw std::logic_error(
+        "Original USA Dataset/Havok runtime is unavailable or shut down");
+
+  // Parse and validate one Dataset envelope once. Decode only source-audited
+  // QuickData roots, then retain the exact resource namespace alongside each
+  // nested hash; Havok and HavokMopp IDs are not interchangeable.
+  auto document=ReadParsedDatasetResource(
+      dataset_resource_hash,resource_limits,parse_limits);
+  const auto records=dataset::DecodeBruceBreakableQuickDataGroup(
+      document,state_->dataset_archive->IndexedGroups());
+  const auto references=
+      dataset::CollectBruceBreakableHavokResourceReferences(records);
+
+  std::vector<NativeDatasetHavokImage> images;
+  images.reserve(references.size());
+  if(references.empty())return images;
+
+  // The original USA cylinder-finish coefficient is shared across every
+  // nested image loaded from the Dataset. Build the whole batch against a
+  // private state copy and publish it only after all resources validate.
+  std::lock_guard finish_lock(state_->havok_finish_mutex);
+  if(state_->stopped.load(std::memory_order_acquire) || !state_->havok_store)
+    throw std::logic_error(
+        "Original USA Dataset/Havok runtime shut down during resource decoding");
+  auto next_finish_state=state_->havok_cylinder_finish_state;
+  for(const auto& reference:references) {
+    images.push_back(havok::LoadDatasetHavokImageFromDocument(
+        document,reference.resource_hash,reference.kind,*state_->havok_store,
+        next_finish_state,envelope_limits));
+  }
+  state_->havok_cylinder_finish_state=next_finish_state;
+  return images;
+}
+
 void NativeOriginalArcGameRuntime::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!state_ || state_->stopped || !state_->world_stream)

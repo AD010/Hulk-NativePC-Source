@@ -80,6 +80,15 @@ class NativePcGameSession final {
   ReadBruceBreakableQuickDatas(std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
       const dataset::ParseLimits& parse_limits={}) const;
+  // Load all unique nested Havok/HavokMopp packfiles referenced by those
+  // audited QuickData records, preserving their separate USA INDEX groups.
+  // Returned images are serialized snapshots + sidecar plans, not solver objects.
+  [[nodiscard]] std::vector<NativeDatasetHavokImage>
+  LoadBruceBreakableHavokImages(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::ParseLimits& parse_limits={},
+      const havok::DatasetPackfileLimits& envelope_limits={}) const;
   // Decode only the six source-audited BruceBreakable QuickData classes and
   // prefetch each unique, authenticated stage.model reference through ARC.
   // The QuickData record is not an instance placement or transform.

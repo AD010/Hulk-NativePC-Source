@@ -198,6 +198,15 @@ NativePcGameSession::ReadBruceBreakableQuickDatas(
       hash,resource_limits,parse_limits);
 }
 
+std::vector<NativeDatasetHavokImage>
+NativePcGameSession::LoadBruceBreakableHavokImages(
+    std::uint32_t hash,const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const havok::DatasetPackfileLimits& envelope_limits) const {
+  return OriginalArchiveRuntime().LoadBruceBreakableHavokImages(
+      hash,resource_limits,parse_limits,envelope_limits);
+}
+
 std::vector<std::uint32_t> NativePcGameSession::PrefetchBruceBreakableModelReferences(
     std::uint32_t dataset_resource_hash,
     const dataset::DatasetResourceLimits& resource_limits,
