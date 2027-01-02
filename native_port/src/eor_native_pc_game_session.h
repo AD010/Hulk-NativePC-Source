@@ -68,6 +68,14 @@ class NativePcGameSession final {
   // placement, transforms, visibility, or Draw ownership.
   [[nodiscard]] std::vector<std::uint32_t> PrefetchResolvedModelReferences(
       const dataset::ResolvedDatasetReferenceGraph& graph,bool current_frame=false);
+  // Decode the exact USA Dataset resource, resolve all owner IDs against its
+  // paired INDEX groups, then prefetch only its authenticated Models entries.
+  // No level/entity placement or transform data is inferred by this API.
+  [[nodiscard]] std::vector<std::uint32_t> PrefetchDatasetModelReferences(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::DatasetReferenceLimits& reference_limits={},
+      bool current_frame=false);
   [[nodiscard]] std::vector<dataset::BruceBreakableQuickData>
   ReadBruceBreakableQuickDatas(std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
