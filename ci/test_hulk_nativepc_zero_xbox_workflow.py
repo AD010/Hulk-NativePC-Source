@@ -46,7 +46,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
         self.assertNotIn("audit_usa_segment_manager_targets.py --mapped-image $mapped", workflow)
 
-    def test_main_pushes_run_xexrecomp_candidate_and_keep_host_manual(self):
+    def test_main_pushes_run_only_zero_xbox_host_validation(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         header, jobs = workflow.split("\njobs:\n", 1)
         self.assertIn("push:", header)
@@ -55,6 +55,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("'native_port/**'", header)
         self.assertIn("workflow_dispatch:", header)
         self.assertIn("default: native_host", header)
+        self.assertNotIn("native_recomp_candidate", header)
         self.assertNotIn("pull_request:", workflow)
         job_ids = re.findall(r"^  ([a-z_0-9]+):\s*$", jobs, re.M)
         self.assertEqual(job_ids, ["native_host", "native_recomp_candidate"])
@@ -63,16 +64,13 @@ class NativePcWorkflowTests(unittest.TestCase):
             "  native_recomp_candidate:", 1
         )[0]
         candidate = jobs.split("  native_recomp_candidate:", 1)[1]
+        self.assertIn("github.event_name == 'push'", host)
         self.assertIn("github.event_name == 'workflow_dispatch'", host)
-        self.assertNotIn("github.event_name == 'push'", host)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertIn("-DHULK_NATIVE_CORE_ONLY=ON", host)
         self.assertIn("eor_havok_native_object_sidecars_test", host)
         self.assertIn("eor_havok_dataset_entry_test", host)
         self.assertIn("eor_havok_packfile_test", host)
-        self.assertIn("eor_native_havok_solver_export_test", host)
-        self.assertIn("eor_havok_native_object_sidecars_test", host)
-        self.assertIn("eor_havok_dataset_entry_test", host)
         self.assertIn("eor_native_havok_solver_export_test", host)
         self.assertIn("eor_havok_(packfile|dataset_entry|native_object_sidecars)_test", host)
 
@@ -93,11 +91,13 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("default.xex", host_without_catalog_input)
         self.assertNotIn("AllowTransitionalXexGuest", host)
 
-        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertIn("inputs.target == 'native_recomp_candidate'", candidate)
-        self.assertIn("github.event_name == 'push'", candidate)
+        # The legacy guest candidate is retained only as disabled provenance;
+        # no push, manual input, or release target can execute it.
+        self.assertIn("if: false", candidate)
+        self.assertIn("Legacy XEXRecomp candidate (disabled; not NativePC)", candidate)
+        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertNotIn("inputs.target == 'native_recomp_candidate'", candidate)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
-        self.assertIn("python -m py_compile ci/test_hulk_nativepc_direct_xexrecomp_cmake.py", workflow)
         self.assertIn("DiligentGraphics/DiligentCore", candidate)
         self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
         self.assertIn("'-BuildOnly'", candidate)
