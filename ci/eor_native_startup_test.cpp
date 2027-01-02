@@ -127,7 +127,8 @@ int main() {
   Reset();start_ok=false;Check(!Run());
   Check(steps[steps.size()-2]==Start && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
-  Reset();pack_ok=load_ok=false;Check(Run());\n  Check(std::find(steps.begin(),steps.end(),Identity)!=steps.end());
+  Reset();pack_ok=load_ok=false;Check(Run());
+  Check(std::find(steps.begin(),steps.end(),Identity)!=steps.end());
   Reset();auto missing=Services();missing.post={};
   Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps==std::vector<Step>{Error});
   Reset();auto no_rollback=Services();no_rollback.disable_capture={};
