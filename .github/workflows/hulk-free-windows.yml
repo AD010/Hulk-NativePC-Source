@@ -133,6 +133,14 @@ jobs:
           if (-not $env:GH_TOKEN) { throw 'Private USA XEX token is unavailable.' }
           $root = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-input'
           New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $offlineZip = Join-Path $root 'Hulk-EoR-Offline-USA.zip'
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern 'Hulk-EoR-Offline-USA.zip' --dir $root --clobber
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $offlineZip -PathType Leaf)) { throw 'Private original USA EoR package download failed.' }
+          $offlinePackage = Join-Path $root 'hulk-eor-aot-authenticated'
+          python ci/verify_private_eor_offline_package.py $offlineZip $offlinePackage
+          if ($LASTEXITCODE -ne 0) { throw 'Private original USA EoR package SHA/CRC/member authentication failed.' }
+          $aotPackageDir = Join-Path $offlinePackage 'eor_offline'
+          "HULK_NATIVE_AOT_PACKAGE_DIR=$aotPackageDir" >> $env:GITHUB_ENV
           gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern default.xex --dir $root --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Pinned USA XEX download for class catalog failed.' }
           $xex = Join-Path $root 'default.xex'
