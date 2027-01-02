@@ -105,6 +105,25 @@ int main() {
               "duplicate source SHA is rejected":"trailing bank bytes are rejected");
         std::filesystem::remove(path);
     }
+    if(const char* package_dir=std::getenv("HULK_NATIVE_AOT_PACKAGE_DIR");
+       package_dir && *package_dir) {
+        const std::filesystem::path root(package_dir);
+        hulk::eor::world::NativePcAotShaderPackage package(
+            root/"hulk_shader_bank.bin",
+            root/"HEORMAT2.bin",
+            root/"HEORREF1.bin",
+            root/"HEORSMP1.bin");
+        Check(package.HasFullUsaCoverage(),"real USA package has full 5,194-source coverage");
+        Check(package.ShaderCount()==5194u,"real USA SPIR-V source count");
+        Check(package.VertexShaderCount()==2597u,"real USA vertex shader count");
+        Check(package.PixelShaderCount()==2597u,"real USA pixel shader count");
+        Check(package.EffectCount()==231u,"real USA effect count");
+        Check(package.EffectPassCandidateCount()==2597u,"real USA effect pair count");
+        Check(package.ReflectionShaderCount()==5194u,"real USA reflection identity count");
+        Check(package.OriginalSamplerShaderCount()==5194u,"real USA sampler identity count");
+        Check(!package.HasVulkanDevice(),"offline package validation must not create a device");
+        std::puts("NativePC real USA AOT/reflection/sampler package PASS");
+    }
     std::puts("NativePC AOT shader bank parser PASS");
     return 0;
 }
