@@ -179,6 +179,15 @@ std::vector<std::uint32_t> NativePcGameSession::PrefetchResolvedModelReferences(
     RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
   return hashes;
 }
+
+std::vector<std::uint32_t> NativePcGameSession::PrefetchDatasetModelReferences(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::DatasetReferenceLimits& reference_limits,bool current_frame) {
+  const auto graph=ReadResolvedDatasetReferences(
+      dataset_resource_hash,resource_limits,reference_limits);
+  return PrefetchResolvedModelReferences(graph,current_frame);
+}
 std::vector<dataset::BruceBreakableQuickData>
 NativePcGameSession::ReadBruceBreakableQuickDatas(
     std::uint32_t hash,const dataset::DatasetResourceLimits& resource_limits,
