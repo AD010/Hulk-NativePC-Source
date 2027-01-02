@@ -428,7 +428,7 @@ jobs:
               $baseAudit.address_model_admission -ne $true -or
               $baseAudit.production_admission -ne $false -or
               $baseAudit.address_model.authority -ne 'CP401' -or
-              $baseAudit.source.usa_xex_sha256 -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b9bfee320630b11f0' -or
+              $baseAudit.source.usa_xex_sha256 -ne '346a73690303f6633bfdaf9850e78793fe07cdbfb8f849b89bfee320630b11f0' -or
               $baseAudit.source.basefile_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $baseAudit.imports.record_count -ne 637 -or
               $baseAudit.imports.pe_raw_pointer_mismatches -ne 637 -or
