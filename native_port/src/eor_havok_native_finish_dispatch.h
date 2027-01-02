@@ -46,14 +46,14 @@ enum class NativeHavokFinishDispatchError : std::uint8_t {
     UnmappedStateAddress
 };
 
-// Legacy host-side FinishJobFunc candidate, currently quarantined by CP398.
-// CP398 proved that the CP335/340/341/342/343 and dependent FinishJob byte
-// hashes were produced by reading the decrypted raw PE at VA-ImageBase instead
-// of resolving the owning section's PointerToRawData. Therefore the tag map,
-// callback ABI and state transitions below are NOT source-verified and must not
-// be wired into the production game path. Existing tests validate this host
-// candidate's internal behavior only; they do not prove USA binary equivalence.
-// Re-admit only after a fresh section-correct caller/ABI/dataflow audit.
+// Host-side FinishJobFunc candidate; not admitted to the production game path.
+// CP401 supersedes the CP398/CP399 byte-address retraction: XEX Basic guest
+// bytes are read from the decompressed basefile at VA - LoadAddress, not through
+// a second PE PointerToRawData mapping. Historical FinishJob body/table byte
+// windows are consequently reinstated as reverse-engineering evidence.
+// The C++ tag map, callback ABI, state ownership/layout and side effects below
+// remain unverified against the complete USA callers/dataflow. Existing tests
+// validate this host candidate's internal behavior only, not binary equivalence.
 class NativeHavokFinishDispatcher final {
 public:
     explicit NativeHavokFinishDispatcher(
