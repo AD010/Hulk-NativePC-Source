@@ -6,7 +6,6 @@
 #include "eor_diligent_mesh_buffers.h"
 #include "eor_native_world_stream.h"
 #include "eor_native_dataset_archive.h"
-#include "eor_native_original_class_catalog_data.inc"
 
 #include <algorithm>
 #include <atomic>
