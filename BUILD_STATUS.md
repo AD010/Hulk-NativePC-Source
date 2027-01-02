@@ -1,3 +1,50 @@
+# Superseding zero-Xbox NativePC implementation and Windows validation — 2027-01-02
+
+This section supersedes the Jan 2 audit below. It distinguishes the verified Windows host build from the latest source changes that are still awaiting CI. It does **not** claim a completed playable game.
+
+## Verified Windows host build
+
+- GitHub Actions run [#2094 / 53275906897](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/53275906897) completed successfully for commit `1cfc8ac8b3a410af7aa575b70460d045a2332972`.
+- Windows source-gate passed, including the single-main/zero-Xbox workflow policy, Python source contracts, and focused C++ preflight tests.
+- The pinned DiligentCore checkout and all eight recursive submodules were verified. The authenticated USA class catalog generation succeeded.
+- Native Win32/Vulkan host libraries, the package-GPU path and the CPU regression targets compiled successfully.
+- CTest results: core source preflight **23/23**, resource-export regressions **4/4**, and native host/CPU regression suite **26/26**.
+- A private host-validation archive containing **61 members / 12,163,389 bytes** was created, uploaded only to private `AD010/hulk-cloud`, downloaded again and verified against its manifest and SHA-256:
+  - Asset: `Hulk-NativePC-Host-Validation-1cfc8ac8b3a4-53275906897.zip`
+  - SHA-256: `4ca6ca6240367a6687b65a838b704a12b092ed15a9ce2867b4266826b00ac416`
+- This archive is strictly **host validation output**, not a game package. The target explicitly produces no standalone game EXE. No Windows process launch, gameplay frame, RenderDoc capture or playthrough is implied by this success.
+
+## New source-owned resource integration
+
+The following work is now in the public `main` source line:
+
+- `CollectResolvedDatasetGroupResourceHashes` extracts stable, unique resource identities from one resolved owner group. It preserves source order, ignores null references and rejects unindexed or malformed nonzero references.
+- `PrefetchDatasetModelReferences` connects original USA Dataset decoding, reference resolution against the paired authenticated `INDEX.IND`, and the asynchronous original ARC model stream.
+- `CollectBruceBreakableModelResourceHashes` extracts the `stage.model` IDs only from the six source-audited BruceBreakable QuickData classes. The collector rejects missing outer resource identities, removes zero stage IDs and deduplicates in source order.
+- `PrefetchBruceBreakableModelReferences` connects those typed records to the same original ARC model stream. No QuickData body for an unaudited class is reinterpreted as a BruceBreakable object.
+- `PrefetchKnownDatasetModelAssets` now reads one parsed Dataset once and combines the currently admitted sources: direct named `Models` records (where present), mode-2 owner references, and the six typed BruceBreakable `stage.model` fields. Each source is matched to the same authenticated USA index; named-group body extents are checked against the owned Dataset stream; QuickData hashes and byte extents are rechecked against `QuickDatas`; stage model IDs must exist in `Models`. Stable first-seen ordering is retained and the final batch is submitted to the ARC worker once.
+- The resolver/collector tests exercise nulls, duplicates, bad totals, missing IDs, bad extents, ambiguous groups, cross-source deduplication and non-reference Dataset modes. The native runtime link test holds relocations to the new session entry points.
+
+Relevant implementation commits include `5644c3e`, `277bf6f`, `cb29da3`, `8a7cc9f`, `2e413e6`, `3e8886c`, `2888f03`, `864a3ff`, `af87b98`, `1cfc8ac`, `30b02a2`, `f2e0ac5`, `cf79f5e`, `18a764c`, `33690f8`, and `cacd6c3`.
+
+## Latest commit and validation boundary
+
+- The current implementation tip before this status update is `cacd6c31b67d00ee91a5178792e82a6928357716`.
+- Run [#2106 / 53276622713](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/53276622713) was started for that tip. At the time of this update it was in the source-gate stage; success is not yet claimed for the combined Dataset collector or its newest direct named-group tests.
+- The successful run #2094 above validates the earlier `1cfc8ac8...` revision, not the later combined-prefetch changes. Do not merge these two evidence sets into one success claim.
+
+## Product completion boundary — unchanged release blockers
+
+The project still has **no standalone playable NativePC game executable**. `IncredibleHulkApp` still derives from `rex::ReXApp`; the product startup is not an independent Win64 `WinMain`/game-loop composition root. The current XDK source-call observer and guest-driven frame capture remain in the startup/replay path.
+
+The new work connects authenticated asset references to asynchronous model loading; it does not provide entity creation, placements, transforms, scene visibility, gameplay camera or Draw ownership. There is still no source-owned full gameplay scene producer connected to the Diligent Draw path and no verified independent gameplay Vulkan Present.
+
+Havok still lacks the complete retail task graph, live `hkpWorld`, fixed-step ownership, full collision/constraint solver integration and destruction gameplay. Complete model/material/pass/constant ownership, rig/palette/skinning and animation are not closed. Native menus/input, audio, saves and shutdown are not integrated into a separate standalone application. There is no zero-Xbox final game PE/package audit, real Windows game launch, RenderDoc game frame or playable level acceptance.
+
+The zero-Xbox host workflow is the only enabled Windows CI path; the historical XEXRecomp job is disabled and not selectable. A green host build is valuable validation, but it must not be promoted to gameplay acceptance.
+
+---
+
 # Superseding zero-Xbox NativePC audit — 2027-01-02
 
 This section supersedes the older workflow and product-status statements below. It records verified source structure and CI routing, **not** a completed game/runtime.
