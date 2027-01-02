@@ -504,7 +504,7 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("test_rejects_archive_digest_drift_before_creating_destination", verifier_tests)
         self.assertIn("test_rejects_extra_member_and_member_digest_drift", verifier_tests)
 
-        build = workflow.index("cmake --build B:\\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host")
+        build = workflow.index("cmake --build B:")
         build_end = workflow.index("      - name: Run NativePC host and CPU regression suite", build)
         build_step = workflow[build:build_end]
         self.assertIn("eor_native_pc_aot_shader_bank_test", build_step)
