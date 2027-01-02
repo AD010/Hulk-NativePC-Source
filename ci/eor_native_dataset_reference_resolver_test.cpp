@@ -142,5 +142,30 @@ int main() {
   bad_reference_document.resource.group_stream[first_id_offset+3u]=std::byte{0x99};
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
       bad_reference_document,Groups(),breakables);});
+
+  // Named-group Dataset modes can expose a direct indexed Models group.
+  // Its complete body extent must be backed by the same owned Dataset bytes.
+  OwnedDatasetDocument named_models;
+  named_models.resource.mode=0u;
+  named_models.resource.group_stream.resize(96u,std::byte{0x7f});
+  Group direct_group;
+  direct_group.name="models";
+  direct_group.records.push_back({0x500u,96u,0u,0u});
+  named_models.groups.push_back(std::move(direct_group));
+  std::vector<BruceBreakableQuickData> named_breakables(1u);
+  named_breakables[0].resource_id=0x300u;
+  named_breakables[0].source_bytes=128u;
+  named_breakables[0].stages.push_back({});
+  named_breakables[0].stages[0].model=0x200u;
+  assert((CollectKnownDatasetModelAssetHashes(named_models,Groups(),named_breakables)==
+      std::vector<std::uint32_t>{0x500u,0x200u}));
+  auto bad_named_models=named_models;
+  bad_named_models.groups[0].records[0].body_size=95u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      bad_named_models,Groups(),named_breakables);});
+  auto unknown_named_hash=named_models;
+  unknown_named_hash.groups[0].records[0].resource_id=0x999u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      unknown_named_hash,Groups(),named_breakables);});
   return 0;
 }
