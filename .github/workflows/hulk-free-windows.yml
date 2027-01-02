@@ -156,46 +156,46 @@ jobs:
             if ($toolsDigest -cne '633cc157102442a581b0eec3e84214b7e87a2583c86d6f05aadbdfeb6f6e5b8f') { throw 'Pinned CP382/383 tool archive SHA-256 mismatch.' }
 
             @'
-import hashlib
-import json
-import sys
-import zipfile
-from pathlib import Path
-
-archive_path, output_dir = Path(sys.argv[1]), Path(sys.argv[2])
-expected_revision = "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225"
-expected_names = {
-    "hulk_pe_file_image.py",
-    "audit_usa_owner_registry_pe_file_image_382.py",
-    "test_usa_owner_registry_pe_reaudit_382.py",
-    "audit_usa_owner_registry_ppc32be_disassembly_383.py",
-    "test_usa_owner_registry_ppc32be_disassembly_383.py",
-}
-with zipfile.ZipFile(archive_path) as bundle:
-    if bundle.testzip() is not None:
-        raise SystemExit("CP382/383 tool archive CRC failure")
-    names = set(bundle.namelist())
-    if names != expected_names | {"manifest.json"}:
-        raise SystemExit(f"CP382/383 archive member set changed: {sorted(names)}")
-    manifest = json.loads(bundle.read("manifest.json"))
-    if manifest.get("format") != "hulk-cp382-cp383-tools-v1":
-        raise SystemExit("CP382/383 tool manifest format mismatch")
-    if manifest.get("revision") != expected_revision:
-        raise SystemExit("CP382/383 tool revision mismatch")
-    rows = manifest.get("files", [])
-    if len(rows) != len(expected_names):
-        raise SystemExit("CP382/383 tool manifest count mismatch")
-    hashes = {row.get("name"): row.get("sha256") for row in rows}
-    if set(hashes) != expected_names:
-        raise SystemExit("CP382/383 tool manifest names mismatch")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for name in sorted(expected_names):
-        data = bundle.read(name)
-        if hashlib.sha256(data).hexdigest() != hashes[name]:
-            raise SystemExit(f"CP382/383 tool member hash mismatch: {name}")
-        (output_dir / name).write_bytes(data)
-print("[CP382/383] Pinned archive, revision, member inventory and SHA-256 manifest verified.")
-'@ | python - $toolsArchive $toolsDir
+          import hashlib
+          import json
+          import sys
+          import zipfile
+          from pathlib import Path
+          
+          archive_path, output_dir = Path(sys.argv[1]), Path(sys.argv[2])
+          expected_revision = "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225"
+          expected_names = {
+              "hulk_pe_file_image.py",
+              "audit_usa_owner_registry_pe_file_image_382.py",
+              "test_usa_owner_registry_pe_reaudit_382.py",
+              "audit_usa_owner_registry_ppc32be_disassembly_383.py",
+              "test_usa_owner_registry_ppc32be_disassembly_383.py",
+          }
+          with zipfile.ZipFile(archive_path) as bundle:
+              if bundle.testzip() is not None:
+                  raise SystemExit("CP382/383 tool archive CRC failure")
+              names = set(bundle.namelist())
+              if names != expected_names | {"manifest.json"}:
+                  raise SystemExit(f"CP382/383 archive member set changed: {sorted(names)}")
+              manifest = json.loads(bundle.read("manifest.json"))
+              if manifest.get("format") != "hulk-cp382-cp383-tools-v1":
+                  raise SystemExit("CP382/383 tool manifest format mismatch")
+              if manifest.get("revision") != expected_revision:
+                  raise SystemExit("CP382/383 tool revision mismatch")
+              rows = manifest.get("files", [])
+              if len(rows) != len(expected_names):
+                  raise SystemExit("CP382/383 tool manifest count mismatch")
+              hashes = {row.get("name"): row.get("sha256") for row in rows}
+              if set(hashes) != expected_names:
+                  raise SystemExit("CP382/383 tool manifest names mismatch")
+              output_dir.mkdir(parents=True, exist_ok=True)
+              for name in sorted(expected_names):
+                  data = bundle.read(name)
+                  if hashlib.sha256(data).hexdigest() != hashes[name]:
+                      raise SystemExit(f"CP382/383 tool member hash mismatch: {name}")
+                  (output_dir / name).write_bytes(data)
+          print("[CP382/383] Pinned archive, revision, member inventory and SHA-256 manifest verified.")
+            '@ | python - $toolsArchive $toolsDir
             if ($LASTEXITCODE -ne 0) { throw 'Pinned CP382/383 tool archive manifest verification failed.' }
 
             python -m pip install --disable-pip-version-check 'capstone==5.0.9'
@@ -242,36 +242,36 @@ print("[CP382/383] Pinned archive, revision, member inventory and SHA-256 manife
             $auditZipName = "Hulk-CP382-383-Audit-$shortSha-$env:GITHUB_RUN_ID.zip"
             $auditZip = Join-Path $env:RUNNER_TEMP $auditZipName
             @'
-import hashlib
-import json
-import sys
-from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
-
-cp382_path, cp383_path, output_path = map(Path, sys.argv[1:4])
-source_revision, run_id, tools_sha = sys.argv[4:7]
-files = [
-    ("usa-owner-registry-cp382.json", cp382_path.read_bytes()),
-    ("usa-owner-registry-cp383.json", cp383_path.read_bytes()),
-]
-manifest = {
-    "format": "hulk-cp382-cp383-audit-v1",
-    "source_revision": source_revision,
-    "run_id": run_id,
-    "tool_revision": "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225",
-    "tool_archive_sha256": tools_sha,
-    "pe_file_image_sha256": "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
-    "reports": [{"name": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in files],
-}
-files.append(("manifest.json", (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode()))
-with ZipFile(output_path, "w") as archive:
-    for name, data in files:
-        info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-        info.compress_type = ZIP_DEFLATED
-        info.external_attr = 0o100644 << 16
-        archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
-print(hashlib.sha256(output_path.read_bytes()).hexdigest())
-'@ | python - $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+          
+          cp382_path, cp383_path, output_path = map(Path, sys.argv[1:4])
+          source_revision, run_id, tools_sha = sys.argv[4:7]
+          files = [
+              ("usa-owner-registry-cp382.json", cp382_path.read_bytes()),
+              ("usa-owner-registry-cp383.json", cp383_path.read_bytes()),
+          ]
+          manifest = {
+              "format": "hulk-cp382-cp383-audit-v1",
+              "source_revision": source_revision,
+              "run_id": run_id,
+              "tool_revision": "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225",
+              "tool_archive_sha256": tools_sha,
+              "pe_file_image_sha256": "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
+              "reports": [{"name": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in files],
+          }
+          files.append(("manifest.json", (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode()))
+          with ZipFile(output_path, "w") as archive:
+              for name, data in files:
+                  info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                  info.compress_type = ZIP_DEFLATED
+                  info.external_attr = 0o100644 << 16
+                  archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+          print(hashlib.sha256(output_path.read_bytes()).hexdigest())
+            '@ | python - $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $auditZip -PathType Leaf)) { throw 'Private CP382/383 evidence ZIP creation failed.' }
             $auditDigest = (Get-FileHash -LiteralPath $auditZip -Algorithm SHA256).Hash.ToLowerInvariant()
             "HULK_CP382_AUDIT_ZIP=$auditZip" >> $env:GITHUB_ENV
