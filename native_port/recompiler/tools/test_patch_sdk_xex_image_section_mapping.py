@@ -59,8 +59,8 @@ class XexBasefileImportTests(unittest.TestCase):
                 "uint32_t value = 0; // PointerToRawData is only forbidden in executable code",
             )
             header = IMPORT_NEW.replace(
-                "uint32_t source_word",
-                "// PointerToRawData is not used by this basefile reader\\n    uint32_t source_word",
+                "HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1",
+                "HULK_IMPORT_DESCRIPTOR_SOURCE_WORD_V1 PointerToRawData is comment-only",
             )
             (sdk_xex / "xex.cpp").write_text(cpp, encoding="utf-8")
             (sdk_xex / "xex.h").write_text(header, encoding="utf-8")
