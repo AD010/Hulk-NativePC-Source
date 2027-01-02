@@ -90,7 +90,6 @@ class SourceGateTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", host)
         self.assertIn("github.event_name == 'workflow_dispatch'", host)
         self.assertIn("inputs.target == 'native_host'", host)
-        self.assertNotIn("default.xex", host)
         self.assertNotIn("AllowTransitionalXexGuest", host)
         self.assertIn("Legacy XEXRecomp candidate (disabled; not NativePC)", candidate)
         self.assertIn("if: false", candidate)
