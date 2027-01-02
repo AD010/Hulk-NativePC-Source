@@ -34,7 +34,10 @@ class MemoryImage:
         # One 0x1000-byte PData-owned function followed by its zero terminator.
         struct.pack_into(">II", self.data, 0x7000, BASE + 0x1000, (0x400 << 8))
         struct.pack_into(">II", self.data, 0x7008, 0, 0)
-        self.data[0x5000:0x500A] = b"EClassTest\0"
+        class_name = b"EClassTest\0"
+        self.data[0x5000:0x5000 + len(class_name)] = class_name
+        if len(self.data) != 0x8000:
+            raise AssertionError("synthetic PE image changed size while writing .rdata")
 
     def section(self, name: str) -> Section:
         return self.sections[name]
@@ -91,6 +94,7 @@ class ClassFactoryDiscoveryTests(unittest.TestCase):
 
     def test_discovery_finds_only_structurally_complete_pdata_owned_registration(self):
         image = MemoryImage()
+        self.assertEqual(len(image.data), 0x8000)
         pc = BASE + 0x1200
         target = BASE + 0x1800
         meta = BASE + 0x6100
