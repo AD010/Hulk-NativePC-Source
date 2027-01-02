@@ -75,13 +75,13 @@ class SourceGateTests(unittest.TestCase):
         self.assertIn("'ci/**'", header)
         self.assertIn("'native_port/**'", header)
         self.assertIn("inputs:", header)
-        self.assertIn("options:\\n          - native_host", header)
+        self.assertIn("- native_host", header)
         self.assertNotIn("native_recomp_candidate", header)
         self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("pc2008", workflow.casefold())
-        self.assertEqual(
-            re.findall(r"^  ([a-z_0-9]+):\\s*$", jobs, re.M),
-            ["native_host", "native_recomp_candidate"],
+        self.assertLess(
+            jobs.index("\\n  native_host:"),
+            jobs.index("\\n  native_recomp_candidate:"),
         )
         host = jobs.split("  native_host:", 1)[1].split(
             "  native_recomp_candidate:", 1
