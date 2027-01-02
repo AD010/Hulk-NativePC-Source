@@ -113,10 +113,12 @@ int main() {
   auto document=CombinedDocument();
   std::vector<BruceBreakableQuickData> breakables(2u);
   breakables[0].resource_id=0x300u;
+  breakables[0].source_bytes=128u;
   breakables[0].stages.resize(3u);
   breakables[0].stages[0].model=0x200u; // Duplicate of the owner list.
   breakables[0].stages[1].model=0x500u; // New to the combined list.
   breakables[1].resource_id=0x301u;
+  breakables[1].source_bytes=160u;
   breakables[1].stages.resize(2u);
   breakables[1].stages[0].model=0x100u; // Already seen in owner list.
   breakables[1].stages[1].model=0x500u; // Duplicate breakable stage.
