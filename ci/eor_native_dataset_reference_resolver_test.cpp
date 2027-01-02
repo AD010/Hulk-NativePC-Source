@@ -46,6 +46,19 @@ int main() {
   assert(models.references[3].resource_id==0u&&!models.references[3].indexed_resource);
   assert(graph.owners[1].indexed_group_name=="QuickDatas");
   assert(graph.owners[2].indexed_group_name=="Havoks");
+  assert((CollectResolvedDatasetGroupResourceHashes(graph,"Models")==
+      std::vector<std::uint32_t>{0x100u,0x200u}));
+  assert((CollectResolvedDatasetGroupResourceHashes(graph,"QUICKDATAS")==
+      std::vector<std::uint32_t>{0x300u}));
+  assert((CollectResolvedDatasetGroupResourceHashes(graph,"Havoks")==
+      std::vector<std::uint32_t>{0x400u}));
+  assert(CollectResolvedDatasetGroupResourceHashes(graph,"Textures").empty());
+  auto broken_identity=graph;
+  broken_identity.owners[0].references[0].indexed_resource.reset();
+  MustThrow([&]{(void)CollectResolvedDatasetGroupResourceHashes(broken_identity,"Models");});
+  auto broken_total=graph;
+  broken_total.total_references--;
+  MustThrow([&]{(void)CollectResolvedDatasetGroupResourceHashes(broken_total,"Models");});
 
   auto unknown_group=Source();
   unknown_group.owners[1].owner_name="textures";
