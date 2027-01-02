@@ -19,20 +19,21 @@ namespace Diligent { struct IRenderDevice; struct IDeviceContext; struct IShader
 
 namespace hulk::eor::world {
 
-// All typed source-owned asset references recovered from one authenticated
-// Dataset envelope. Model hashes are queued to the original ARC worker;
-// Havok images retain original bytes and finish plans, not live solver bodies.
+// One pair preserves exact resource identity alongside its loaded serialized
+// Havok image. References are not kept in a parallel vector whose order could
+// drift from the image sequence.
+struct NativePcDatasetHavokAsset final {
+  dataset::BruceBreakableHavokResourceReference reference;
+  NativeDatasetHavokImage image;
+};
+
+// All typed source-owned assets recovered from one authenticated Dataset
+// envelope. Model hashes are queued to the original ARC worker; QuickData is
+// read-only metadata; Havok images are serialized snapshots + sidecar plans.
 struct NativePcDatasetAssetBatch final {
-  // Unique source-authenticated model IDs queued into the original ARC worker.
   std::vector<std::uint32_t> model_resource_hashes;
-  // The six admitted read-only BruceBreakable QuickData records from this
-  // exact Dataset. They remain metadata, not constructed entity instances.
   std::vector<dataset::BruceBreakableQuickData> breakable_quickdatas;
-  // Ordered, typed references retain the original Havoks/HavokMopps namespace
-  // and resource hash used to load each corresponding nested image.
-  std::vector<dataset::BruceBreakableHavokResourceReference> havok_references;
-  // Serialized packfile images plus source finish plans; not live solver bodies.
-  std::vector<NativeDatasetHavokImage> havok_images;
+  std::vector<NativePcDatasetHavokAsset> havok_assets;
 };
 
 class NativePcGameSession final {
