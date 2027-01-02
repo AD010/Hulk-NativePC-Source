@@ -151,6 +151,10 @@ int main() {
   bad_named_models.groups[0].records[0].body_size=95u;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
       bad_named_models,Groups(),named_breakables);});
+  auto empty_index_model=Groups();
+  empty_index_model["Models"][2].size=0u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,empty_index_model,named_breakables);});
   auto unknown_named_hash=named_models;
   unknown_named_hash.groups[0].records[0].resource_id=0x999u;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
