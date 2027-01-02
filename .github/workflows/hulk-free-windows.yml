@@ -195,7 +195,7 @@ jobs:
                       raise SystemExit(f"CP382/383 tool member hash mismatch: {name}")
                   (output_dir / name).write_bytes(data)
           print("[CP382/383] Pinned archive, revision, member inventory and SHA-256 manifest verified.")
-            '@ | python - $toolsArchive $toolsDir
+          '@ | python - $toolsArchive $toolsDir
             if ($LASTEXITCODE -ne 0) { throw 'Pinned CP382/383 tool archive manifest verification failed.' }
 
             python -m pip install --disable-pip-version-check 'capstone==5.0.9'
@@ -272,7 +272,7 @@ jobs:
                   info.external_attr = 0o100644 << 16
                   archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
           print(hashlib.sha256(output_path.read_bytes()).hexdigest())
-            '@ | python - $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
+          '@ | python - $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $auditZip -PathType Leaf)) { throw 'Private CP382/383 evidence ZIP creation failed.' }
             $auditDigest = (Get-FileHash -LiteralPath $auditZip -Algorithm SHA256).Hash.ToLowerInvariant()
             "HULK_CP382_AUDIT_ZIP=$auditZip" >> $env:GITHUB_ENV
