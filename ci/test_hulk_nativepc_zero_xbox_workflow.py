@@ -143,8 +143,14 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
         self.assertIn("DiligentGraphics/DiligentCore", candidate)
         self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
-        self.assertIn("'-BuildOnly'", candidate)
-        self.assertIn("first-Present claim made", candidate)
+        self.assertNotIn("'-BuildOnly'", candidate)
+        self.assertIn("package_xexrecomp_qa.py --verify-archive $output", candidate)
+        self.assertIn("verified manual-test package=", candidate)
+        self.assertIn("gameplay/first-Present not certified", candidate)
+        self.assertIn("Upload XEXRecomp QA build for manual launch testing", candidate)
+        self.assertIn("actions/upload-artifact@v4", candidate)
+        self.assertIn("Hulk-XEXRecomp-USA-QA-${{ github.run_id }}.zip", candidate)
+        self.assertIn("if-no-files-found: error", candidate)
         publish_step = candidate.split(
             "      - name: Publish QA candidate (disabled until first Present certification)",1
         )[1]
