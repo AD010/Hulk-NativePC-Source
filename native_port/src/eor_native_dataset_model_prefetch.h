@@ -28,6 +28,50 @@ CollectKnownDatasetModelAssetHashes(
     const DatasetReferenceLimits& reference_limits={}) {
   std::vector<std::uint32_t> hashes;
   std::unordered_set<std::uint32_t> seen;
+  const auto equal_group=[](std::string_view a,std::string_view b) {
+    if(a.size()!=b.size())return false;
+    for(std::size_t i=0;i<a.size();++i) {
+      auto x=static_cast<unsigned char>(a[i]);
+      auto y=static_cast<unsigned char>(b[i]);
+      if(x>='A'&&x<='Z')x=static_cast<unsigned char>(x+('a'-'A'));
+      if(y>='A'&&y<='Z')y=static_cast<unsigned char>(y+('a'-'A'));
+      if(x!=y)return false;
+    }
+    return true;
+  };
+  const std::vector<::hulk::eor::Resource>* indexed_models=nullptr;
+  for(const auto& [name,records]:index_groups) {
+    if(!equal_group(name,"Models"))continue;
+    if(indexed_models)
+      throw std::invalid_argument("Authenticated USA index has ambiguous Models groups");
+    indexed_models=&records;
+  }
+
+  // Named-group Dataset variants carry embedded resource records. A direct
+  // Models group is an independently source-authenticated model list after
+  // its ID, exact body extent and backing bytes are checked against INDEX.IND.
+  bool found_named_models=false;
+  for(const auto& group:document.groups) {
+    if(!equal_group(group.name,"Models"))continue;
+    if(found_named_models || !indexed_models)
+      throw std::invalid_argument("Dataset Models group has no unique authenticated USA index");
+    found_named_models=true;
+    for(const auto& record:group.records) {
+      if(!record.resource_id)
+        throw std::invalid_argument("Dataset Models group contains a null resource ID");
+      const auto found=std::lower_bound(indexed_models->begin(),indexed_models->end(),
+          record.resource_id,[](const ::hulk::eor::Resource& resource,std::uint32_t value) {
+            return resource.hash<value;
+          });
+      if(found==indexed_models->end() || found->hash!=record.resource_id ||
+         found->size!=record.body_size || found->reserved)
+        throw std::invalid_argument(
+            "Dataset Models record identity or extent differs from authenticated USA INDEX");
+      (void)document.BodyBytes(record);
+      if(seen.insert(record.resource_id).second)
+        hashes.push_back(record.resource_id);
+    }
+  }
 
   if(document.resource.mode==2u) {
     const auto source=ParseDatasetReferenceList(document.resource,reference_limits);
@@ -37,7 +81,6 @@ CollectKnownDatasetModelAssetHashes(
       if(seen.insert(hash).second)hashes.push_back(hash);
   }
 
-  const auto models=index_groups.find("Models");
   const auto quickdatas=index_groups.find("QuickDatas");
   for(const auto& record:breakables) {
     if(!record.resource_id || quickdatas==index_groups.end())
@@ -56,14 +99,14 @@ CollectKnownDatasetModelAssetHashes(
     for(const auto& stage:record.stages) {
       const auto hash=stage.model;
       if(!hash || seen.contains(hash))continue;
-      if(models==index_groups.end())
+      if(!indexed_models)
         throw std::invalid_argument(
             "BruceBreakable model reference has no authenticated Models group");
-      const auto found=std::lower_bound(models->second.begin(),models->second.end(),hash,
+      const auto found=std::lower_bound(indexed_models->begin(),indexed_models->end(),hash,
           [](const ::hulk::eor::Resource& resource,std::uint32_t value) {
             return resource.hash<value;
           });
-      if(found==models->second.end() || found->hash!=hash || !found->size ||
+      if(found==indexed_models->end() || found->hash!=hash || !found->size ||
          found->reserved)
         throw std::invalid_argument(
             "BruceBreakable stage.model is not present in the authenticated USA Models index");
