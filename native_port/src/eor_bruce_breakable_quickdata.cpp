@@ -543,4 +543,27 @@ std::vector<std::uint32_t> CollectBruceBreakableModelResourceHashes(
   return hashes;
 }
 
+std::vector<BruceBreakableHavokResourceReference>
+CollectBruceBreakableHavokResourceReferences(
+    std::span<const BruceBreakableQuickData> records) {
+  std::vector<BruceBreakableHavokResourceReference> references;
+  std::unordered_set<std::uint64_t> seen;
+  const auto add=[&](hulk::eor::havok::DatasetPackfileKind kind,
+                     std::uint32_t hash) {
+    if(!hash)return;
+    const auto key=(std::uint64_t(static_cast<std::uint8_t>(kind))<<32u)|hash;
+    if(seen.insert(key).second)
+      references.push_back({kind,hash});
+  };
+  for(const auto& record:records) {
+    if(!record.resource_id)
+      Fail("decoded BruceBreakable record has no authenticated outer resource ID");
+    add(hulk::eor::havok::DatasetPackfileKind::HavokMopp,
+        record.havok_mopp_override);
+    for(const auto& stage:record.stages)
+      add(hulk::eor::havok::DatasetPackfileKind::Havok,stage.havok);
+  }
+  return references;
+}
+
 }  // namespace hulk::eor::dataset

@@ -263,6 +263,26 @@ int main() {
       0x11000001u,0x11000002u,0x11000003u}));
   decoded_records[1].resource_id=0u;
   MustThrow([&]{(void)CollectBruceBreakableModelResourceHashes(decoded_records);});
+  decoded_records[1].resource_id=0xA002u;
+
+  // Havoks and HavokMopps are separate authenticated index namespaces.
+  // Deduplication is by (kind,hash), not by the raw 32-bit hash alone.
+  decoded_records[0].havok_mopp_override=0x22000001u;
+  decoded_records[0].stages[0].havok=0x33000001u;
+  decoded_records[0].stages[1].havok=0u;
+  decoded_records[0].stages[2].havok=0x22000001u;
+  decoded_records[1].havok_mopp_override=0x22000001u;
+  decoded_records[1].stages[0].havok=0x33000002u;
+  decoded_records[1].stages[1].havok=0x22000001u;
+  using HavokKind=hulk::eor::havok::DatasetPackfileKind;
+  const auto havok_refs=CollectBruceBreakableHavokResourceReferences(decoded_records);
+  assert((havok_refs==std::vector<BruceBreakableHavokResourceReference>{
+      {HavokKind::HavokMopp,0x22000001u},
+      {HavokKind::Havok,0x33000001u},
+      {HavokKind::Havok,0x22000001u},
+      {HavokKind::Havok,0x33000002u}}));
+  decoded_records[1].resource_id=0u;
+  MustThrow([&]{(void)CollectBruceBreakableHavokResourceReferences(decoded_records);});
   std::cout << "source-bounded BruceBreakable QuickData object graph, resource links, relocation coverage, and malformed-input rejection passed\n";
   return 0;
 }

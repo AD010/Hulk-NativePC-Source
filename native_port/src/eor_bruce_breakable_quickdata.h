@@ -2,6 +2,7 @@
 
 #include "eor_archive.h"
 #include "eor_dataset_document.h"
+#include "eor_havok_dataset_entry.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -74,6 +75,13 @@ struct BruceBreakableStage final {
   std::vector<BruceBreakableBreakForce> extra_break_forces;
 };
 
+struct BruceBreakableHavokResourceReference final {
+  hulk::eor::havok::DatasetPackfileKind kind =
+      hulk::eor::havok::DatasetPackfileKind::Havok;
+  std::uint32_t resource_hash = 0;
+  friend bool operator==(const BruceBreakableHavokResourceReference&) = default;
+};
+
 struct BruceBreakableQuickData final {
   std::uint32_t resource_id = 0;
   std::size_t source_bytes = 0;
@@ -116,6 +124,15 @@ DecodeBruceBreakableQuickDataGroup(
 // source order is preserved and these IDs are asset references, not placements.
 [[nodiscard]] std::vector<std::uint32_t>
 CollectBruceBreakableModelResourceHashes(
+    std::span<const BruceBreakableQuickData> records);
+
+// Collect typed, nonzero nested Havok/HavokMopp IDs from source-decoded
+// BruceBreakable records. The USA INDEX groups are different namespaces:
+// identical numeric hashes in Havoks and HavokMopps remain distinct.
+// Root overrides are emitted before stage Havok references; duplicate
+// (kind,hash) pairs preserve first-seen source order.
+[[nodiscard]] std::vector<BruceBreakableHavokResourceReference>
+CollectBruceBreakableHavokResourceReferences(
     std::span<const BruceBreakableQuickData> records);
 
 }  // namespace hulk::eor::dataset
