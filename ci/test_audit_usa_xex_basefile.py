@@ -48,6 +48,7 @@ class UsaXexBasefileAuditTests(unittest.TestCase):
         self.assertEqual(FINISH_JOB_TABLE, 0x8253DFDC)
         self.assertEqual(len(FINISH_JOB_TARGETS), 13)
         self.assertEqual(len(set(FINISH_JOB_TARGETS)), 12)
+        self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x82531168], 0x387F0180)
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x825312E4], 0x915F01C4)
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x825312E8], 0x917F01C8)
         self.assertEqual(QUEUE_CALLBACK_INSTRUCTIONS[0x828E7A28], 0x817D0044)
