@@ -92,6 +92,10 @@ using ResolvedDatasetRefs=dataset::ResolvedDatasetReferenceGraph
                             const dataset::DatasetReferenceLimits&) const;
 ResolvedDatasetRefs volatile g_session_resolved_dataset_refs=
     &NativePcGameSession::ReadResolvedDatasetReferences;
+using PrefetchResolvedModelRefs = std::vector<std::uint32_t>
+    (NativePcGameSession::*)(const dataset::ResolvedDatasetReferenceGraph&,bool);
+PrefetchResolvedModelRefs volatile g_session_prefetch_dataset_models=
+    &NativePcGameSession::PrefetchResolvedModelReferences;
 using BreakableQuickData=std::vector<dataset::BruceBreakableQuickData>
     (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
                             const dataset::ParseLimits&) const;
@@ -104,7 +108,8 @@ int main() {
           !g_session_destroy || !g_session_request || !g_session_tick ||
           !g_session_shutdown || !g_session_archive_runtime ||
           !g_session_aot_package || !g_session_dataset_groups ||
-          !g_session_resolved_dataset_refs || !g_session_breakable_quickdata ||
+          !g_session_resolved_dataset_refs || !g_session_prefetch_dataset_models ||
+          !g_session_breakable_quickdata ||
           !g_session_class_catalog || !g_session_failed_model ||
           !g_session_retry_model || !g_original_classes) ? 1 : 0;
 }
