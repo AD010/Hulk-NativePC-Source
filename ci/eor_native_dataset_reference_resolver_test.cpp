@@ -1,5 +1,7 @@
 #include "../native_port/src/eor_native_dataset_reference_resolver.h"
+#include "../native_port/src/eor_native_dataset_model_prefetch.h"
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
@@ -25,9 +27,35 @@ DatasetReferenceDocument Source() {
   return d;
 }
 std::map<std::string,std::vector<Resource>> Groups() {
-  return {{"Models",{{0x100u,16u,32u,0u},{0x200u,48u,64u,0u}}},
-          {"QuickDatas",{{0x300u,112u,128u,0u}}},
+  return {{"Models",{{0x100u,16u,32u,0u},{0x200u,48u,64u,0u},{0x500u,80u,96u,0u}}},
+          {"QuickDatas",{{0x300u,112u,128u,0u},{0x301u,144u,160u,0u}}},
           {"Havoks",{{0x400u,240u,256u,0u}}}};
+}
+void Be32(std::vector<std::byte>& out,std::uint32_t value) {
+  out.push_back(static_cast<std::byte>(value>>24u));
+  out.push_back(static_cast<std::byte>(value>>16u));
+  out.push_back(static_cast<std::byte>(value>>8u));
+  out.push_back(static_cast<std::byte>(value));
+}
+void Owner(std::vector<std::byte>& out,const char* name,
+           std::span<const std::uint32_t> hashes) {
+  for(const char* p=name;;++p) {
+    out.push_back(static_cast<std::byte>(static_cast<unsigned char>(*p)));
+    if(!*p)break;
+  }
+  Be32(out,static_cast<std::uint32_t>(hashes.size()));
+  for(const auto hash:hashes)Be32(out,hash);
+}
+OwnedDatasetDocument CombinedDocument() {
+  OwnedDatasetDocument document;
+  document.resource.resource_name="_world_links_";
+  document.resource.mode=2u;
+  document.resource.declared_group_count=2u;
+  const std::uint32_t models[]{0x100u,0x200u,0x100u,0u};
+  const std::uint32_t quickdatas[]{0x300u,0x301u};
+  Owner(document.resource.group_stream,"Models",models);
+  Owner(document.resource.group_stream,"QuickDatas",quickdatas);
+  return document;
 }
 }
 int main() {
@@ -78,5 +106,39 @@ int main() {
   auto duplicate=Groups();
   duplicate["Models"][1].hash=duplicate["Models"][0].hash;
   MustThrow([&]{(void)ResolveDatasetReferenceGraph(Source(),duplicate);});
+
+  // One Dataset document contributes both mode-2 Model owner references
+  // and typed BruceBreakable stage.model IDs. Verify stable first-seen order,
+  // cross-source deduplication, non-mode-2 handling and fail-closed identity.
+  auto document=CombinedDocument();
+  std::vector<BruceBreakableQuickData> breakables(2u);
+  breakables[0].resource_id=0x300u;
+  breakables[0].stages.resize(3u);
+  breakables[0].stages[0].model=0x200u; // Duplicate of the owner list.
+  breakables[0].stages[1].model=0x500u; // New to the combined list.
+  breakables[1].resource_id=0x301u;
+  breakables[1].stages.resize(2u);
+  breakables[1].stages[0].model=0x100u; // Already seen in owner list.
+  breakables[1].stages[1].model=0x500u; // Duplicate breakable stage.
+  assert((CollectKnownDatasetModelAssetHashes(document,Groups(),breakables)==
+      std::vector<std::uint32_t>{0x100u,0x200u,0x500u}));
+  auto bad_breakable=breakables;
+  bad_breakable[0].stages[1].model=0x999u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(document,Groups(),bad_breakable);});
+  bad_breakable=breakables;
+  bad_breakable[0].resource_id=0u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(document,Groups(),bad_breakable);});
+  auto non_reference_mode=document;
+  non_reference_mode.resource.mode=0u;
+  assert((CollectKnownDatasetModelAssetHashes(non_reference_mode,Groups(),
+      std::span<const BruceBreakableQuickData>(breakables.data(),1u))==
+      std::vector<std::uint32_t>{0x200u,0x500u}));
+  auto bad_reference_document=document;
+  // Change the first referenced model from a valid ID to one absent in INDEX.
+  const auto model_name_bytes=std::string("Models").size()+1u;
+  const auto first_id_offset=model_name_bytes+4u;
+  bad_reference_document.resource.group_stream[first_id_offset+3u]=std::byte{0x99};
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      bad_reference_document,Groups(),breakables);});
   return 0;
 }
