@@ -491,30 +491,30 @@ try {
     # full AOT metadata package, and their link/stream/scene contract tests.
     # The graph has no XEX guest, ReXGlue, NativeX, or PPC code generation.
     $NativePcSource = Join-Path $RepoRoot 'native_port'
-    # Reuse the authenticated decrypted USA PE file image. Guest code and
-    # class metadata are read through each PE section's PointerToRawData mapping;
-    # this artifact is not a loaded image and must never be indexed at VA-ImageBase.
-    $NativeClassCatalogMapped = Join-Path $env:RUNNER_TEMP 'hulk-usa-class-catalog-mapped.bin'
+    # Reuse the authenticated decompressed XEX basefile. CP401 proves that
+    # guest VAs map directly to basefile[guest_VA - LoadAddress]; PE
+    # PointerToRawData is section metadata only, never a second byte mapping.
+    $NativeClassCatalogBasefile = Join-Path $env:RUNNER_TEMP 'hulk-usa-class-catalog-basefile.bin'
     $NativeClassCatalogInclude = Join-Path $NativePcSource 'src/eor_native_original_class_catalog_data.inc'
     try {
         Invoke-CheckedWithSafeDiagnostics 'python' @(
-            (Join-Path $RepoRoot 'ci/restore_usa_mapped_image.py'),$GameXex,$NativeClassCatalogMapped
+            (Join-Path $RepoRoot 'ci/restore_usa_mapped_image.py'),$GameXex,$NativeClassCatalogBasefile
         ) -FailureLabel 'USA authenticated XEX basefile restoration'
         Invoke-CheckedWithSafeDiagnostics 'python' @(
             (Join-Path $NativePcSource 'recompiler/tools/test_hulk_indirect_dispatch_codegen.py'),
-            '--config-only','--mapped-image',$NativeClassCatalogMapped
-        ) -FailureLabel 'USA original indirect switch PE-byte audit'
+            '--config-only','--xex-basefile',$NativeClassCatalogBasefile
+        ) -FailureLabel 'USA original indirect switch guest-basefile audit'
         Invoke-CheckedWithSafeDiagnostics 'python' @(
             (Join-Path $RepoRoot 'ci/generate_usa_native_class_catalog.py'),
-            '--mapped-image',$NativeClassCatalogMapped,'--output',$NativeClassCatalogInclude
+            '--xex-basefile',$NativeClassCatalogBasefile,'--output',$NativeClassCatalogInclude
         ) -FailureLabel 'USA native class catalog generation'
         if (-not (Test-Path -LiteralPath $NativeClassCatalogInclude -PathType Leaf)) {
             throw 'USA native class catalog include was not generated.'
         }
         Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations authenticated; PPC callbacks remain opaque tokens.'
     } finally {
-        if (Test-Path -LiteralPath $NativeClassCatalogMapped -PathType Leaf) {
-            Remove-Item -LiteralPath $NativeClassCatalogMapped -Force
+        if (Test-Path -LiteralPath $NativeClassCatalogBasefile -PathType Leaf) {
+            Remove-Item -LiteralPath $NativeClassCatalogBasefile -Force
         }
     }
     $NativePcGraphBuildDir = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-session-graph'
