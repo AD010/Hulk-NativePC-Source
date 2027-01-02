@@ -559,7 +559,7 @@ jobs:
             }
           } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cp401Upload -Encoding utf8
 
-          gh release upload hulk-ci-input-on-publish "$basefileUpload $havokUpload $cp401Upload" --repo AD010/hulk-cloud --clobber
+          gh release upload hulk-ci-input-on-publish $basefileUpload $havokUpload $cp401Upload --repo AD010/hulk-cloud --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Private CP401 USA XEX basefile/Havok report upload failed.' }
           $verifyDir = Join-Path $reportRoot 'redownload-verify'
           New-Item -ItemType Directory -Force -Path $verifyDir | Out-Null
