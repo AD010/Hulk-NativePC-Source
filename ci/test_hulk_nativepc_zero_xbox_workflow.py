@@ -56,9 +56,11 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn('"authority": "CP401"', audit)
         self.assertIn('"production_admission": False', audit)
         self.assertIn("test_guest_va_maps_to_basefile_offset_not_pe_raw_pointer", tests)
-        self.assertIn("def section_file_offset(", generator)
-        self.assertIn("offset=s.raw_ptr+within", generator)
-        self.assertNotIn("def basefile_offset(", generator)
+        self.assertIn("XEXBasefileImage", generator)
+        self.assertIn("self.image.read_va(va, size)", generator)
+        self.assertIn("basefile[guest_VA - LoadAddress]", generator)
+        self.assertNotIn("section_file_offset(", generator)
+        self.assertNotIn("raw_pointer +", generator)
         self.assertIn('"candidate_semantic_roles_assigned": False', havok)
         self.assertIn("pe_raw_pointer_mismatches -ne 637", workflow)
         self.assertIn("semantic roles assigned=0; runtime integrated=false", workflow)
@@ -112,14 +114,19 @@ class NativePcWorkflowTests(unittest.TestCase):
         # to regenerate metadata-only class registrations. It must delete both
         # input images before any host build/package stage; the resulting
         # zero-Xbox runtime/package must not contain either input.
-        catalog_start = host.index("      - name: Generate authenticated USA class registry table")
+        catalog_start = host.index("      - name: Generate USA class registry from authenticated XEX basefile")
         catalog_end = host.index("      - name: Configure isolated Win32 Vulkan", catalog_start)
         catalog_step = host[catalog_start:catalog_end]
         host_without_catalog_input = host[:catalog_start] + host[catalog_end:]
         self.assertIn("default.xex", catalog_step)
         self.assertIn("restore_usa_mapped_image.py", catalog_step)
         self.assertIn("generate_usa_native_class_catalog.py", catalog_step)
-        self.assertIn("Remove-Item -LiteralPath $mapped -Force", catalog_step)
+        self.assertIn("--xex-basefile $basefile", catalog_step)
+        self.assertIn("Remove-Item -LiteralPath $basefile -Force", catalog_step)
+        self.assertIn("audit_usa_xex_basefile.py", catalog_step)
+        self.assertIn("audit_usa_havok_worker_dispatch.py", catalog_step)
+        self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py", catalog_step)
+        self.assertNotIn("audit_usa_owner_registry_ppc32be_disassembly_383.py", catalog_step)
         self.assertIn("Remove-Item -LiteralPath $xex -Force", catalog_step)
         self.assertIn("callbacks remain opaque PPC tokens", catalog_step)
         self.assertNotIn("default.xex", host_without_catalog_input)
@@ -489,8 +496,8 @@ class NativePcWorkflowTests(unittest.TestCase):
         cpp_test = (ROOT / "ci" / "eor_native_pc_aot_shader_bank_test.cpp").read_text(encoding="utf-8")
         package_cpp = (ROOT / "native_port" / "src" / "eor_native_pc_aot_shader_package.cpp").read_text(encoding="utf-8")
 
-        start = workflow.index("      - name: Generate authenticated USA class registry table")
-        end = workflow.index("      - name: Publish corrected CP382/383 evidence privately", start)
+        start = workflow.index("      - name: Generate USA class registry from authenticated XEX basefile")
+        end = workflow.index("      - name: Configure isolated Win32 Vulkan", start)
         source_step = workflow[start:end]
         self.assertIn("Hulk-EoR-Offline-USA.zip", source_step)
         self.assertIn("95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7", verifier)
@@ -533,38 +540,29 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertIn("package.FindOriginalXdkSamplerDeclarations(pixel,Stage::Pixel)", cpp_test)
         self.assertIn("validated_pairs!=2597u", package_cpp)
 
-    def test_cp382_383_uses_pinned_private_tools_and_preserves_static_only_boundary(self):
+    def test_cp382_383_pe_file_tools_are_archival_not_xex_basefile_runtime_inputs(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-        start = workflow.index("      - name: Generate authenticated USA class registry table")
+        start = workflow.index("      - name: Generate USA class registry from authenticated XEX basefile")
         end = workflow.index("      - name: Configure isolated Win32 Vulkan", start)
         catalog = workflow[start:end]
         verifier = (ROOT / "ci" / "verify_cp382_383_tool_archive.py").read_text(encoding="utf-8")
         packager = (ROOT / "ci" / "package_cp382_383_audit.py").read_text(encoding="utf-8")
 
-        self.assertIn("hulk-cp382-383-tools-d9c2c2ef3b5f.zip", catalog)
-        self.assertIn("633cc157102442a581b0eec3e84214b7e87a2583c86d6f05aadbdfeb6f6e5b8f", verifier)
-        self.assertIn("d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225", verifier)
+        self.assertNotIn("hulk-cp382-383-tools-d9c2c2ef3b5f.zip", catalog)
+        self.assertNotIn("audit_usa_owner_registry_pe_file_image_382.py", catalog)
+        self.assertNotIn("audit_usa_owner_registry_ppc32be_disassembly_383.py", catalog)
+        self.assertNotIn("package_cp382_383_audit.py", catalog)
+        self.assertNotIn("Publish corrected CP382/383 evidence privately", workflow)
+        self.assertNotIn("HULK_CP382_AUDIT_ZIP_SHA256", workflow)
         self.assertIn("EXPECTED_FILES", verifier)
         self.assertIn("manifest.json", verifier)
-        self.assertIn("capstone==5.0.9", catalog)
-        self.assertIn("test_usa_owner_registry_pe_reaudit_382.py", verifier)
-        self.assertIn("test_usa_owner_registry_ppc32be_disassembly_383.py", verifier)
-        self.assertIn("audit_usa_owner_registry_pe_file_image_382.py", verifier)
-        self.assertIn("audit_usa_owner_registry_ppc32be_disassembly_383.py", verifier)
         self.assertIn("CORRECTED_SOURCE_WINDOWS_ONLY", packager)
         self.assertIn("STATIC_DISASSEMBLY_ONLY", packager)
-        self.assertIn("31053", packager)
-        self.assertIn("0x1A6600", packager)
-        self.assertIn("0x1B2000", packager)
         self.assertIn("UNASSIGNED_REVALIDATION_CANDIDATE", packager)
         self.assertIn("UNASSIGNED_STATIC_DISASSEMBLY_ONLY", packager)
-        self.assertIn("python ci/verify_cp382_383_tool_archive.py", catalog)
-        self.assertIn("python ci/package_cp382_383_audit.py", catalog)
-        self.assertNotIn("@'", catalog, "standalone CP382/CP383 helpers must replace inline PowerShell here-strings")
-        self.assertIn("python ci/test_cp382_383_static_tools.py", workflow)
-        self.assertIn("Publish corrected CP382/383 evidence privately", workflow)
-        self.assertIn("HULK_CP382_AUDIT_ZIP_SHA256", workflow)
-        self.assertNotIn("api/repos/AD010/hulk-cloud/contents/research", workflow)
+        self.assertIn("CP401", catalog)
+        self.assertIn("pe_raw_pointer_mismatches -ne 637", catalog)
+
 
     def test_cp382_private_tool_bundle_verifier_checks_manifest_and_members(self):
         with tempfile.TemporaryDirectory() as directory:

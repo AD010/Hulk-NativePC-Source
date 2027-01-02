@@ -124,7 +124,7 @@ jobs:
           if ($unresolved.Count -ne 0) { throw ('DiligentCore submodules are not at pinned gitlinks: ' + ($unresolved -join '; ')) }
           Write-Host ("[HULK/DILIGENT] native-host recursive pinned submodules verified=" + $status.Count)
 
-      - name: Generate authenticated USA class registry table
+      - name: Generate USA class registry from authenticated XEX basefile
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
@@ -148,114 +148,57 @@ jobs:
           if ($sha -cne '346A73690303F6633BFDAF9850E78793FE07CDBFB8F849B89FBEE320630B11F0') { throw 'USA XEX SHA mismatch for class catalog.' }
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
           if ($LASTEXITCODE -ne 0) { throw 'Python cryptography installation failed.' }
-          $mapped = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-mapped.bin'
-          $toolsArchiveName = 'hulk-cp382-383-tools-d9c2c2ef3b5f.zip'
-          $toolsArchive = Join-Path $root $toolsArchiveName
-          $toolsDir = Join-Path $root 'cp382-383-tools'
-          $cp382Report = Join-Path $root 'usa-owner-registry-cp382.json'
-          $cp383Report = Join-Path $root 'usa-owner-registry-cp383.json'
+          python -m pip install --disable-pip-version-check 'capstone==5.0.9'
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 installation failed.' }
+
+          python ci/test_restore_usa_mapped_image.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX basefile restoration regression failed.' }
+          python ci/test_hulk_xex_basefile_image.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA XEX guest-VA/basefile reader regression failed.' }
+          python ci/test_generate_usa_native_class_catalog.py
+          if ($LASTEXITCODE -ne 0) { throw 'USA class catalog RVA addressing regression failed.' }
+          python ci/test_audit_usa_xex_basefile.py
+          if ($LASTEXITCODE -ne 0) { throw 'CP401 USA XEX import/PData audit regression failed.' }
+          python ci/test_audit_usa_havok_worker_dispatch.py
+          if ($LASTEXITCODE -ne 0) { throw 'CP401 Havok guest-basefile audit regression failed.' }
+
+          $basefile = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-xex-basefile.bin'
+          $basefileReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-xex-basefile-audit.json'
+          $havokReport = Join-Path $env:RUNNER_TEMP 'hulk-usa-havok-basefile-candidates.json'
           try {
-            python ci/restore_usa_mapped_image.py $xex $mapped
-            if ($LASTEXITCODE -ne 0) { throw 'USA PE restoration for class catalog failed.' }
-            python ci/generate_usa_native_class_catalog.py --mapped-image $mapped --output native_port/src/eor_native_original_class_catalog_data.inc
-            if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation failed.' }
-
-            # Use the immutable private tools archive; do not fetch individual
-            # private files through the Contents API (the old source of HTTP 404).
-            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $toolsArchiveName --dir $root --clobber
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $toolsArchive -PathType Leaf)) { throw 'Pinned private CP382/383 tool archive download failed.' }
-            $toolsDigest = (Get-FileHash -LiteralPath $toolsArchive -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($toolsDigest -cne '633cc157102442a581b0eec3e84214b7e87a2583c86d6f05aadbdfeb6f6e5b8f') { throw 'Pinned CP382/383 tool archive SHA-256 mismatch.' }
-
-            python ci/verify_cp382_383_tool_archive.py $toolsArchive $toolsDir
-            if ($LASTEXITCODE -ne 0) { throw 'Pinned CP382/383 tool archive manifest verification failed.' }
-
-            if ($LASTEXITCODE -ne 0) { throw 'Pinned CP382/383 tool archive manifest verification failed.' }
-
-            python -m pip install --disable-pip-version-check 'capstone==5.0.9'
-            if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 installation failed.' }
-            Push-Location $toolsDir
-            try {
-              python -m unittest -v test_usa_owner_registry_pe_reaudit_382.py
-              if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic PE/PData regressions failed.' }
-              python -m unittest -v test_usa_owner_registry_ppc32be_disassembly_383.py
-              if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regressions failed.' }
-              python .\audit_usa_owner_registry_pe_file_image_382.py $mapped --json-out $cp382Report
-              if ($LASTEXITCODE -ne 0) { throw 'CP382 corrected PE-file-image/PData audit failed.' }
-              python .\audit_usa_owner_registry_ppc32be_disassembly_383.py $mapped --json-out $cp383Report
-              if ($LASTEXITCODE -ne 0) { throw 'CP383 corrected PPC32BE disassembly audit failed.' }
-            } finally {
-              Pop-Location
+            python ci/restore_usa_mapped_image.py $xex $basefile
+            if ($LASTEXITCODE -ne 0) { throw 'Authenticated USA XEX basefile restoration failed.' }
+            python ci/audit_usa_xex_basefile.py --xex $xex --basefile $basefile --json-out $basefileReport
+            if ($LASTEXITCODE -ne 0) { throw 'CP401 USA XEX import/PData address audit failed.' }
+            $baseAudit = Get-Content -LiteralPath $basefileReport -Raw | ConvertFrom-Json
+            if ($baseAudit.status -ne 'VERIFIED_XEX_BASEFILE_GUEST_ADDRESSING' -or
+                $baseAudit.address_model.authority -ne 'CP401' -or
+                $baseAudit.imports.record_count -ne 637 -or
+                $baseAudit.imports.pe_raw_pointer_mismatches -ne 637 -or
+                $baseAudit.pdata.record_count -ne 31053) {
+              throw 'CP401 basefile/import/PData audit failed its pinned USA identity/census.'
             }
 
-            $ownerAudit = Get-Content -LiteralPath $cp382Report -Raw | ConvertFrom-Json
-            $disassemblyAudit = Get-Content -LiteralPath $cp383Report -Raw | ConvertFrom-Json
-            if ($ownerAudit.status -cne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
-                $ownerAudit.source.pe_file_image_sha256 -cne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-                $ownerAudit.source.pdata.function_count -ne 31053 -or
-                $ownerAudit.source.text.rva -cne '0x1B2000' -or
-                $ownerAudit.source.text.raw_pointer -cne '0x1A6600' -or
-                $ownerAudit.counts.source_leads -ne 31) {
-              throw 'CP382 source identity, corrected .text mapping, PData census or candidate count mismatch.'
-            }
-            if ($disassemblyAudit.status -cne 'STATIC_DISASSEMBLY_ONLY' -or
-                $disassemblyAudit.source.pe_file_image_sha256 -cne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
-                $disassemblyAudit.source.pdata.function_count -ne 31053 -or
-                $disassemblyAudit.decoder.version -cne '5.0.9' -or
-                $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
-                $disassemblyAudit.counts.disassembled_instructions -le 0) {
-              throw 'CP383 source identity, PData census, Capstone version or disassembly count mismatch.'
-            }
-            $semanticAssignments382 = @($ownerAudit.candidates | Where-Object { $_.semantic_status -cne 'UNASSIGNED_REVALIDATION_CANDIDATE' })
-            $semanticAssignments383 = @($disassemblyAudit.windows | Where-Object { $_.semantic_status -cne 'UNASSIGNED_STATIC_DISASSEMBLY_ONLY' })
-            if ($semanticAssignments382.Count -ne 0 -or $semanticAssignments383.Count -ne 0) {
-              throw 'CP382/383 must remain static evidence; no candidate semantic roles may be assigned.'
+            python ci/audit_usa_havok_worker_dispatch.py --xex-basefile $basefile --json-out $havokReport
+            if ($LASTEXITCODE -ne 0) { throw 'CP401 Havok guest-basefile candidate audit failed.' }
+            $havokAudit = Get-Content -LiteralPath $havokReport -Raw | ConvertFrom-Json
+            if ($havokAudit.status -ne 'STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY' -or
+                $havokAudit.candidate_count -ne 37 -or
+                $havokAudit.source.pdata.function_count -ne 31053 -or
+                $havokAudit.implementation_boundary.havok_worker_runtime_integrated -ne $false) {
+              throw 'CP401 Havok basefile audit did not retain its candidate-only admission boundary.'
             }
 
-            $shortSha = $env:GITHUB_SHA.Substring(0,12)
-            $auditZipName = "Hulk-CP382-383-Audit-$shortSha-$env:GITHUB_RUN_ID.zip"
-            $auditZip = Join-Path $env:RUNNER_TEMP $auditZipName
-            python ci/package_cp382_383_audit.py $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $auditZip -PathType Leaf)) { throw 'Private CP382/383 evidence ZIP creation failed.' }
-
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $auditZip -PathType Leaf)) { throw 'Private CP382/383 evidence ZIP creation failed.' }
-            $auditDigest = (Get-FileHash -LiteralPath $auditZip -Algorithm SHA256).Hash.ToLowerInvariant()
-            "HULK_CP382_AUDIT_ZIP=$auditZip" >> $env:GITHUB_ENV
-            "HULK_CP382_AUDIT_ZIP_NAME=$auditZipName" >> $env:GITHUB_ENV
-            "HULK_CP382_AUDIT_ZIP_SHA256=$auditDigest" >> $env:GITHUB_ENV
-            Write-Host ("[CP382] leads=" + $ownerAudit.counts.source_leads + " owners=" + $ownerAudit.counts.leads_with_pdata_owner + " windows=" + $ownerAudit.counts.corrected_code_windows_fingerprinted + " branches=" + $ownerAudit.counts.direct_branch_edges + " PData=" + $ownerAudit.source.pdata.function_count)
-            Write-Host ("[CP383] disassembled=" + $disassemblyAudit.counts.disassembled_instructions + " undecoded=" + $disassemblyAudit.counts.undecoded_words + " indirect-control=" + $disassemblyAudit.counts.indirect_control_transfers + " Capstone=" + $disassemblyAudit.decoder.version)
-            Write-Host "[CP382/383] Static evidence only: semantic roles, ABIs and runtime integration remain unassigned."
+            python ci/generate_usa_native_class_catalog.py --xex-basefile $basefile --output native_port/src/eor_native_original_class_catalog_data.inc
+            if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation from guest-RVA bytes failed.' }
           } finally {
-            if (Test-Path -LiteralPath $mapped -PathType Leaf) { Remove-Item -LiteralPath $mapped -Force }
+            if (Test-Path -LiteralPath $basefile -PathType Leaf) { Remove-Item -LiteralPath $basefile -Force }
             if (Test-Path -LiteralPath $xex -PathType Leaf) { Remove-Item -LiteralPath $xex -Force }
           }
-          Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations loaded; callbacks remain opaque PPC tokens.'
+          Write-Host '[HULK/CP401] USA imports=637; PData=31053; Havok candidates=37; candidate semantics remain unassigned.'
+          Write-Host '[HULK/CP401] semantic roles assigned=0; runtime integrated=false.'
+          Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations generated from XEX guest-RVA bytes; callbacks remain opaque PPC tokens.'
 
-      - name: Publish corrected CP382/383 evidence privately and verify round-trip
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:GH_TOKEN) { throw 'Private CP382/383 evidence upload token is unavailable.' }
-          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
-          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to publish CP382/383 evidence outside private hulk-cloud.' }
-          $zip = $env:HULK_CP382_AUDIT_ZIP
-          $name = $env:HULK_CP382_AUDIT_ZIP_NAME
-          if (-not $zip -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'CP382/383 evidence ZIP is missing.' }
-          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
-          if ($LASTEXITCODE -ne 0) { throw 'Private CP382/383 evidence upload failed.' }
-          $verify = Join-Path $env:RUNNER_TEMP 'hulk-cp382-383-evidence-download'
-          New-Item -ItemType Directory -Force -Path $verify | Out-Null
-          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $verify --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'Private CP382/383 evidence could not be downloaded again.' }
-          $downloaded = Join-Path $verify $name
-          $digest = (Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($digest -cne $env:HULK_CP382_AUDIT_ZIP_SHA256) { throw 'Private CP382/383 evidence SHA-256 changed after upload/download.' }
-          python -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert set(z.namelist()) == {'usa-owner-registry-cp382.json','usa-owner-registry-cp383.json','manifest.json'}" $downloaded
-          if ($LASTEXITCODE -ne 0) { throw 'Downloaded CP382/383 evidence ZIP failed integrity/member verification.' }
-          Write-Host ("[CP382/383] Private audit evidence uploaded and SHA-verified: " + $name)
       - name: Configure isolated Win32 Vulkan and NativePC resource graphs
         shell: pwsh
         run: |
