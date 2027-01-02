@@ -5,6 +5,11 @@
 using namespace hulk::eor::reflection;
 
 namespace {
+constexpr OriginalClassSourceRecord kGeneratedUsaClassRows[] = {
+#include "../native_port/src/eor_native_original_class_catalog_data.inc"
+};
+static_assert(sizeof(kGeneratedUsaClassRows) / sizeof(kGeneratedUsaClassRows[0]) == 715u);
+
 OriginalClassSourceRecord row(
     std::uint32_t callsite,
     std::uint32_t metadata,
@@ -98,5 +103,14 @@ void rejects_empty_catalog() {
 int main() {
     generic_source_validated_catalog();
     rejects_empty_catalog();
+
+    // Validate the actual 715-row USA registrar output, not only synthetic rows.
+    const OriginalClassCatalog usa(kGeneratedUsaClassRows);
+    assert(usa.Count() == 715u);
+    assert(usa.Root() != nullptr);
+    assert(usa.Root()->source.name == "EStorable");
+    assert(usa.FindByName("EStorable") == usa.Root());
+    assert(usa.FindByMetadataAddress(usa.Root()->source.metadata_address) == usa.Root());
+    assert(usa.FindByName("ENotARealUSAClass") == nullptr);
     return 0;
 }
