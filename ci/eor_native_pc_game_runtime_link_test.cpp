@@ -137,6 +137,37 @@ using SessionLoadBreakableHavokImages = std::vector<NativeDatasetHavokImage>
 SessionLoadBreakableHavokImages volatile g_session_load_breakable_havok_images =
     &NativePcGameSession::LoadBruceBreakableHavokImages;
 
+namespace {
+bool TestDatasetAssetBatchLookups() {
+  NativePcDatasetAssetBatch batch;
+  dataset::BruceBreakableQuickData quickdata;
+  quickdata.resource_id=0xA001u;
+  quickdata.source_bytes=96u;
+  batch.breakable_quickdatas.push_back(std::move(quickdata));
+
+  NativePcDatasetHavokAsset havok_asset;
+  havok_asset.reference.kind=havok::DatasetPackfileKind::Havok;
+  havok_asset.reference.resource_hash=0x100u;
+  batch.havok_assets.push_back(std::move(havok_asset));
+
+  NativePcDatasetHavokAsset mopp_asset;
+  mopp_asset.reference.kind=havok::DatasetPackfileKind::HavokMopp;
+  mopp_asset.reference.resource_hash=0x100u;
+  batch.havok_assets.push_back(std::move(mopp_asset));
+
+  const auto* owner=batch.FindBreakableQuickData(0xA001u);
+  if(!owner || owner->source_bytes!=96u ||
+     batch.FindBreakableQuickData(0xA002u))return false;
+  const auto* havok_asset_found=
+      batch.FindHavokAsset(havok::DatasetPackfileKind::Havok,0x100u);
+  const auto* mopp_asset_found=
+      batch.FindHavokAsset(havok::DatasetPackfileKind::HavokMopp,0x100u);
+  return havok_asset_found && mopp_asset_found &&
+      havok_asset_found!=mopp_asset_found &&
+      !batch.FindHavokAsset(havok::DatasetPackfileKind::Havok,0x200u);
+}
+} // namespace
+
 int main() {
   return (!g_construct || !g_destroy || !g_tick || !g_source_tick ||
           !g_texture_count || !g_shutdown || !g_session_construct ||
@@ -152,5 +183,6 @@ int main() {
           !g_archive_load_breakable_havok_images ||
           !g_session_load_breakable_havok_images ||
           !g_session_class_catalog || !g_session_failed_model ||
-          !g_session_retry_model || !g_original_classes) ? 1 : 0;
+          !g_session_retry_model || !g_original_classes ||
+          !TestDatasetAssetBatchLookups()) ? 1 : 0;
 }
