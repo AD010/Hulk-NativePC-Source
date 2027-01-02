@@ -9,8 +9,9 @@
 #include <vector>
 
 namespace {
-#define Check(condition) do { if(!(condition)) { \
-  std::fprintf(stderr,"[HULK/STARTUP-TEST] %s:%d: %s\n",__FILE__,__LINE__,#condition); \
+// Variadic so commas in braced initializer lists remain part of one assertion.
+#define Check(...) do { if(!(__VA_ARGS__)) { \
+  std::fprintf(stderr,"[HULK/STARTUP-TEST] %s:%d: %s\n",__FILE__,__LINE__,#__VA_ARGS__); \
   std::fflush(stderr); std::abort(); \
 } } while(false)
 enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Window,
