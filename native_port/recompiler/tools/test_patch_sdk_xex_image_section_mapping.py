@@ -49,6 +49,34 @@ class XexBasefileImportTests(unittest.TestCase):
         self.assertEqual(len(UPSTREAM_CPP_BLOB), 40)
         self.assertEqual(len(UPSTREAM_HEADER_BLOB), 40)
 
+    def test_verify_sdk_ignores_comments_but_rejects_executable_pe_remapping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk_xex = root / "runtime/xex"
+            sdk_xex.mkdir(parents=True)
+            cpp = READ_IMPORTS_NEW.replace(
+                "uint32_t value = 0;",
+                "uint32_t value = 0; // PointerToRawData is only forbidden in executable code",
+            )
+            header = IMPORT_NEW.replace(
+                "uint32_t source_word",
+                "// PointerToRawData is not used by this basefile reader\\n    uint32_t source_word",
+            )
+            (sdk_xex / "xex.cpp").write_text(cpp, encoding="utf-8")
+            (sdk_xex / "xex.h").write_text(header, encoding="utf-8")
+
+            # CP401 uses basefile[guest_VA - LoadAddress]. A comment may explain
+            # why PE PointerToRawData is not involved, but code must not use it.
+            verify_sdk(root)
+
+            executable_remap = READ_IMPORTS_NEW.replace(
+                "uint32_t value = 0;",
+                "uint32_t value = 0; const auto raw = PointerToRawData;",
+            )
+            (sdk_xex / "xex.cpp").write_text(executable_remap, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "incorrect PE layout remapping"):
+                verify_sdk(root)
+
     def test_sdk_patch_is_idempotent_when_sdk_root_is_supplied(self):
         if len(sys.argv) < 2:
             self.skipTest("SDK root not supplied")
