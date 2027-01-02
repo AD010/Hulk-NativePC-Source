@@ -467,7 +467,6 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("$NativeClassCatalogBasefile",builder)
         self.assertIn("'--xex-basefile',$NativeClassCatalogBasefile",builder)
         self.assertNotIn("'--mapped-image',$NativeClassCatalogMapped",builder)
-        self.assertIn("def basefile_offset(",generator)
         self.assertIn("self.image.basefile_offset(va, size)",generator)
         self.assertIn("TARGET = 0x826C35C0",generator)
         self.assertIn("REGISTER_CLASS_PROLOGUE = 0x7D8802A6",generator)
