@@ -9,12 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Zero-Xbox NativePC Win64 host validation only (no game EXE)'
+        description: 'Zero-Xbox host validation or explicit transitional XEXRecomp QA (not a NativePC release)'
         required: true
         default: native_host
         type: choice
         options:
           - native_host
+          - xexrecomp_qa_candidate
 permissions:
   contents: read
 concurrency:
@@ -290,9 +291,11 @@ jobs:
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] A SHA-verified host-validation ZIP was stored only in private AD010/hulk-cloud.'
           Write-Host '[HULK/NATIVEPC-ZERO-XBOX] No standalone game executable or playable game ZIP is produced by this target.'
   native_recomp_candidate:
-    name: Legacy XEXRecomp candidate (disabled; not NativePC)
-    if: false # Legacy PPC/XEXRecomp QA is disabled; NativePC progress must stay zero-Xbox.
-    # Keep the gameplay candidate on the proven Windows Server 2022 hosted runner.
+    name: Transitional XEXRecomp QA candidate (not a NativePC release)
+    if: github.repository == 'AD010/Hulk-NativePC-Source' && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.target == 'xexrecomp_qa_candidate') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-xexrecomp-qa]')))
+    # Explicitly opt-in transitional QA: the EXE embeds and executes the retail PPC guest.
+    # This can prove the current Vulkan startup path, but is never a zero-Xbox release.
+    # A push runs this job only when its commit message carries [run-xexrecomp-qa].
     runs-on: windows-2022
     timeout-minutes: 330
     env:
