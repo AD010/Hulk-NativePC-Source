@@ -62,6 +62,11 @@ class NativePcGameSession final {
   ReadResolvedDatasetReferences(std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
       const dataset::DatasetReferenceLimits& reference_limits={}) const;
+  // Queue unique, authenticated Models-group resources referenced by an already
+  // resolved Dataset graph. This prefetches assets only; it does not infer entity
+  // placement, transforms, visibility, or Draw ownership.
+  [[nodiscard]] std::vector<std::uint32_t> PrefetchResolvedModelReferences(
+      const dataset::ResolvedDatasetReferenceGraph& graph,bool current_frame=false);
   [[nodiscard]] std::vector<dataset::BruceBreakableQuickData>
   ReadBruceBreakableQuickDatas(std::uint32_t dataset_resource_hash,
       const dataset::DatasetResourceLimits& resource_limits={},
