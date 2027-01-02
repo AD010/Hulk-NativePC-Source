@@ -4,12 +4,13 @@
 #include "../native_port/src/eor_win32_vulkan_host.h"
 #include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <utility>
 #include <vector>
 
 namespace {
 #define Check(condition) do { if(!(condition)) { \
-  std::fprintf(stderr,"[HULK/STARTUP-TEST] %s:%d: %s\\n",__FILE__,__LINE__,#condition); \
+  std::fprintf(stderr,"[HULK/STARTUP-TEST] %s:%d: %s\n",__FILE__,__LINE__,#condition); \
   std::fflush(stderr); std::abort(); \
 } } while(false)
 enum Step { Roles, Pack, Load, Identity, Enable, Disable, Capture, Material, Window,
