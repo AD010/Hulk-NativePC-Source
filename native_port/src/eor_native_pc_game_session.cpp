@@ -9,6 +9,7 @@
 #include <system_error>
 #include <string>
 #include <utility>
+#include <unordered_set>
 
 namespace hulk::eor::world {
 namespace {
@@ -203,6 +204,41 @@ std::vector<std::uint32_t> NativePcGameSession::PrefetchBruceBreakableModelRefer
   const auto quickdatas=ReadBruceBreakableQuickDatas(
       dataset_resource_hash,resource_limits,parse_limits);
   auto hashes=dataset::CollectBruceBreakableModelResourceHashes(quickdatas);
+  if(!hashes.empty())
+    RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
+  return hashes;
+}
+
+std::vector<std::uint32_t> NativePcGameSession::PrefetchKnownDatasetModelAssets(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const dataset::DatasetReferenceLimits& reference_limits,bool current_frame) {
+  auto document=OriginalArchiveRuntime().ReadParsedDatasetResource(
+      dataset_resource_hash,resource_limits,parse_limits);
+  const auto& groups=OriginalArchiveRuntime().DatasetIndexedGroups();
+  std::vector<std::uint32_t> hashes;
+  std::unordered_set<std::uint32_t> seen;
+
+  // Mode 2 is the only authenticated owner-reference list format. Other
+  // Dataset modes may still contain a typed QuickDatas group; leave their
+  // class/placement data opaque rather than feeding them to this parser.
+  if(document.resource.mode==2u) {
+    const auto references=dataset::ParseDatasetReferenceList(
+        document.resource,reference_limits);
+    const auto graph=dataset::ResolveDatasetReferenceGraph(references,groups);
+    auto model_hashes=dataset::CollectResolvedDatasetGroupResourceHashes(
+        graph,"Models");
+    for(const auto hash:model_hashes)
+      if(seen.insert(hash).second)hashes.push_back(hash);
+  }
+
+  const auto breakables=dataset::DecodeBruceBreakableQuickDataGroup(document,groups);
+  const auto breakable_models=
+      dataset::CollectBruceBreakableModelResourceHashes(breakables);
+  for(const auto hash:breakable_models)
+    if(seen.insert(hash).second)hashes.push_back(hash);
+
   if(!hashes.empty())
     RequestWorldModels(std::span<const std::uint32_t>(hashes),current_frame);
   return hashes;
