@@ -31,12 +31,12 @@ CollectMode2DatasetModelAssetHashes(
   return CollectResolvedDatasetGroupResourceHashes(graph,"Models");
 }
 
-// Merge the two Dataset model sources whose schemas are currently admitted:
-// mode-2 reference-list owners mapped through authenticated INDEX groups, and
-// the six typed BruceBreakable QuickData classes. The input QuickData records
-// must come from DecodeBruceBreakableQuickDataGroup for this same Dataset and
-// index. Results preserve source order: generic Models references first,
-// then new stage.model references. This returns asset IDs, never placements.
+// Merge the named-group model sources whose schemas are currently admitted:
+// direct Models records and the six typed BruceBreakable QuickData classes.
+// The input QuickData records must come from DecodeBruceBreakableQuickDataGroup
+// for this same Dataset and index. Results preserve source order: direct Models
+// records first, then new stage.model references. This returns asset IDs,
+// never placements. Reference-only mode 2 uses the separate collector above.
 [[nodiscard]] inline std::vector<std::uint32_t>
 CollectKnownDatasetModelAssetHashes(
     const OwnedDatasetDocument& document,
