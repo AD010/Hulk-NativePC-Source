@@ -57,34 +57,30 @@ def put_word(image: bytearray, va: int, word: int) -> None:
 
 
 
-def make_pe_file_image(size_of_image: int = 0x2000) -> bytearray:
+def make_xex_basefile(size_of_image: int = 0x2000) -> bytearray:
     if size_of_image < 0x2000 or size_of_image & 0xFFF:
         raise ValueError("fixture SizeOfImage must be 4 KiB aligned and >= 0x2000")
     raw_pointer = 0x400
     text_rva = 0x1000
     raw_size = size_of_image - text_rva
-    image = bytearray(raw_pointer + raw_size)
+    image = bytearray(size_of_image)
     image[:2] = b"MZ"
     nt = 0x80
     struct.pack_into("<I", image, 0x3C, nt)
-    image[nt:nt + 4] = b"PE\0\0"
+    image[nt:nt + 4] = b"PE\\0\\0"
     struct.pack_into("<HH", image, nt + 4, 0x01F2, 1)
     struct.pack_into("<H", image, nt + 20, 0xE0)
     optional = nt + 24
     struct.pack_into("<H", image, optional, 0x010B)
     struct.pack_into("<I", image, optional + 28, BASE)
     struct.pack_into("<II", image, optional + 32, 0x1000, 0x200)
-    struct.pack_into("<I", image, optional + 56, size_of_image)
-    struct.pack_into("<I", image, optional + 60, 0x400)
+    struct.pack_into("<II", image, optional + 56, size_of_image, 0x400)
     section = optional + 0xE0
-    image[section:section + 8] = b".text\0\0\0"
+    image[section:section + 8] = b".text\\0\\0\\0"
     struct.pack_into("<IIII", image, section + 8, raw_size, text_rva, raw_size, raw_pointer)
+    # Bytes at PointerToRawData are decoys; guest instructions live at the RVA.
+    image[raw_pointer:raw_pointer + raw_size] = b"R" * raw_size
     return image
-
-
-def put_file_word(image: bytearray, va: int, word: int) -> None:
-    offset = 0x400 + (va - BASE - 0x1000)
-    struct.pack_into(">I", image, offset, word)
 
 class SourceCompatibilityTests(unittest.TestCase):
     def test_source_hashes_must_match_before_instruction_comparison(self):
@@ -144,35 +140,36 @@ class BranchCodecTests(unittest.TestCase):
     def test_pe_and_sha_validation_and_mapped_bounds(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "mapped.bin"
-            image = make_pe_file_image(0x2000)
-            put_file_word(image, BASE + 0x1000, 0x60000000)
+            image = make_xex_basefile(0x2000)
+            put_word(image, BASE + 0x1000, 0x60000000)
             path.write_bytes(image)
             digest = hashlib.sha256(bytes(image)).hexdigest()
-            loaded, mapped_size = load_mapped_image(path, digest, BASE)
-            self.assertEqual(len(loaded), 0x2000)
+            basefile, mapped_size = load_mapped_image(path, digest, BASE)
+            self.assertEqual(len(basefile), 0x2000)
             self.assertEqual(mapped_size, 0x2000)
-            self.assertEqual(read_be32_at(loaded, BASE, BASE + 0x1000), 0x60000000)
-            self.assertNotEqual(bytes(image[0x1000:0x1004]), bytes([0x60, 0, 0, 0]))
+            self.assertEqual(read_be32_at(basefile, BASE, BASE + 0x1000), 0x60000000)
+            self.assertNotEqual(bytes(image[0x400:0x404]), bytes([0x60, 0, 0, 0]))
+            self.assertEqual(basefile, bytes(image))
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 load_mapped_image(path, "0" * 64, BASE)
 
-            bad_base = make_pe_file_image(0x2000)
+            bad_base = make_xex_basefile(0x2000)
             struct.pack_into("<I", bad_base, 0x80 + 24 + 28, 0x90000000)
             wrong_base = Path(td) / "wrong-base.bin"
             wrong_base.write_bytes(bad_base)
-            with self.assertRaisesRegex(ValueError, "base mismatch"):
+            with self.assertRaisesRegex(ValueError, "ImageBase mismatch"):
                 load_mapped_image(
                     wrong_base, hashlib.sha256(bytes(bad_base)).hexdigest(), BASE
                 )
 
-            bad_magic = make_pe_file_image(0x2000)
+            bad_magic = make_xex_basefile(0x2000)
             struct.pack_into("<H", bad_magic, 0x80 + 24, 0x020B)
             with self.assertRaisesRegex(ValueError, "not PE32"):
                 verify_mapped_pe_identity(bytes(bad_magic), BASE)
 
-            truncated = make_pe_file_image(0x2000)
+            truncated = make_xex_basefile(0x2000)
             struct.pack_into("<H", truncated, 0x80 + 20, 0x10)
-            with self.assertRaisesRegex(ValueError, "Truncated PE"):
+            with self.assertRaisesRegex(ValueError, "optional header is truncated"):
                 verify_mapped_pe_identity(bytes(truncated), BASE)
 
         self.assertIsNone(read_be32_at(b"\0" * 16, BASE, BASE - 4))
@@ -259,10 +256,10 @@ class VerifiedChainTests(unittest.TestCase):
             self.assertNotIn(forbidden, serialized)
 
     def test_end_to_end_cli_and_owner_sets_are_read_only(self):
-        image = make_pe_file_image(0x400000)
+        image = make_xex_basefile(0x400000)
         stub_address = 0x822D0770
         target_address = 0x8221D888
-        put_file_word(image, stub_address, encode_b(stub_address, target_address))
+        put_word(image, stub_address, encode_b(stub_address, target_address))
         rows = default_function_rows()
         rows[4] = (
             "fn_stub", f"{stub_address:08X}", "16", "jump stub", "", "",
@@ -327,7 +324,7 @@ class VerifiedChainTests(unittest.TestCase):
             script = Path(__file__).resolve().parents[1] / "ci/verify_gamma_stub_targets.py"
             command = [
                 sys.executable, str(script), str(archive_path),
-                "--mapped-image", str(image_path), "--root", str(repo),
+                "--xex-basefile", str(image_path), "--root", str(repo),
                 "--expected-archive-sha256", archive_sha,
                 "--expected-image-sha256", image_sha, "--image-base", hex(BASE),
                 "--json-out", str(output),
