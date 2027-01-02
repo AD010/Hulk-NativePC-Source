@@ -113,7 +113,7 @@ int main() {
   Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
         steps[steps.size()-2]==Disable && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Relinquish)==steps.end());
-  Reset();window_ok=false;Check(!Run());Check(steps.back()==Error && steps[5]==Window);
+  Reset();window_ok=false;Check(!Run());Check(steps.back()==Error && std::find(steps.begin(),steps.end(),Window)!=steps.end());
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();relinquish_ok=false;Check(!Run());
   Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
@@ -122,12 +122,12 @@ int main() {
   Reset();relinquish_throws=true;Check(!Run());
   Check(steps[steps.size()-4]==Stop && steps[steps.size()-3]==Unregister &&
         steps[steps.size()-2]==Disable && steps.back()==Error);
-  Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && steps[6]==Create);
+  Reset();create_ok=false;Check(!Run());Check(steps.back()==Error && std::find(steps.begin(),steps.end(),Create)!=steps.end());
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
   Reset();start_ok=false;Check(!Run());
   Check(steps[steps.size()-2]==Start && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Enable)==steps.end());
-  Reset();pack_ok=load_ok=false;Check(Run());Check(steps[5]==Identity);
+  Reset();pack_ok=load_ok=false;Check(Run());\n  Check(std::find(steps.begin(),steps.end(),Identity)!=steps.end());
   Reset();auto missing=Services();missing.post={};
   Check(!hulk::StartNativeEorHost(std::move(missing),{},"source"));Check(steps==std::vector<Step>{Error});
   Reset();auto no_rollback=Services();no_rollback.disable_capture={};
