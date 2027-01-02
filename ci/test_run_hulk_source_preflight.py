@@ -66,7 +66,7 @@ class SourceGateTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, body)
 
-    def test_current_main_pushes_only_zero_xbox_host_validation(self):
+    def test_main_pushes_host_and_only_opt_in_transitional_candidate(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
         header, jobs = workflow.split("jobs:", 1)
         self.assertIn("workflow_dispatch:", header)
@@ -76,7 +76,7 @@ class SourceGateTests(unittest.TestCase):
         self.assertIn("'native_port/**'", header)
         self.assertIn("inputs:", header)
         self.assertIn("- native_host", header)
-        self.assertNotIn("native_recomp_candidate", header)
+        self.assertIn("- xexrecomp_qa_candidate", header)
         self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertLess(
@@ -91,10 +91,14 @@ class SourceGateTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", host)
         self.assertIn("inputs.target == 'native_host'", host)
         self.assertNotIn("AllowTransitionalXexGuest", host)
-        self.assertIn("Legacy XEXRecomp candidate (disabled; not NativePC)", candidate)
-        self.assertIn("if: false", candidate)
-        self.assertNotIn("github.event_name == 'workflow_dispatch'", candidate)
-        self.assertNotIn("github.event_name == 'push'", candidate)
+        self.assertIn("Transitional XEXRecomp QA candidate (not a NativePC release)", candidate)
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("inputs.target == 'xexrecomp_qa_candidate'", candidate)
+        self.assertIn("github.event_name == 'push'", candidate)
+        self.assertIn("contains(github.event.head_commit.message, '[run-xexrecomp-qa]')", candidate)
+        self.assertNotIn("if: false", candidate.split(
+            "      - name: Build NativePC EXE", 1
+        )[0])
 
     def test_dataset_sidecars_are_built_and_run_by_native_host(self):
         workflow = gate.WORKFLOW.read_text(encoding="utf-8")
