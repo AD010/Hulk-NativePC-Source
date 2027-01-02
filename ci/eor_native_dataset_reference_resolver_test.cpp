@@ -107,44 +107,26 @@ int main() {
   duplicate["Models"][1].hash=duplicate["Models"][0].hash;
   MustThrow([&]{(void)ResolveDatasetReferenceGraph(Source(),duplicate);});
 
-  // One Dataset document contributes both mode-2 Model owner references
-  // and typed BruceBreakable stage.model IDs. Verify stable first-seen order,
-  // cross-source deduplication, non-mode-2 handling and fail-closed identity.
+  // Mode 2 is reference-only and must use its dedicated parser. It has
+  // no named groups and must not be passed through the QuickData decoder.
   auto document=CombinedDocument();
-  std::vector<BruceBreakableQuickData> breakables(2u);
-  breakables[0].resource_id=0x300u;
-  breakables[0].source_bytes=128u;
-  breakables[0].stages.resize(3u);
-  breakables[0].stages[0].model=0x200u; // Duplicate of the owner list.
-  breakables[0].stages[1].model=0x500u; // New to the combined list.
-  breakables[1].resource_id=0x301u;
-  breakables[1].source_bytes=160u;
-  breakables[1].stages.resize(2u);
-  breakables[1].stages[0].model=0x100u; // Already seen in owner list.
-  breakables[1].stages[1].model=0x500u; // Duplicate breakable stage.
-  assert((CollectKnownDatasetModelAssetHashes(document,Groups(),breakables)==
-      std::vector<std::uint32_t>{0x100u,0x200u,0x500u}));
-  auto bad_breakable=breakables;
-  bad_breakable[0].stages[1].model=0x999u;
-  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(document,Groups(),bad_breakable);});
-  bad_breakable=breakables;
-  bad_breakable[0].resource_id=0u;
-  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(document,Groups(),bad_breakable);});
-  auto non_reference_mode=document;
-  non_reference_mode.resource.mode=0u;
-  assert((CollectKnownDatasetModelAssetHashes(non_reference_mode,Groups(),
-      std::span<const BruceBreakableQuickData>(breakables.data(),1u))==
-      std::vector<std::uint32_t>{0x200u,0x500u}));
+  assert((CollectMode2DatasetModelAssetHashes(document.resource,Groups())==
+      std::vector<std::uint32_t>{0x100u,0x200u}));
   auto bad_reference_document=document;
   // Change the first referenced model from a valid ID to one absent in INDEX.
   const auto model_name_bytes=std::string("Models").size()+1u;
   const auto first_id_offset=model_name_bytes+4u;
   bad_reference_document.resource.group_stream[first_id_offset+3u]=std::byte{0x99};
-  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
-      bad_reference_document,Groups(),breakables);});
+  MustThrow([&]{(void)CollectMode2DatasetModelAssetHashes(
+      bad_reference_document.resource,Groups());});
+  auto wrong_reference_mode=document.resource;
+  wrong_reference_mode.mode=3u;
+  MustThrow([&]{(void)CollectMode2DatasetModelAssetHashes(
+      wrong_reference_mode,Groups());});
 
-  // Named-group Dataset modes can expose a direct indexed Models group.
-  // Its complete body extent must be backed by the same owned Dataset bytes.
+  // Named-group Dataset modes can expose a direct indexed Models group and
+  // typed QuickDatas together. Verify direct records precede new stage.model
+  // IDs, with duplicates removed across both QuickData records and the group.
   OwnedDatasetDocument named_models;
   named_models.resource.mode=0u;
   named_models.resource.group_stream.resize(96u,std::byte{0x7f});
@@ -152,13 +134,19 @@ int main() {
   direct_group.name="models";
   direct_group.records.push_back({0x500u,96u,0u,0u});
   named_models.groups.push_back(std::move(direct_group));
-  std::vector<BruceBreakableQuickData> named_breakables(1u);
+  std::vector<BruceBreakableQuickData> named_breakables(2u);
   named_breakables[0].resource_id=0x300u;
   named_breakables[0].source_bytes=128u;
-  named_breakables[0].stages.push_back({});
+  named_breakables[0].stages.resize(2u);
   named_breakables[0].stages[0].model=0x200u;
+  named_breakables[0].stages[1].model=0x500u; // Duplicate of direct Models group.
+  named_breakables[1].resource_id=0x301u;
+  named_breakables[1].source_bytes=160u;
+  named_breakables[1].stages.resize(2u);
+  named_breakables[1].stages[0].model=0x200u; // Duplicate of first stage.
+  named_breakables[1].stages[1].model=0x100u;
   assert((CollectKnownDatasetModelAssetHashes(named_models,Groups(),named_breakables)==
-      std::vector<std::uint32_t>{0x500u,0x200u}));
+      std::vector<std::uint32_t>{0x500u,0x200u,0x100u}));
   auto bad_named_models=named_models;
   bad_named_models.groups[0].records[0].body_size=95u;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
@@ -175,5 +163,17 @@ int main() {
   wrong_quickdata_extent[0].source_bytes++;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
       named_models,Groups(),wrong_quickdata_extent);});
+  auto bad_quickdata_model=named_breakables;
+  bad_quickdata_model[0].stages[0].model=0x999u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,Groups(),bad_quickdata_model);});
+  auto missing_quickdata_identity=named_breakables;
+  missing_quickdata_identity[0].resource_id=0u;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,Groups(),missing_quickdata_identity);});
+  auto reference_mode_named_document=document;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      reference_mode_named_document,Groups(),
+      std::span<const BruceBreakableQuickData>{});});
   return 0;
 }
