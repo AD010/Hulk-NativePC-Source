@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -28,9 +29,13 @@ class XexBasefileImportTests(unittest.TestCase):
         self.assertIn("img.Read32(im.record, value)", out)
         self.assertIn("im.source_word = value;", out)
         self.assertIn(CPP_MARKER, out)
+        # Check executable C++ tokens, not explanatory comments. The patch
+        # documents why PE raw-pointer mapping is forbidden for XEX basefile
+        # guest addresses, so scanning comments would reject the correct code.
+        implementation = re.sub(r"//[^\r\n]*|/\*[\s\S]*?\*/", "", out)
         for forbidden in ("MapBasefileToLoadedImage", "ReadImportDescriptorWord",
                           "PointerToRawData", "file_image_layout"):
-            self.assertNotIn(forbidden, out)
+            self.assertNotIn(forbidden, implementation)
         self.assertEqual(patch_read_imports(out), out)
 
     def test_patch_rejects_modified_or_partially_patched_source(self):
