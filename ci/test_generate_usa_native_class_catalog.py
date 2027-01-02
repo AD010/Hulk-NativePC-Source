@@ -8,6 +8,7 @@ from pathlib import Path
 
 from generate_usa_native_class_catalog import (
     XexBasefile, branch_link_target, scan, setup_registers, sign_extend_16,
+    verify_registration_target, TARGET, REGISTER_CLASS_PROLOGUE,
 )
 
 BASE = 0x82000000
@@ -51,6 +52,34 @@ class FakeInstructions:
         return self.words.get(va, 0x4E800020)
 
 
+class FakePdataImage:
+    def __init__(self, start: int, end: int, prologue_word: int):
+        from types import SimpleNamespace
+        self.base = BASE
+        self._pdata_section = SimpleNamespace(
+            virtual_address=0x4000, virtual_extent=16
+        )
+        self._prologue_word = prologue_word
+        self._pdata = bytearray(16)
+        words = (end - start) // 4
+        struct.pack_into(">II", self._pdata, 0, start, (words << 8) | 3)
+
+    def u32(self, address: int, expected: str | None = None) -> int:
+        if expected != ".text":
+            raise AssertionError(f"unexpected code section: {expected}")
+        return self._prologue_word
+
+    def section(self, name: str):
+        if name != ".pdata":
+            raise AssertionError(f"unexpected data section: {name}")
+        return self._pdata_section
+
+    def read(self, address: int, size: int, expected: str | None = None) -> bytes:
+        if address != BASE + 0x4000 or expected != ".pdata" or size != 16:
+            raise AssertionError((hex(address), size, expected))
+        return bytes(self._pdata[:size])
+
+
 class UsaNativeClassCatalogTests(unittest.TestCase):
     def test_guest_bytes_use_rva_not_pointer_to_raw_data(self):
         data = make_basefile()
@@ -83,6 +112,27 @@ class UsaNativeClassCatalogTests(unittest.TestCase):
     def test_branch_link_target(self):
         self.assertEqual(branch_link_target(0x48000009, BASE + 0x1000), BASE + 0x1008)
         self.assertIsNone(branch_link_target(0x4E800020, BASE + 0x1000))
+
+    def test_pinned_class_registrar_is_the_usa_pdata_function_entry(self):
+        self.assertEqual(TARGET, 0x826C35C0)
+        self.assertEqual(REGISTER_CLASS_PROLOGUE, 0x7D8802A6)
+        image = FakePdataImage(TARGET, 0x826C3638, REGISTER_CLASS_PROLOGUE)
+        self.assertEqual(
+            verify_registration_target(image, TARGET, expected_pdata_count=1),
+            (TARGET, 0x826C3638, 3),
+        )
+
+    def test_class_registrar_verifier_rejects_wrong_prologue(self):
+        image = FakePdataImage(TARGET, 0x826C3638, 0x60000000)
+        with self.assertRaisesRegex(ValueError, "prologue mismatch"):
+            verify_registration_target(image, TARGET, expected_pdata_count=1)
+
+    def test_class_registrar_verifier_rejects_interior_target(self):
+        image = FakePdataImage(TARGET, 0x826C3638, REGISTER_CLASS_PROLOGUE)
+        with self.assertRaisesRegex(ValueError, "not a PData function entry"):
+            verify_registration_target(
+                image, TARGET + 4, expected_pdata_count=1
+            )
 
     def test_scan_uses_explicit_factory_target_in_guest_address_space(self):
         class TextSection:

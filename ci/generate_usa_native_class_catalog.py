@@ -17,7 +17,12 @@ from hulk_xex_basefile_image import XEXBasefileError, XEXBasefileImage
 
 BASE = 0x82000000
 SHA = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
-TARGET = 0x826CEFC0
+# USA EStorable class-registration callee, verified from CP401 basefile.
+# 0x826CEFC0 is the name-character predicate, not the class registrar.
+TARGET = 0x826C35C0
+REGISTER_CLASS_PROLOGUE = 0x7D8802A6  # mflr r12
+REGISTER_CLASS_END = 0x826C3638       # exact .pdata end, exclusive
+EXPECTED_PDATA_FUNCTIONS = 31053
 COUNT = 715
 EXPECTED_SIZE_OF_IMAGE = 0x0140E200
 EXPECTED_SECTIONS = {
@@ -149,6 +154,77 @@ def setup_registers(pe: XexBasefile, pc: int) -> dict[int, int | None]:
     return registers
 
 
+def verify_registration_target(
+    pe: XexBasefile,
+    factory_target: int = TARGET,
+    *,
+    expected_pdata_count: int = EXPECTED_PDATA_FUNCTIONS,
+) -> tuple[int, int, int]:
+    """Authenticate the registrar entry against its PPC prologue and PData owner.
+
+    All reads use CP401's decompressed-XEX guest addressing:
+    basefile[guest_VA - LoadAddress]. PE PointerToRawData is never applied
+    as a second mapping.
+    """
+    prologue = pe.u32(factory_target, ".text")
+    if prologue != REGISTER_CLASS_PROLOGUE:
+        raise ValueError(
+            f"class registration prologue mismatch at 0x{factory_target:08X}: "
+            f"0x{prologue:08X}"
+        )
+
+    section = pe.section(".pdata")
+    pdata_va = pe.base + section.virtual_address
+    pdata = pe.read(pdata_va, section.virtual_extent, ".pdata")
+    if not pdata or len(pdata) % 8:
+        raise ValueError("USA .pdata extent is not a non-empty array of 8-byte records")
+
+    record_count = 0
+    owner: tuple[int, int, int] | None = None
+    terminator = False
+    for offset in range(0, len(pdata), 8):
+        start, packed = struct.unpack_from(">II", pdata, offset)
+        if start == 0 and packed == 0:
+            if any(pdata[offset:]):
+                raise ValueError("non-zero bytes after USA .pdata terminator")
+            terminator = True
+            break
+        words = (packed >> 8) & 0x003FFFFF
+        prologue_words = packed & 0xFF
+        end = start + words * 4
+        if (
+            not start or not words or prologue_words > words
+            or (start & 3) or end > 0x100000000
+        ):
+            raise ValueError(f"invalid USA .pdata record at guest offset 0x{offset:X}")
+        record_count += 1
+        if start <= factory_target < end:
+            if owner is not None:
+                raise ValueError(
+                    f"overlapping USA .pdata owners for 0x{factory_target:08X}"
+                )
+            owner = (start, end, prologue_words)
+
+    if not terminator:
+        raise ValueError("USA .pdata terminator is missing")
+    if record_count != expected_pdata_count:
+        raise ValueError(
+            f"USA .pdata function count {record_count} != {expected_pdata_count}"
+        )
+    if owner is None or owner[0] != factory_target:
+        raise ValueError(
+            f"class registrar 0x{factory_target:08X} is not a PData function entry"
+        )
+    if factory_target == TARGET and owner != (
+        TARGET, REGISTER_CLASS_END, 3
+    ):
+        raise ValueError(
+            "pinned USA class registrar PData interval/prologue changed: "
+            + repr(owner)
+        )
+    return owner
+
+
 def scan(pe: XexBasefile, factory_target: int = TARGET) -> list[dict]:
     text = pe.section(".text")
     start = pe.base + text.virtual_address
@@ -272,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         image = XexBasefile(args.xex_basefile.read_bytes())
+        verify_registration_target(image, args.factory_target)
         rows = scan(image, factory_target=args.factory_target)
         validate(image, rows)
         args.output.parent.mkdir(parents=True, exist_ok=True)
