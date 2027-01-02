@@ -318,33 +318,27 @@ NativeOriginalArcGameRuntime::LoadDatasetHavokImage(
 }
 
 std::vector<NativeDatasetHavokImage>
-NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImages(
-    std::uint32_t dataset_resource_hash,
-    const dataset::DatasetResourceLimits& resource_limits,
-    const dataset::ParseLimits& parse_limits,
+NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImagesFromReferences(
+    const dataset::OwnedDatasetDocument& document,
+    std::span<const dataset::BruceBreakableHavokResourceReference> references,
     const havok::DatasetPackfileLimits& envelope_limits) const {
   if(!state_ || state_->stopped.load(std::memory_order_acquire) ||
      !state_->dataset_archive)
     throw std::logic_error(
         "Original USA Dataset/Havok runtime is unavailable or shut down");
 
-  // Parse and validate one Dataset envelope once. Decode only source-audited
-  // QuickData roots, then retain the exact resource namespace alongside each
-  // nested hash; Havok and HavokMopp IDs are not interchangeable.
-  auto document=ReadParsedDatasetResource(
-      dataset_resource_hash,resource_limits,parse_limits);
-  const auto records=dataset::DecodeBruceBreakableQuickDataGroup(
+  // Revalidate the exact source Dataset against the paired USA index before
+  // accepting any nested resource ID. References are supplied by the typed
+  // BruceBreakable decoder in the friend NativePcGameSession composition.
+  dataset::ValidateDatasetDocumentAgainstIndexGroups(
       document,state_->dataset_archive->IndexedGroups());
-  const auto references=
-      dataset::CollectBruceBreakableHavokResourceReferences(records);
-
   std::vector<NativeDatasetHavokImage> images;
   images.reserve(references.size());
   if(references.empty())return images;
 
   // The original USA cylinder-finish coefficient is shared across every
-  // nested image loaded from the Dataset. Build the whole batch against a
-  // private state copy and publish it only after all resources validate.
+  // nested image loaded from this Dataset. Keep finish-state publication
+  // transactional across the complete nested Havok/HavokMopp batch.
   std::lock_guard finish_lock(state_->havok_finish_mutex);
   if(state_->stopped.load(std::memory_order_acquire) || !state_->havok_store)
     throw std::logic_error(
@@ -357,6 +351,22 @@ NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImages(
   }
   state_->havok_cylinder_finish_state=next_finish_state;
   return images;
+}
+
+std::vector<NativeDatasetHavokImage>
+NativeOriginalArcGameRuntime::LoadBruceBreakableHavokImages(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const havok::DatasetPackfileLimits& envelope_limits) const {
+  auto document=ReadParsedDatasetResource(
+      dataset_resource_hash,resource_limits,parse_limits);
+  const auto records=dataset::DecodeBruceBreakableQuickDataGroup(
+      document,DatasetIndexedGroups());
+  const auto references=
+      dataset::CollectBruceBreakableHavokResourceReferences(records);
+  return LoadBruceBreakableHavokImagesFromReferences(
+      document,references,envelope_limits);
 }
 
 void NativeOriginalArcGameRuntime::RequestWorldModels(
