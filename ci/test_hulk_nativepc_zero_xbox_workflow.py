@@ -464,6 +464,32 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("default.xex", workflow.casefold())
         self.assertNotIn("XEXRecomp", workflow)
 
+    def test_cp382_383_uses_pinned_private_tools_and_preserves_static_only_boundary(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        start = workflow.index("      - name: Generate authenticated USA class registry table")
+        end = workflow.index("      - name: Configure isolated Win32 Vulkan", start)
+        catalog = workflow[start:end]
+
+        self.assertIn("hulk-cp382-383-tools-d9c2c2ef3b5f.zip", catalog)
+        self.assertIn("633cc157102442a581b0eec3e84214b7e87a2583c86d6f05aadbdfeb6f6e5b8f", catalog)
+        self.assertIn("d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225", catalog)
+        self.assertIn("manifest.json", catalog)
+        self.assertIn("capstone==5.0.9", catalog)
+        self.assertIn("test_usa_owner_registry_pe_reaudit_382.py", catalog)
+        self.assertIn("test_usa_owner_registry_ppc32be_disassembly_383.py", catalog)
+        self.assertIn("audit_usa_owner_registry_pe_file_image_382.py", catalog)
+        self.assertIn("audit_usa_owner_registry_ppc32be_disassembly_383.py", catalog)
+        self.assertIn("CORRECTED_SOURCE_WINDOWS_ONLY", catalog)
+        self.assertIn("STATIC_DISASSEMBLY_ONLY", catalog)
+        self.assertIn("31053", catalog)
+        self.assertIn("0x1A6600", catalog)
+        self.assertIn("0x1B2000", catalog)
+        self.assertIn("UNASSIGNED_REVALIDATION_CANDIDATE", catalog)
+        self.assertIn("UNASSIGNED_STATIC_DISASSEMBLY_ONLY", catalog)
+        self.assertIn("Publish corrected CP382/383 evidence privately", workflow)
+        self.assertIn("HULK_CP382_AUDIT_ZIP_SHA256", workflow)
+        self.assertNotIn("api/repos/AD010/hulk-cloud/contents/research", workflow)
+
 
 
 if __name__ == "__main__":
