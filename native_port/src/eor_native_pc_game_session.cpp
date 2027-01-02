@@ -249,6 +249,46 @@ std::vector<std::uint32_t> NativePcGameSession::PrefetchKnownDatasetModelAssets(
   return hashes;
 }
 
+NativePcDatasetAssetBatch NativePcGameSession::LoadKnownDatasetAssetBatch(
+    std::uint32_t dataset_resource_hash,
+    const dataset::DatasetResourceLimits& resource_limits,
+    const dataset::ParseLimits& parse_limits,
+    const dataset::DatasetReferenceLimits& reference_limits,
+    const havok::DatasetPackfileLimits& envelope_limits,bool current_frame) {
+  // Decode one authenticated Dataset envelope and route only to the parser
+  // admitted for its exact source mode. The returned batch is assembled before
+  // any model request is queued, so malformed nested resources fail closed.
+  auto decoded=OriginalArchiveRuntime().ReadDecodedDatasetResource(
+      dataset_resource_hash,resource_limits);
+  const auto& groups=OriginalArchiveRuntime().DatasetIndexedGroups();
+  NativePcDatasetAssetBatch batch;
+  if(decoded.mode==2u) {
+    // USA mode 2 has only owner references, never named QuickData groups.
+    batch.model_resource_hashes=
+        dataset::CollectMode2DatasetModelAssetHashes(
+            decoded,groups,reference_limits);
+  } else if(decoded.mode<2u) {
+    auto document=dataset::OwnDatasetDocument(
+        std::move(decoded),dataset::ByteOrder::BigEndian,parse_limits);
+    dataset::ValidateDatasetDocumentAgainstIndexGroups(document,groups);
+    const auto breakables=
+        dataset::DecodeBruceBreakableQuickDataGroup(document,groups);
+    batch.model_resource_hashes=
+        dataset::CollectKnownDatasetModelAssetHashes(
+            document,groups,breakables);
+    const auto havok_references=
+        dataset::CollectBruceBreakableHavokResourceReferences(breakables);
+    batch.havok_images=
+        OriginalArchiveRuntime().LoadBruceBreakableHavokImagesFromReferences(
+            document,havok_references,envelope_limits);
+  }
+
+  if(!batch.model_resource_hashes.empty())
+    RequestWorldModels(
+        std::span<const std::uint32_t>(batch.model_resource_hashes),current_frame);
+  return batch;
+}
+
 void NativePcGameSession::RequestWorldModels(
     std::span<const std::uint32_t> hashes,bool current_frame) {
   if(!UsesOriginalArcSource())
