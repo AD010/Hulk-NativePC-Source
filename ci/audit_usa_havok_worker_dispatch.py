@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """USA Havok worker/source-window audit in the decompressed XEX basefile.
 
-XEX guest PCs and data VAs are read at VA - ImageBase. PE PointerToRawData is
+XEX guest PCs and data VAs are read at VA - LoadAddress. PE PointerToRawData is
 retained only as section metadata and is not used to read runtime instructions.
 This tool emits byte-backed candidates and PData/xref relationships; it does
 not certify a Havok ABI, scheduler implementation, task semantics or physics.
@@ -515,7 +515,7 @@ def audit(path: Path) -> dict[str, object]:
             "size_bytes": len(raw),
             "image_base": f"0x{IMAGE_BASE:08X}",
             "machine": f"0x{MACHINE:04X}",
-            "guest_addressing": "decompressed_xex_basefile[VA-ImageBase]",
+            "guest_addressing": "decompressed_xex_basefile[VA-LoadAddress]",
             "text_geometry": {
                 "rva": f"0x{text.virtual_address:X}",
                 "virtual_size": f"0x{text.virtual_size:X}",
