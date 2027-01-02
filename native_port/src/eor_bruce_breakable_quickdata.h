@@ -79,7 +79,7 @@ struct BruceBreakableHavokResourceReference final {
   hulk::eor::havok::DatasetPackfileKind kind =
       hulk::eor::havok::DatasetPackfileKind::Havok;
   std::uint32_t resource_hash = 0;
-  friend bool operator==(const BruceBreakableHavokResourceReference&) = default;
+  bool operator==(const BruceBreakableHavokResourceReference&) const = default;
 };
 
 struct BruceBreakableQuickData final {
