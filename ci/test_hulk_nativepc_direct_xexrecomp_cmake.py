@@ -207,8 +207,12 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         self.assertIn("HULK_NATIVE_DILIGENT_SOURCE_DIR=$diligent",candidate)
         self.assertIn("diligent-short-drive-mapped",candidate)
         self.assertIn("$builderArguments = @(",candidate)
-        self.assertIn("-BuildOnly",candidate)
-        self.assertIn("Direct XEXRecomp QA build failed with exit code",candidate)
+        self.assertNotIn("-BuildOnly",candidate)
+        self.assertIn("package_xexrecomp_qa.py --verify-archive $output",candidate)
+        self.assertIn("Upload XEXRecomp QA build for manual launch testing",candidate)
+        self.assertIn("actions/upload-artifact@v4",candidate)
+        self.assertIn("if-no-files-found: error",candidate)
+        self.assertIn("first-Present not certified",candidate)
         self.assertLess(candidate.index("Map DiligentCore to a short workspace drive"),candidate.index("Configure Visual Studio x64 environment"))
 
     def test_failed_commands_keep_errors_separate_from_warning_noise_and_always_emit_tail(self):
