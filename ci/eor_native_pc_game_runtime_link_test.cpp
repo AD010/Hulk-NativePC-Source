@@ -119,6 +119,12 @@ using PrefetchKnownDatasetModels = std::vector<std::uint32_t>
         const dataset::ParseLimits&,const dataset::DatasetReferenceLimits&,bool);
 PrefetchKnownDatasetModels volatile g_session_prefetch_known_dataset_models=
     &NativePcGameSession::PrefetchKnownDatasetModelAssets;
+using LoadKnownDatasetAssetBatch = NativePcDatasetAssetBatch
+    (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
+        const dataset::ParseLimits&,const dataset::DatasetReferenceLimits&,
+        const havok::DatasetPackfileLimits&,bool);
+LoadKnownDatasetAssetBatch volatile g_session_load_known_dataset_asset_batch=
+    &NativePcGameSession::LoadKnownDatasetAssetBatch;
 using BreakableQuickData=std::vector<dataset::BruceBreakableQuickData>
     (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
                             const dataset::ParseLimits&) const;
@@ -141,6 +147,7 @@ int main() {
           !g_session_prefetch_dataset_resource_models ||
           !g_session_prefetch_breakable_models ||
           !g_session_prefetch_known_dataset_models ||
+          !g_session_load_known_dataset_asset_batch ||
           !g_session_breakable_quickdata ||
           !g_archive_load_breakable_havok_images ||
           !g_session_load_breakable_havok_images ||
