@@ -248,6 +248,21 @@ int main() {
         target_with_extra_string, target_extra_index, 4u);
   });
 
+  std::vector<BruceBreakableQuickData> decoded_records(2u);
+  decoded_records[0].resource_id=0xA001u;
+  decoded_records[0].stages.resize(3u);
+  decoded_records[0].stages[0].model=0x11000001u;
+  decoded_records[0].stages[1].model=0u;
+  decoded_records[0].stages[2].model=0x11000002u;
+  decoded_records[1].resource_id=0xA002u;
+  decoded_records[1].stages.resize(2u);
+  decoded_records[1].stages[0].model=0x11000001u;
+  decoded_records[1].stages[1].model=0x11000003u;
+  const auto model_refs=CollectBruceBreakableModelResourceHashes(decoded_records);
+  assert((model_refs==std::vector<std::uint32_t>{
+      0x11000001u,0x11000002u,0x11000003u}));
+  decoded_records[1].resource_id=0u;
+  MustThrow([&]{(void)CollectBruceBreakableModelResourceHashes(decoded_records);});
   std::cout << "source-bounded BruceBreakable QuickData object graph, resource links, relocation coverage, and malformed-input rejection passed\n";
   return 0;
 }
