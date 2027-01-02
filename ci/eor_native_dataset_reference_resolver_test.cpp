@@ -167,5 +167,13 @@ int main() {
   unknown_named_hash.groups[0].records[0].resource_id=0x999u;
   MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
       unknown_named_hash,Groups(),named_breakables);});
+  auto ambiguous_model_index=Groups();
+  ambiguous_model_index.emplace("models",ambiguous_model_index.at("Models"));
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,ambiguous_model_index,named_breakables);});
+  auto wrong_quickdata_extent=named_breakables;
+  wrong_quickdata_extent[0].source_bytes++;
+  MustThrow([&]{(void)CollectKnownDatasetModelAssetHashes(
+      named_models,Groups(),wrong_quickdata_extent);});
   return 0;
 }
