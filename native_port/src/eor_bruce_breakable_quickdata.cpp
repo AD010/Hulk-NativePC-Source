@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 namespace hulk::eor::dataset {
@@ -523,6 +524,23 @@ std::vector<BruceBreakableQuickData> DecodeBruceBreakableQuickDataGroup(
     if (item) decoded.push_back(std::move(*item));
   }
   return decoded;
+}
+
+
+std::vector<std::uint32_t> CollectBruceBreakableModelResourceHashes(
+    std::span<const BruceBreakableQuickData> records) {
+  std::vector<std::uint32_t> hashes;
+  std::unordered_set<std::uint32_t> seen;
+  for(const auto& record:records) {
+    if(!record.resource_id)
+      Fail("decoded BruceBreakable record has no authenticated outer resource ID");
+    for(const auto& stage:record.stages) {
+      if(!stage.model)continue;
+      if(seen.insert(stage.model).second)
+        hashes.push_back(stage.model);
+    }
+  }
+  return hashes;
 }
 
 }  // namespace hulk::eor::dataset
