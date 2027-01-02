@@ -41,12 +41,10 @@ CollectMode2DatasetModelAssetHashes(
 CollectKnownDatasetModelAssetHashes(
     const OwnedDatasetDocument& document,
     const std::map<std::string,std::vector<::hulk::eor::Resource>>& index_groups,
-    std::span<const BruceBreakableQuickData> breakables,
-    const DatasetReferenceLimits& reference_limits={}) {
+    std::span<const BruceBreakableQuickData> breakables) {
   if(document.resource.mode>=2u)
     throw std::invalid_argument(
         "Named-group Dataset model collector cannot consume reference-only/no-body modes");
-  (void)reference_limits;
   std::vector<std::uint32_t> hashes;
   std::unordered_set<std::uint32_t> seen;
   const auto equal_group=[](std::string_view a,std::string_view b) {
