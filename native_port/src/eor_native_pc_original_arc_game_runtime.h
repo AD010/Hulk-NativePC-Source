@@ -30,6 +30,7 @@ namespace Diligent { struct IRenderDevice; struct IDeviceContext; }
 namespace hulk::eor::world {
 
 class NativeWorldStream;
+class NativePcGameSession;
 
 using NativeDatasetHavokImage = havok::NativeDatasetHavokImage;
 
@@ -149,6 +150,12 @@ class NativeOriginalArcGameRuntime final {
   void ShutdownAfterGpuCompletion() noexcept;
 
  private:
+  friend class NativePcGameSession;
+  [[nodiscard]] std::vector<NativeDatasetHavokImage>
+  LoadBruceBreakableHavokImagesFromReferences(
+      const dataset::OwnedDatasetDocument& document,
+      std::span<const dataset::BruceBreakableHavokResourceReference> references,
+      const havok::DatasetPackfileLimits& envelope_limits) const;
   struct State;
   std::unique_ptr<State> state_;
 };
