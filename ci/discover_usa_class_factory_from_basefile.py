@@ -117,7 +117,7 @@ def read_class_name(image: XexBasefile, address: int) -> str | None:
         raw = image.read(address, min(MAX_NAME_BYTES, remaining), ".rdata")
     except ValueError:
         return None
-    end = raw.find(b"\\0")
+    end = raw.find(b"\0")
     if end <= 0:
         return None
     try:
@@ -256,9 +256,9 @@ def main() -> int:
         result = discover(image)
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(
-            json.dumps(result, indent=2, sort_keys=True) + "\\n",
+            json.dumps(result, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
-            newline="\\n",
+            newline="\n",
         )
         for item in result["candidate_targets"][:30]:
             print(
