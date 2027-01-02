@@ -172,7 +172,19 @@ class HavokWorkerXexBasefileAddressingTests(unittest.TestCase):
             FUNCTION_LEADS,
         )
         self.assertIn(
+            ("cp334_job_pop_callback_lead", 0x8253D868),
+            FUNCTION_LEADS,
+        )
+        self.assertIn(
+            ("cp341_finish_job_callback_lead", 0x8253DF88),
+            FUNCTION_LEADS,
+        )
+        self.assertIn(
             ("cp335_dispatch_table_candidate", 0x82530A4C, 15 * 4),
+            DATA_LEADS,
+        )
+        self.assertIn(
+            ("cp334_job_pop_dispatch_table_candidate", 0x8253D8D8, 15 * 4),
             DATA_LEADS,
         )
         self.assertIn(
