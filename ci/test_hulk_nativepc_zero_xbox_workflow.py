@@ -132,12 +132,14 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("default.xex", host_without_catalog_input)
         self.assertNotIn("AllowTransitionalXexGuest", host)
 
-        # The legacy guest candidate is retained only as disabled provenance;
-        # no push, manual input, or release target can execute it.
-        self.assertIn("if: false", candidate)
-        self.assertIn("Legacy XEXRecomp candidate (disabled; not NativePC)", candidate)
-        self.assertNotIn("github.event_name == 'push'", candidate)
-        self.assertNotIn("inputs.target == 'native_recomp_candidate'", candidate)
+        # The transitional guest candidate is explicit QA only. It cannot
+        # masquerade as the Zero-Xbox host or a NativePC release.
+        self.assertIn("Transitional XEXRecomp QA candidate (not a NativePC release)", candidate)
+        self.assertIn("github.event_name == 'workflow_dispatch'", candidate)
+        self.assertIn("inputs.target == 'xexrecomp_qa_candidate'", candidate)
+        self.assertIn("github.event_name == 'push'", candidate)
+        self.assertIn("[run-xexrecomp-qa]", candidate)
+        self.assertNotIn("zero_xbox_compatible\\\":true", candidate)
         self.assertIn("ci/build_hulk_nativepc_direct.ps1", candidate)
         self.assertIn("DiligentGraphics/DiligentCore", candidate)
         self.assertIn("HULK_PINNED_XEX_SHA256", candidate)
