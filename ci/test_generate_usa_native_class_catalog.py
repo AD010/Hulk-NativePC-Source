@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import struct
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from generate_usa_native_class_catalog import (
-    XexBasefile, branch_link_target, setup_registers, sign_extend_16,
+    XexBasefile, branch_link_target, scan, setup_registers, sign_extend_16,
 )
 
 BASE = 0x82000000
@@ -82,6 +83,57 @@ class UsaNativeClassCatalogTests(unittest.TestCase):
     def test_branch_link_target(self):
         self.assertEqual(branch_link_target(0x48000009, BASE + 0x1000), BASE + 0x1008)
         self.assertIsNone(branch_link_target(0x4E800020, BASE + 0x1000))
+
+    def test_scan_uses_explicit_factory_target_in_guest_address_space(self):
+        class TextSection:
+            virtual_address = 0x1000
+            virtual_extent = 4
+            raw_size = 4
+            raw_pointer = 0x400
+
+        class FakeImage:
+            base = BASE
+
+            def section(self, name):
+                self.asserted_section = name
+                return TextSection()
+
+            def read(self, address, size, expected=None):
+                self.read_address = address
+                self.read_expected = expected
+                return bytes.fromhex("48000001")
+
+            def cstr(self, address, expected):
+                self.name_address = address
+                self.name_expected = expected
+                return "EClassTest"
+
+        fake = FakeImage()
+        factory_target = BASE + 0x1800
+        meta = BASE + 0x3000
+        registers = {
+            3: meta,
+            4: 0,
+            5: 0,
+            6: 0,
+            7: 1,
+            8: BASE + 0x2000,
+            9: meta,
+        }
+        with (
+            mock.patch("generate_usa_native_class_catalog.branch_link_target",
+                       return_value=factory_target),
+            mock.patch("generate_usa_native_class_catalog.setup_registers",
+                       return_value=registers),
+        ):
+            rows = scan(fake, factory_target=factory_target)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["call"], BASE + 0x1000)
+        self.assertEqual(rows[0]["meta"], meta)
+        self.assertEqual(rows[0]["name"], "EClassTest")
+        self.assertEqual(fake.read_address, BASE + 0x1000)
+        self.assertEqual(fake.read_expected, ".text")
 
     def test_branch_target_counter_is_only_emitted_for_an_empty_scan(self):
         source = (Path(__file__).with_name("generate_usa_native_class_catalog.py")).read_text(encoding="utf-8")
