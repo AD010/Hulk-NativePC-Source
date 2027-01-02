@@ -30,4 +30,9 @@ struct ResolvedDatasetReferenceGraph final {
 [[nodiscard]] ResolvedDatasetReferenceGraph ResolveDatasetReferenceGraph(
     const DatasetReferenceDocument& source,
     const std::map<std::string,std::vector<Resource>>& authenticated_groups);
+
+// Extract unique, non-null resource hashes from one already-resolved INDEX group.
+// Source order is preserved; this returns asset references only, never placements.
+[[nodiscard]] std::vector<std::uint32_t> CollectResolvedDatasetGroupResourceHashes(
+    const ResolvedDatasetReferenceGraph& graph,std::string_view indexed_group_name);
 } // namespace hulk::eor::dataset
