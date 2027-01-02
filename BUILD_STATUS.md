@@ -1,3 +1,50 @@
+# Latest verified NativePC host build and source integration — 2027-01-02
+
+This section supersedes the earlier Jan 2 status entries below. The evidence distinguishes the last fully passing Windows revision from the newer pending main revision. This is **not** a completed playable game.
+
+## Latest completed Windows validation
+
+- GitHub Actions run [#2139 / 53278822433](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/53278822433) completed successfully for exact source commit `d97f084097c6185297207fd9dc41905a1b29c8f6`.
+- Windows zero-Xbox source gate and canonical source preflight passed. Pinned DiligentCore and all recursive submodules were verified; the authenticated USA class catalog was generated; corrected CP382/CP383 static evidence was uploaded to private `AD010/hulk-cloud` and downloaded back with SHA verification.
+- Native Win32/Vulkan host, package-GPU path, archive/Dataset/Havok targets, and the NativePC CPU regression targets compiled successfully.
+- CTest: core source preflight **23/23**, resource export **4/4**, and NativePC host/CPU suite **26/26**. No test failures.
+- Private host-validation ZIP: **61 files / 12,234,242 bytes**, uploaded only to `AD010/hulk-cloud`, downloaded and reverified against its manifest:
+  - Asset: `Hulk-NativePC-Host-Validation-d97f084097c6-53278822433.zip`
+  - SHA-256: `4f7a0f14e11772c559c9a3e84dd744759fa2fd0aeded046a5c959884fa6cbbcf`
+- The ZIP is host/GPU-library validation output, not a game release. The workflow explicitly produces **no standalone game EXE**; no game process launch, scene frame, RenderDoc capture or playthrough is claimed.
+
+## Implemented source-owned Dataset asset batch
+
+The public `main` now has one session entry point, `NativePcGameSession::LoadKnownDatasetAssetBatch()`, for the asset sources whose schemas are currently admitted.
+
+- It reads the exact USA Dataset envelope once and chooses the parser by the source `mode`: mode 2 uses the reference-only owner-list parser; modes 0/1 create and validate a named-group document; modes 3+ return no admitted references.
+- For mode 2, owner references resolve against the matching authenticated USA `INDEX.IND` groups and only the `Models` group is queued.
+- For named-group modes, direct `Models` records are matched to the unique USA `Models` index group; source body ranges and extents are checked against the owned Dataset bytes.
+- The six audited BruceBreakable QuickData classes are decoded from the same document. Their outer QuickDatas hashes and byte extents are rechecked against `QuickDatas`; only their known `stage.model` values are admitted as model references.
+- The same typed QuickData records yield separate `Havoks` and `HavokMopps` references. Their nested serialized Havok images and source-finish sidecar plans are loaded from that same Dataset document. The finish-state accumulator is committed only if the entire nested-image batch loads successfully.
+- Model hashes are deduplicated in stable first-seen order and queued to the existing asynchronous original ARC model stream once, after the complete batch has passed validation.
+- The returned `NativePcDatasetAssetBatch` carries model resource hashes and serialized Havok images/sidecar plans. It does **not** instantiate a live `hkpWorld`, collision objects, entity placements or transforms.
+
+The combined prefetch is covered by the Dataset resolver/collector regression tests and by a native runtime link test for the new session entry point. A later hardening pass now validates each relevant `Models` and `QuickDatas` INDEX group for a unique case-insensitive name, sorted hashes, nonzero identities, no duplicates and zero reserved fields before any `lower_bound` lookup. Negative tests cover ambiguous, unsorted and duplicate groups.
+
+## Latest source tip still awaiting its own Windows result
+
+- Current `main` tip: `ea963838c490dfd06ab07bbb4db9928986685a7e`.
+- Run [#2141 / 53279067156](https://github.com/AD010/Hulk-NativePC-Source/actions/runs/53279067156) was queued for that exact tip after #2139 completed. It includes the additional sorted/unique INDEX validation and negative tests; no success is claimed for #2141 until its job finishes.
+- Run #2139 verifies the one-pass Dataset/model/Havok integration on `d97f084...`; it does not by itself certify the later `ea963838...` index-hardening changes.
+
+## Product acceptance — remaining blockers
+
+There is still **no standalone playable NativePC game executable**. `IncredibleHulkApp` still derives from `rex::ReXApp`; application startup is not an independent Win64 `WinMain`/game-loop composition root. The old XDK source-call observer and guest-driven frame capture remain in the startup/replay path.
+
+The new Dataset batch connects authenticated references to actual ARC model streaming and loads nested serialized Havok images, but it does not create game entities or supply placement transforms, world visibility, gameplay camera or authentic scene Draw ownership. There is still no independent source-owned gameplay scene producer connected to the Diligent Draw path and no verified standalone gameplay Vulkan Present.
+
+The complete retail Havok worker/task graph, live `hkpWorld`, fixed-step ownership, full collision/constraint solver and destruction gameplay remain incomplete. Full material/pass/constant ownership, rig/palette/skinning and animation are not closed. Menus, native input, audio, saves and shutdown are not integrated into a separate standalone application. No final zero-Xbox game PE/package audit, Windows game launch, RenderDoc gameplay frame or playable level acceptance exists.
+
+The only enabled Windows workflow is the zero-Xbox host-validation path; the legacy XEXRecomp candidate is disabled and not selectable. Green host builds and CPU tests are evidence of working libraries, not evidence of a playable port.
+
+---
+
 # Superseding zero-Xbox NativePC implementation and Windows validation — 2027-01-02
 
 This section supersedes the Jan 2 audit below. It distinguishes the verified Windows host build from the latest source changes that are still awaiting CI. It does **not** claim a completed playable game.
