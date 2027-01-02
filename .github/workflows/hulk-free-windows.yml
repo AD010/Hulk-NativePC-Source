@@ -740,8 +740,7 @@ jobs:
             '-OutputZip',$output,
             '-SourceSha',$sourceSha,
             '-SourceTree',$sourceTree,
-            '-AllowXexRecompQaCandidate',
-            '-BuildOnly'
+            '-AllowXexRecompQaCandidate'
           )
           & pwsh.exe @builderArguments *> $log
           $exitCode = $LASTEXITCODE
@@ -750,8 +749,21 @@ jobs:
             foreach ($marker in $safeMarkers) { Write-Host ("[HULK/XEXRECOMP-QA-DIAGNOSTIC] " + $marker.Line) }
           }
           if ($exitCode -ne 0) { throw "Direct XEXRecomp QA build failed with exit code $exitCode; private runner log retained." }
-          if (Test-Path -LiteralPath $output -PathType Leaf) { throw 'BuildOnly unexpectedly created an unverified game ZIP.' }
-          Write-Host '[HULK/XEXRECOMP-QA] EXE and production Vulkan GPU-readback validation completed; no game ZIP published and no first-Present claim made.'
+          if (-not (Test-Path -LiteralPath $output -PathType Leaf)) { throw 'Direct XEXRecomp QA builder did not create the verified manual-test ZIP.' }
+          python native_port/recompiler/tools/package_xexrecomp_qa.py --verify-archive $output --revision $sourceSha --source-tree $sourceTree
+          if ($LASTEXITCODE -ne 0) { throw 'Manual-test QA ZIP failed provenance, PE, EoR bank and package-member verification.' }
+          $digest = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host ('[HULK/XEXRECOMP-QA] verified manual-test package=' + (Split-Path -Leaf $output) + '; sha256=' + $digest)
+          Write-Host '[HULK/XEXRECOMP-QA] Includes incredible_hulk.exe + NativePort EoR Vulkan host; transitional USA PPC guest; gameplay/first-Present not certified.'
+
+      - name: Upload XEXRecomp QA build for manual launch testing
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hulk-XEXRecomp-USA-QA-${{ github.run_id }}
+          path: ${{ runner.temp }}/Hulk-XEXRecomp-USA-QA-${{ github.run_id }}.zip
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Publish QA candidate (disabled until first Present certification)
         if: false
