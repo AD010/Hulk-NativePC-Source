@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -116,9 +117,12 @@ def patch_read_imports(source: str) -> str:
             "im.source_word = value;" not in source or
             "if (img.Read32(im.record, value))" not in source):
             raise ValueError("Pinned XEX ReadImports has a partial or duplicate basefile patch")
+        # The correct explanatory comment names PointerToRawData explicitly.
+        # Validate executable C++ tokens rather than prose in comments.
+        implementation = re.sub(r"//[^\r\n]*|/\*[\s\S]*?\*/", "", source)
         for forbidden in ("MapBasefileToLoadedImage", "ReadImportDescriptorWord",
                           "PointerToRawData", "file_image_layout"):
-            if forbidden in source:
+            if forbidden in implementation:
                 raise ValueError(f"Unexpected PE file-layout remapping token remains: {forbidden}")
         return source
     return replace_once(source, READ_IMPORTS_OLD, READ_IMPORTS_NEW, "ReadImports")
