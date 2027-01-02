@@ -19,6 +19,14 @@ namespace Diligent { struct IRenderDevice; struct IDeviceContext; struct IShader
 
 namespace hulk::eor::world {
 
+// All typed source-owned asset references recovered from one authenticated
+// Dataset envelope. Model hashes are queued to the original ARC worker;
+// Havok images retain original bytes and finish plans, not live solver bodies.
+struct NativePcDatasetAssetBatch final {
+  std::vector<std::uint32_t> model_resource_hashes;
+  std::vector<NativeDatasetHavokImage> havok_images;
+};
+
 class NativePcGameSession final {
  public:
   // game_data_root must resolve one authenticated USA INDEX.IND/MODELS.ARC/
@@ -105,6 +113,17 @@ class NativePcGameSession final {
       const dataset::DatasetResourceLimits& resource_limits={},
       const dataset::ParseLimits& parse_limits={},
       const dataset::DatasetReferenceLimits& reference_limits={},
+      bool current_frame=false);
+  // One-pass Dataset asset ingest for a native world owner: authentic model
+  // IDs are queued into ARC streaming and the six typed BruceBreakable classes
+  // contribute their nested Havok/HavokMopp images from the same document.
+  // Does not infer entity instances, placement transforms or collision owners.
+  [[nodiscard]] NativePcDatasetAssetBatch LoadKnownDatasetAssetBatch(
+      std::uint32_t dataset_resource_hash,
+      const dataset::DatasetResourceLimits& resource_limits={},
+      const dataset::ParseLimits& parse_limits={},
+      const dataset::DatasetReferenceLimits& reference_limits={},
+      const havok::DatasetPackfileLimits& envelope_limits={},
       bool current_frame=false);
 
 
