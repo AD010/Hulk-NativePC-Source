@@ -446,13 +446,15 @@ class DirectXexRecompBuildTests(unittest.TestCase):
 
 
 
-    def test_usa_indirect_dispatch_audit_reads_section_correct_pe_file_offsets(self):
+    def test_usa_indirect_dispatch_audit_uses_cp401_guest_basefile_addressing(self):
         audit=(ROOT/"native_port"/"recompiler"/"tools"/"test_hulk_indirect_dispatch_codegen.py").read_text(encoding="utf-8")
-        self.assertIn("def pe_file_offset(",audit)
-        self.assertIn("raw_pointer + within",audit)
-        self.assertIn("PointerToRawData + (RVA - VirtualAddress)",audit)
-        self.assertNotIn("def loaded_image_offset(",audit)
-        self.assertNotIn("memory + (VA - base)",audit)
+        self.assertIn("from hulk_xex_basefile_image import XEXBasefileImage, XEXBasefileError",audit)
+        self.assertIn("XEXBasefileImage.parse(",audit)
+        self.assertIn("image.read_va(",audit)
+        self.assertIn("image.section_at(",audit)
+        self.assertIn('parser.add_argument("--xex-basefile", type=Path)',audit)
+        self.assertNotIn("PointerToRawData",audit)
+        self.assertNotIn("def pe_file_offset(",audit)
 
     def test_usa_class_catalog_is_generated_and_integrated(self):
         builder=BUILDER.read_text(encoding="utf-8")
@@ -462,12 +464,16 @@ class DirectXexRecompBuildTests(unittest.TestCase):
         generator=(ROOT/"ci"/"generate_usa_native_class_catalog.py").read_text(encoding="utf-8")
         self.assertIn("ci/generate_usa_native_class_catalog.py",builder)
         self.assertIn("eor_native_original_class_catalog_data.inc",builder)
-        self.assertIn("def section_file_offset(",generator)
-        self.assertIn("offset=s.raw_ptr+within",generator)
-        self.assertIn("section_file_offset(s,self.base,va,n)",generator)
-        self.assertNotIn("def basefile_offset(",generator)
-        self.assertNotIn("section_loaded_offset(s,self.base,va,n)",generator)
-        self.assertIn("TARGET=0x826CEFC0",generator)
+        self.assertIn("$NativeClassCatalogBasefile",builder)
+        self.assertIn("'--xex-basefile',$NativeClassCatalogBasefile",builder)
+        self.assertNotIn("'--mapped-image',$NativeClassCatalogMapped",builder)
+        self.assertIn("def basefile_offset(",generator)
+        self.assertIn("self.image.basefile_offset(va, size)",generator)
+        self.assertIn("TARGET = 0x826C35C0",generator)
+        self.assertIn("REGISTER_CLASS_PROLOGUE = 0x7D8802A6",generator)
+        self.assertIn('parser.add_argument("--xex-basefile", type=Path, required=True)',generator)
+        self.assertIn("verify_registration_target(image, args.factory_target)",generator)
+        self.assertNotIn("section_file_offset",generator)
         self.assertIn("COUNT=715",generator)
         self.assertIn("src/eor_original_class_catalog.cpp",cmake)
         self.assertIn("eor_native_original_class_catalog_test",cmake)
