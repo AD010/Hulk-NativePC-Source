@@ -516,7 +516,7 @@ class NativePcWorkflowTests(unittest.TestCase):
 
         self.assertIn("HULK_NATIVE_AOT_PACKAGE_DIR", cpp_test)
         self.assertIn("NativePcAotShaderPackage package(", cpp_test)
-        for expected in (
+        expected = (
             "package.ShaderCount()==5194u",
             "package.VertexShaderCount()==2597u",
             "package.PixelShaderCount()==2597u",
@@ -525,12 +525,12 @@ class NativePcWorkflowTests(unittest.TestCase):
             "package.ReflectionShaderCount()==5194u",
             "package.OriginalSamplerShaderCount()==5194u",
         )
+        for assertion in expected:
+            self.assertIn(assertion, cpp_test)
         self.assertIn("checked_effect_passes==2597u", cpp_test)
         self.assertIn("package.HasEffectPassCandidate(effect_hash,pass_index,vertex,pixel)", cpp_test)
         self.assertIn("package.FindOriginalReflection(vertex,Stage::Vertex)", cpp_test)
         self.assertIn("package.FindOriginalXdkSamplerDeclarations(pixel,Stage::Pixel)", cpp_test)
-        ):
-            self.assertIn(expected, cpp_test)
         self.assertIn("validated_pairs!=2597u", package_cpp)
 
     def test_cp382_383_uses_pinned_private_tools_and_preserves_static_only_boundary(self):
