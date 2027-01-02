@@ -138,7 +138,9 @@ class UsaNativeClassCatalogTests(unittest.TestCase):
     def test_branch_target_counter_is_only_emitted_for_an_empty_scan(self):
         source = (Path(__file__).with_name("generate_usa_native_class_catalog.py")).read_text(encoding="utf-8")
         self.assertIn("target_counts[target] += 1", source)
-        self.assertIn("pinned_target_calls={target_counts[TARGET]}", source)
+        self.assertIn("factory_target_calls={target_counts[factory_target]}", source)
+        self.assertIn("def scan(pe: XexBasefile, factory_target: int = TARGET)", source)
+        self.assertIn('parser.add_argument("--factory-target"', source)
         self.assertIn("if not rows:", source)
 
 
