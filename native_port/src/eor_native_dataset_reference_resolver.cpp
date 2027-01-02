@@ -84,4 +84,39 @@ ResolvedDatasetReferenceGraph ResolveDatasetReferenceGraph(
   result.total_references=actual_total;
   return result;
 }
+
+std::vector<std::uint32_t> CollectResolvedDatasetGroupResourceHashes(
+    const ResolvedDatasetReferenceGraph& graph,std::string_view indexed_group_name) {
+  if(graph.source_resource_name.empty() || indexed_group_name.empty())
+    throw std::invalid_argument("Dataset resource extraction requires a source and INDEX group");
+  std::size_t observed=0;
+  std::vector<std::uint32_t> result;
+  std::unordered_set<std::uint32_t> seen;
+  for(const auto& owner:graph.owners) {
+    if(owner.source_owner_name.empty() || owner.indexed_group_name.empty())
+      throw std::invalid_argument("Resolved Dataset graph contains an unnamed owner");
+    if(observed>std::numeric_limits<std::size_t>::max()-owner.references.size())
+      throw std::length_error("Resolved Dataset graph reference count overflow");
+    observed+=owner.references.size();
+    if(!EqualAsciiInsensitive(owner.indexed_group_name,indexed_group_name))continue;
+    for(const auto& reference:owner.references) {
+      if(!reference.resource_id) {
+        if(reference.indexed_resource)
+          throw std::invalid_argument("Null Dataset reference unexpectedly owns an INDEX record");
+        continue;
+      }
+      if(!reference.indexed_resource ||
+         reference.indexed_resource->hash!=reference.resource_id ||
+         !reference.indexed_resource->size ||
+         reference.indexed_resource->reserved)
+        throw std::invalid_argument("Resolved Dataset reference lost its authenticated INDEX identity");
+      if(seen.insert(reference.resource_id).second)
+        result.push_back(reference.resource_id);
+    }
+  }
+  if(observed!=graph.total_references)
+    throw std::invalid_argument("Resolved Dataset graph count does not match owner references");
+  return result;
+}
+
 } // namespace hulk::eor::dataset
