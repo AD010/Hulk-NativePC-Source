@@ -482,6 +482,52 @@ class NativePcWorkflowTests(unittest.TestCase):
         self.assertNotIn("default.xex", workflow.casefold())
         self.assertNotIn("XEXRecomp", workflow)
 
+    def test_private_usa_aot_package_is_authenticated_then_loaded_by_the_production_cpp_package(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        verifier = (ROOT / "ci" / "verify_private_eor_offline_package.py").read_text(encoding="utf-8")
+        verifier_tests = (ROOT / "ci" / "test_private_eor_offline_package.py").read_text(encoding="utf-8")
+        cpp_test = (ROOT / "ci" / "eor_native_pc_aot_shader_bank_test.cpp").read_text(encoding="utf-8")
+        package_cpp = (ROOT / "native_port" / "src" / "eor_native_pc_aot_shader_package.cpp").read_text(encoding="utf-8")
+
+        start = workflow.index("      - name: Generate authenticated USA class registry table")
+        end = workflow.index("      - name: Publish corrected CP382/383 evidence privately", start)
+        source_step = workflow[start:end]
+        self.assertIn("Hulk-EoR-Offline-USA.zip", source_step)
+        self.assertIn("95dc6cf2b27443e765e71943d282b9cf31f7b106d2ce0d7648735b29dd8e51c7", verifier)
+        self.assertIn("python ci/verify_private_eor_offline_package.py", source_step)
+        self.assertIn("HULK_NATIVE_AOT_PACKAGE_DIR=", source_step)
+        self.assertIn("eor_offline", source_step)
+        self.assertIn("test_private_eor_offline_package.py", workflow)
+        self.assertIn("EXPECTED_MEMBERS", verifier)
+        self.assertIn("archive.testzip()", verifier)
+        self.assertIn("os.replace(stage, destination)", verifier)
+        self.assertIn("test_rejects_archive_digest_drift_before_creating_destination", verifier_tests)
+        self.assertIn("test_rejects_extra_member_and_member_digest_drift", verifier_tests)
+
+        build = workflow.index("cmake --build B:\\hulk-nativepc-zero-xbox --target hulk_eor_win32_vulkan_host")
+        build_end = workflow.index("      - name: Run NativePC host and CPU regression suite", build)
+        build_step = workflow[build:build_end]
+        self.assertIn("eor_native_pc_aot_shader_bank_test", build_step)
+        ctest_start = build_end
+        ctest_end = workflow.index("      - name: Package zero-Xbox host outputs as a private validation ZIP", ctest_start)
+        ctest_step = workflow[ctest_start:ctest_end]
+        self.assertIn("$env:HULK_NATIVE_AOT_PACKAGE_DIR", ctest_step)
+        self.assertIn("eor_native_(havok_.*_test|pc_.*_test", ctest_step)
+
+        self.assertIn("HULK_NATIVE_AOT_PACKAGE_DIR", cpp_test)
+        self.assertIn("NativePcAotShaderPackage package(", cpp_test)
+        for expected in (
+            "package.ShaderCount()==5194u",
+            "package.VertexShaderCount()==2597u",
+            "package.PixelShaderCount()==2597u",
+            "package.EffectCount()==231u",
+            "package.EffectPassCandidateCount()==2597u",
+            "package.ReflectionShaderCount()==5194u",
+            "package.OriginalSamplerShaderCount()==5194u",
+        ):
+            self.assertIn(expected, cpp_test)
+        self.assertIn("validated_pairs!=2597u", package_cpp)
+
     def test_cp382_383_uses_pinned_private_tools_and_preserves_static_only_boundary(self):
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         start = workflow.index("      - name: Generate authenticated USA class registry table")
