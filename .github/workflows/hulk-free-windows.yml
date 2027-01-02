@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Zero-Xbox NativePC host validation or optional XEXRecomp gameplay QA'
+        description: 'Zero-Xbox NativePC Win64 host validation only (no game EXE)'
         required: true
         default: native_host
         type: choice
