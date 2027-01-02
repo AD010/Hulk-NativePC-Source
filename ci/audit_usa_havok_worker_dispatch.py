@@ -26,7 +26,7 @@ from capstone import (
     Cs,
 )
 
-from hulk_xex_basefile_image import XEXBasefileImage as PEFileImage, XEXBasefileError as PEFormatError
+from hulk_xex_basefile_image import XEXBasefileImage, XEXBasefileError
 
 IMAGE_BASE = 0x82000000
 IMAGE_SIZE = 21_594_112
@@ -59,8 +59,9 @@ FUNCTION_LEADS = (
     ("cp335_task_body_13_lead", 0x82539B08),
     ("cp335_task_body_14_lead", 0x82539670),
     ("cp340_queue_completion_lead", 0x828E77E0),
-    # CP94/CP95 VM instance constructor/query candidates. These are raw-PE
-    # observations only; historical semantics and differential runs are withdrawn.
+    # CP94/CP95 VM instance constructor/query address leads are read from the
+    # authenticated XEX basefile. Their semantic labels remain unassigned until
+    # corrected caller/dataflow and object-layout audits are complete.
     ("cp94_owner_slot_initializer_lead", 0x826B3A10),
     ("cp94_scope_identifier_lead", 0x826BBDB0),
     ("cp94_bound_instance_constructor_lead", 0x826BC9F8),
@@ -87,8 +88,9 @@ DATA_LEADS = (
     ("cp95_ea_instance_vtable_candidate", 0x82072898, 12 * 4),
 )
 
-# CP372 object-copy/copy-primitive address leads. The old RVAdirect byte
-# hashes/caller counts are retracted; these are fresh section-aware reads only.
+# CP372 object-copy/copy-primitive address leads. The old PE-raw-view byte
+# hashes/caller counts are superseded; these are fresh XEX-basefile guest reads.
+# Object-copy semantic roles and caller ABI remain unassigned pending review.
 COPY_PIPELINE_WINDOWS = (
     ("cp372_object_copy_helper_candidate", 0x8290E270, 0x120),
     ("cp372_nested_copy_primitive_window", 0x82737FD0, 0x500),
@@ -110,7 +112,7 @@ class AuditError(ValueError):
     pass
 
 
-def parse_pdata(pe: PEFileImage) -> tuple[list[dict[str, int]], dict[str, object]]:
+def parse_pdata(pe: XEXBasefileImage) -> tuple[list[dict[str, int]], dict[str, object]]:
     section = pe.section(".pdata")
     extent = section.file_backed_extent
     if not extent or extent % 8:
@@ -207,7 +209,7 @@ def decode_direct_branch(pc: int, word: int) -> dict[str, object] | None:
     return None
 
 
-def disassemble_window(pe: PEFileImage, rows: list[dict[str, int]],
+def disassemble_window(pe: XEXBasefileImage, rows: list[dict[str, int]],
                        start: int, end: int, decoder: Cs) -> dict[str, object]:
     if end <= start or (end - start) % 4:
         raise AuditError(f"Invalid PPC function extent: 0x{start:08X}..0x{end:08X}")
@@ -299,7 +301,7 @@ def disassemble_window(pe: PEFileImage, rows: list[dict[str, int]],
 
 
 def scan_direct_bl_callers(
-    pe: PEFileImage, rows: list[dict[str, int]], target: int
+    pe: XEXBasefileImage, rows: list[dict[str, int]], target: int
 ) -> list[dict[str, object]]:
     """Rescan every file-backed .text instruction for relative PPC I-form BL."""
     section = pe.section(".text")
@@ -330,7 +332,7 @@ def scan_direct_bl_callers(
 
 
 def read_candidate_code_window(
-    pe: PEFileImage, rows: list[dict[str, int]], decoder: Cs,
+    pe: XEXBasefileImage, rows: list[dict[str, int]], decoder: Cs,
     label: str, va: int, size: int,
 ) -> dict[str, object]:
     """Fresh PPC disassembly of a section-backed lead window, not a function claim."""
@@ -372,7 +374,7 @@ def read_candidate_code_window(
 
 
 def read_candidate_lead(
-    pe: PEFileImage, rows: list[dict[str, int]], label: str, va: int
+    pe: XEXBasefileImage, rows: list[dict[str, int]], label: str, va: int
 ) -> dict[str, object]:
     """Read one legacy address lead from its actual PE section and PData owner."""
     offset = pe.file_offset(va, 4)
@@ -400,7 +402,7 @@ def read_candidate_lead(
 
 
 def read_candidate_data(
-    pe: PEFileImage, rows: list[dict[str, int]], label: str, va: int, size: int
+    pe: XEXBasefileImage, rows: list[dict[str, int]], label: str, va: int, size: int
 ) -> dict[str, object]:
     """Read a data candidate using section-aware PE file offsets."""
     offset = pe.file_offset(va, size)
@@ -436,7 +438,7 @@ def audit(path: Path) -> dict[str, object]:
     if len(raw) != IMAGE_SIZE:
         raise AuditError(f"USA PE file-image size mismatch: {len(raw)} != {IMAGE_SIZE}")
     try:
-        pe = PEFileImage.parse(raw, expected_base=IMAGE_BASE, expected_machine=MACHINE)
+        pe = XEXBasefileImage.parse(raw, expected_base=IMAGE_BASE, expected_machine=MACHINE)
         text = pe.section(".text")
         geometry = (text.virtual_address, text.virtual_size, text.raw_pointer, text.raw_size)
         if geometry != EXPECTED_TEXT:
@@ -446,7 +448,7 @@ def audit(path: Path) -> dict[str, object]:
             raise AuditError(
                 f"USA .pdata count changed: {len(pdata_rows)} != {EXPECTED_PDATA_FUNCTIONS}"
             )
-    except PEFormatError as exc:
+    except XEXBasefileError as exc:
         raise AuditError(str(exc)) from exc
 
     try:
@@ -466,7 +468,7 @@ def audit(path: Path) -> dict[str, object]:
     for label, va in FUNCTION_LEADS:
         try:
             lead = read_candidate_lead(pe, pdata_rows, label, va)
-        except PEFormatError as exc:
+        except XEXBasefileError as exc:
             raise AuditError(f"Candidate lead is outside XEX basefile: {label} 0x{va:08X}") from exc
         candidate_rows.append(lead)
         owner = pdata_owner(pdata_rows, va)
@@ -529,10 +531,11 @@ def audit(path: Path) -> dict[str, object]:
         "candidate_code_windows": code_windows,
         "candidate_direct_call_targets": direct_callers,
         "addressing_evidence": {
-            "guest_addressing": "decompressed_xex_basefile[VA-ImageBase]",
-            "cp397_cp398_pe_raw_pointer_retractions_superseded": True,
+            "guest_addressing": "decompressed_xex_basefile[VA-LoadAddress]",
+            "address_model_authority": "CP401",
+            "cp398_cp399_pe_raw_pointer_interpretation_superseded": True,
             "candidate_semantic_roles_assigned": False,
-            "reason": "The XEX loader consumes the decrypted/decompressed basefile at LoadAddress. The import-descriptor census and pinned Havok code/PData windows are read from the same base-relative guest address space. PE raw pointers remain section metadata only."
+            "reason": "The XEX Basic loader decompresses directly into guest memory at LoadAddress; PE section PointerToRawData is retained as metadata and is not a second runtime byte mapping."
         },
         "unverified_evidence": {
             "cp372_object_copy_pipeline_semantics": True,
@@ -562,7 +565,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         report = audit(args.xex_basefile)
-    except (AuditError, OSError, PEFormatError) as exc:
+    except (AuditError, OSError, XEXBasefileError) as exc:
         print(f"FAIL: {exc}")
         return 1
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
