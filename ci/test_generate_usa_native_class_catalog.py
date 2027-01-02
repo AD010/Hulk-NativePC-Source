@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import unittest
+from pathlib import Path
 
 from generate_usa_native_class_catalog import (
     XexBasefile, branch_link_target, setup_registers, sign_extend_16,
@@ -81,6 +82,12 @@ class UsaNativeClassCatalogTests(unittest.TestCase):
     def test_branch_link_target(self):
         self.assertEqual(branch_link_target(0x48000009, BASE + 0x1000), BASE + 0x1008)
         self.assertIsNone(branch_link_target(0x4E800020, BASE + 0x1000))
+
+    def test_branch_target_counter_is_only_emitted_for_an_empty_scan(self):
+        source = (Path(__file__).with_name("generate_usa_native_class_catalog.py")).read_text(encoding="utf-8")
+        self.assertIn("target_counts[target] += 1", source)
+        self.assertIn("pinned_target_calls={target_counts[TARGET]}", source)
+        self.assertIn("if not rows:", source)
 
 
 if __name__ == "__main__":

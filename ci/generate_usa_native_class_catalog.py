@@ -7,6 +7,7 @@ basefile[guest_VA - LoadAddress]. PE raw pointers remain metadata only.
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 import re
 import struct
 import zlib
@@ -153,10 +154,20 @@ def scan(pe: XexBasefile) -> list[dict]:
     start = pe.base + text.virtual_address
     code = pe.read(start, text.virtual_extent, ".text")
     rows = []
+    target_counts: Counter[int] = Counter()
+    target_sites: dict[int, list[int]] = defaultdict(list)
+    direct_bl_count = 0
     for offset in range(0, len(code) - 3, 4):
         pc = start + offset
         word = struct.unpack_from(">I", code, offset)[0]
-        if branch_link_target(word, pc) != TARGET:
+        target = branch_link_target(word, pc)
+        if target is None:
+            continue
+        direct_bl_count += 1
+        target_counts[target] += 1
+        if len(target_sites[target]) < 3:
+            target_sites[target].append(pc)
+        if target != TARGET:
             continue
         values = [setup_registers(pe, pc).get(register) for register in range(3, 10)]
         if any(value is None for value in values):
@@ -170,6 +181,23 @@ def scan(pe: XexBasefile) -> list[dict]:
             "crc": zlib.crc32(name.encode("ascii")) & 0xFFFFFFFF,
             "parent": parent, "name": name,
         })
+    if not rows:
+        top = sorted(target_counts.items(), key=lambda item: (-item[1], item[0]))[:12]
+        summary = "; ".join(
+            f"0x{target:08X}:{count}@"
+            + ",".join(f"0x{site:08X}" for site in target_sites[target])
+            for target, count in top
+        )
+        section_detail = (
+            f"VA=0x{start:08X}, virtual_extent=0x{text.virtual_extent:X}, "
+            f"raw_size=0x{text.raw_size:X}, raw_pointer=0x{text.raw_pointer:X}"
+        )
+        print(
+            "[CLASS-CATALOG-DIAG] "
+            f"direct_bl={direct_bl_count}; pinned_target=0x{TARGET:08X}; "
+            f"pinned_target_calls={target_counts[TARGET]}; {section_detail}; "
+            f"top_targets={summary or 'none'}"
+        )
     return rows
 
 
