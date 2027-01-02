@@ -111,6 +111,11 @@ def patch_import_struct(source: str) -> str:
         return source
     return replace_once(source, IMPORT_OLD, IMPORT_NEW, "Import struct")
 
+def strip_cpp_comments(source: str) -> str:
+    """Remove C++ line/block comments before checking executable source tokens."""
+    return re.sub(r"//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/", "", source)
+
+
 def patch_read_imports(source: str) -> str:
     if CPP_MARKER in source:
         if (source.count(CPP_MARKER) != 1 or
@@ -163,9 +168,13 @@ def verify_sdk(root: Path) -> None:
         raise ValueError("SDK XEX loader does not retain original basefile import descriptors")
     if HEADER_MARKER not in hdr or "uint32_t source_word = 0xFFFFFFFFu;" not in hdr:
         raise ValueError("SDK XEX Import metadata is missing source_word")
+    # The patch's explanatory comments intentionally name the forbidden PE
+    # field. Verify executable C++ tokens only, matching patch_read_imports().
+    cpp_implementation = strip_cpp_comments(cpp)
+    hdr_implementation = strip_cpp_comments(hdr)
     for forbidden in ("MapBasefileToLoadedImage", "ReadImportDescriptorWord",
                       "PointerToRawData", "file_image_layout"):
-        if forbidden in cpp or forbidden in hdr:
+        if forbidden in cpp_implementation or forbidden in hdr_implementation:
             raise ValueError(f"SDK XEX loader still contains incorrect PE layout remapping: {forbidden}")
 
 def main() -> int:
