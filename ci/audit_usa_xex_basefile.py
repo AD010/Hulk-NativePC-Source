@@ -25,6 +25,54 @@ EXPECTED_IMPORTS = 637
 EXPECTED_LIBRARIES = {"xam.xex": 294, "xboxkrnl.exe": 343}
 EXPECTED_PDATA = 31_053
 
+# USA hkpMultiThreadedSimulation queue callback registration and its two
+# independent helper dispatch tables. These are not the CPU job executor.
+JOB_POP_CALLBACK = 0x8253D868
+FINISH_JOB_CALLBACK = 0x8253DF88
+JOB_POP_TABLE = 0x8253D8D8
+FINISH_JOB_TABLE = 0x8253DFDC
+JOB_POP_TARGETS = (
+    0x8253D914, 0x8253D954, 0x8253DB24, 0x8253DAEC, 0x8253D99C,
+    0x8253DB10, 0x8253DAEC, 0x8253DA40, 0x8253DA78, 0x8253DAAC,
+    0x8253D99C, 0x8253D9DC, 0x8253D9D0, 0x8253DB2C, 0x8253DAEC,
+)
+FINISH_JOB_TARGETS = (
+    0x8253E010, 0x8253E010, 0x8253E0A4, 0x8253E0CC, 0x8253E5C8,
+    0x8253E58C, 0x8253E220, 0x8253E298, 0x8253E45C, 0x8253E554,
+    0x8253E5A8, 0x8253E590, 0x8253E630,
+)
+JOB_POP_TABLE_SHA256 = "9c7e679238fe16dc1547cbac452f07535ddc36e8225a541aa6e92d88b869ca25"
+FINISH_JOB_TABLE_SHA256 = "f0130998b99374afb7a9be1da3b5356de917c60078803f278eeeae1dfd1ccc7a"
+
+# Word-level anchors prove the simulation constructor stores the two callback
+# pointers and the callsites dispatch through queue members +0x44/+0x48.
+QUEUE_CALLBACK_INSTRUCTIONS = {
+    0x82530FA0: 0x7D8802A6,
+    0x82531168: 0x386B000C,
+    0x82531280: 0x3D408254,
+    0x82531290: 0x394AD868,
+    0x82531298: 0x3D608254,
+    0x825312A0: 0x396BDF88,
+    0x825312E4: 0x915F01C4,
+    0x825312E8: 0x917F01C8,
+    0x825312EC: 0x937F01CC,
+    0x8253D8AC: 0xA14B0000,
+    0x8253D8B4: 0x2B0A000E,
+    0x8253D8C0: 0x3D808254,
+    0x8253D8C4: 0x398CD8D8,
+    0x8253D8CC: 0x7C0C002E,
+    0x8253D8D4: 0x4E800420,
+    0x8253DFAC: 0xA14B0000,
+    0x8253DFB4: 0x394AFFFF,
+    0x8253DFB8: 0x2B0A000C,
+    0x8253DFC4: 0x3D808254,
+    0x8253DFC8: 0x398CDFDC,
+    0x8253DFD0: 0x7C0C002E,
+    0x8253DFD8: 0x4E800420,
+    0x828E7860: 0x817D0048,
+    0x828E7A28: 0x817D0044,
+}
+
 WINDOWS = (
     ("worker_dispatcher", 0x82530990, 0x2A0, "b89660da490b4515d3d11e0b5ad017d2387a1e4dbaf895e51591d75faade19cd", 0x82530990, 0x82530C30),
     ("worker_dispatch_table", 0x82530A4C, 15 * 4, "de3d1aeee712e134fa6466c1317a8c879ed8730aaa932dcd7d8820a212719609", 0x82530990, 0x82530C30),
@@ -282,6 +330,117 @@ def pdata_owner(pdata: list[tuple[int,int]], va: int) -> tuple[int,int] | None:
     return next(((start, end) for start, end in pdata if start <= va < end), None)
 
 
+def dispatch_table(
+    basefile: bytes,
+    base: int,
+    pdata: list[tuple[int,int]],
+    table_va: int,
+    targets: tuple[int, ...],
+    expected_sha256: str,
+    label: str,
+) -> dict:
+    """Authenticate a guest-VA helper table and join all targets to PData."""
+    size = len(targets) * 4
+    offset = guest_offset(table_va, base, size, len(basefile))
+    raw = basefile[offset:offset + size]
+    actual_sha = sha256(raw)
+    if actual_sha != expected_sha256:
+        raise AuditError(f"{label} byte hash mismatch: {actual_sha}")
+    actual_targets = struct.unpack(">" + "I" * len(targets), raw)
+    if actual_targets != targets:
+        raise AuditError(f"{label} entries differ from the reviewed USA helper table")
+    rows = []
+    for index, target in enumerate(actual_targets):
+        if target & 3:
+            raise AuditError(f"{label} target {index} is not PPC aligned: 0x{target:08X}")
+        owner = pdata_owner(pdata, target)
+        if owner is None:
+            raise AuditError(f"{label} target {index} has no PData owner: 0x{target:08X}")
+        rows.append({
+            "index": index,
+            "target": f"0x{target:08X}",
+            "pdata_owner": [f"0x{owner[0]:08X}", f"0x{owner[1]:08X}"],
+        })
+    table_owner = pdata_owner(pdata, table_va)
+    return {
+        "va": f"0x{table_va:08X}",
+        "basefile_offset": f"0x{offset:X}",
+        "entry_count": len(actual_targets),
+        "unique_targets": len(set(actual_targets)),
+        "sha256": actual_sha,
+        "pdata_owner": None if table_owner is None else [
+            f"0x{table_owner[0]:08X}", f"0x{table_owner[1]:08X}"
+        ],
+        "entries": rows,
+    }
+
+
+def queue_callback_audit(
+    basefile: bytes, base: int, pdata: list[tuple[int,int]]
+) -> dict:
+    """Verify constructor registration, queue callsites and JobPop/Finish tables."""
+    instruction_rows = []
+    for va, expected in sorted(QUEUE_CALLBACK_INSTRUCTIONS.items()):
+        offset = guest_offset(va, base, 4, len(basefile))
+        actual = be32(basefile, offset)
+        if actual != expected:
+            raise AuditError(
+                f"queue callback instruction mismatch at 0x{va:08X}: "
+                f"0x{actual:08X} != 0x{expected:08X}"
+            )
+        owner = pdata_owner(pdata, va)
+        instruction_rows.append({
+            "va": f"0x{va:08X}",
+            "basefile_offset": f"0x{offset:X}",
+            "word": f"0x{actual:08X}",
+            "pdata_owner": None if owner is None else [
+                f"0x{owner[0]:08X}", f"0x{owner[1]:08X}"
+            ],
+        })
+    pop = dispatch_table(
+        basefile, base, pdata, JOB_POP_TABLE, JOB_POP_TARGETS,
+        JOB_POP_TABLE_SHA256, "15-slot JobPopFunc helper table",
+    )
+    finish = dispatch_table(
+        basefile, base, pdata, FINISH_JOB_TABLE, FINISH_JOB_TARGETS,
+        FINISH_JOB_TABLE_SHA256, "13-slot FinishJobFunc helper table",
+    )
+    for callback, label in (
+        (JOB_POP_CALLBACK, "JobPopFunc"),
+        (FINISH_JOB_CALLBACK, "FinishJobFunc"),
+    ):
+        if pdata_owner(pdata, callback) is None:
+            raise AuditError(f"{label} callback has no PData owner: 0x{callback:08X}")
+    return {
+        "simulation_constructor": {
+            "va": "0x82530FA0",
+            "embedded_queue_offset": "0x180",
+            "user_data_simulation_offset": "0x1CC",
+        },
+        "registered_callbacks": {
+            "job_pop": {
+                "va": f"0x{JOB_POP_CALLBACK:08X}",
+                "queue_member_offset": "0x44",
+                "simulation_member_offset": "0x1C4",
+                "callsite": "0x828E7A28",
+                "helper_dispatch_table": pop,
+                "role": "pre-pop queue preparation/splitting helpers; not CPU job execution",
+            },
+            "finish_job": {
+                "va": f"0x{FINISH_JOB_CALLBACK:08X}",
+                "queue_member_offset": "0x48",
+                "simulation_member_offset": "0x1C8",
+                "callsite": "0x828E7860",
+                "helper_dispatch_table": finish,
+                "role": "completion callback helpers; not CPU job execution",
+            },
+        },
+        "instruction_anchors": instruction_rows,
+        "cpu_job_execution_dispatch_identified": False,
+        "semantic_role_admission": False,
+    }
+
+
 def byte_windows(basefile: bytes, base: int, pdata: list[tuple[int,int]]) -> list[dict]:
     result = []
     for label, va, size, expected_sha, expected_owner_start, expected_owner_end in WINDOWS:
@@ -344,6 +503,7 @@ def audit(xex_path: Path, basefile_path: Path) -> dict:
     imports, import_records = xex_imports(xex, basefile, base, size_of_image, sections)
     pdata_rows, pdata = pdata_table(basefile, base, sections)
     windows = byte_windows(basefile, base, pdata_rows)
+    queue_callbacks = queue_callback_audit(basefile, base, pdata_rows)
     text = sections[".text"]
     callers = direct_bl_callers(basefile, base, text, tuple(EXPECTED_CALLERS))
     return {
@@ -362,6 +522,7 @@ def audit(xex_path: Path, basefile_path: Path) -> dict:
             "pe_size_of_image": f"0x{size_of_image:X}",
         },
         "imports": imports, "pdata": pdata, "windows": windows,
+        "queue_callbacks": queue_callbacks,
         "direct_bl_callers": callers,
         "implementation_boundary": {
             "native_havok_worker_integrated": False,
