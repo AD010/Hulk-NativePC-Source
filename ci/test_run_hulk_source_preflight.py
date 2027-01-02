@@ -80,8 +80,8 @@ class SourceGateTests(unittest.TestCase):
         self.assertNotIn("pull_request:", workflow)
         self.assertNotIn("pc2008", workflow.casefold())
         self.assertLess(
-            jobs.index("\\n  native_host:"),
-            jobs.index("\\n  native_recomp_candidate:"),
+            jobs.index("  native_host:"),
+            jobs.index("  native_recomp_candidate:"),
         )
         host = jobs.split("  native_host:", 1)[1].split(
             "  native_recomp_candidate:", 1
