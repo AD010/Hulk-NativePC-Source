@@ -517,8 +517,8 @@ jobs:
           if ($havokWorker.status -ne 'STATIC_XEX_BASEFILE_CANDIDATE_DISASSEMBLY' -or
               $havokWorker.source.xex_basefile_sha256 -ne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
               $havokWorker.source.pdata.function_count -ne 31053 -or
-              $havokWorker.candidate_count -ne 35 -or
-              $havokDataWindows.Count -ne 4 -or
+              $havokWorker.candidate_count -ne 37 -or
+              $havokDataWindows.Count -ne 5 -or
               $havokCodeWindows.Count -ne 2 -or
               $havokDirectTargets.Count -ne 8 -or
               $assigned.Count -ne 0 -or
@@ -565,12 +565,22 @@ jobs:
               descriptors_mismatched_by_PE_raw_pointer_mapping = $baseAudit.imports.pe_raw_pointer_mismatches
               pdata_function_records = $baseAudit.pdata.record_count
               independently_pinned_code_or_table_windows = $baseAudit.windows.Count
+              queue_callback_instruction_anchors = $baseAudit.queue_callbacks.instruction_anchors.Count
+              job_pop_callback = $baseAudit.queue_callbacks.registered_callbacks.job_pop.va
+              job_pop_table_entries = $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.entry_count
+              job_pop_table_sha256 = $baseAudit.queue_callbacks.registered_callbacks.job_pop.helper_dispatch_table.sha256
+              finish_job_callback = $baseAudit.queue_callbacks.registered_callbacks.finish_job.va
+              finish_job_table_entries = $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.entry_count
+              finish_job_table_sha256 = $baseAudit.queue_callbacks.registered_callbacks.finish_job.helper_dispatch_table.sha256
+              cpu_job_execution_dispatch_identified = $baseAudit.queue_callbacks.cpu_job_execution_dispatch_identified
               havok_candidate_leads = $havokWorker.candidate_count
               direct_bl_caller_sets = $havokWorker.candidate_direct_call_targets.Count
             }
             supersedes = @('CP398','CP399')
             production_boundary = [ordered]@{
               xex_guest_address_model_admitted = $true
+              queue_callback_registration_and_helper_tables_authenticated = $true
+              cpu_job_execution_dispatch_identified = $false
               havok_worker_runtime_integrated = $false
               finish_job_runtime_integrated = $false
               native_world_solver_integrated = $false
