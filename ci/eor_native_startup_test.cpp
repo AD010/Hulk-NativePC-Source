@@ -109,8 +109,10 @@ int main() {
   missing_shader_steps.insert(missing_shader_steps.end(),{Pack,Load,Identity,Error});
   Check(steps==missing_shader_steps);
   Reset();capture_ok=false;Check(!Run());
-  Check(steps==std::vector<Step>{Roles,Roles,Roles,Pack,Material,Window,
+  std::vector<Step> failed_capture_steps(12u,Roles);
+  failed_capture_steps.insert(failed_capture_steps.end(),{Pack,Material,Window,
       Create,Start,Post,Capture,Enable,Capture,Stop,Disable,Error});
+  Check(steps==failed_capture_steps);
   Reset();capture_was_enabled=true;capture_ok=false;Check(!Run());
   Check(steps[steps.size()-2]==Stop && steps.back()==Error);
   Check(std::find(steps.begin(),steps.end(),Disable)==steps.end());
