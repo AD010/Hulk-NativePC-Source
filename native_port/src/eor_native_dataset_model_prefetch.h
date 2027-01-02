@@ -83,7 +83,7 @@ CollectKnownDatasetModelAssetHashes(
             return resource.hash<value;
           });
       if(found==indexed_models->end() || found->hash!=record.resource_id ||
-         found->size!=record.body_size || found->reserved)
+         !found->size || found->size!=record.body_size || found->reserved)
         throw std::invalid_argument(
             "Dataset Models record identity or extent differs from authenticated USA INDEX");
       (void)document.BodyBytes(record);
