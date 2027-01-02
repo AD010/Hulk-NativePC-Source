@@ -1,3 +1,47 @@
+# Superseding zero-Xbox NativePC audit — 2027-01-02
+
+This section supersedes the older workflow and product-status statements below. It records verified source structure and CI routing, **not** a completed game/runtime.
+
+## Current public source and CI routing
+
+- Current source line remains `AD010/Hulk-NativePC-Source/main`; the Jan 2 CI policy commits are `e9c62663bb1fefcbdc105afd7aa895f04f6ce780` and `e69858e61f1ab84b342ad09e98dee3a850559843`.
+- Windows workflow is now named `Hulk NativePC - Zero-Xbox Windows Host Validation`. Pushes to `main` that touch the workflow, `ci/**`, or `native_port/**` route to the `native_host` validation job. Manual dispatch offers only `native_host`.
+- The historical `native_recomp_candidate` job is retained in the workflow file for provenance but has `if: false`, is not selectable, and is not a build/release path. The host-only job explicitly reports that it produces no game EXE.
+- Push validation run #2061 / `53273053647` was created for commit `e69858e61f1ab84b342ad09e98dee3a850559843`; at the time of this audit it was pending and had no job records yet. No hosted success is claimed.
+- `ci/test_hulk_nativepc_zero_xbox_workflow.py` was updated to assert the new host-only push policy and disabled legacy job. A source commit is not evidence that the test passed; the hosted run must prove that.
+
+## Native application boundary confirmed from current source
+
+- `native_port/src/main.cpp` still delegates product startup through `REX_DEFINE_APP(incredible_hulk, IncredibleHulkApp::Create)`; `IncredibleHulkApp` still derives from `rex::ReXApp`. The current product target is not an independent native `WinMain` composition root.
+- `native_port/src/eor_win32_startup.cpp` still requires XDK source-call role matches (Draw, UP, render-target, depth, Clear, Resolve, tiling and Present) and enables XDK Draw capture. That is a guest-driven capture/replay startup path, not an independent source-owned game frame.
+- The standalone `NativePcWin32Window` is a useful native Win32 foundation (DPI-aware window, Raw Input, keyboard/mouse, resize/fullscreen/focus), and `EorWin32VulkanHost` owns a real Diligent Vulkan device/swapchain and physical Present API. Neither component by itself produces the actual game's scene or Draw calls.
+- `NativeSceneSubmission` and `EorNativeFrameExecutor` consume already-validated Draw records. There is no source-owned world/entity/transform/camera producer that fills those records for a playable world.
+- `NativePcGameSession` owns the authenticated original USA ARC/IND data and AOT shader/effect/reflection/sampler package on one Vulkan device. Its API explicitly does not generate scene state, resolve complete material/pass ownership, or submit a full game frame.
+- `NativeOriginalArcGameRuntime` can read datasets and resolve reference-only owner lists against the exact USA index. Dataset class bodies remain opaque until each class schema is proven. The six typed BruceBreakable QuickData decoders yield read-only serialized fields; they do not construct world entities, placements, transforms, constraints or destruction instances.
+- Therefore no native level/world producer, original gameplay camera/input loop, authentic gameplay Draw, or first standalone Vulkan game Present is established.
+
+## Havok boundary confirmed from current source and CP401
+
+- Native host-side memory pools, fixed-region memory contexts, thread-memory helpers, queue rings, worker-context validation, bounded FinishJob/JobPop dispatch pieces, motion accumulator and solver export helpers exist.
+- These are bounded primitives/adapters and source-audited candidate paths. They are not the complete retail worker pool/task graph, a live `hkpWorld`, fixed-step begin/simulate/finish ownership, full constraint solving, broad/narrow collision pipeline, entity integration or destruction gameplay.
+- Private `AD010/hulk-cloud/main` CP401 commit `511ececb9951a2094d3c22ec382cd545d82950e7` corrected the decompressed XEX basefile runtime address model: `guest_offset = guest_VA - LoadAddress`. This supersedes the erroneous second PE `PointerToRawData` mapping used by CP398/CP399 for interpreting guest runtime bytes. It admits the address model only; Havok semantic/ABI and gameplay admission remain false. Do not repeat XEX extraction.
+
+## Remaining product gates — still release blockers
+
+1. Replace the ReX/PPC application entry and all guest-runtime services with a genuine Win64-native application lifecycle and source-owned game logic. Do not relabel the current host or recompiler executable as the final product.
+2. Recover and implement class-specific Dataset/QuickData entity construction, placements, transforms, relationships, streaming and gameplay ownership from verified source evidence. Only then can the runtime request the correct models and QuickData records.
+3. Complete source model→mesh→surface→material→texture→VS/PS/effect/pass/constant ownership, rig/palette/skinning, animation and scene ordering. Do not synthesize aliases, shader wrappers, skeleton data or Draws to make coverage counts appear complete.
+4. Integrate the complete source-equivalent Havok worker/task/world/solver/collision/constraint/destruction graph and connect it to the actual game fixed-step lifecycle. Existing isolated queue, memory and solver-export tests are not a simulation test.
+5. Connect the native scene producer to actual Diligent Draw submission and one real Vulkan Present, without `CompiledSourceCall`, XDK capture, guest memory, Xenos PM4/EDRAM, Xbox services or an embedded PPC image.
+6. Complete the original menus/UI navigation, PC keyboard/mouse prompts and rebinding, camera/gameplay input, native audio/music/voice routing, save/load/migration and shutdown/focus handling.
+7. On Windows, build the actual standalone x64 game executable/package; audit its PE imports, embedded resources, files and runtime dependency graph for zero Xbox/XEX/PPC; launch it; capture real frames in RenderDoc; play through verified levels including combat, collision and destruction; test pause/menu/audio/save/reload/focus/Alt+Tab and sustained stability.
+
+## Acceptance boundary
+
+At this checkpoint there is **no standalone playable NativePC game executable**, no source-owned original gameplay scene/Draw producer, no verified first gameplay Vulkan Present, no complete Havok world/solver/destruction integration and no Windows gameplay/RenderDoc playthrough. The zero-Xbox host workflow is now the only enabled Windows CI route, but its host validation target is still not the game executable. A green host build or CTest run must not be promoted to gameplay acceptance.
+
+---
+
 # Current NativePC repository state — 2026-12-31
 
 ## CP377 correction and current Windows QA boundary
