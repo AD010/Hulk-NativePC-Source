@@ -132,17 +132,179 @@ jobs:
           python -m pip install --disable-pip-version-check 'cryptography>=44,<48'
           if ($LASTEXITCODE -ne 0) { throw 'Python cryptography installation failed.' }
           $mapped = Join-Path $env:RUNNER_TEMP 'hulk-nativepc-class-catalog-mapped.bin'
+          $toolsArchiveName = 'hulk-cp382-383-tools-d9c2c2ef3b5f.zip'
+          $toolsArchive = Join-Path $root $toolsArchiveName
+          $toolsDir = Join-Path $root 'cp382-383-tools'
+          $cp382Report = Join-Path $root 'usa-owner-registry-cp382.json'
+          $cp383Report = Join-Path $root 'usa-owner-registry-cp383.json'
           try {
             python ci/restore_usa_mapped_image.py $xex $mapped
             if ($LASTEXITCODE -ne 0) { throw 'USA PE restoration for class catalog failed.' }
             python ci/generate_usa_native_class_catalog.py --mapped-image $mapped --output native_port/src/eor_native_original_class_catalog_data.inc
             if ($LASTEXITCODE -ne 0) { throw 'USA class catalog generation failed.' }
+
+            # Use the immutable private tools archive; do not fetch individual
+            # private files through the Contents API (the old source of HTTP 404).
+            gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $toolsArchiveName --dir $root --clobber
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $toolsArchive -PathType Leaf)) { throw 'Pinned private CP382/383 tool archive download failed.' }
+            $toolsDigest = (Get-FileHash -LiteralPath $toolsArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($toolsDigest -cne '633cc157102442a581b0eec3e84214b7e87a2583c86d6f05aadbdfeb6f6e5b8f') { throw 'Pinned CP382/383 tool archive SHA-256 mismatch.' }
+
+            @'
+import hashlib
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+archive_path, output_dir = Path(sys.argv[1]), Path(sys.argv[2])
+expected_revision = "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225"
+expected_names = {
+    "hulk_pe_file_image.py",
+    "audit_usa_owner_registry_pe_file_image_382.py",
+    "test_usa_owner_registry_pe_reaudit_382.py",
+    "audit_usa_owner_registry_ppc32be_disassembly_383.py",
+    "test_usa_owner_registry_ppc32be_disassembly_383.py",
+}
+with zipfile.ZipFile(archive_path) as bundle:
+    if bundle.testzip() is not None:
+        raise SystemExit("CP382/383 tool archive CRC failure")
+    names = set(bundle.namelist())
+    if names != expected_names | {"manifest.json"}:
+        raise SystemExit(f"CP382/383 archive member set changed: {sorted(names)}")
+    manifest = json.loads(bundle.read("manifest.json"))
+    if manifest.get("format") != "hulk-cp382-cp383-tools-v1":
+        raise SystemExit("CP382/383 tool manifest format mismatch")
+    if manifest.get("revision") != expected_revision:
+        raise SystemExit("CP382/383 tool revision mismatch")
+    rows = manifest.get("files", [])
+    if len(rows) != len(expected_names):
+        raise SystemExit("CP382/383 tool manifest count mismatch")
+    hashes = {row.get("name"): row.get("sha256") for row in rows}
+    if set(hashes) != expected_names:
+        raise SystemExit("CP382/383 tool manifest names mismatch")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for name in sorted(expected_names):
+        data = bundle.read(name)
+        if hashlib.sha256(data).hexdigest() != hashes[name]:
+            raise SystemExit(f"CP382/383 tool member hash mismatch: {name}")
+        (output_dir / name).write_bytes(data)
+print("[CP382/383] Pinned archive, revision, member inventory and SHA-256 manifest verified.")
+'@ | python - $toolsArchive $toolsDir
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned CP382/383 tool archive manifest verification failed.' }
+
+            python -m pip install --disable-pip-version-check 'capstone==5.0.9'
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned Capstone 5.0.9 installation failed.' }
+            Push-Location $toolsDir
+            try {
+              python -m unittest -v test_usa_owner_registry_pe_reaudit_382.py
+              if ($LASTEXITCODE -ne 0) { throw 'CP382 synthetic PE/PData regressions failed.' }
+              python -m unittest -v test_usa_owner_registry_ppc32be_disassembly_383.py
+              if ($LASTEXITCODE -ne 0) { throw 'CP383 PPC32BE disassembly regressions failed.' }
+              python .\audit_usa_owner_registry_pe_file_image_382.py $mapped --json-out $cp382Report
+              if ($LASTEXITCODE -ne 0) { throw 'CP382 corrected PE-file-image/PData audit failed.' }
+              python .\audit_usa_owner_registry_ppc32be_disassembly_383.py $mapped --json-out $cp383Report
+              if ($LASTEXITCODE -ne 0) { throw 'CP383 corrected PPC32BE disassembly audit failed.' }
+            } finally {
+              Pop-Location
+            }
+
+            $ownerAudit = Get-Content -LiteralPath $cp382Report -Raw | ConvertFrom-Json
+            $disassemblyAudit = Get-Content -LiteralPath $cp383Report -Raw | ConvertFrom-Json
+            if ($ownerAudit.status -cne 'CORRECTED_SOURCE_WINDOWS_ONLY' -or
+                $ownerAudit.source.pe_file_image_sha256 -cne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+                $ownerAudit.source.pdata.function_count -ne 31053 -or
+                $ownerAudit.source.text.rva -cne '0x1B2000' -or
+                $ownerAudit.source.text.raw_pointer -cne '0x1A6600' -or
+                $ownerAudit.counts.source_leads -ne 31) {
+              throw 'CP382 source identity, corrected .text mapping, PData census or candidate count mismatch.'
+            }
+            if ($disassemblyAudit.status -cne 'STATIC_DISASSEMBLY_ONLY' -or
+                $disassemblyAudit.source.pe_file_image_sha256 -cne 'aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29' -or
+                $disassemblyAudit.source.pdata.function_count -ne 31053 -or
+                $disassemblyAudit.decoder.version -cne '5.0.9' -or
+                $disassemblyAudit.counts.source_candidate_leads -ne 31 -or
+                $disassemblyAudit.counts.disassembled_instructions -le 0) {
+              throw 'CP383 source identity, PData census, Capstone version or disassembly count mismatch.'
+            }
+            $semanticAssignments382 = @($ownerAudit.candidates | Where-Object { $_.semantic_status -cne 'UNASSIGNED_REVALIDATION_CANDIDATE' })
+            $semanticAssignments383 = @($disassemblyAudit.windows | Where-Object { $_.semantic_status -cne 'UNASSIGNED_STATIC_DISASSEMBLY_ONLY' })
+            if ($semanticAssignments382.Count -ne 0 -or $semanticAssignments383.Count -ne 0) {
+              throw 'CP382/383 must remain static evidence; no candidate semantic roles may be assigned.'
+            }
+
+            $shortSha = $env:GITHUB_SHA.Substring(0,12)
+            $auditZipName = "Hulk-CP382-383-Audit-$shortSha-$env:GITHUB_RUN_ID.zip"
+            $auditZip = Join-Path $env:RUNNER_TEMP $auditZipName
+            @'
+import hashlib
+import json
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+cp382_path, cp383_path, output_path = map(Path, sys.argv[1:4])
+source_revision, run_id, tools_sha = sys.argv[4:7]
+files = [
+    ("usa-owner-registry-cp382.json", cp382_path.read_bytes()),
+    ("usa-owner-registry-cp383.json", cp383_path.read_bytes()),
+]
+manifest = {
+    "format": "hulk-cp382-cp383-audit-v1",
+    "source_revision": source_revision,
+    "run_id": run_id,
+    "tool_revision": "d9c2c2ef3b5fd5b0592afb466fdfb233dbfe0225",
+    "tool_archive_sha256": tools_sha,
+    "pe_file_image_sha256": "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29",
+    "reports": [{"name": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in files],
+}
+files.append(("manifest.json", (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode()))
+with ZipFile(output_path, "w") as archive:
+    for name, data in files:
+        info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.compress_type = ZIP_DEFLATED
+        info.external_attr = 0o100644 << 16
+        archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+print(hashlib.sha256(output_path.read_bytes()).hexdigest())
+'@ | python - $cp382Report $cp383Report $auditZip $env:GITHUB_SHA $env:GITHUB_RUN_ID $toolsDigest
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $auditZip -PathType Leaf)) { throw 'Private CP382/383 evidence ZIP creation failed.' }
+            $auditDigest = (Get-FileHash -LiteralPath $auditZip -Algorithm SHA256).Hash.ToLowerInvariant()
+            "HULK_CP382_AUDIT_ZIP=$auditZip" >> $env:GITHUB_ENV
+            "HULK_CP382_AUDIT_ZIP_NAME=$auditZipName" >> $env:GITHUB_ENV
+            "HULK_CP382_AUDIT_ZIP_SHA256=$auditDigest" >> $env:GITHUB_ENV
+            Write-Host ("[CP382] leads=" + $ownerAudit.counts.source_leads + " owners=" + $ownerAudit.counts.leads_with_pdata_owner + " windows=" + $ownerAudit.counts.corrected_code_windows_fingerprinted + " branches=" + $ownerAudit.counts.direct_branch_edges + " PData=" + $ownerAudit.source.pdata.function_count)
+            Write-Host ("[CP383] disassembled=" + $disassemblyAudit.counts.disassembled_instructions + " undecoded=" + $disassemblyAudit.counts.undecoded_words + " indirect-control=" + $disassemblyAudit.counts.indirect_control_transfers + " Capstone=" + $disassemblyAudit.decoder.version)
+            Write-Host "[CP382/383] Static evidence only: semantic roles, ABIs and runtime integration remain unassigned."
           } finally {
             if (Test-Path -LiteralPath $mapped -PathType Leaf) { Remove-Item -LiteralPath $mapped -Force }
             if (Test-Path -LiteralPath $xex -PathType Leaf) { Remove-Item -LiteralPath $xex -Force }
           }
           Write-Host '[HULK/CLASS-CATALOG] 715 USA registrations loaded; callbacks remain opaque PPC tokens.'
 
+      - name: Publish corrected CP382/383 evidence privately and verify round-trip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.HULK_PRIVATE_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'Private CP382/383 evidence upload token is unavailable.' }
+          $private = (gh api repos/AD010/hulk-cloud --jq '.private').Trim()
+          if ($LASTEXITCODE -ne 0 -or $private -ne 'true') { throw 'Refusing to publish CP382/383 evidence outside private hulk-cloud.' }
+          $zip = $env:HULK_CP382_AUDIT_ZIP
+          $name = $env:HULK_CP382_AUDIT_ZIP_NAME
+          if (-not $zip -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'CP382/383 evidence ZIP is missing.' }
+          gh release upload hulk-ci-input-on-publish $zip --repo AD010/hulk-cloud
+          if ($LASTEXITCODE -ne 0) { throw 'Private CP382/383 evidence upload failed.' }
+          $verify = Join-Path $env:RUNNER_TEMP 'hulk-cp382-383-evidence-download'
+          New-Item -ItemType Directory -Force -Path $verify | Out-Null
+          gh release download hulk-ci-input-on-publish --repo AD010/hulk-cloud --pattern $name --dir $verify --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Private CP382/383 evidence could not be downloaded again.' }
+          $downloaded = Join-Path $verify $name
+          $digest = (Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $env:HULK_CP382_AUDIT_ZIP_SHA256) { throw 'Private CP382/383 evidence SHA-256 changed after upload/download.' }
+          python -c "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert set(z.namelist()) == {'usa-owner-registry-cp382.json','usa-owner-registry-cp383.json','manifest.json'}" $downloaded
+          if ($LASTEXITCODE -ne 0) { throw 'Downloaded CP382/383 evidence ZIP failed integrity/member verification.' }
+          Write-Host ("[CP382/383] Private audit evidence uploaded and SHA-verified: " + $name)
       - name: Configure isolated Win32 Vulkan and NativePC resource graphs
         shell: pwsh
         run: |
