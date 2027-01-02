@@ -102,6 +102,11 @@ using PrefetchDatasetModelRefs = std::vector<std::uint32_t>
         const dataset::DatasetReferenceLimits&,bool);
 PrefetchDatasetModelRefs volatile g_session_prefetch_dataset_resource_models=
     &NativePcGameSession::PrefetchDatasetModelReferences;
+using PrefetchBreakableModels = std::vector<std::uint32_t>
+    (NativePcGameSession::*)(std::uint32_t,
+        const dataset::DatasetResourceLimits&,const dataset::ParseLimits&,bool);
+PrefetchBreakableModels volatile g_session_prefetch_breakable_models=
+    &NativePcGameSession::PrefetchBruceBreakableModelReferences;
 using BreakableQuickData=std::vector<dataset::BruceBreakableQuickData>
     (NativePcGameSession::*)(std::uint32_t,const dataset::DatasetResourceLimits&,
                             const dataset::ParseLimits&) const;
@@ -116,6 +121,7 @@ int main() {
           !g_session_aot_package || !g_session_dataset_groups ||
           !g_session_resolved_dataset_refs || !g_session_prefetch_dataset_models ||
           !g_session_prefetch_dataset_resource_models ||
+          !g_session_prefetch_breakable_models ||
           !g_session_breakable_quickdata ||
           !g_session_class_catalog || !g_session_failed_model ||
           !g_session_retry_model || !g_original_classes) ? 1 : 0;
