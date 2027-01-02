@@ -26,7 +26,7 @@ import struct
 import sys
 import tomllib
 
-from hulk_pe_file_image import PEFileImage, PEFormatError
+from hulk_xex_basefile_image import XEXBasefileImage
 
 from crosswalk_gamma_decomp import FunctionIndex, load_repository_sets
 from import_gamma_decomp_archive import (
@@ -36,10 +36,13 @@ from import_gamma_decomp_archive import (
     load_archive,
 )
 
-MAPPED_IMAGE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+XEX_BASEFILE_SHA256 = "aeb9ff9e6a16f5867b69c0cb626aa8e56d9bd96f820ddd34ab5b25f6faadde29"
+# Compatibility aliases for the historical command/API names.
+MAPPED_IMAGE_SHA256 = XEX_BASEFILE_SHA256
 IMAGE_BASE = 0x82000000
 EXPECTED_SIZE_OF_IMAGE = 0x0140E200
-MAX_MAPPED_IMAGE_BYTES = 128 * 1024 * 1024
+MAX_XEX_BASEFILE_BYTES = 128 * 1024 * 1024
+MAX_MAPPED_IMAGE_BYTES = MAX_XEX_BASEFILE_BYTES
 
 
 def decode_immediate_branch_target(va: int, word: int) -> int | None:
@@ -66,11 +69,13 @@ def read_be32_at(
 
 
 def verify_mapped_pe_identity(image: bytes, expected_base: int = IMAGE_BASE) -> int:
-    """Validate the decrypted USA PE file image and return SizeOfImage."""
-    pe = PEFileImage.parse(
+    """Compatibility name: validate the XEX guest-layout basefile and return SizeOfImage."""
+    basefile = XEXBasefileImage.parse(
         image, expected_base=expected_base, expected_machine=0x01F2
     )
-    return pe.size_of_image
+    if len(basefile.data) < basefile.size_of_image:
+        raise ValueError("XEX basefile is shorter than PE SizeOfImage")
+    return basefile.size_of_image
 
 
 def load_mapped_image(
@@ -78,29 +83,35 @@ def load_mapped_image(
     expected_sha256: str = MAPPED_IMAGE_SHA256,
     expected_base: int = IMAGE_BASE,
 ) -> tuple[bytes, int]:
-    """Authenticate a raw PE file image and reconstruct its true loaded layout."""
+    """Compatibility name: authenticate and return the XEX guest-layout basefile.
+
+    The bytes already occupy guest RVA positions. Reconstructing a PE image by
+    PointerToRawData would apply a second, incorrect mapping.
+    """
     path = path.expanduser().resolve()
     if not path.is_file():
-        raise ValueError(f"PE file image does not exist: {path}")
+        raise ValueError(f"XEX basefile does not exist: {path}")
     size = path.stat().st_size
-    if size < 0x100 or size > MAX_MAPPED_IMAGE_BYTES:
-        raise ValueError(f"PE file-image size outside supported bounds: {size} bytes")
+    if size < 0x100 or size > MAX_XEX_BASEFILE_BYTES:
+        raise ValueError(f"XEX basefile size outside supported bounds: {size} bytes")
     data = path.read_bytes()
     actual = hashlib.sha256(data).hexdigest()
     if actual != expected_sha256.lower():
         raise ValueError(
-            f"PE file-image SHA-256 mismatch: expected {expected_sha256}, got {actual}"
+            f"XEX basefile SHA-256 mismatch: expected {expected_sha256}, got {actual}"
         )
-    pe = PEFileImage.parse(
-        data, expected_base=expected_base, expected_machine=0x01F2
+    basefile = XEXBasefileImage.parse(
+        data, expected_sha256=expected_sha256, expected_base=expected_base,
+        expected_machine=0x01F2,
     )
-    if expected_sha256.lower() == MAPPED_IMAGE_SHA256 and pe.size_of_image != EXPECTED_SIZE_OF_IMAGE:
+    if len(basefile.data) < basefile.size_of_image:
+        raise ValueError("XEX basefile is shorter than PE SizeOfImage")
+    if expected_sha256.lower() == XEX_BASEFILE_SHA256 and basefile.size_of_image != EXPECTED_SIZE_OF_IMAGE:
         raise ValueError(
-            f"Pinned USA PE SizeOfImage mismatch: expected "
-            f"{EXPECTED_SIZE_OF_IMAGE:#x}, got {pe.size_of_image:#x}"
+            f"Pinned USA XEX SizeOfImage mismatch: expected "
+            f"{EXPECTED_SIZE_OF_IMAGE:#x}, got {basefile.size_of_image:#x}"
         )
-    return pe.reconstruct_loaded_image(), pe.size_of_image
-
+    return basefile.data, basefile.size_of_image
 
 def verify_stub_edges(
     records: list[dict], image: bytes, image_base: int, mapped_size: int
@@ -290,12 +301,18 @@ def run_verification(
     compatibility = source_image_compatibility(archive["source"])
     source_report = {
         **archive["source"],
+        "xex_basefile_sha256": expected_image_sha256.lower(),
+        # Legacy names retained for existing metadata consumers; the bytes are
+        # not a PE raw-file image and have not been reconstructed from raw sections.
         "pe_file_image_sha256": expected_image_sha256.lower(),
-        "reconstructed_loaded_image_sha256": hashlib.sha256(image).hexdigest(),
+        "guest_basefile_sha256": hashlib.sha256(image).hexdigest(),
         "mapped_image_base": f"0x{image_base:08X}",
+        "guest_basefile_size_bytes": len(image),
+        "reconstructed_loaded_image_sha256": hashlib.sha256(image).hexdigest(),
         "reconstructed_loaded_image_size_bytes": len(image),
         "pe_size_of_image": mapped_size,
-        "source_layout": "decrypted_pe_file_image_reconstructed_by_pointer_to_raw_data",
+        "guest_addressing": "decompressed_xex_basefile[VA - LoadAddress]",
+        "source_layout": "decompressed_xex_basefile_guest_rva_layout",
     }
     if not compatibility["compatible"]:
         jump_stub_rows = sum(
@@ -367,8 +384,8 @@ def run_verification(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="SHA-pinned GAMMA metadata ZIP")
-    parser.add_argument("--mapped-image", type=Path, required=True,
-                        help="Owner-local SHA-pinned USA mapped PE image")
+    parser.add_argument("--xex-basefile", "--mapped-image", dest="xex_basefile", type=Path, required=True,
+                        help="Owner-local SHA-pinned decompressed USA XEX guest-layout basefile")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--expected-archive-sha256", default=EXPECTED_ARCHIVE_SHA256)
     parser.add_argument("--expected-image-sha256", default=MAPPED_IMAGE_SHA256)
@@ -378,14 +395,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         report = run_verification(
-            args.archive, args.mapped_image, args.root,
+            args.archive, args.xex_basefile, args.root,
             args.expected_archive_sha256, args.expected_image_sha256, args.image_base,
         )
         if args.json_out:
             output = args.json_out.expanduser().resolve()
             if output in {
                 args.archive.expanduser().resolve(),
-                args.mapped_image.expanduser().resolve(),
+                args.xex_basefile.expanduser().resolve(),
             }:
                 raise ValueError("JSON output must not overwrite input archive or mapped image")
             if output.exists() and not args.replace:
