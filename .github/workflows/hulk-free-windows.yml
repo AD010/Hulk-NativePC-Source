@@ -51,6 +51,8 @@ jobs:
           }
           python ci/test_hulk_nativepc_zero_xbox_workflow.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC zero-Xbox workflow/CMake policy failed.' }
+          python ci/test_cp382_383_static_tools.py
+          if ($LASTEXITCODE -ne 0) { throw 'CP382/383 static evidence helper regressions failed.' }
           python ci/test_hulk_nativepc_source_contracts.py
           if ($LASTEXITCODE -ne 0) { throw 'NativePC architecture/source-contract regression failed.' }
           python ci/test_verify_hulk_release.py
